@@ -161,6 +161,7 @@ export default function TableGroups({ groups, loading, selectedFac }: TableGroup
             height: 1px;
             background-color: #d1d5db;
             z-index: 25;
+            pointer-events: none;
           }
         `}</style>
         
@@ -176,7 +177,7 @@ export default function TableGroups({ groups, loading, selectedFac }: TableGroup
         >
             <table className="w-full border-collapse" style={{ tableLayout: 'auto' }}>
             {/* Фиксированная шапка таблицы */}
-            <thead className="bg-gray-50 sticky top-0 z-10 relative header-with-border">
+            <thead className="bg-gray-50 sticky top-0 z-10 header-with-border">
                 {/* Заполнитель для области скроллбара */}
                 <tr>
                     <th className="absolute top-0 right-0 w-4 h-full bg-gray-50 border-b border-gray-300 z-20" style={{ transform: 'translateX(100%)' }}></th>
