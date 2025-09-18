@@ -1,4 +1,30 @@
 import Link from 'next/link';
+import { Suspense } from 'react';
+
+// Компонент для демонстрации возможностей Next.js 15
+function SystemStats() {
+  return (
+    <div className="mt-8 p-4 bg-white rounded-lg shadow-md">
+      <h3 className="text-lg font-semibold text-gray-800 mb-2">
+        Статистика системы
+      </h3>
+      <div className="grid grid-cols-2 gap-4 text-sm text-gray-600">
+        <div>
+          <span className="font-medium">Next.js:</span> 15.5.3
+        </div>
+        <div>
+          <span className="font-medium">React:</span> 19.1.0
+        </div>
+        <div>
+          <span className="font-medium">TypeScript:</span> 5+
+        </div>
+        <div>
+          <span className="font-medium">TailwindCSS:</span> 4
+        </div>
+      </div>
+    </div>
+  )
+}
 
 export default function Home() {
   return (
@@ -35,6 +61,10 @@ export default function Home() {
             </div>
           </Link>
         </div>
+        
+        <Suspense fallback={<div className="animate-pulse bg-gray-200 rounded-lg h-32"></div>}>
+          <SystemStats />
+        </Suspense>
       </div>
     </div>
   );

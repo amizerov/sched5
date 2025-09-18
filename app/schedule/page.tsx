@@ -3,6 +3,9 @@
 import { useState, useTransition, useActionState } from 'react'
 import { saveScheduleTemplate, createScheduleSeries, validateScheduleData } from './actions'
 
+// Экспорт метаданных для Next.js 15
+export const dynamic = 'force-dynamic' // Для интерактивного контента
+
 // Типы данных на основе структуры БД
 interface ScheduleFormData {
   facultet: string

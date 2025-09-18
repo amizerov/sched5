@@ -1,7 +1,75 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // Включаем экспериментальные функции Next.js 15
+  experimental: {
+    // Turbopack включен по умолчанию в dev режиме через package.json scripts
+    turbo: {
+      rules: {
+        // Можно добавить кастомные правила для Turbopack
+      },
+    },
+    // Включаем оптимизации производительности
+    optimizePackageImports: ['react', 'react-dom'],
+  },
+  
+  // Включаем строгий режим React
+  reactStrictMode: true,
+  
+  // Оптимизируем изображения
+  images: {
+    formats: ['image/avif', 'image/webp'],
+  },
+  
+  // Настройки для лучшей производительности
+  swcMinify: true,
+  
+  // Включаем компрессию
+  compress: true,
+  
+  // Настройки для статического экспорта (если понадобится)
+  output: 'standalone', // Для Docker деплоя
+  
+  // Настройки TypeScript
+  typescript: {
+    // Не останавливать сборку при ошибках TS в dev режиме
+    ignoreBuildErrors: false,
+  },
+  
+  // Настройки ESLint
+  eslint: {
+    // Не останавливать сборку при ошибках ESLint в dev режиме
+    ignoreDuringBuilds: false,
+  },
+  
+  // Переменные среды для клиента
+  env: {
+    NEXT_PUBLIC_APP_VERSION: '1.0.0',
+    NEXT_PUBLIC_BUILD_TIME: new Date().toISOString(),
+  },
+  
+  // Настройки заголовков безопасности
+  async headers() {
+    return [
+      {
+        source: '/(.*)',
+        headers: [
+          {
+            key: 'X-Frame-Options',
+            value: 'DENY',
+          },
+          {
+            key: 'X-Content-Type-Options',
+            value: 'nosniff',
+          },
+          {
+            key: 'Referrer-Policy',
+            value: 'origin-when-cross-origin',
+          },
+        ],
+      },
+    ];
+  },
 };
 
 export default nextConfig;
