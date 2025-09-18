@@ -1,6 +1,7 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useTransition, useActionState } from 'react'
+import { saveScheduleTemplate, createScheduleSeries, validateScheduleData } from './actions'
 
 // Типы данных на основе структуры БД
 interface ScheduleFormData {
@@ -134,6 +135,10 @@ const BELL_SCHEDULES: BellSchedule[] = [
 ]
 
 export default function SchedulePage() {
+  const [isPending, startTransition] = useTransition()
+  const [validationState, setValidationState] = useState<{ isValid: boolean; errors: string[] } | null>(null)
+  const [operationMessage, setOperationMessage] = useState<string>('')
+  
   const [formData, setFormData] = useState<ScheduleFormData>({
     facultet: 'Физический факультет', // Фиксированное значение
     subject: '',
@@ -173,6 +178,10 @@ export default function SchedulePage() {
       ...prev,
       [field]: value
     }))
+    
+    // Очищаем сообщения об ошибках при изменении формы
+    setValidationState(null)
+    setOperationMessage('')
   }
 
   const addGroup = () => {
@@ -182,6 +191,8 @@ export default function SchedulePage() {
         groups: [...prev.groups, groupInput.trim()]
       }))
       setGroupInput('')
+      setValidationState(null)
+      setOperationMessage('')
     }
   }
 
@@ -199,6 +210,8 @@ export default function SchedulePage() {
         prepods: [...prev.prepods, prepodInput.trim()]
       }))
       setPrepodInput('')
+      setValidationState(null)
+      setOperationMessage('')
     }
   }
 
@@ -215,6 +228,8 @@ export default function SchedulePage() {
       subject: subject
     }))
     setIsSubjectDialogOpen(false)
+    setValidationState(null)
+    setOperationMessage('')
   }
 
   const selectFaculty = (faculty: string) => {
@@ -223,6 +238,8 @@ export default function SchedulePage() {
       facultet: faculty
     }))
     setIsFacultyDialogOpen(false)
+    setValidationState(null)
+    setOperationMessage('')
   }
 
   const getCurrentTimeSlots = (): TimeSlot[] => {
@@ -246,40 +263,63 @@ export default function SchedulePage() {
     })
   }
 
-  const generateSchedule = () => {
-    if (!formData.subject || !formData.lessonType || !formData.hours || formData.groups.length === 0 || formData.prepods.length === 0) {
-      alert('Пожалуйста, заполните все обязательные поля')
-      return
-    }
-    
-    // Переходим к следующему шагу - формированию серий занятий
-    setCurrentStep('series')
-    
-    // Здесь будет логика генерации расписания
-    console.log('Генерация расписания:', formData)
-    console.log('Выбранные слоты шаблона:', weekTemplate.flat().filter(slot => slot.isSelected))
+  const generateSchedule = async () => {
+    startTransition(async () => {
+      // Валидация на сервере
+      const validation = await validateScheduleData(formData)
+      
+      if (!validation.isValid) {
+        setValidationState(validation)
+        setOperationMessage('Пожалуйста, исправьте ошибки в форме')
+        return
+      }
+      
+      setValidationState(null)
+      
+      // Сохранение шаблона
+      const selectedSlots = weekTemplate.flat().filter(slot => slot.isSelected)
+      const result = await saveScheduleTemplate(formData, selectedSlots)
+      
+      if (result.success) {
+        setCurrentStep('series')
+        setOperationMessage(result.message)
+      } else {
+        setOperationMessage(result.message)
+      }
+    })
   }
 
-  const createSeries = () => {
-    const selectedSlots = weekTemplate.flat().filter(slot => slot.isSelected)
-    const currentTimeSlots = getCurrentTimeSlots()
-    
-    const newSeries: SeriesLesson[] = selectedSlots.map(slot => ({
-      day: slot.day,
-      slot: slot.slot,
-      startTime: currentTimeSlots[slot.slot].startTime,
-      endTime: currentTimeSlots[slot.slot].endTime,
-      auditoriya: slot.auditoriya || '',
-      prepods: [...formData.prepods],
-      weekNumbers: Array.from({ length: WEEKS_COUNT }, (_, i) => i + 1) // Все недели семестра
-    }))
+  const createSeries = async () => {
+    startTransition(async () => {
+      const selectedSlots = weekTemplate.flat().filter(slot => slot.isSelected)
+      const currentTimeSlots = getCurrentTimeSlots()
+      
+      const newSeries: SeriesLesson[] = selectedSlots.map(slot => ({
+        day: slot.day,
+        slot: slot.slot,
+        startTime: currentTimeSlots[slot.slot].startTime,
+        endTime: currentTimeSlots[slot.slot].endTime,
+        auditoriya: slot.auditoriya || '',
+        prepods: [...formData.prepods],
+        weekNumbers: Array.from({ length: WEEKS_COUNT }, (_, i) => i + 1) // Все недели семестра
+      }))
 
-    setSeriesLessons(newSeries)
-    console.log('Созданные серии занятий:', newSeries)
+      // Создание серий на сервере
+      const result = await createScheduleSeries(formData, newSeries)
+      
+      if (result.success) {
+        setSeriesLessons(newSeries)
+        setOperationMessage(result.message)
+      } else {
+        setOperationMessage(result.message)
+      }
+    })
   }
 
   const backToTemplate = () => {
     setCurrentStep('template')
+    setOperationMessage('')
+    setValidationState(null)
   }
 
   return (
@@ -289,6 +329,30 @@ export default function SchedulePage() {
         <div className="text-center mb-4">
           <h1 className="text-3xl font-bold text-gray-900">Создание дисциплины</h1>
         </div>
+
+        {/* Сообщения об ошибках и успехе */}
+        {validationState && !validationState.isValid && (
+          <div className="mb-4 p-4 bg-red-50 border border-red-200 rounded-md">
+            <div className="text-red-800">
+              <h3 className="font-medium mb-2">Необходимо исправить ошибки:</h3>
+              <ul className="list-disc list-inside space-y-1">
+                {validationState.errors.map((error, index) => (
+                  <li key={index} className="text-sm">{error}</li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        )}
+
+        {operationMessage && (
+          <div className={`mb-4 p-4 rounded-md ${
+            operationMessage.includes('Ошибка') || operationMessage.includes('исправьте')
+              ? 'bg-red-50 border border-red-200 text-red-800'
+              : 'bg-green-50 border border-green-200 text-green-800'
+          }`}>
+            <p className="text-sm font-medium">{operationMessage}</p>
+          </div>
+        )}
 
         {/* Строка с факультетом, курсом, годом и семестром */}
         <div className="flex items-center justify-between mb-4">
@@ -488,9 +552,10 @@ export default function SchedulePage() {
               <button
                 type="button"
                 onClick={generateSchedule}
-                className="px-4 py-2 bg-indigo-600 text-white font-medium rounded-md hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                disabled={isPending}
+                className="px-4 py-2 bg-indigo-600 text-white font-medium rounded-md hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                Заполнить по шаблону
+                {isPending ? 'Обработка...' : 'Заполнить по шаблону'}
               </button>
             </div>
             
@@ -580,9 +645,10 @@ export default function SchedulePage() {
                 </button>
                 <button
                   onClick={createSeries}
-                  className="px-3 py-1.5 bg-green-600 text-white font-medium rounded-md hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 text-sm cursor-pointer"
+                  disabled={isPending}
+                  className="px-3 py-1.5 bg-green-600 text-white font-medium rounded-md hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  Создать серии
+                  {isPending ? 'Создание...' : 'Создать серии'}
                 </button>
               </div>
             </div>
