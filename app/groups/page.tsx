@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { getFaculties, getGroups, type Faculty, type GroupData } from './actions';
-import SelectFacultyModal from './SelectFacultyModal';
+import SelectFacultyModal from '@/components/modals/FacultyPicker';
 import TableGroups from './TableGroups';
 
 export default function GroupsPage() {

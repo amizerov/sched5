@@ -3,14 +3,15 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   // Включаем экспериментальные функции Next.js 15
   experimental: {
-    // Turbopack включен по умолчанию в dev режиме через package.json scripts
-    turbo: {
-      rules: {
-        // Можно добавить кастомные правила для Turbopack
-      },
-    },
     // Включаем оптимизации производительности
     optimizePackageImports: ['react', 'react-dom'],
+  },
+  
+  // Конфигурация Turbopack (заменяет experimental.turbo)
+  turbopack: {
+    rules: {
+      // Можно добавить кастомные правила для Turbopack
+    },
   },
   
   // Включаем строгий режим React
@@ -20,9 +21,6 @@ const nextConfig: NextConfig = {
   images: {
     formats: ['image/avif', 'image/webp'],
   },
-  
-  // Настройки для лучшей производительности
-  swcMinify: true,
   
   // Включаем компрессию
   compress: true,

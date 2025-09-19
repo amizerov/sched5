@@ -2,6 +2,18 @@
 
 import { useState, useTransition, useActionState } from 'react'
 import { saveScheduleTemplate, createScheduleSeries, validateScheduleData } from './actions'
+import RoomPicker from '@/components/modals/RoomPicker'
+import FacultyPicker from '@/components/modals/FacultyPicker'
+import SubjectPicker from '@/components/modals/SubjectPicker'
+import PrepodPicker from '@/components/modals/PrepodPicker'
+import GroupPicker from '@/components/modals/GroupPicker'
+import AddLessonPicker, { LessonData } from '@/components/modals/AddLessonPicker'
+
+// Типы для факультета
+interface Faculty {
+  Nfirm: number;
+  Firm_Name: string;
+}
 
 // Экспорт метаданных для Next.js 15
 export const dynamic = 'force-dynamic' // Для интерактивного контента
@@ -33,6 +45,7 @@ interface TimeSlot {
 }
 
 interface SeriesLesson {
+  id?: string // Добавляем ID для редактирования
   day: number
   slot: number
   startTime: string
@@ -40,6 +53,16 @@ interface SeriesLesson {
   auditoriya: string
   prepods: string[]
   weekNumbers: number[]
+}
+
+interface LessonRecord {
+  id: string
+  startTime: string
+  endTime: string
+  subject: string
+  lessonType: string
+  prepods: string[]
+  auditoriya: string
 }
 
 interface BellSchedule {
@@ -51,39 +74,6 @@ interface BellSchedule {
 const DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб']
 const SLOTS = ['1', '2', '3', '4', '5', '6']
 const WEEKS_COUNT = 18
-
-// Список факультетов
-const FACULTIES = [
-  'Физический факультет',
-  'Математический факультет', 
-  'Химический факультет',
-  'Биологический факультет',
-  'Геологический факультет',
-  'Исторический факультет',
-  'Филологический факультет',
-  'Экономический факультет',
-  'Юридический факультет',
-  'Психологический факультет'
-]
-
-// Список предметов
-const SUBJECTS = [
-  'Математический анализ',
-  'Линейная алгебра',
-  'Аналитическая геометрия',
-  'Общая физика',
-  'Теоретическая механика',
-  'Молекулярная физика',
-  'Электричество и магнетизм',
-  'Оптика',
-  'Атомная физика',
-  'Квантовая механика',
-  'Термодинамика',
-  'Статистическая физика',
-  'Программирование',
-  'Численные методы',
-  'Методы математической физики'
-]
 
 // Схемы звонков
 const BELL_SCHEDULES: BellSchedule[] = [
@@ -137,13 +127,21 @@ const BELL_SCHEDULES: BellSchedule[] = [
   }
 ]
 
-export default function SchedulePage() {
+function ScheduleContent() {
   const [isPending, startTransition] = useTransition()
   const [validationState, setValidationState] = useState<{ isValid: boolean; errors: string[] } | null>(null)
   const [operationMessage, setOperationMessage] = useState<string>('')
+  const [currentStep, setCurrentStep] = useState<'template' | 'series' | 'list'>('template')
+  
+  // Состояние модального окна выбора аудитории
+  const [isAuditoriumModalOpen, setIsAuditoriumModalOpen] = useState(false)
+  const [modalContext, setModalContext] = useState<{ day: number; slot: number } | null>(null)
+  
+  // Состояние модального окна выбора факультета
+  const [isFacultyModalOpen, setIsFacultyModalOpen] = useState(false)
   
   const [formData, setFormData] = useState<ScheduleFormData>({
-    facultet: 'Физический факультет', // Фиксированное значение
+    facultet: 'Физический факультет',
     subject: '',
     lessonType: 'Лекция',
     hours: '',
@@ -156,10 +154,12 @@ export default function SchedulePage() {
   })
 
   const [groupInput, setGroupInput] = useState('')
+  const [showNotification, setShowNotification] = useState(false)
+  const [notificationMessage, setNotificationMessage] = useState('')
   const [prepodInput, setPrepodInput] = useState('')
-  const [isSubjectDialogOpen, setIsSubjectDialogOpen] = useState(false)
-  const [isFacultyDialogOpen, setIsFacultyDialogOpen] = useState(false)
-  const [currentStep, setCurrentStep] = useState<'template' | 'series'>('template')
+  const [isSubjectPickerOpen, setIsSubjectPickerOpen] = useState(false)
+  const [isPrepodPickerOpen, setIsPrepodPickerOpen] = useState(false)
+  const [isGroupPickerOpen, setIsGroupPickerOpen] = useState(false)
   const [selectedBellSchedule, setSelectedBellSchedule] = useState<string>('standard')
   
   // Шаблонная неделя расписания
@@ -175,6 +175,54 @@ export default function SchedulePage() {
 
   // Серии занятий для формирования в таблицу Timetable
   const [seriesLessons, setSeriesLessons] = useState<SeriesLesson[]>([])
+  
+  // Список занятий для ручного редактирования
+  const [lessonRecords, setLessonRecords] = useState<LessonRecord[]>([])
+  const [editingLesson, setEditingLesson] = useState<LessonRecord | null>(null)
+  const [isAddLessonPickerOpen, setIsAddLessonPickerOpen] = useState(false)
+
+  // Функция для показа уведомления
+  const showSuccessNotification = (message: string) => {
+    setNotificationMessage(message)
+    setShowNotification(true)
+    setTimeout(() => {
+      setShowNotification(false)
+    }, 3000)
+  }
+
+  // Функция для открытия модального окна выбора аудитории
+  const openAuditoriumModal = (day: number, slot: number) => {
+    setModalContext({ day, slot });
+    setIsAuditoriumModalOpen(true);
+  };
+
+  // Обработчик выбора аудитории
+  const handleAuditoriumSelect = (auditorium: { value: string }) => {
+    if (modalContext) {
+      toggleSlot(modalContext.day, modalContext.slot, auditorium.value);
+      setIsAuditoriumModalOpen(false);
+      setModalContext(null);
+    }
+  };
+
+  // Обработчик закрытия модального окна
+  const handleAuditoriumModalClose = () => {
+    setIsAuditoriumModalOpen(false);
+    setModalContext(null);
+  }
+
+  // Функции для модального окна выбора факультета
+  const handleFacultySelect = (faculty: Faculty) => {
+    setFormData(prev => ({
+      ...prev,
+      facultet: faculty.Firm_Name
+    }));
+    setIsFacultyModalOpen(false);
+  };
+
+  const handleFacultyModalClose = () => {
+    setIsFacultyModalOpen(false);
+  };
 
   const handleInputChange = (field: keyof ScheduleFormData, value: string) => {
     setFormData(prev => ({
@@ -187,35 +235,11 @@ export default function SchedulePage() {
     setOperationMessage('')
   }
 
-  const addGroup = () => {
-    if (groupInput.trim() && !formData.groups.includes(groupInput.trim())) {
-      setFormData(prev => ({
-        ...prev,
-        groups: [...prev.groups, groupInput.trim()]
-      }))
-      setGroupInput('')
-      setValidationState(null)
-      setOperationMessage('')
-    }
-  }
-
   const removeGroup = (group: string) => {
     setFormData(prev => ({
       ...prev,
       groups: prev.groups.filter(g => g !== group)
     }))
-  }
-
-  const addPrepod = () => {
-    if (prepodInput.trim() && !formData.prepods.includes(prepodInput.trim())) {
-      setFormData(prev => ({
-        ...prev,
-        prepods: [...prev.prepods, prepodInput.trim()]
-      }))
-      setPrepodInput('')
-      setValidationState(null)
-      setOperationMessage('')
-    }
   }
 
   const removePrepod = (prepod: string) => {
@@ -230,17 +254,7 @@ export default function SchedulePage() {
       ...prev,
       subject: subject
     }))
-    setIsSubjectDialogOpen(false)
-    setValidationState(null)
-    setOperationMessage('')
-  }
-
-  const selectFaculty = (faculty: string) => {
-    setFormData(prev => ({
-      ...prev,
-      facultet: faculty
-    }))
-    setIsFacultyDialogOpen(false)
+    setIsSubjectPickerOpen(false)
     setValidationState(null)
     setOperationMessage('')
   }
@@ -325,12 +339,73 @@ export default function SchedulePage() {
     setValidationState(null)
   }
 
+  const goToLessonsList = () => {
+    // Если есть серии, конвертируем их в записи для списка
+    if (seriesLessons.length > 0) {
+      const records: LessonRecord[] = seriesLessons.map((lesson, index) => ({
+        id: `${lesson.day}-${lesson.slot}-${index}`,
+        startTime: lesson.startTime,
+        endTime: lesson.endTime,
+        subject: formData.subject,
+        lessonType: formData.lessonType,
+        prepods: lesson.prepods,
+        auditoriya: lesson.auditoriya
+      }))
+      setLessonRecords(records)
+    }
+    setCurrentStep('list')
+    setOperationMessage('')
+    setValidationState(null)
+  }
+
+  const addLessonRecord = (record: Omit<LessonRecord, 'id'>) => {
+    const newRecord: LessonRecord = {
+      ...record,
+      id: Date.now().toString()
+    }
+    setLessonRecords(prev => [...prev, newRecord])
+    showSuccessNotification('Занятие добавлено')
+  }
+
+  const handleAddLessonSubmit = (lessonData: LessonData) => {
+    const record: Omit<LessonRecord, 'id'> = {
+      startTime: lessonData.startTime,
+      endTime: lessonData.endTime,
+      subject: lessonData.subject,
+      lessonType: lessonData.lessonType,
+      prepods: lessonData.prepods,
+      auditoriya: lessonData.auditoriya
+    }
+    
+    if (editingLesson) {
+      updateLessonRecord(editingLesson.id, record)
+      setEditingLesson(null)
+    } else {
+      addLessonRecord(record)
+    }
+    
+    setIsAddLessonPickerOpen(false)
+  }
+
+  const updateLessonRecord = (id: string, record: Omit<LessonRecord, 'id'>) => {
+    setLessonRecords(prev => prev.map(item => 
+      item.id === id ? { ...record, id } : item
+    ))
+    setEditingLesson(null)
+    showSuccessNotification('Занятие обновлено')
+  }
+
+  const deleteLessonRecord = (id: string) => {
+    setLessonRecords(prev => prev.filter(item => item.id !== id))
+    showSuccessNotification('Занятие удалено')
+  }
+
   return (
     <div className="min-h-screen bg-gray-50 p-2">
       <div className="max-w-7xl mx-auto">
         {/* Главный заголовок */}
         <div className="text-center mb-4">
-          <h1 className="text-3xl font-bold text-gray-900">Создание дисциплины</h1>
+          <h1 className="text-3xl font-bold text-gray-900">Создание серии мероприятий</h1>
         </div>
 
         {/* Сообщения об ошибках и успехе */}
@@ -362,7 +437,7 @@ export default function SchedulePage() {
           <div className="flex items-center gap-4">
             <button
               type="button"
-              onClick={() => setIsFacultyDialogOpen(true)}
+              onClick={() => setIsFacultyModalOpen(true)}
               className="px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-left bg-white hover:bg-gray-50 text-lg font-semibold cursor-pointer"
             >
               {formData.facultet || 'Выберите факультет'}
@@ -414,7 +489,7 @@ export default function SchedulePage() {
             <div className="md:col-span-2">
               <button
                 type="button"
-                onClick={() => setIsSubjectDialogOpen(true)}
+                onClick={() => setIsSubjectPickerOpen(true)}
                 className="w-full px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-left bg-white hover:bg-gray-50 text-sm cursor-pointer"
               >
                 {formData.subject || 'Выберите предмет'}
@@ -460,16 +535,16 @@ export default function SchedulePage() {
                   type="text"
                   value={prepodInput}
                   onChange={(e) => setPrepodInput(e.target.value)}
-                  onKeyPress={(e) => e.key === 'Enter' && addPrepod()}
                   className="flex-1 px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
                   placeholder="Введите ФИО преподавателя"
                 />
                 <button
                   type="button"
-                  onClick={addPrepod}
-                  className="px-3 py-1.5 bg-blue-500 text-white rounded-md hover:bg-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm cursor-pointer"
+                  onClick={() => setIsPrepodPickerOpen(true)}
+                  className="px-3 py-1.5 bg-green-500 text-white rounded-md hover:bg-green-600 focus:outline-none focus:ring-2 focus:ring-green-500 text-sm cursor-pointer"
+                  title="Выбрать из списка"
                 >
-                  +
+                  📋
                 </button>
               </div>
               <div className="flex flex-wrap gap-1">
@@ -498,16 +573,16 @@ export default function SchedulePage() {
                   type="text"
                   value={groupInput}
                   onChange={(e) => setGroupInput(e.target.value)}
-                  onKeyPress={(e) => e.key === 'Enter' && addGroup()}
                   className="flex-1 px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
                   placeholder="Введите группу (например, Г1, Г2, Г3)"
                 />
                 <button
                   type="button"
-                  onClick={addGroup}
-                  className="px-3 py-1.5 bg-blue-500 text-white rounded-md hover:bg-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm cursor-pointer"
+                  onClick={() => setIsGroupPickerOpen(true)}
+                  className="px-3 py-1.5 bg-green-500 text-white rounded-md hover:bg-green-600 focus:outline-none focus:ring-2 focus:ring-green-500 text-sm cursor-pointer"
+                  title="Выбрать из списка"
                 >
-                  +
+                  📋
                 </button>
               </div>
               <div className="flex flex-wrap gap-1">
@@ -531,7 +606,7 @@ export default function SchedulePage() {
           </div>
         </div>
 
-        {/* Сетка расписания или серии занятий */}
+        {/* Сетка расписания или серии занятий или список */}
         {currentStep === 'template' ? (
           <div className="bg-white rounded-lg shadow-md p-3">
             {/* Схема звонков и кнопка Далее в одной строке */}
@@ -552,14 +627,23 @@ export default function SchedulePage() {
                   ))}
                 </select>
               </div>
-              <button
-                type="button"
-                onClick={generateSchedule}
-                disabled={isPending}
-                className="px-4 py-2 bg-indigo-600 text-white font-medium rounded-md hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {isPending ? 'Обработка...' : 'Заполнить по шаблону'}
-              </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={goToLessonsList}
+                  className="px-4 py-2 bg-gray-600 text-white font-medium rounded-md hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-500 cursor-pointer"
+                >
+                  Перейти к списку
+                </button>
+                <button
+                  type="button"
+                  onClick={generateSchedule}
+                  disabled={isPending}
+                  className="px-4 py-2 bg-indigo-600 text-white font-medium rounded-md hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {isPending ? 'Обработка...' : 'Заполнить по шаблону'}
+                </button>
+              </div>
             </div>
             
             <div className="overflow-x-auto">
@@ -600,7 +684,7 @@ export default function SchedulePage() {
                         >
                           {!slot.isSelected ? (
                             <button
-                              onClick={() => toggleSlot(dayIndex, slotIndex)}
+                              onClick={() => openAuditoriumModal(dayIndex, slotIndex)}
                               className="w-full h-full flex items-center justify-center text-gray-400 hover:text-blue-500 cursor-pointer"
                             >
                               +
@@ -613,15 +697,17 @@ export default function SchedulePage() {
                               >
                                 ✕
                               </button>
-                              <input
-                                type="text"
-                                placeholder="Ауд."
-                                value={slot.auditoriya || ''}
-                                onChange={(e) => toggleSlot(dayIndex, slotIndex, e.target.value)}
-                                className="w-full text-xs px-1 py-0.5 bg-white text-black rounded border-0 focus:outline-none"
-                                onClick={(e) => e.stopPropagation()}
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  openAuditoriumModal(dayIndex, slotIndex)
+                                }}
+                                className="w-full text-xs px-1 py-0.5 bg-white text-black rounded border hover:bg-gray-50 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer truncate"
                                 style={{ fontSize: '10px' }}
-                              />
+                                title={slot.auditoriya || 'Выберите аудиторию'}
+                              >
+                                {slot.auditoriya || 'Выбрать ауд.'}
+                              </button>
                             </div>
                           )}
                         </div>
@@ -633,7 +719,7 @@ export default function SchedulePage() {
               </div>
             </div>
           </div>
-        ) : (
+        ) : currentStep === 'series' ? (
           <div className="bg-white rounded-lg shadow-md p-3">
             <div className="flex justify-between items-center mb-2">
               <h2 className="text-lg font-semibold text-gray-900">
@@ -723,94 +809,213 @@ export default function SchedulePage() {
               </p>
             </div>
           </div>
-        )}
-
-        {/* Диалог выбора предмета */}
-        {isSubjectDialogOpen && (
-          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-            <div className="bg-white rounded-lg p-6 max-w-md w-full mx-4 max-h-96 overflow-y-auto">
-              <div className="flex justify-between items-center mb-4">
-                <h3 className="text-lg font-semibold">Выберите предмет</h3>
+        ) : currentStep === 'list' ? (
+          // Список занятий для ручного редактирования
+          <div className="bg-white rounded-lg shadow-md p-3">
+            <div className="flex justify-between items-center mb-4">
+              <h2 className="text-lg font-semibold text-gray-900">
+                Список занятий
+              </h2>
+              <div className="space-x-2">
                 <button
-                  onClick={() => setIsSubjectDialogOpen(false)}
-                  className="text-gray-400 hover:text-gray-600 cursor-pointer"
+                  onClick={() => setCurrentStep('template')}
+                  className="px-3 py-1.5 bg-gray-500 text-white font-medium rounded-md hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-gray-500 text-sm cursor-pointer"
                 >
-                  ×
+                  Назад к шаблону
                 </button>
-              </div>
-              <div className="space-y-2">
-                {SUBJECTS.map((subject, index) => (
-                  <button
-                    key={index}
-                    onClick={() => selectSubject(subject)}
-                    className="w-full text-left px-3 py-2 rounded-md hover:bg-blue-50 hover:text-blue-600 transition-colors cursor-pointer"
-                  >
-                    {subject}
-                  </button>
-                ))}
-              </div>
-              <div className="mt-4 pt-4 border-t">
-                <input
-                  type="text"
-                  placeholder="Или введите свой предмет"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  onKeyPress={(e) => {
-                    if (e.key === 'Enter') {
-                      const value = (e.target as HTMLInputElement).value.trim()
-                      if (value) {
-                        selectSubject(value)
-                      }
-                    }
-                  }}
-                />
+                <button
+                  onClick={() => setIsAddLessonPickerOpen(true)}
+                  className="px-3 py-1.5 bg-blue-600 text-white font-medium rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm cursor-pointer"
+                >
+                  Добавить занятие
+                </button>
               </div>
             </div>
-          </div>
-        )}
 
-        {/* Диалог выбора факультета */}
-        {isFacultyDialogOpen && (
-          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-            <div className="bg-white rounded-lg p-6 max-w-md w-full mx-4 max-h-96 overflow-y-auto">
-              <div className="flex justify-between items-center mb-4">
-                <h3 className="text-lg font-semibold">Выберите факультет</h3>
+            {lessonRecords.length > 0 ? (
+              <div className="overflow-x-auto">
+                <table className="min-w-full divide-y divide-gray-200">
+                  <thead className="bg-gray-50">
+                    <tr>
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                        Начало
+                      </th>
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                        Конец
+                      </th>
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                        Предмет
+                      </th>
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                        Тип занятия
+                      </th>
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                        Преподаватели
+                      </th>
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                        Аудитория
+                      </th>
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                        Действия
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="bg-white divide-y divide-gray-200">
+                    {lessonRecords.map((lesson) => (
+                      <tr key={lesson.id}>
+                        <td className="px-4 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
+                          {lesson.startTime}
+                        </td>
+                        <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
+                          {lesson.endTime}
+                        </td>
+                        <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
+                          {lesson.subject}
+                        </td>
+                        <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
+                          {lesson.lessonType}
+                        </td>
+                        <td className="px-4 py-4 text-sm text-gray-500">
+                          {lesson.prepods.join(', ')}
+                        </td>
+                        <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
+                          {lesson.auditoriya}
+                        </td>
+                        <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
+                          <div className="flex space-x-2">
+                            <button
+                              onClick={() => {
+                                setEditingLesson(lesson)
+                                setIsAddLessonPickerOpen(true)
+                              }}
+                              className="text-indigo-600 hover:text-indigo-900 text-sm cursor-pointer"
+                            >
+                              Изменить
+                            </button>
+                            <button
+                              onClick={() => deleteLessonRecord(lesson.id)}
+                              className="text-red-600 hover:text-red-900 text-sm cursor-pointer"
+                            >
+                              Удалить
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="text-center py-8">
+                <p className="text-gray-500 mb-4">
+                  Список занятий пуст. Добавьте занятия вручную или вернитесь к шаблону.
+                </p>
+              </div>
+            )}
+
+            {/* Информация о списке */}
+            <div className="mt-6 p-4 bg-blue-50 rounded-md">
+              <p className="text-sm text-blue-800">
+                <strong>Ручное управление:</strong> Здесь вы можете добавлять, редактировать и удалять отдельные занятия. 
+                Каждая запись может иметь свое время, предмет, тип занятия, преподавателей и аудиторию.
+              </p>
+            </div>
+          </div>
+        ) : null}
+
+        {/* SubjectPicker */}
+        <SubjectPicker
+          isOpen={isSubjectPickerOpen}
+          onClose={() => setIsSubjectPickerOpen(false)}
+          onSelect={(subject) => {
+            selectSubject(subject);
+            setIsSubjectPickerOpen(false);
+          }}
+        />
+
+        {/* PrepodPicker */}
+        <PrepodPicker
+          isOpen={isPrepodPickerOpen}
+          onClose={() => setIsPrepodPickerOpen(false)}
+          onSelect={(prepod) => {
+            setFormData(prev => ({
+              ...prev,
+              prepods: [...prev.prepods, prepod]
+            }));
+            setIsPrepodPickerOpen(false);
+          }}
+        />
+
+        {/* GroupPicker */}
+        <GroupPicker
+          isOpen={isGroupPickerOpen}
+          onClose={() => setIsGroupPickerOpen(false)}
+          onSelect={(group) => {
+            setFormData(prev => ({
+              ...prev,
+              groups: [...prev.groups, group]
+            }));
+            setIsGroupPickerOpen(false);
+          }}
+        />
+
+        {/* Модальное окно выбора факультета */}
+        <FacultyPicker
+          isOpen={isFacultyModalOpen}
+          onClose={handleFacultyModalClose}
+          onSelect={handleFacultySelect}
+          selectedFacName={formData.facultet}
+        />
+
+        {/* Всплывающее уведомление в стиле облака мысли */}
+        {showNotification && (
+          <div className="fixed top-4 right-4 z-[9999] animate-bounce">
+            <div className="relative bg-green-50 border-2 border-green-200 rounded-xl px-4 py-3 shadow-lg max-w-sm">
+              {/* Хвостик облака */}
+              <div className="absolute -bottom-2 left-6 w-4 h-4 bg-green-50 border-r-2 border-b-2 border-green-200 transform rotate-45"></div>
+              
+              {/* Содержимое */}
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <div className="text-green-600 text-xl">✅</div>
+                  <p className="text-green-800 font-medium text-sm">
+                    {notificationMessage}
+                  </p>
+                </div>
                 <button
-                  onClick={() => setIsFacultyDialogOpen(false)}
-                  className="text-gray-400 hover:text-gray-600 cursor-pointer"
+                  onClick={() => setShowNotification(false)}
+                  className="text-green-400 hover:text-green-600 font-bold text-lg leading-none"
+                  style={{ fontSize: '16px', lineHeight: '1' }}
                 >
                   ×
                 </button>
-              </div>
-              <div className="space-y-2">
-                {FACULTIES.map((faculty, index) => (
-                  <button
-                    key={index}
-                    onClick={() => selectFaculty(faculty)}
-                    className="w-full text-left px-3 py-2 rounded-md hover:bg-blue-50 hover:text-blue-600 transition-colors cursor-pointer"
-                  >
-                    {faculty}
-                  </button>
-                ))}
-              </div>
-              <div className="mt-4 pt-4 border-t">
-                <input
-                  type="text"
-                  placeholder="Или введите свой факультет"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  onKeyPress={(e) => {
-                    if (e.key === 'Enter') {
-                      const value = (e.target as HTMLInputElement).value.trim()
-                      if (value) {
-                        selectFaculty(value)
-                      }
-                    }
-                  }}
-                />
               </div>
             </div>
           </div>
         )}
       </div>
+
+      {/* Модальное окно добавления/редактирования занятия */}
+      <AddLessonPicker
+        isOpen={isAddLessonPickerOpen}
+        onClose={() => {
+          setIsAddLessonPickerOpen(false)
+          setEditingLesson(null)
+        }}
+        onSubmit={handleAddLessonSubmit}
+        editingLesson={editingLesson}
+      />
+
+      {/* Модальное окно выбора аудитории */}
+      <RoomPicker
+        isOpen={isAuditoriumModalOpen}
+        onClose={handleAuditoriumModalClose}
+        onSelect={handleAuditoriumSelect}
+      />
     </div>
   )
+}
+
+export default function SchedulePage() {
+  return <ScheduleContent />;
 }
