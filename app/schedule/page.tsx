@@ -690,23 +690,28 @@ function ScheduleContent() {
                               +
                             </button>
                           ) : (
-                            <div className="h-full flex flex-col">
+                            <div className="h-full relative">
+                              {/* Кнопка удаления поверх */}
                               <button
                                 onClick={() => toggleSlot(dayIndex, slotIndex)}
-                                className="text-right text-xs text-blue-200 hover:text-white mb-1 cursor-pointer"
+                                className="absolute top-0 right-0 w-4 h-4 bg-red-500 hover:bg-red-600 text-white rounded-full text-xs flex items-center justify-center cursor-pointer z-10 transform translate-x-1 -translate-y-1"
+                                style={{ fontSize: '8px', lineHeight: '1' }}
                               >
                                 ✕
                               </button>
+                              
+                              {/* Основная область с названием аудитории */}
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation()
                                   openAuditoriumModal(dayIndex, slotIndex)
                                 }}
-                                className="w-full text-xs px-1 py-0.5 bg-white text-black rounded border hover:bg-gray-50 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer truncate"
-                                style={{ fontSize: '10px' }}
-                                title={slot.auditoriya || 'Выберите аудиторию'}
+                                className="w-full h-full flex items-center justify-center bg-white text-gray-800 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer rounded border shadow-sm"
+                                title={slot.auditoriya ? `Аудитория: ${slot.auditoriya}` : 'Выберите аудиторию'}
                               >
-                                {slot.auditoriya || 'Выбрать ауд.'}
+                                <span className="text-xs font-medium truncate px-1">
+                                  {slot.auditoriya || 'Выбрать аудиторию'}
+                                </span>
                               </button>
                             </div>
                           )}
