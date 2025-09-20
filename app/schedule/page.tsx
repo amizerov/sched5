@@ -530,77 +530,79 @@ function ScheduleContent() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {/* Преподаватели */}
             <div>
-              <div className="flex gap-1 mb-1">
-                <input
-                  type="text"
-                  value={prepodInput}
-                  onChange={(e) => setPrepodInput(e.target.value)}
-                  className="flex-1 px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-                  placeholder="Введите ФИО преподавателя"
-                />
+              <div className="flex gap-1">
+                <div className="flex-1 min-h-[38px] px-2 py-1.5 border border-gray-300 rounded-md focus-within:ring-2 focus-within:ring-blue-500 bg-gray-50 flex flex-wrap items-center gap-1">
+                  {formData.prepods.map((prepod, index) => (
+                    <span
+                      key={index}
+                      className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-gray-100 text-gray-800"
+                    >
+                      {prepod}
+                      <button
+                        type="button"
+                        onClick={() => removePrepod(prepod)}
+                        className="ml-2 text-gray-600 hover:text-gray-800 cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                  {formData.prepods.length === 0 && (
+                    <span className="text-sm text-gray-500">Выберите преподавателя</span>
+                  )}
+                  <input
+                    type="text"
+                    className="flex-1 min-w-[120px] bg-transparent border-none outline-none text-sm"
+                    readOnly
+                  />
+                </div>
                 <button
                   type="button"
                   onClick={() => setIsPrepodPickerOpen(true)}
-                  className="px-3 py-1.5 bg-green-500 text-white rounded-md hover:bg-green-600 focus:outline-none focus:ring-2 focus:ring-green-500 text-sm cursor-pointer"
+                  className="px-3 py-1.5 bg-gray-500 text-white rounded-md hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-gray-500 text-sm cursor-pointer"
                   title="Выбрать из списка"
                 >
                   📋
                 </button>
-              </div>
-              <div className="flex flex-wrap gap-1">
-                {formData.prepods.map((prepod, index) => (
-                  <span
-                    key={index}
-                    className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-green-100 text-green-800"
-                  >
-                    {prepod}
-                    <button
-                      type="button"
-                      onClick={() => removePrepod(prepod)}
-                      className="ml-2 text-green-600 hover:text-green-800 cursor-pointer"
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))}
               </div>
             </div>
 
             {/* Группы */}
             <div>
-              <div className="flex gap-1 mb-1">
-                <input
-                  type="text"
-                  value={groupInput}
-                  onChange={(e) => setGroupInput(e.target.value)}
-                  className="flex-1 px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-                  placeholder="Введите группу (например, Г1, Г2, Г3)"
-                />
+              <div className="flex gap-1">
+                <div className="flex-1 min-h-[38px] px-2 py-1.5 border border-gray-300 rounded-md focus-within:ring-2 focus-within:ring-blue-500 bg-gray-50 flex flex-wrap items-center gap-1">
+                  {formData.groups.map((group, index) => (
+                    <span
+                      key={index}
+                      className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-gray-100 text-gray-800"
+                    >
+                      {group}
+                      <button
+                        type="button"
+                        onClick={() => removeGroup(group)}
+                        className="ml-2 text-gray-600 hover:text-gray-800 cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                  {formData.groups.length === 0 && (
+                    <span className="text-sm text-gray-500">Выберите группу</span>
+                  )}
+                  <input
+                    type="text"
+                    className="flex-1 min-w-[120px] bg-transparent border-none outline-none text-sm"
+                    readOnly
+                  />
+                </div>
                 <button
                   type="button"
                   onClick={() => setIsGroupPickerOpen(true)}
-                  className="px-3 py-1.5 bg-green-500 text-white rounded-md hover:bg-green-600 focus:outline-none focus:ring-2 focus:ring-green-500 text-sm cursor-pointer"
+                  className="px-3 py-1.5 bg-gray-500 text-white rounded-md hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-gray-500 text-sm cursor-pointer"
                   title="Выбрать из списка"
                 >
                   📋
                 </button>
-              </div>
-              <div className="flex flex-wrap gap-1">
-                {formData.groups.map((group, index) => (
-                  <span
-                    key={index}
-                    className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-blue-100 text-blue-800"
-                  >
-                    {group}
-                    <button
-                      type="button"
-                      onClick={() => removeGroup(group)}
-                      className="ml-2 text-blue-600 hover:text-blue-800 cursor-pointer"
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))}
               </div>
             </div>
           </div>
@@ -678,14 +680,14 @@ function ScheduleContent() {
                           key={`${dayIndex}-${slotIndex}`}
                           className={`h-12 rounded border-2 transition-colors p-1 ${
                             slot.isSelected
-                              ? 'bg-blue-500 border-blue-600 text-white'
-                              : 'bg-white border-gray-200 hover:border-blue-300 hover:bg-blue-50'
+                              ? 'bg-gray-500 border-gray-600 text-white'
+                              : 'bg-white border-gray-200 hover:border-gray-300 hover:bg-gray-50'
                           }`}
                         >
                           {!slot.isSelected ? (
                             <button
                               onClick={() => openAuditoriumModal(dayIndex, slotIndex)}
-                              className="w-full h-full flex items-center justify-center text-gray-400 hover:text-blue-500 cursor-pointer"
+                              className="w-full h-full flex items-center justify-center text-gray-400 hover:text-gray-500 cursor-pointer"
                             >
                               +
                             </button>
@@ -740,7 +742,7 @@ function ScheduleContent() {
                 <button
                   onClick={createSeries}
                   disabled={isPending}
-                  className="px-3 py-1.5 bg-green-600 text-white font-medium rounded-md hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="px-3 py-1.5 bg-gray-600 text-white font-medium rounded-md hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-500 text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isPending ? 'Создание...' : 'Создать серии'}
                 </button>
@@ -830,7 +832,7 @@ function ScheduleContent() {
                 </button>
                 <button
                   onClick={() => setIsAddLessonPickerOpen(true)}
-                  className="px-3 py-1.5 bg-blue-600 text-white font-medium rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm cursor-pointer"
+                  className="px-3 py-1.5 bg-gray-600 text-white font-medium rounded-md hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-500 text-sm cursor-pointer"
                 >
                   Добавить занятие
                 </button>
@@ -943,10 +945,13 @@ function ScheduleContent() {
           isOpen={isPrepodPickerOpen}
           onClose={() => setIsPrepodPickerOpen(false)}
           onSelect={(prepod) => {
-            setFormData(prev => ({
-              ...prev,
-              prepods: [...prev.prepods, prepod]
-            }));
+            // Добавляем сразу в список, если еще нет
+            if (!formData.prepods.includes(prepod)) {
+              setFormData(prev => ({
+                ...prev,
+                prepods: [...prev.prepods, prepod]
+              }));
+            }
             setIsPrepodPickerOpen(false);
           }}
         />
@@ -956,10 +961,13 @@ function ScheduleContent() {
           isOpen={isGroupPickerOpen}
           onClose={() => setIsGroupPickerOpen(false)}
           onSelect={(group) => {
-            setFormData(prev => ({
-              ...prev,
-              groups: [...prev.groups, group]
-            }));
+            // Добавляем сразу в список, если еще нет
+            if (!formData.groups.includes(group)) {
+              setFormData(prev => ({
+                ...prev,
+                groups: [...prev.groups, group]
+              }));
+            }
             setIsGroupPickerOpen(false);
           }}
         />
