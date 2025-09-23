@@ -27,6 +27,7 @@ interface ScheduleFormData {
   course: string
   year: string
   semester: string
+  weeks: number // Количество недель в семестре
   groups: string[]
   auditoriya: string
   prepods: string[]
@@ -48,6 +49,7 @@ interface SeriesLesson {
   id?: string // Добавляем ID для редактирования
   day: number
   slot: number
+  date: Date // Дата конкретного занятия
   startTime: string
   endTime: string
   auditoriya: string
@@ -148,6 +150,7 @@ function ScheduleContent() {
     course: '1-ый',
     year: '2025-2026',
     semester: 'Осенний',
+    weeks: 18, // По умолчанию 18 недель
     groups: [],
     auditoriya: '',
     prepods: []
@@ -196,6 +199,28 @@ function ScheduleContent() {
     setIsAuditoriumModalOpen(true);
   };
 
+  // Функция для расчета дат занятий
+  const calculateLessonDates = (dayOfWeek: number, weeksCount: number): Date[] => {
+    const dates: Date[] = []
+    // Начинаем с 1 сентября текущего учебного года
+    const startDate = new Date(new Date().getFullYear(), 8, 1) // 8 = сентябрь (месяцы с 0)
+    
+    // Находим первый понедельник сентября
+    const firstMonday = new Date(startDate)
+    while (firstMonday.getDay() !== 1) {
+      firstMonday.setDate(firstMonday.getDate() + 1)
+    }
+    
+    // Генерируем даты для каждой недели
+    for (let week = 0; week < weeksCount; week++) {
+      const lessonDate = new Date(firstMonday)
+      lessonDate.setDate(firstMonday.getDate() + (week * 7) + dayOfWeek)
+      dates.push(lessonDate)
+    }
+    
+    return dates
+  }
+
   // Обработчик выбора аудитории
   const handleAuditoriumSelect = (auditorium: { value: string }) => {
     if (modalContext) {
@@ -224,7 +249,7 @@ function ScheduleContent() {
     setIsFacultyModalOpen(false);
   };
 
-  const handleInputChange = (field: keyof ScheduleFormData, value: string) => {
+  const handleInputChange = (field: keyof ScheduleFormData, value: string | number) => {
     setFormData(prev => ({
       ...prev,
       [field]: value
@@ -293,13 +318,38 @@ function ScheduleContent() {
       
       setValidationState(null)
       
-      // Сохранение шаблона
+      // Генерируем серии занятий на весь семестр с датами
       const selectedSlots = weekTemplate.flat().filter(slot => slot.isSelected)
+      const currentTimeSlots = getCurrentTimeSlots()
+      
+      // Создаем отдельное занятие для каждой даты
+      const newSeries: SeriesLesson[] = []
+      selectedSlots.forEach(slot => {
+        const dates = calculateLessonDates(slot.day, formData.weeks)
+        dates.forEach((date, weekIndex) => {
+          newSeries.push({
+            day: slot.day,
+            slot: slot.slot,
+            date: date,
+            startTime: currentTimeSlots[slot.slot].startTime,
+            endTime: currentTimeSlots[slot.slot].endTime,
+            auditoriya: slot.auditoriya || '',
+            prepods: [...formData.prepods],
+            weekNumbers: [weekIndex + 1]
+          })
+        })
+      })
+
+      // Сортируем по дате
+      newSeries.sort((a, b) => a.date.getTime() - b.date.getTime())
+
+      // Сохранение шаблона и переход к отображению серий
       const result = await saveScheduleTemplate(formData, selectedSlots)
       
       if (result.success) {
+        setSeriesLessons(newSeries)
         setCurrentStep('series')
-        setOperationMessage(result.message)
+        setOperationMessage(`Создан шаблон расписания на ${formData.weeks} недель семестра. Показано ${newSeries.length} занятий.`)
       } else {
         setOperationMessage(result.message)
       }
@@ -311,15 +361,26 @@ function ScheduleContent() {
       const selectedSlots = weekTemplate.flat().filter(slot => slot.isSelected)
       const currentTimeSlots = getCurrentTimeSlots()
       
-      const newSeries: SeriesLesson[] = selectedSlots.map(slot => ({
-        day: slot.day,
-        slot: slot.slot,
-        startTime: currentTimeSlots[slot.slot].startTime,
-        endTime: currentTimeSlots[slot.slot].endTime,
-        auditoriya: slot.auditoriya || '',
-        prepods: [...formData.prepods],
-        weekNumbers: Array.from({ length: WEEKS_COUNT }, (_, i) => i + 1) // Все недели семестра
-      }))
+      // Создаем отдельное занятие для каждой даты
+      const newSeries: SeriesLesson[] = []
+      selectedSlots.forEach(slot => {
+        const dates = calculateLessonDates(slot.day, formData.weeks)
+        dates.forEach((date, weekIndex) => {
+          newSeries.push({
+            day: slot.day,
+            slot: slot.slot,
+            date: date,
+            startTime: currentTimeSlots[slot.slot].startTime,
+            endTime: currentTimeSlots[slot.slot].endTime,
+            auditoriya: slot.auditoriya || '',
+            prepods: [...formData.prepods],
+            weekNumbers: [weekIndex + 1]
+          })
+        })
+      })
+
+      // Сортируем по дате
+      newSeries.sort((a, b) => a.date.getTime() - b.date.getTime())
 
       // Создание серий на сервере
       const result = await createScheduleSeries(formData, newSeries)
@@ -408,30 +469,6 @@ function ScheduleContent() {
           <h1 className="text-3xl font-bold text-gray-900">Создание серии мероприятий</h1>
         </div>
 
-        {/* Сообщения об ошибках и успехе */}
-        {validationState && !validationState.isValid && (
-          <div className="mb-4 p-4 bg-red-50 border border-red-200 rounded-md">
-            <div className="text-red-800">
-              <h3 className="font-medium mb-2">Необходимо исправить ошибки:</h3>
-              <ul className="list-disc list-inside space-y-1">
-                {validationState.errors.map((error, index) => (
-                  <li key={index} className="text-sm">{error}</li>
-                ))}
-              </ul>
-            </div>
-          </div>
-        )}
-
-        {operationMessage && (
-          <div className={`mb-4 p-4 rounded-md ${
-            operationMessage.includes('Ошибка') || operationMessage.includes('исправьте')
-              ? 'bg-red-50 border border-red-200 text-red-800'
-              : 'bg-green-50 border border-green-200 text-green-800'
-          }`}>
-            <p className="text-sm font-medium">{operationMessage}</p>
-          </div>
-        )}
-
         {/* Строка с факультетом, курсом, годом и семестром */}
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-4">
@@ -477,6 +514,17 @@ function ScheduleContent() {
             >
               <option value="Осенний">Осенний семестр</option>
               <option value="Весенний">Весенний семестр</option>
+            </select>
+            
+            <select
+              value={formData.weeks}
+              onChange={(e) => handleInputChange('weeks', parseInt(e.target.value))}
+              className="px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm cursor-pointer"
+              title="Количество недель в семестре"
+            >
+              <option value={16}>16 недель</option>
+              <option value={17}>17 недель</option>
+              <option value={18}>18 недель</option>
             </select>
           </div>
         </div>
@@ -754,46 +802,56 @@ function ScheduleContent() {
                 <table className="min-w-full divide-y divide-gray-200">
                   <thead className="bg-gray-50">
                     <tr>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                        Дата
+                      </th>
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                         День недели
                       </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                         Время
                       </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                         Предмет
                       </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                         Аудитория
                       </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                         Преподаватели
                       </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Недели
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                        Неделя
                       </th>
                     </tr>
                   </thead>
                   <tbody className="bg-white divide-y divide-gray-200">
                     {seriesLessons.map((lesson, index) => (
                       <tr key={index}>
-                        <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
+                        <td className="px-4 py-3 whitespace-nowrap text-sm font-medium text-gray-900">
+                          {lesson.date.toLocaleDateString('ru-RU', { 
+                            day: '2-digit', 
+                            month: '2-digit', 
+                            year: 'numeric' 
+                          })}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
                           {DAYS[lesson.day]}
                         </td>
-                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                        <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
                           {lesson.startTime} - {lesson.endTime}
                         </td>
-                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                        <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
                           {formData.subject}
                         </td>
-                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                        <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
                           {lesson.auditoriya}
                         </td>
-                        <td className="px-6 py-4 text-sm text-gray-500">
+                        <td className="px-4 py-3 text-sm text-gray-500">
                           {lesson.prepods.join(', ')}
                         </td>
-                        <td className="px-6 py-4 text-sm text-gray-500">
-                          1-{WEEKS_COUNT} (все недели)
+                        <td className="px-4 py-3 text-sm text-gray-500">
+                          {lesson.weekNumbers[0]}
                         </td>
                       </tr>
                     ))}
@@ -811,8 +869,9 @@ function ScheduleContent() {
             {/* Информация о сериях */}
             <div className="mt-6 p-4 bg-green-50 rounded-md">
               <p className="text-sm text-green-800">
-                <strong>Серии занятий:</strong> Каждая серия представляет собой набор занятий по выбранному шаблону 
-                на весь семестр (18 недель). В будущем для каждого занятия можно будет изменить аудиторию и преподавателей.
+                <strong>Расписание на семестр:</strong> Создано расписание на {formData.weeks} недель семестра, начиная с 1 сентября. 
+                Всего занятий: <strong>{seriesLessons.length}</strong>. Занятия отсортированы по датам. 
+                В будущем для каждого занятия можно будет изменить аудиторию и преподавателей.
               </p>
             </div>
           </div>
@@ -1025,6 +1084,47 @@ function ScheduleContent() {
         onClose={handleAuditoriumModalClose}
         onSelect={handleAuditoriumSelect}
       />
+
+      {/* Всплывающие уведомления об ошибках */}
+      {validationState && !validationState.isValid && (
+        <div className="fixed top-4 right-4 z-50 max-w-md">
+          <div className="bg-red-50 border-2 border-red-200 rounded-xl px-4 py-3 shadow-lg">
+            <div className="text-red-800">
+              <h3 className="font-medium mb-2">Необходимо исправить ошибки:</h3>
+              <ul className="list-disc list-inside space-y-1">
+                {validationState.errors.map((error, index) => (
+                  <li key={index} className="text-sm">{error}</li>
+                ))}
+              </ul>
+            </div>
+            <div className="absolute -bottom-2 right-6 w-4 h-4 bg-red-50 border-r-2 border-b-2 border-red-200 transform rotate-45"></div>
+          </div>
+        </div>
+      )}
+
+      {/* Всплывающие уведомления об операциях */}
+      {operationMessage && (
+        <div className="fixed top-4 right-4 z-50 max-w-md">
+          <div className={`rounded-xl px-4 py-3 shadow-lg border-2 ${
+            operationMessage.includes('Ошибка') || operationMessage.includes('исправьте')
+              ? 'bg-red-50 border-red-200'
+              : 'bg-green-50 border-green-200'
+          }`}>
+            <p className={`text-sm font-medium ${
+              operationMessage.includes('Ошибка') || operationMessage.includes('исправьте')
+                ? 'text-red-800'
+                : 'text-green-800'
+            }`}>
+              {operationMessage}
+            </p>
+            <div className={`absolute -bottom-2 right-6 w-4 h-4 border-r-2 border-b-2 transform rotate-45 ${
+              operationMessage.includes('Ошибка') || operationMessage.includes('исправьте')
+                ? 'bg-red-50 border-red-200'
+                : 'bg-green-50 border-green-200'
+            }`}></div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
