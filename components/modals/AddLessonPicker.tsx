@@ -1,14 +1,20 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
+import SubjectPicker from './SubjectPicker';
+import PrepodPicker from './PrepodPicker';
+import RoomPicker from './RoomPicker';
+import GroupPicker from './GroupPicker';
 
 export interface LessonData {
+  date: string;
   startTime: string;
   endTime: string;
   subject: string;
   lessonType: string;
   prepods: string[];
   auditoriya: string;
+  groups: string[];
 }
 
 export interface AddLessonPickerProps {
@@ -46,15 +52,20 @@ export default function AddLessonPicker({
   const [isInitialized, setIsInitialized] = useState(false);
   
   const [formData, setFormData] = useState<LessonData>(() => ({
+    date: editingLesson?.date || new Date().toISOString().split('T')[0],
     startTime: editingLesson?.startTime || '08:30',
     endTime: editingLesson?.endTime || '10:00',
     subject: editingLesson?.subject || '',
     lessonType: editingLesson?.lessonType || 'Лекция',
     prepods: editingLesson?.prepods || [],
-    auditoriya: editingLesson?.auditoriya || ''
+    auditoriya: editingLesson?.auditoriya || '',
+    groups: editingLesson?.groups || []
   }));
   
-  const [prepodInput, setPrepodInput] = useState('');
+  const [isSubjectPickerOpen, setIsSubjectPickerOpen] = useState(false);
+  const [isPrepodPickerOpen, setIsPrepodPickerOpen] = useState(false);
+  const [isRoomPickerOpen, setIsRoomPickerOpen] = useState(false);
+  const [isGroupPickerOpen, setIsGroupPickerOpen] = useState(false);
 
   const modalRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
@@ -93,27 +104,31 @@ export default function AddLessonPicker({
   useEffect(() => {
     if (editingLesson) {
       setFormData({
+        date: editingLesson.date,
         startTime: editingLesson.startTime,
         endTime: editingLesson.endTime,
         subject: editingLesson.subject,
         lessonType: editingLesson.lessonType,
         prepods: editingLesson.prepods,
-        auditoriya: editingLesson.auditoriya
+        auditoriya: editingLesson.auditoriya,
+        groups: editingLesson.groups || []
       });
     } else {
       setFormData({
+        date: new Date().toISOString().split('T')[0],
         startTime: '08:30',
         endTime: '10:00',
         subject: '',
         lessonType: 'Лекция',
         prepods: [],
-        auditoriya: ''
+        auditoriya: '',
+        groups: []
       });
     }
   }, [editingLesson]);
 
   const handleSubmit = () => {
-    if (formData.subject && formData.startTime && formData.endTime) {
+    if (formData.date && formData.subject && formData.startTime && formData.endTime) {
       onSubmit(formData);
       onClose();
     }
@@ -126,21 +141,54 @@ export default function AddLessonPicker({
     }));
   };
 
-  const addPrepod = () => {
-    if (prepodInput.trim() && !formData.prepods.includes(prepodInput.trim())) {
-      setFormData(prev => ({
-        ...prev,
-        prepods: [...prev.prepods, prepodInput.trim()]
-      }));
-      setPrepodInput('');
-    }
-  };
-
   const removePrepod = (prepod: string) => {
     setFormData(prev => ({
       ...prev,
       prepods: prev.prepods.filter(p => p !== prepod)
     }));
+  };
+
+  const removeGroup = (group: string) => {
+    setFormData(prev => ({
+      ...prev,
+      groups: prev.groups.filter(g => g !== group)
+    }));
+  };
+
+  const selectSubject = (subject: string) => {
+    setFormData(prev => ({
+      ...prev,
+      subject: subject
+    }));
+    setIsSubjectPickerOpen(false);
+  };
+
+  const selectPrepod = (prepod: string) => {
+    if (!formData.prepods.includes(prepod)) {
+      setFormData(prev => ({
+        ...prev,
+        prepods: [...prev.prepods, prepod]
+      }));
+    }
+    setIsPrepodPickerOpen(false);
+  };
+
+  const selectRoom = (room: { value: string }) => {
+    setFormData(prev => ({
+      ...prev,
+      auditoriya: room.value
+    }));
+    setIsRoomPickerOpen(false);
+  };
+
+  const selectGroup = (group: string) => {
+    if (!formData.groups.includes(group)) {
+      setFormData(prev => ({
+        ...prev,
+        groups: [...prev.groups, group]
+      }));
+    }
+    setIsGroupPickerOpen(false);
   };
 
   // Обработчики мыши для перетаскивания
@@ -267,8 +315,20 @@ export default function AddLessonPicker({
         {/* Содержимое формы */}
         <div className="flex-1 overflow-y-auto p-4">
           <div className="space-y-4">
-            {/* Время занятия */}
-            <div className="grid grid-cols-2 gap-3">
+            {/* Дата и время занятия */}
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Дата занятия
+                </label>
+                <input
+                  type="date"
+                  value={formData.date}
+                  onChange={(e) => handleInputChange('date', e.target.value)}
+                  required
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
                   Время начала
@@ -295,39 +355,38 @@ export default function AddLessonPicker({
               </div>
             </div>
 
-            {/* Предмет */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Предмет
-              </label>
-              <input
-                type="text"
-                value={formData.subject}
-                onChange={(e) => handleInputChange('subject', e.target.value)}
-                required
-                placeholder="Название предмета"
-                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-
-            {/* Тип занятия */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Тип занятия
-              </label>
-              <select
-                value={formData.lessonType}
-                onChange={(e) => handleInputChange('lessonType', e.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-              >
-                <option value="Лекция">Лекция</option>
-                <option value="Семинар">Семинар</option>
-                <option value="Практикум">Практикум</option>
-                <option value="Лабораторная работа">Лабораторная работа</option>
-                <option value="Зачет">Зачет</option>
-                <option value="Экзамен">Экзамен</option>
-                <option value="Консультация">Консультация</option>
-              </select>
+            {/* Предмет и тип занятия */}
+            <div className="grid grid-cols-5 gap-3">
+              <div className="col-span-3">
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Предмет
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setIsSubjectPickerOpen(true)}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-left bg-white hover:bg-gray-50 cursor-pointer"
+                >
+                  {formData.subject || 'Выберите предмет'}
+                </button>
+              </div>
+              <div className="col-span-2">
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Тип занятия
+                </label>
+                <select
+                  value={formData.lessonType}
+                  onChange={(e) => handleInputChange('lessonType', e.target.value)}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="Лекция">Лекция</option>
+                  <option value="Семинар">Семинар</option>
+                  <option value="Практикум">Практикум</option>
+                  <option value="Лабораторная работа">Лабораторная работа</option>
+                  <option value="Зачет">Зачет</option>
+                  <option value="Экзамен">Экзамен</option>
+                  <option value="Консультация">Консультация</option>
+                </select>
+              </div>
             </div>
 
             {/* Преподаватели */}
@@ -335,39 +394,82 @@ export default function AddLessonPicker({
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 Преподаватели
               </label>
-              <div className="flex gap-1 mb-1">
-                <input
-                  type="text"
-                  value={prepodInput}
-                  onChange={(e) => setPrepodInput(e.target.value)}
-                  onKeyPress={(e) => e.key === 'Enter' && addPrepod()}
-                  placeholder="Введите ФИО преподавателя"
-                  className="flex-1 px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-                />
+              <div className="flex gap-1">
+                <div className="flex-1 min-h-[38px] px-2 py-1.5 border border-gray-300 rounded-md focus-within:ring-2 focus-within:ring-blue-500 bg-gray-50 flex flex-wrap items-center gap-1">
+                  {formData.prepods.map((prepod, index) => (
+                    <span
+                      key={index}
+                      className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-gray-100 text-gray-800"
+                    >
+                      {prepod}
+                      <button
+                        type="button"
+                        onClick={() => removePrepod(prepod)}
+                        className="ml-2 text-gray-600 hover:text-gray-800 cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                  {formData.prepods.length === 0 && (
+                    <span className="text-sm text-gray-500">Выберите преподавателя</span>
+                  )}
+                  <input
+                    type="text"
+                    className="flex-1 min-w-[120px] bg-transparent border-none outline-none text-sm"
+                    readOnly
+                  />
+                </div>
                 <button
                   type="button"
-                  onClick={addPrepod}
-                  className="px-3 py-1.5 bg-green-500 text-white rounded-md hover:bg-green-600 focus:outline-none focus:ring-2 focus:ring-green-500 text-sm cursor-pointer"
+                  onClick={() => setIsPrepodPickerOpen(true)}
+                  className="px-3 py-1.5 bg-gray-500 text-white rounded-md hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-gray-500 text-sm cursor-pointer"
+                  title="Выбрать из списка"
                 >
-                  +
+                  📋
                 </button>
               </div>
-              <div className="flex flex-wrap gap-1">
-                {formData.prepods.map((prepod, index) => (
-                  <span
-                    key={index}
-                    className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-green-100 text-green-800"
-                  >
-                    {prepod}
-                    <button
-                      type="button"
-                      onClick={() => removePrepod(prepod)}
-                      className="ml-2 text-green-600 hover:text-green-800 cursor-pointer"
+            </div>
+
+            {/* Группы */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Группы
+              </label>
+              <div className="flex gap-1">
+                <div className="flex-1 min-h-[38px] px-2 py-1.5 border border-gray-300 rounded-md focus-within:ring-2 focus-within:ring-blue-500 bg-gray-50 flex flex-wrap items-center gap-1">
+                  {formData.groups.map((group, index) => (
+                    <span
+                      key={index}
+                      className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-blue-100 text-blue-800"
                     >
-                      ×
-                    </button>
-                  </span>
-                ))}
+                      {group}
+                      <button
+                        type="button"
+                        onClick={() => removeGroup(group)}
+                        className="ml-2 text-blue-600 hover:text-blue-800 cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                  {formData.groups.length === 0 && (
+                    <span className="text-sm text-gray-500">Выберите группу</span>
+                  )}
+                  <input
+                    type="text"
+                    className="flex-1 min-w-[120px] bg-transparent border-none outline-none text-sm"
+                    readOnly
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsGroupPickerOpen(true)}
+                  className="px-3 py-1.5 bg-blue-500 text-white rounded-md hover:bg-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm cursor-pointer"
+                  title="Выбрать из списка"
+                >
+                  👥
+                </button>
               </div>
             </div>
 
@@ -376,13 +478,13 @@ export default function AddLessonPicker({
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 Аудитория
               </label>
-              <input
-                type="text"
-                value={formData.auditoriya}
-                onChange={(e) => handleInputChange('auditoriya', e.target.value)}
-                placeholder="Номер аудитории"
-                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
+              <button
+                type="button"
+                onClick={() => setIsRoomPickerOpen(true)}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-left bg-white hover:bg-gray-50 cursor-pointer"
+              >
+                {formData.auditoriya || 'Выберите аудиторию'}
+              </button>
             </div>
           </div>
         </div>
@@ -399,7 +501,7 @@ export default function AddLessonPicker({
           <button
             type="button"
             onClick={handleSubmit}
-            disabled={!formData.subject || !formData.startTime || !formData.endTime}
+            disabled={!formData.date || !formData.subject || !formData.startTime || !formData.endTime}
             className="px-4 py-2 text-sm text-white bg-blue-600 rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
             {editingLesson ? 'Обновить' : 'Добавить'}
@@ -423,6 +525,46 @@ export default function AddLessonPicker({
           </svg>
         </div>
       </div>
+
+      {/* SubjectPicker */}
+      <SubjectPicker
+        isOpen={isSubjectPickerOpen}
+        onClose={() => setIsSubjectPickerOpen(false)}
+        onSelect={(subject) => {
+          selectSubject(subject);
+          setIsSubjectPickerOpen(false);
+        }}
+      />
+
+      {/* PrepodPicker */}
+      <PrepodPicker
+        isOpen={isPrepodPickerOpen}
+        onClose={() => setIsPrepodPickerOpen(false)}
+        onSelect={(prepod) => {
+          selectPrepod(prepod);
+          setIsPrepodPickerOpen(false);
+        }}
+      />
+
+      {/* RoomPicker */}
+      <RoomPicker
+        isOpen={isRoomPickerOpen}
+        onClose={() => setIsRoomPickerOpen(false)}
+        onSelect={(room) => {
+          selectRoom(room);
+          setIsRoomPickerOpen(false);
+        }}
+      />
+
+      {/* GroupPicker */}
+      <GroupPicker
+        isOpen={isGroupPickerOpen}
+        onClose={() => setIsGroupPickerOpen(false)}
+        onSelect={(group) => {
+          selectGroup(group);
+          setIsGroupPickerOpen(false);
+        }}
+      />
     </div>
   );
 }

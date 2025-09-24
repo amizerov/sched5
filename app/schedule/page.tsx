@@ -1,13 +1,14 @@
 'use client'
 
-import { useState, useTransition, useActionState } from 'react'
-import { saveScheduleTemplate, createScheduleSeries, validateScheduleData } from './actions'
+import { useState, useTransition } from 'react'
+import { saveScheduleTemplate, validateScheduleData } from './actions'
 import RoomPicker from '@/components/modals/RoomPicker'
 import FacultyPicker from '@/components/modals/FacultyPicker'
 import SubjectPicker from '@/components/modals/SubjectPicker'
 import PrepodPicker from '@/components/modals/PrepodPicker'
 import GroupPicker from '@/components/modals/GroupPicker'
 import AddLessonPicker, { LessonData } from '@/components/modals/AddLessonPicker'
+import InfoCloud, { ValidationErrorCloud, OperationMessageCloud } from '@/components/InfoCloud'
 
 // Типы для факультета
 interface Faculty {
@@ -59,12 +60,14 @@ interface SeriesLesson {
 
 interface LessonRecord {
   id: string
+  date: string
   startTime: string
   endTime: string
   subject: string
   lessonType: string
   prepods: string[]
   auditoriya: string
+  groups: string[]
 }
 
 interface BellSchedule {
@@ -75,7 +78,6 @@ interface BellSchedule {
 
 const DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб']
 const SLOTS = ['1', '2', '3', '4', '5', '6']
-const WEEKS_COUNT = 18
 
 // Схемы звонков
 const BELL_SCHEDULES: BellSchedule[] = [
@@ -133,7 +135,7 @@ function ScheduleContent() {
   const [isPending, startTransition] = useTransition()
   const [validationState, setValidationState] = useState<{ isValid: boolean; errors: string[] } | null>(null)
   const [operationMessage, setOperationMessage] = useState<string>('')
-  const [currentStep, setCurrentStep] = useState<'template' | 'series' | 'list'>('template')
+  const [currentStep, setCurrentStep] = useState<'template' | 'list'>('template')
   
   // Состояние модального окна выбора аудитории
   const [isAuditoriumModalOpen, setIsAuditoriumModalOpen] = useState(false)
@@ -156,10 +158,8 @@ function ScheduleContent() {
     prepods: []
   })
 
-  const [groupInput, setGroupInput] = useState('')
-  const [showNotification, setShowNotification] = useState(false)
+  const [isNotificationVisible, setIsNotificationVisible] = useState(false)
   const [notificationMessage, setNotificationMessage] = useState('')
-  const [prepodInput, setPrepodInput] = useState('')
   const [isSubjectPickerOpen, setIsSubjectPickerOpen] = useState(false)
   const [isPrepodPickerOpen, setIsPrepodPickerOpen] = useState(false)
   const [isGroupPickerOpen, setIsGroupPickerOpen] = useState(false)
@@ -185,12 +185,9 @@ function ScheduleContent() {
   const [isAddLessonPickerOpen, setIsAddLessonPickerOpen] = useState(false)
 
   // Функция для показа уведомления
-  const showSuccessNotification = (message: string) => {
+  const showNotification = (message: string) => {
     setNotificationMessage(message)
-    setShowNotification(true)
-    setTimeout(() => {
-      setShowNotification(false)
-    }, 3000)
+    setIsNotificationVisible(true)
   }
 
   // Функция для открытия модального окна выбора аудитории
@@ -343,51 +340,26 @@ function ScheduleContent() {
       // Сортируем по дате
       newSeries.sort((a, b) => a.date.getTime() - b.date.getTime())
 
-      // Сохранение шаблона и переход к отображению серий
+      // Сохранение шаблона и переход к редактируемому списку
       const result = await saveScheduleTemplate(formData, selectedSlots)
       
       if (result.success) {
         setSeriesLessons(newSeries)
-        setCurrentStep('series')
-        setOperationMessage(`Создан шаблон расписания на ${formData.weeks} недель семестра. Показано ${newSeries.length} занятий.`)
-      } else {
-        setOperationMessage(result.message)
-      }
-    })
-  }
-
-  const createSeries = async () => {
-    startTransition(async () => {
-      const selectedSlots = weekTemplate.flat().filter(slot => slot.isSelected)
-      const currentTimeSlots = getCurrentTimeSlots()
-      
-      // Создаем отдельное занятие для каждой даты
-      const newSeries: SeriesLesson[] = []
-      selectedSlots.forEach(slot => {
-        const dates = calculateLessonDates(slot.day, formData.weeks)
-        dates.forEach((date, weekIndex) => {
-          newSeries.push({
-            day: slot.day,
-            slot: slot.slot,
-            date: date,
-            startTime: currentTimeSlots[slot.slot].startTime,
-            endTime: currentTimeSlots[slot.slot].endTime,
-            auditoriya: slot.auditoriya || '',
-            prepods: [...formData.prepods],
-            weekNumbers: [weekIndex + 1]
-          })
-        })
-      })
-
-      // Сортируем по дате
-      newSeries.sort((a, b) => a.date.getTime() - b.date.getTime())
-
-      // Создание серий на сервере
-      const result = await createScheduleSeries(formData, newSeries)
-      
-      if (result.success) {
-        setSeriesLessons(newSeries)
-        setOperationMessage(result.message)
+        // Конвертируем серии в редактируемые записи
+        const records: LessonRecord[] = newSeries.map((lesson, index) => ({
+          id: `${lesson.day}-${lesson.slot}-${index}`,
+          date: lesson.date.toISOString().split('T')[0],
+          startTime: lesson.startTime,
+          endTime: lesson.endTime,
+          subject: formData.subject,
+          lessonType: formData.lessonType,
+          prepods: lesson.prepods,
+          auditoriya: lesson.auditoriya,
+          groups: formData.groups
+        }))
+        setLessonRecords(records)
+        setCurrentStep('list')
+        setOperationMessage(`Создан шаблон расписания на ${formData.weeks} недель семестра. Показано ${newSeries.length} занятий для редактирования.`)
       } else {
         setOperationMessage(result.message)
       }
@@ -405,12 +377,14 @@ function ScheduleContent() {
     if (seriesLessons.length > 0) {
       const records: LessonRecord[] = seriesLessons.map((lesson, index) => ({
         id: `${lesson.day}-${lesson.slot}-${index}`,
+        date: lesson.date.toISOString().split('T')[0],
         startTime: lesson.startTime,
         endTime: lesson.endTime,
         subject: formData.subject,
         lessonType: formData.lessonType,
         prepods: lesson.prepods,
-        auditoriya: lesson.auditoriya
+        auditoriya: lesson.auditoriya,
+        groups: formData.groups
       }))
       setLessonRecords(records)
     }
@@ -425,17 +399,19 @@ function ScheduleContent() {
       id: Date.now().toString()
     }
     setLessonRecords(prev => [...prev, newRecord])
-    showSuccessNotification('Занятие добавлено')
+    showNotification('Занятие добавлено')
   }
 
   const handleAddLessonSubmit = (lessonData: LessonData) => {
     const record: Omit<LessonRecord, 'id'> = {
+      date: lessonData.date,
       startTime: lessonData.startTime,
       endTime: lessonData.endTime,
       subject: lessonData.subject,
       lessonType: lessonData.lessonType,
       prepods: lessonData.prepods,
-      auditoriya: lessonData.auditoriya
+      auditoriya: lessonData.auditoriya,
+      groups: lessonData.groups
     }
     
     if (editingLesson) {
@@ -453,12 +429,12 @@ function ScheduleContent() {
       item.id === id ? { ...record, id } : item
     ))
     setEditingLesson(null)
-    showSuccessNotification('Занятие обновлено')
+    showNotification('Занятие обновлено')
   }
 
   const deleteLessonRecord = (id: string) => {
     setLessonRecords(prev => prev.filter(item => item.id !== id))
-    showSuccessNotification('Занятие удалено')
+    showNotification('Занятие удалено')
   }
 
   return (
@@ -691,7 +667,7 @@ function ScheduleContent() {
                   disabled={isPending}
                   className="px-4 py-2 bg-indigo-600 text-white font-medium rounded-md hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  {isPending ? 'Обработка...' : 'Заполнить по шаблону'}
+                  {isPending ? 'Создание...' : 'Создать расписание'}
                 </button>
               </div>
             </div>
@@ -774,109 +750,8 @@ function ScheduleContent() {
               </div>
             </div>
           </div>
-        ) : currentStep === 'series' ? (
-          <div className="bg-white rounded-lg shadow-md p-3">
-            <div className="flex justify-between items-center mb-2">
-              <h2 className="text-lg font-semibold text-gray-900">
-                Серии занятий для записи в Timetable
-              </h2>
-              <div className="space-x-2">
-                <button
-                  onClick={backToTemplate}
-                  className="px-3 py-1.5 bg-gray-500 text-white font-medium rounded-md hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-gray-500 text-sm cursor-pointer"
-                >
-                  Назад
-                </button>
-                <button
-                  onClick={createSeries}
-                  disabled={isPending}
-                  className="px-3 py-1.5 bg-gray-600 text-white font-medium rounded-md hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-500 text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {isPending ? 'Создание...' : 'Создать серии'}
-                </button>
-              </div>
-            </div>
-
-            {seriesLessons.length > 0 ? (
-              <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-gray-200">
-                  <thead className="bg-gray-50">
-                    <tr>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Дата
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        День недели
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Время
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Предмет
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Аудитория
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Преподаватели
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Неделя
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="bg-white divide-y divide-gray-200">
-                    {seriesLessons.map((lesson, index) => (
-                      <tr key={index}>
-                        <td className="px-4 py-3 whitespace-nowrap text-sm font-medium text-gray-900">
-                          {lesson.date.toLocaleDateString('ru-RU', { 
-                            day: '2-digit', 
-                            month: '2-digit', 
-                            year: 'numeric' 
-                          })}
-                        </td>
-                        <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
-                          {DAYS[lesson.day]}
-                        </td>
-                        <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
-                          {lesson.startTime} - {lesson.endTime}
-                        </td>
-                        <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
-                          {formData.subject}
-                        </td>
-                        <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
-                          {lesson.auditoriya}
-                        </td>
-                        <td className="px-4 py-3 text-sm text-gray-500">
-                          {lesson.prepods.join(', ')}
-                        </td>
-                        <td className="px-4 py-3 text-sm text-gray-500">
-                          {lesson.weekNumbers[0]}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="text-center py-8">
-                <p className="text-gray-500">
-                  Нажмите "Создать серии" для формирования записей в Timetable
-                </p>
-              </div>
-            )}
-
-            {/* Информация о сериях */}
-            <div className="mt-6 p-4 bg-green-50 rounded-md">
-              <p className="text-sm text-green-800">
-                <strong>Расписание на семестр:</strong> Создано расписание на {formData.weeks} недель семестра, начиная с 1 сентября. 
-                Всего занятий: <strong>{seriesLessons.length}</strong>. Занятия отсортированы по датам. 
-                В будущем для каждого занятия можно будет изменить аудиторию и преподавателей.
-              </p>
-            </div>
-          </div>
         ) : currentStep === 'list' ? (
-          // Список занятий для ручного редактирования
+          // Список занятий для редактирования
           <div className="bg-white rounded-lg shadow-md p-3">
             <div className="flex justify-between items-center mb-4">
               <h2 className="text-lg font-semibold text-gray-900">
@@ -904,10 +779,7 @@ function ScheduleContent() {
                   <thead className="bg-gray-50">
                     <tr>
                       <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Начало
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Конец
+                        Дата и время
                       </th>
                       <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                         Предмет
@@ -917,6 +789,9 @@ function ScheduleContent() {
                       </th>
                       <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                         Преподаватели
+                      </th>
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                        Группы
                       </th>
                       <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                         Аудитория
@@ -929,11 +804,9 @@ function ScheduleContent() {
                   <tbody className="bg-white divide-y divide-gray-200">
                     {lessonRecords.map((lesson) => (
                       <tr key={lesson.id}>
-                        <td className="px-4 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                          {lesson.startTime}
-                        </td>
-                        <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
-                          {lesson.endTime}
+                        <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-900">
+                          <div className="font-medium">{new Date(lesson.date).toLocaleDateString('ru-RU')}</div>
+                          <div className="text-gray-500 text-xs">{lesson.startTime} - {lesson.endTime}</div>
                         </td>
                         <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
                           {lesson.subject}
@@ -943,6 +816,9 @@ function ScheduleContent() {
                         </td>
                         <td className="px-4 py-4 text-sm text-gray-500">
                           {lesson.prepods.join(', ')}
+                        </td>
+                        <td className="px-4 py-4 text-sm text-gray-500">
+                          {lesson.groups.join(', ')}
                         </td>
                         <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
                           {lesson.auditoriya}
@@ -982,8 +858,9 @@ function ScheduleContent() {
             {/* Информация о списке */}
             <div className="mt-6 p-4 bg-blue-50 rounded-md">
               <p className="text-sm text-blue-800">
-                <strong>Ручное управление:</strong> Здесь вы можете добавлять, редактировать и удалять отдельные занятия. 
-                Каждая запись может иметь свое время, предмет, тип занятия, преподавателей и аудиторию.
+                <strong>Управление занятиями:</strong> Здесь вы можете добавлять, редактировать и удалять занятия. 
+                Занятия, созданные из шаблона, можно изменять индивидуально. 
+                Каждое занятие может иметь свое время, предмет, тип, преподавателей и аудиторию.
               </p>
             </div>
           </div>
@@ -1038,33 +915,6 @@ function ScheduleContent() {
           onSelect={handleFacultySelect}
           selectedFacName={formData.facultet}
         />
-
-        {/* Всплывающее уведомление в стиле облака мысли */}
-        {showNotification && (
-          <div className="fixed top-4 right-4 z-[9999] animate-bounce">
-            <div className="relative bg-green-50 border-2 border-green-200 rounded-xl px-4 py-3 shadow-lg max-w-sm">
-              {/* Хвостик облака */}
-              <div className="absolute -bottom-2 left-6 w-4 h-4 bg-green-50 border-r-2 border-b-2 border-green-200 transform rotate-45"></div>
-              
-              {/* Содержимое */}
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <div className="text-green-600 text-xl">✅</div>
-                  <p className="text-green-800 font-medium text-sm">
-                    {notificationMessage}
-                  </p>
-                </div>
-                <button
-                  onClick={() => setShowNotification(false)}
-                  className="text-green-400 hover:text-green-600 font-bold text-lg leading-none"
-                  style={{ fontSize: '16px', lineHeight: '1' }}
-                >
-                  ×
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Модальное окно добавления/редактирования занятия */}
@@ -1085,46 +935,23 @@ function ScheduleContent() {
         onSelect={handleAuditoriumSelect}
       />
 
-      {/* Всплывающие уведомления об ошибках */}
-      {validationState && !validationState.isValid && (
-        <div className="fixed top-4 right-4 z-50 max-w-md">
-          <div className="bg-red-50 border-2 border-red-200 rounded-xl px-4 py-3 shadow-lg">
-            <div className="text-red-800">
-              <h3 className="font-medium mb-2">Необходимо исправить ошибки:</h3>
-              <ul className="list-disc list-inside space-y-1">
-                {validationState.errors.map((error, index) => (
-                  <li key={index} className="text-sm">{error}</li>
-                ))}
-              </ul>
-            </div>
-            <div className="absolute -bottom-2 right-6 w-4 h-4 bg-red-50 border-r-2 border-b-2 border-red-200 transform rotate-45"></div>
-          </div>
-        </div>
-      )}
+      {/* Компоненты уведомлений */}
+      <InfoCloud
+        isVisible={isNotificationVisible}
+        message={notificationMessage}
+        type="success"
+        onClose={() => setIsNotificationVisible(false)}
+      />
 
-      {/* Всплывающие уведомления об операциях */}
-      {operationMessage && (
-        <div className="fixed top-4 right-4 z-50 max-w-md">
-          <div className={`rounded-xl px-4 py-3 shadow-lg border-2 ${
-            operationMessage.includes('Ошибка') || operationMessage.includes('исправьте')
-              ? 'bg-red-50 border-red-200'
-              : 'bg-green-50 border-green-200'
-          }`}>
-            <p className={`text-sm font-medium ${
-              operationMessage.includes('Ошибка') || operationMessage.includes('исправьте')
-                ? 'text-red-800'
-                : 'text-green-800'
-            }`}>
-              {operationMessage}
-            </p>
-            <div className={`absolute -bottom-2 right-6 w-4 h-4 border-r-2 border-b-2 transform rotate-45 ${
-              operationMessage.includes('Ошибка') || operationMessage.includes('исправьте')
-                ? 'bg-red-50 border-red-200'
-                : 'bg-green-50 border-green-200'
-            }`}></div>
-          </div>
-        </div>
-      )}
+      <ValidationErrorCloud
+        isVisible={validationState !== null && !validationState.isValid}
+        errors={validationState?.errors || []}
+      />
+
+      <OperationMessageCloud
+        isVisible={!!operationMessage}
+        message={operationMessage}
+      />
     </div>
   )
 }
