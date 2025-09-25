@@ -42,6 +42,18 @@ export async function getFaculties(): Promise<Faculty[]> {
 
 export async function getGroups(facu: number, year: number): Promise<GroupData[]> {
   try {
+    // Валидация параметров
+    if (!facu || facu <= 0) {
+      console.warn('Неверный параметр факультета:', facu);
+      return [];
+    }
+    
+    if (!year || year < 2000 || year > new Date().getFullYear() + 10) {
+      console.warn('Неверный параметр года:', year);
+      return [];
+    }
+
+    console.log(`Запрос групп: Факультет=${facu}, Год=${year}`);
     const pool = await getDbPool();
     
     const result = await pool.request()
@@ -49,9 +61,11 @@ export async function getGroups(facu: number, year: number): Promise<GroupData[]
       .input('Year', sql.Int, year)
       .query('EXEC dbo.am_Groups @Facu, @Year');
     
+    console.log(`Получено групп: ${result.recordset?.length || 0}`);
     return result.recordset || [];
   } catch (error) {
     console.error('Ошибка получения групп:', error);
+    console.error(`Параметры запроса: Факультет=${facu}, Год=${year}`);
     return [];
   }
 }

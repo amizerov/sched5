@@ -1,23 +1,11 @@
 'use client';
 
+import { get } from 'http';
 import PickerBase, { PickerItem } from './PickerBase';
-import { Faculty } from '@/app/groups/actions';
+import { getFaculties, Faculty } from '@/app/groups/actions';
 
 // Список факультетов
-const FACULTIES_LIST: Faculty[] = [
-  { Nfirm: 1, Firm_Name: 'Физический факультет' },
-  { Nfirm: 2, Firm_Name: 'Математический факультет' },
-  { Nfirm: 3, Firm_Name: 'Химический факультет' },
-  { Nfirm: 4, Firm_Name: 'Биологический факультет' },
-  { Nfirm: 5, Firm_Name: 'Геологический факультет' },
-  { Nfirm: 6, Firm_Name: 'Географический факультет' },
-  { Nfirm: 7, Firm_Name: 'Исторический факультет' },
-  { Nfirm: 8, Firm_Name: 'Филологический факультет' },
-  { Nfirm: 9, Firm_Name: 'Философский факультет' },
-  { Nfirm: 10, Firm_Name: 'Экономический факультет' },
-  { Nfirm: 11, Firm_Name: 'Юридический факультет' },
-  { Nfirm: 12, Firm_Name: 'Психологический факультет' }
-];
+const FACULTIES_LIST: Faculty[] = await getFaculties();
 
 interface SelectFacultyModalProps {
   isOpen: boolean;
