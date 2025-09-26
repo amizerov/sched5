@@ -1,0 +1,19 @@
+{
+  "github.copilot.advanced": {},
+  "github.copilot.enable": {
+    "*": true,
+    "plaintext": false,
+    "markdown": true
+  },
+  // Системные инструкции для разработки
+  "files.associations": {
+    "*.prompt.md": "markdown"
+  },
+  // Отключение предупреждений для markdown
+  "markdown.validate.enabled": false,
+  "cSpell.enableFiletypes": ["!markdown"],
+  // Пользовательские настройки для проекта
+  "workbench.colorCustomizations": {
+    "editorWarning.foreground": "#ff9800"
+  }
+}
