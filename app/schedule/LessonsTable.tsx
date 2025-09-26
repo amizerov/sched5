@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Alert from '@/components/Alert';
 
 export interface LessonRecord {
   id: string
@@ -29,6 +30,35 @@ export default function LessonsTable({
   onAdd,
   onBackToTemplate
 }: LessonsTableProps) {
+  const [deleteAlert, setDeleteAlert] = useState<{
+    isOpen: boolean;
+    lessonId: string | null;
+    lessonTitle: string;
+  }>({
+    isOpen: false,
+    lessonId: null,
+    lessonTitle: ''
+  });
+
+  const handleDeleteClick = (lesson: LessonRecord) => {
+    const lessonTitle = `${lesson.subject} (${new Date(lesson.date).toLocaleDateString('ru-RU')}, ${lesson.startTime})`;
+    setDeleteAlert({
+      isOpen: true,
+      lessonId: lesson.id,
+      lessonTitle
+    });
+  };
+
+  const confirmDelete = () => {
+    if (deleteAlert.lessonId) {
+      onDelete(deleteAlert.lessonId);
+    }
+    setDeleteAlert({ isOpen: false, lessonId: null, lessonTitle: '' });
+  };
+
+  const cancelDelete = () => {
+    setDeleteAlert({ isOpen: false, lessonId: null, lessonTitle: '' });
+  };
   return (
     <div className="bg-white rounded-lg shadow-md p-3">
       <div className="flex justify-between items-center mb-4">
@@ -74,14 +104,15 @@ export default function LessonsTable({
                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                   Аудитория
                 </th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Действия
-                </th>
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
               {lessons.map((lesson) => (
-                <tr key={lesson.id}>
+                <tr 
+                  key={lesson.id}
+                  onClick={() => onEdit(lesson)}
+                  className="hover:bg-gray-50 cursor-pointer group transition-colors"
+                >
                   <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-900">
                     <div className="font-medium">{new Date(lesson.date).toLocaleDateString('ru-RU')}</div>
                     <div className="text-gray-500 text-xs">{lesson.startTime} - {lesson.endTime}</div>
@@ -98,22 +129,18 @@ export default function LessonsTable({
                   <td className="px-4 py-4 text-sm text-gray-500">
                     {lesson.groups.join(', ')}
                   </td>
-                  <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
-                    {lesson.auditoriya}
-                  </td>
-                  <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
-                    <div className="flex space-x-2">
+                  <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500 relative">
+                    <div className="flex items-center justify-between">
+                      <span>{lesson.auditoriya}</span>
                       <button
-                        onClick={() => onEdit(lesson)}
-                        className="text-indigo-600 hover:text-indigo-900 text-sm cursor-pointer"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteClick(lesson);
+                        }}
+                        className="w-5 h-5 bg-red-500 hover:bg-red-600 text-white rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity text-xs font-bold ml-2 cursor-pointer"
+                        title="Удаление записи"
                       >
-                        Изменить
-                      </button>
-                      <button
-                        onClick={() => onDelete(lesson.id)}
-                        className="text-red-600 hover:text-red-900 text-sm cursor-pointer"
-                      >
-                        Удалить
+                        ×
                       </button>
                     </div>
                   </td>
@@ -133,11 +160,24 @@ export default function LessonsTable({
       {/* Информация о списке */}
       <div className="mt-6 p-4 bg-blue-50 rounded-md">
         <p className="text-sm text-blue-800">
-          <strong>Управление занятиями:</strong> Здесь вы можете добавлять, редактировать и удалять занятия. 
+          <strong>Управление занятиями:</strong> Кликните на строку для редактирования занятия. 
+          Наведите на строку и нажмите на крестик (×) для удаления. 
           Занятия, созданные из шаблона, можно изменять индивидуально. 
           Каждое занятие может иметь свое время, предмет, тип, преподавателей и аудиторию.
         </p>
       </div>
+
+      {/* Alert для подтверждения удаления */}
+      <Alert
+        isOpen={deleteAlert.isOpen}
+        title="Удаление занятия"
+        message={`Вы действительно хотите удалить занятие "${deleteAlert.lessonTitle}"? Это действие нельзя отменить.`}
+        type="danger"
+        confirmText="Удалить"
+        cancelText="Отмена"
+        onConfirm={confirmDelete}
+        onCancel={cancelDelete}
+      />
     </div>
   );
 }
