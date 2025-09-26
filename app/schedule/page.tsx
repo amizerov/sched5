@@ -9,6 +9,8 @@ import PrepodPicker from '@/components/modals/PrepodPicker'
 import GroupPicker from '@/components/modals/GroupPicker'
 import AddLessonPicker, { LessonData } from '@/components/modals/AddLessonPicker'
 import InfoCloud, { ValidationErrorCloud, OperationMessageCloud } from '@/components/InfoCloud'
+import LessonsTable, { LessonRecord } from './LessonsTable'
+import ScheduleGrid, { ScheduleSlot, TimeSlot } from './ScheduleGrid'
 
 // Типы для факультета
 interface Faculty {
@@ -41,18 +43,6 @@ interface ScheduleFormData {
   };
 }
 
-interface ScheduleSlot {
-  day: number // 0-5 (Пн-Сб)
-  slot: number // 0-5 (1-6 пары)
-  isSelected: boolean
-  auditoriya?: string // Выбранная аудитория для этого слота
-}
-
-interface TimeSlot {
-  startTime: string
-  endTime: string
-}
-
 interface SeriesLesson {
   id?: string // Добавляем ID для редактирования
   day: number
@@ -65,26 +55,11 @@ interface SeriesLesson {
   weekNumbers: number[]
 }
 
-interface LessonRecord {
-  id: string
-  date: string
-  startTime: string
-  endTime: string
-  subject: string
-  lessonType: string
-  prepods: string[]
-  auditoriya: string
-  groups: string[]
-}
-
 interface BellSchedule {
   id: string
   name: string
   timeSlots: TimeSlot[]
 }
-
-const DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб']
-const SLOTS = ['1', '2', '3', '4', '5', '6']
 
 // Схемы звонков
 const BELL_SCHEDULES: BellSchedule[] = [
@@ -176,8 +151,8 @@ function ScheduleContent() {
   
   // Шаблонная неделя расписания
   const [weekTemplate, setWeekTemplate] = useState<ScheduleSlot[][]>(() => {
-    return Array.from({ length: DAYS.length }, (_, day) =>
-      Array.from({ length: SLOTS.length }, (_, slot) => ({
+    return Array.from({ length: 6 }, (_, day) =>
+      Array.from({ length: 6 }, (_, slot) => ({
         day,
         slot,
         isSelected: false
@@ -665,7 +640,7 @@ function ScheduleContent() {
                     </span>
                   ))}
                   {formData.groups.length === 0 && (
-                    <span className="text-sm text-gray-500">Выберите группу</span>
+                    <span className="text-sm text-gray-500">Группы (необязательно)</span>
                   )}
                   <input
                     type="text"
@@ -726,198 +701,25 @@ function ScheduleContent() {
               </div>
             </div>
             
-            <div className="overflow-x-auto">
-              <div className="min-w-full">
-                {/* Заголовок таблицы */}
-                <div className="grid grid-cols-7 gap-1 mb-2">
-                  <div className="text-center font-medium text-gray-700 py-1 text-sm">
-                    Пара / Время
-                  </div>
-                  {DAYS.map((day) => (
-                    <div key={day} className="text-center font-medium text-gray-700 py-1 text-sm">
-                      {day}
-                    </div>
-                  ))}
-                </div>
-
-                {/* Строки с парами */}
-                {SLOTS.map((slot, slotIndex) => {
-                  const currentTimeSlots = getCurrentTimeSlots()
-                  return (
-                  <div key={slotIndex} className="grid grid-cols-7 gap-1 mb-1">
-                    <div className="text-center py-1.5 bg-gray-50 font-medium text-gray-700 rounded text-sm">
-                      <div>{slot} пара</div>
-                      <div className="text-xs text-gray-500">
-                        {currentTimeSlots[slotIndex].startTime}-{currentTimeSlots[slotIndex].endTime}
-                      </div>
-                    </div>
-                    {DAYS.map((day, dayIndex) => {
-                      const slot = weekTemplate[dayIndex][slotIndex]
-                      return (
-                        <div
-                          key={`${dayIndex}-${slotIndex}`}
-                          className={`h-12 rounded border-2 transition-colors p-1 ${
-                            slot.isSelected
-                              ? 'bg-gray-500 border-gray-600 text-white'
-                              : 'bg-white border-gray-200 hover:border-gray-300 hover:bg-gray-50'
-                          }`}
-                        >
-                          {!slot.isSelected ? (
-                            <button
-                              onClick={() => openAuditoriumModal(dayIndex, slotIndex)}
-                              className="w-full h-full flex items-center justify-center text-gray-400 hover:text-gray-500 cursor-pointer"
-                            >
-                              +
-                            </button>
-                          ) : (
-                            <div className="h-full relative">
-                              {/* Кнопка удаления поверх */}
-                              <button
-                                onClick={() => toggleSlot(dayIndex, slotIndex)}
-                                className="absolute top-0 right-0 w-4 h-4 bg-red-500 hover:bg-red-600 text-white rounded-full text-xs flex items-center justify-center cursor-pointer z-10 transform translate-x-1 -translate-y-1"
-                                style={{ fontSize: '8px', lineHeight: '1' }}
-                              >
-                                ✕
-                              </button>
-                              
-                              {/* Основная область с названием аудитории */}
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  openAuditoriumModal(dayIndex, slotIndex)
-                                }}
-                                className="w-full h-full flex items-center justify-center bg-white text-gray-800 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer rounded border shadow-sm"
-                                title={slot.auditoriya ? `Аудитория: ${slot.auditoriya}` : 'Выберите аудиторию'}
-                              >
-                                <span className="text-xs font-medium truncate px-1">
-                                  {slot.auditoriya || 'Выбрать аудиторию'}
-                                </span>
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      )
-                    })}
-                  </div>
-                  )
-                })}
-              </div>
-            </div>
+            <ScheduleGrid
+              weekTemplate={weekTemplate}
+              timeSlots={getCurrentTimeSlots()}
+              onToggleSlot={toggleSlot}
+              onOpenAuditoriumModal={openAuditoriumModal}
+            />
           </div>
         ) : currentStep === 'list' ? (
           // Список занятий для редактирования
-          <div className="bg-white rounded-lg shadow-md p-3">
-            <div className="flex justify-between items-center mb-4">
-              <h2 className="text-lg font-semibold text-gray-900">
-                Список занятий
-              </h2>
-              <div className="space-x-2">
-                <button
-                  onClick={() => setCurrentStep('template')}
-                  className="px-3 py-1.5 bg-gray-500 text-white font-medium rounded-md hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-gray-500 text-sm cursor-pointer"
-                >
-                  Назад к шаблону
-                </button>
-                <button
-                  onClick={() => setIsAddLessonPickerOpen(true)}
-                  className="px-3 py-1.5 bg-gray-600 text-white font-medium rounded-md hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-500 text-sm cursor-pointer"
-                >
-                  Добавить занятие
-                </button>
-              </div>
-            </div>
-
-            {lessonRecords.length > 0 ? (
-              <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-gray-200">
-                  <thead className="bg-gray-50">
-                    <tr>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Дата и время
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Предмет
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Тип занятия
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Преподаватели
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Группы
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Аудитория
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Действия
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="bg-white divide-y divide-gray-200">
-                    {lessonRecords.map((lesson) => (
-                      <tr key={lesson.id}>
-                        <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-900">
-                          <div className="font-medium">{new Date(lesson.date).toLocaleDateString('ru-RU')}</div>
-                          <div className="text-gray-500 text-xs">{lesson.startTime} - {lesson.endTime}</div>
-                        </td>
-                        <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
-                          {lesson.subject}
-                        </td>
-                        <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
-                          {lesson.lessonType}
-                        </td>
-                        <td className="px-4 py-4 text-sm text-gray-500">
-                          {lesson.prepods.join(', ')}
-                        </td>
-                        <td className="px-4 py-4 text-sm text-gray-500">
-                          {lesson.groups.join(', ')}
-                        </td>
-                        <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
-                          {lesson.auditoriya}
-                        </td>
-                        <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
-                          <div className="flex space-x-2">
-                            <button
-                              onClick={() => {
-                                setEditingLesson(lesson)
-                                setIsAddLessonPickerOpen(true)
-                              }}
-                              className="text-indigo-600 hover:text-indigo-900 text-sm cursor-pointer"
-                            >
-                              Изменить
-                            </button>
-                            <button
-                              onClick={() => deleteLessonRecord(lesson.id)}
-                              className="text-red-600 hover:text-red-900 text-sm cursor-pointer"
-                            >
-                              Удалить
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="text-center py-8">
-                <p className="text-gray-500 mb-4">
-                  Список занятий пуст. Добавьте занятия вручную или вернитесь к шаблону.
-                </p>
-              </div>
-            )}
-
-            {/* Информация о списке */}
-            <div className="mt-6 p-4 bg-blue-50 rounded-md">
-              <p className="text-sm text-blue-800">
-                <strong>Управление занятиями:</strong> Здесь вы можете добавлять, редактировать и удалять занятия. 
-                Занятия, созданные из шаблона, можно изменять индивидуально. 
-                Каждое занятие может иметь свое время, предмет, тип, преподавателей и аудиторию.
-              </p>
-            </div>
-          </div>
+          <LessonsTable
+            lessons={lessonRecords}
+            onEdit={(lesson) => {
+              setEditingLesson(lesson)
+              setIsAddLessonPickerOpen(true)
+            }}
+            onDelete={deleteLessonRecord}
+            onAdd={() => setIsAddLessonPickerOpen(true)}
+            onBackToTemplate={() => setCurrentStep('template')}
+          />
         ) : null}
 
         {/* SubjectPicker */}
