@@ -5,6 +5,7 @@ import SubjectPicker from './SubjectPicker';
 import PrepodPicker from './PrepodPicker';
 import RoomPicker from './RoomPicker';
 import GroupPicker from './GroupPicker';
+import Alert from '@/components/Alert';
 
 export interface LessonData {
   date: string;
@@ -24,10 +25,11 @@ export interface LessonData {
   };
 }
 
-export interface AddLessonPickerProps {
+export interface LessonPickerProps {
   isOpen: boolean;
   onClose: () => void;
   onSubmit: (lessonData: LessonData) => void;
+  onDelete?: (lessonId: string) => void; // Добавляем колбэк для удаления
   editingLesson?: LessonData & { id: string } | null;
   // Параметры для загрузки предметов из БД
   facultyId?: number;  // Изменено на ID факультета
@@ -50,22 +52,24 @@ const DEFAULT_STATE: WindowState = {
   height: 650
 };
 
-export default function AddLessonPicker({
+export default function LessonPicker({
   isOpen,
   onClose,
   onSubmit,
+  onDelete,
   editingLesson,
   facultyId,
   course,
   studyYear,
   semester
-}: AddLessonPickerProps) {
+}: LessonPickerProps) {
   const [windowState, setWindowState] = useState<WindowState>(DEFAULT_STATE);
   const [isDragging, setIsDragging] = useState(false);
   const [isResizing, setIsResizing] = useState(false);
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
   const [resizeStart, setResizeStart] = useState({ x: 0, y: 0, width: 0, height: 0 });
   const [isInitialized, setIsInitialized] = useState(false);
+  const [deleteAlert, setDeleteAlert] = useState(false);
   
   const [formData, setFormData] = useState<LessonData>(() => ({
     date: editingLesson?.date || new Date().toISOString().split('T')[0],
@@ -88,7 +92,7 @@ export default function AddLessonPicker({
   const modalRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
 
-  const storageKey = 'addLessonPicker';
+  const storageKey = 'lessonPicker';
 
   // Загружаем сохраненное состояние окна
   useEffect(() => {
@@ -154,6 +158,22 @@ export default function AddLessonPicker({
       onSubmit(formData);
       onClose();
     }
+  };
+
+  const handleDeleteClick = () => {
+    setDeleteAlert(true);
+  };
+
+  const confirmDelete = () => {
+    if (editingLesson && onDelete) {
+      onDelete(editingLesson.id);
+    }
+    setDeleteAlert(false);
+    onClose();
+  };
+
+  const cancelDelete = () => {
+    setDeleteAlert(false);
   };
 
   const handleInputChange = (field: keyof LessonData, value: any) => {
@@ -570,22 +590,35 @@ export default function AddLessonPicker({
         </div>
 
         {/* Кнопки внизу */}
-        <div className="px-4 py-3 bg-gray-50 border-t border-gray-200 rounded-b-lg flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 text-sm text-gray-600 border border-gray-300 rounded-md hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-gray-500 cursor-pointer"
-          >
-            Отмена
-          </button>
-          <button
-            type="button"
-            onClick={handleSubmit}
-            disabled={!formData.date || !formData.subject || !formData.startTime || !formData.endTime}
-            className="px-4 py-2 text-sm text-white bg-blue-600 rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-          >
-            {editingLesson ? 'Обновить' : 'Добавить'}
-          </button>
+        <div className="px-4 py-3 bg-gray-50 border-t border-gray-200 rounded-b-lg flex justify-between gap-2">
+          <div className="flex">
+            {editingLesson && onDelete && (
+              <button
+                type="button"
+                onClick={handleDeleteClick}
+                className="px-4 py-2 text-sm text-white bg-red-600 rounded-md hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 cursor-pointer"
+              >
+                Удалить
+              </button>
+            )}
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 text-sm text-gray-600 border border-gray-300 rounded-md hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-gray-500 cursor-pointer"
+            >
+              Отмена
+            </button>
+            <button
+              type="button"
+              onClick={handleSubmit}
+              disabled={!formData.date || !formData.subject || !formData.startTime || !formData.endTime}
+              className="px-4 py-2 text-sm text-white bg-blue-600 rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+            >
+              {editingLesson ? 'Обновить' : 'Добавить'}
+            </button>
+          </div>
         </div>
 
         {/* Статусная строка */}
@@ -652,6 +685,18 @@ export default function AddLessonPicker({
           selectGroup(group);
           setIsGroupPickerOpen(false);
         }}
+      />
+
+      {/* Alert для подтверждения удаления */}
+      <Alert
+        isOpen={deleteAlert}
+        title="Удаление занятия"
+        message={`Вы действительно хотите удалить занятие "${formData.subject}" (${new Date(formData.date).toLocaleDateString('ru-RU')}, ${formData.startTime})? Это действие нельзя отменить.`}
+        type="danger"
+        confirmText="Удалить"
+        cancelText="Отмена"
+        onConfirm={confirmDelete}
+        onCancel={cancelDelete}
       />
     </div>
   );

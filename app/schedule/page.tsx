@@ -7,7 +7,7 @@ import FacultyPicker from '@/components/modals/FacultyPicker'
 import SubjectPicker from '@/components/modals/SubjectPicker'
 import PrepodPicker from '@/components/modals/PrepodPicker'
 import GroupPicker from '@/components/modals/GroupPicker'
-import AddLessonPicker, { LessonData } from '@/components/modals/AddLessonPicker'
+import LessonPicker, { LessonData } from '@/components/modals/LessonPicker'
 import InfoCloud, { ValidationErrorCloud, OperationMessageCloud } from '@/components/InfoCloud'
 import LessonsTable, { LessonRecord } from './LessonsTable'
 import ScheduleGrid, { ScheduleSlot, TimeSlot } from './ScheduleGrid'
@@ -777,13 +777,18 @@ function ScheduleContent() {
       </div>
 
       {/* Модальное окно добавления/редактирования занятия */}
-      <AddLessonPicker
+      <LessonPicker
         isOpen={isAddLessonPickerOpen}
         onClose={() => {
           setIsAddLessonPickerOpen(false)
           setEditingLesson(null)
         }}
         onSubmit={handleAddLessonSubmit}
+        onDelete={(lessonId: string) => {
+          deleteLessonRecord(lessonId)
+          setIsAddLessonPickerOpen(false)
+          setEditingLesson(null)
+        }}
         editingLesson={editingLesson}
         facultyId={formData.facultetId}
         course={formData.course}
