@@ -1,32 +1,20 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import PickerBase, { PickerItem } from './PickerBase';
-
-// Список предметов
-const SUBJECTS_LIST: string[] = [
-  'Математический анализ',
-  'Линейная алгебра',
-  'Аналитическая геометрия',
-  'Общая физика',
-  'Теоретическая механика',
-  'Молекулярная физика',
-  'Электричество и магнетизм',
-  'Оптика',
-  'Атомная физика',
-  'Квантовая механика',
-  'Термодинамика',
-  'Статистическая физика',
-  'Программирование',
-  'Численные методы',
-  'Методы математической физики'
-];
+import { getSubjects, Subject } from '@/lib/subjects';
 
 interface SubjectPickerProps {
   isOpen: boolean;
   onClose: () => void;
-  onSelect: (subject: string) => void;
+  onSelect: (subject: string, hours?: { lect: number; sem: number; lab: number; pract: number }) => void;
   selectedValue?: string;
-  subjects?: string[]; // Опциональный - если не передан, используем SUBJECTS_LIST
+  subjects?: string[]; // Опциональный - статичный список
+  // Параметры для загрузки из БД
+  facultyId?: number;  // Изменено на ID факультета
+  course?: string;
+  studyYear?: string;
+  semester?: string;
 }
 
 export default function SubjectPicker({
@@ -34,20 +22,112 @@ export default function SubjectPicker({
   onClose,
   onSelect,
   selectedValue,
-  subjects
+  subjects,
+  facultyId,
+  course,
+  studyYear,
+  semester
 }: SubjectPickerProps) {
-  // Используем переданные предметы или дефолтные
-  const subjectsToUse = subjects || SUBJECTS_LIST;
+  const [dbSubjects, setDbSubjects] = useState<Subject[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string>('');
 
-  // Конвертируем строки в PickerItem формат
-  const items: PickerItem[] = subjectsToUse.map((subject, index) => ({
-    id: index,
-    label: subject,
-    value: subject
-  }));
+  // Загрузка предметов из БД при изменении параметров
+  useEffect(() => {
+    if (!isOpen || !facultyId || !course || !studyYear || !semester) return;
+    
+    const loadSubjects = async () => {
+      setLoading(true);
+      setError('');
+      
+      try {
+        // Вычисляем год поступления из курса и учебного года
+        const currentYear = parseInt(studyYear.split('-')[0]); // "2025-2026" -> 2025
+        const courseNumber = parseInt(course.replace(/\D/g, '')); // "1-ый" -> 1
+        const yearEnter = currentYear - courseNumber + 1;
+        
+        // Преобразуем семестр в число (1 или 2)
+        const semesterNumber = semester.toLowerCase().includes('осенний') ? 1 : 2;
+        
+        const result = await getSubjects(facultyId, yearEnter, currentYear, semesterNumber);
+        
+        if (result.success && result.subjects) {
+          console.log('Загруженные предметы:', result.subjects.length, 'предметов');
+          
+          // Не группируем предметы, а показываем каждый с указанием программы
+          const subjectsWithPrograms = result.subjects.map(subject => ({
+            ...subject,
+            // Добавляем программу к названию если есть дубликаты
+            Display_Name: subject.Sub_Plan_Name && subject.Sub_Plan_Name !== subject.Subject_Name
+              ? `${subject.Subject_Name} (${subject.Sub_Plan_Name})`
+              : subject.Subject_Name
+          }));
+          
+          setDbSubjects(subjectsWithPrograms);
+        } else {
+          setError(result.error || 'Ошибка загрузки предметов');
+        }
+      } catch (err) {
+        setError('Ошибка соединения с базой данных');
+      } finally {
+        setLoading(false);
+      }
+    };
+    
+    loadSubjects();
+  }, [isOpen, facultyId, course, studyYear, semester]);
+
+  // Определяем, какие предметы использовать
+  let subjectsToUse: string[] = [];
+  let subjectsData: Subject[] = [];
+  
+  if (subjects) {
+    // Используем переданный статичный список
+    subjectsToUse = subjects;
+  } else if (dbSubjects.length > 0) {
+    // Используем предметы из БД, используя Display_Name или Subject_Name
+    subjectsToUse = dbSubjects.map(s => s.Display_Name || s.Subject_Name);
+    subjectsData = dbSubjects;
+  }
+  // Если нет данных - показываем пустой список или сообщение о загрузке
+
+  // Конвертируем в PickerItem формат
+  const items: PickerItem[] = subjectsToUse.map((subject, index) => {
+    const subjectData = subjectsData.find(s => (s.Display_Name || s.Subject_Name) === subject);
+    
+    let subtitle = '';
+    if (subjectData) {
+      const hours = [];
+      if (subjectData.Lect_Hours > 0) hours.push(`Лек: ${subjectData.Lect_Hours}ч`);
+      if (subjectData.Sem_Hours > 0) hours.push(`Сем: ${subjectData.Sem_Hours}ч`);
+      if (subjectData.Lab_Hours > 0) hours.push(`Лаб: ${subjectData.Lab_Hours}ч`);
+      if (subjectData.Pract_Hours > 0) hours.push(`Пр: ${subjectData.Pract_Hours}ч`);
+      subtitle = hours.join(', ');
+    }
+    
+    return {
+      id: index,
+      label: subject,
+      value: subject,
+      subtitle: subtitle
+    };
+  });
 
   const handleSelect = (item: PickerItem) => {
-    onSelect(item.value);
+    const subjectData = subjectsData.find(s => (s.Display_Name || s.Subject_Name) === item.value);
+    
+    if (subjectData) {
+      // Передаем предмет с информацией о часах, используя исходное название для совместимости
+      onSelect(subjectData.Subject_Name, {
+        lect: subjectData.Lect_Hours,
+        sem: subjectData.Sem_Hours,
+        lab: subjectData.Lab_Hours,
+        pract: subjectData.Pract_Hours
+      });
+    } else {
+      // Передаем только название предмета
+      onSelect(item.value);
+    }
   };
 
   const handleCustomInput = (value: string) => {
@@ -58,16 +138,18 @@ export default function SubjectPicker({
     <PickerBase
       isOpen={isOpen}
       onClose={onClose}
-      title="Выберите предмет"
+      title={loading ? "Загрузка предметов..." : "Выберите предмет"}
       items={items}
       onSelect={handleSelect}
       selectedValue={selectedValue}
       searchPlaceholder="Поиск предмета..."
       storageKey="subjectPickerModal"
-      defaultSize={{ width: 500, height: 400 }}
+      defaultSize={{ width: 600, height: 500 }}
       allowCustomInput={true}
       customInputPlaceholder="Или введите свой предмет"
       onCustomInput={handleCustomInput}
+      loading={loading}
+      error={error}
     />
   );
 }

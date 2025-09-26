@@ -30,6 +30,8 @@ export interface PickerBaseProps {
   allowCustomInput?: boolean;
   customInputPlaceholder?: string;
   onCustomInput?: (value: string) => void;
+  loading?: boolean;
+  error?: string;
   renderItem?: (item: PickerItem, isSelected: boolean) => ReactNode;
 }
 
@@ -53,6 +55,8 @@ export default function PickerBase({
   allowCustomInput = false,
   customInputPlaceholder = "Или введите свой вариант",
   onCustomInput,
+  loading = false,
+  error = '',
   renderItem
 }: PickerBaseProps) {
   const [windowState, setWindowState] = useState<WindowState>({
@@ -259,21 +263,39 @@ export default function PickerBase({
 
         {/* Список элементов */}
         <div className="flex-1 overflow-y-auto p-2">
-          <div className="space-y-1">
-            {filteredItems.map((item) => {
-              const isSelected = selectedValue === item.value || selectedValue === item.label;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => onSelect(item)}
-                  disabled={item.disabled}
-                  className={`${item.disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
-                >
-                  {renderItem ? renderItem(item, isSelected) : defaultRenderItem(item, isSelected)}
-                </button>
-              );
-            })}
-          </div>
+          {loading ? (
+            <div className="flex items-center justify-center h-32">
+              <div className="text-gray-500">Загрузка...</div>
+            </div>
+          ) : error ? (
+            <div className="flex items-center justify-center h-32">
+              <div className="text-red-500 text-center">
+                <div className="mb-2">⚠️</div>
+                <div>{error}</div>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-1">
+              {filteredItems.map((item) => {
+                const isSelected = selectedValue === item.value || selectedValue === item.label;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => onSelect(item)}
+                    disabled={item.disabled}
+                    className={`${item.disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
+                  >
+                    {renderItem ? renderItem(item, isSelected) : defaultRenderItem(item, isSelected)}
+                  </button>
+                );
+              })}
+              {filteredItems.length === 0 && !loading && (
+                <div className="text-center text-gray-500 py-4">
+                  Ничего не найдено
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Пользовательский ввод */}

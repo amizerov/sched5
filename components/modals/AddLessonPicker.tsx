@@ -15,6 +15,13 @@ export interface LessonData {
   prepods: string[];
   auditoriya: string;
   groups: string[];
+  hours?: number; // Часы для текущего типа занятия
+  hoursData?: { // Информация о часах по всем типам
+    lect: number;
+    sem: number;
+    lab: number;
+    pract: number;
+  };
 }
 
 export interface AddLessonPickerProps {
@@ -22,6 +29,11 @@ export interface AddLessonPickerProps {
   onClose: () => void;
   onSubmit: (lessonData: LessonData) => void;
   editingLesson?: LessonData & { id: string } | null;
+  // Параметры для загрузки предметов из БД
+  facultyId?: number;  // Изменено на ID факультета
+  course?: string;
+  studyYear?: string;
+  semester?: string;
 }
 
 export interface WindowState {
@@ -42,7 +54,11 @@ export default function AddLessonPicker({
   isOpen,
   onClose,
   onSubmit,
-  editingLesson
+  editingLesson,
+  facultyId,
+  course,
+  studyYear,
+  semester
 }: AddLessonPickerProps) {
   const [windowState, setWindowState] = useState<WindowState>(DEFAULT_STATE);
   const [isDragging, setIsDragging] = useState(false);
@@ -59,7 +75,9 @@ export default function AddLessonPicker({
     lessonType: editingLesson?.lessonType || 'Лекция',
     prepods: editingLesson?.prepods || [],
     auditoriya: editingLesson?.auditoriya || '',
-    groups: editingLesson?.groups || []
+    groups: editingLesson?.groups || [],
+    hours: editingLesson?.hours || 0,
+    hoursData: editingLesson?.hoursData || { lect: 0, sem: 0, lab: 0, pract: 0 }
   }));
   
   const [isSubjectPickerOpen, setIsSubjectPickerOpen] = useState(false);
@@ -111,7 +129,9 @@ export default function AddLessonPicker({
         lessonType: editingLesson.lessonType,
         prepods: editingLesson.prepods,
         auditoriya: editingLesson.auditoriya,
-        groups: editingLesson.groups || []
+        groups: editingLesson.groups || [],
+        hours: editingLesson.hours || 0,
+        hoursData: editingLesson.hoursData || { lect: 0, sem: 0, lab: 0, pract: 0 }
       });
     } else {
       setFormData({
@@ -122,7 +142,9 @@ export default function AddLessonPicker({
         lessonType: 'Лекция',
         prepods: [],
         auditoriya: '',
-        groups: []
+        groups: [],
+        hours: 0,
+        hoursData: { lect: 0, sem: 0, lab: 0, pract: 0 }
       });
     }
   }, [editingLesson]);
@@ -155,10 +177,42 @@ export default function AddLessonPicker({
     }));
   };
 
-  const selectSubject = (subject: string) => {
+  // Функция для получения часов по типу занятия
+  const getHoursForLessonType = (lessonType: string, hoursData?: { lect: number; sem: number; lab: number; pract: number }): number => {
+    if (!hoursData) return 0;
+    
+    switch (lessonType) {
+      case 'Лекция':
+        return hoursData.lect;
+      case 'Семинар':
+        return hoursData.sem;
+      case 'Лабораторная работа':
+        return hoursData.lab;
+      case 'Практикум':
+        return hoursData.pract;
+      default:
+        return 0;
+    }
+  };
+
+  // Обновление часов при изменении типа занятия
+  const updateHoursForLessonType = (lessonType: string) => {
+    const hours = getHoursForLessonType(lessonType, formData.hoursData);
     setFormData(prev => ({
       ...prev,
-      subject: subject
+      lessonType,
+      hours
+    }));
+  };
+
+  const selectSubject = (subject: string, hours?: { lect: number; sem: number; lab: number; pract: number }) => {
+    const currentHours = hours ? getHoursForLessonType(formData.lessonType, hours) : 0;
+    
+    setFormData(prev => ({
+      ...prev,
+      subject: subject,
+      hoursData: hours || { lect: 0, sem: 0, lab: 0, pract: 0 },
+      hours: currentHours
     }));
     setIsSubjectPickerOpen(false);
   };
@@ -355,8 +409,8 @@ export default function AddLessonPicker({
               </div>
             </div>
 
-            {/* Предмет и тип занятия */}
-            <div className="grid grid-cols-5 gap-3">
+            {/* Предмет, тип занятия и часы */}
+            <div className="grid grid-cols-6 gap-3">
               <div className="col-span-3">
                 <label className="block text-sm font-medium text-gray-700 mb-1">
                   Предмет
@@ -375,17 +429,43 @@ export default function AddLessonPicker({
                 </label>
                 <select
                   value={formData.lessonType}
-                  onChange={(e) => handleInputChange('lessonType', e.target.value)}
+                  onChange={(e) => updateHoursForLessonType(e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
-                  <option value="Лекция">Лекция</option>
-                  <option value="Семинар">Семинар</option>
-                  <option value="Практикум">Практикум</option>
-                  <option value="Лабораторная работа">Лабораторная работа</option>
-                  <option value="Зачет">Зачет</option>
-                  <option value="Экзамен">Экзамен</option>
-                  <option value="Консультация">Консультация</option>
+                  <option value="Лекция">
+                    Лекция {formData.hoursData ? `(${formData.hoursData.lect}ч)` : ''}
+                  </option>
+                  <option value="Семинар">
+                    Семинар {formData.hoursData ? `(${formData.hoursData.sem}ч)` : ''}
+                  </option>
+                  <option value="Практикум">
+                    Практикум {formData.hoursData ? `(${formData.hoursData.pract}ч)` : ''}
+                  </option>
+                  <option value="Лабораторная работа">
+                    Лабораторная работа {formData.hoursData ? `(${formData.hoursData.lab}ч)` : ''}
+                  </option>
+                  <option value="Зачет">
+                    Зачет
+                  </option>
+                  <option value="Экзамен">
+                    Экзамен
+                  </option>
+                  <option value="Консультация">
+                    Консультация
+                  </option>
                 </select>
+              </div>
+              <div className="col-span-1">
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Часов
+                </label>
+                <input
+                  type="number"
+                  value={formData.hours || 0}
+                  readOnly
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md bg-gray-50 text-gray-600 text-center"
+                  title={`Часов на ${formData.lessonType.toLowerCase()}`}
+                />
               </div>
             </div>
 
@@ -510,7 +590,12 @@ export default function AddLessonPicker({
 
         {/* Статусная строка */}
         <div className="px-4 py-2 bg-gray-50 border-t border-gray-200 text-xs text-gray-600 flex justify-between rounded-b-lg">
-          <span>Занятие: {formData.subject || 'не указано'}</span>
+          <span>
+            {formData.subject 
+              ? `${formData.subject} • ${formData.lessonType} • ${formData.hours}ч`
+              : 'Занятие: не указано'
+            }
+          </span>
           <span>{windowState.width}×{windowState.height}</span>
         </div>
 
@@ -530,10 +615,13 @@ export default function AddLessonPicker({
       <SubjectPicker
         isOpen={isSubjectPickerOpen}
         onClose={() => setIsSubjectPickerOpen(false)}
-        onSelect={(subject) => {
-          selectSubject(subject);
-          setIsSubjectPickerOpen(false);
+        onSelect={(subject, hours) => {
+          selectSubject(subject, hours);
         }}
+        facultyId={facultyId}
+        course={course}
+        studyYear={studyYear}
+        semester={semester}
       />
 
       {/* PrepodPicker */}

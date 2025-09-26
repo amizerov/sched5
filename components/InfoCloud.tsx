@@ -64,22 +64,36 @@ export default function InfoCloud({
 
   return (
     <div className="fixed top-4 right-4 z-[9999] animate-bounce">
-      <div className={`relative ${styles.container} border-2 rounded-xl px-4 py-3 shadow-lg max-w-sm`}>
+      {/* Прозрачная область для закрытия по клику в любом месте экрана */}
+      <div 
+        className="fixed inset-0 z-[9998]" 
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      
+      <div 
+        className={`relative z-[9999] ${styles.container} border-2 rounded-xl px-4 py-3 shadow-lg max-w-sm cursor-pointer`}
+        onClick={onClose}
+      >
         {/* Хвостик облака */}
         <div className={`absolute -bottom-2 left-6 w-4 h-4 ${styles.tail} border-r-2 border-b-2 transform rotate-45`}></div>
         
         {/* Содержимое */}
         <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-1">
             <div className="text-xl">{styles.icon}</div>
             <p className={`${styles.text} font-medium text-sm`}>
               {message}
             </p>
           </div>
           <button
-            onClick={onClose}
-            className="text-gray-400 hover:text-gray-600 font-bold text-lg leading-none"
+            onClick={(e) => {
+              e.stopPropagation()
+              onClose()
+            }}
+            className="flex-shrink-0 text-gray-400 hover:text-gray-600 font-bold text-lg leading-none transition-colors"
             style={{ fontSize: '16px', lineHeight: '1' }}
+            title="Закрыть"
           >
             ×
           </button>
@@ -101,7 +115,19 @@ export function ValidationErrorCloud({ isVisible, errors, onClose }: ValidationE
 
   return (
     <div className="fixed top-4 right-4 z-50 max-w-md">
-      <div className="bg-red-50 border-2 border-red-200 rounded-xl px-4 py-3 shadow-lg">
+      {/* Прозрачная область для закрытия по клику */}
+      {onClose && (
+        <div 
+          className="fixed inset-0 z-40" 
+          onClick={onClose}
+          aria-hidden="true"
+        />
+      )}
+      
+      <div 
+        className="relative z-50 bg-red-50 border-2 border-red-200 rounded-xl px-4 py-3 shadow-lg cursor-pointer"
+        onClick={onClose}
+      >
         <div className="text-red-800">
           <h3 className="font-medium mb-2">Необходимо исправить ошибки:</h3>
           <ul className="list-disc list-inside space-y-1">
@@ -112,9 +138,13 @@ export function ValidationErrorCloud({ isVisible, errors, onClose }: ValidationE
         </div>
         {onClose && (
           <button
-            onClick={onClose}
-            className="absolute top-2 right-2 text-red-400 hover:text-red-600 font-bold text-lg leading-none"
+            onClick={(e) => {
+              e.stopPropagation()
+              onClose()
+            }}
+            className="absolute top-2 right-2 text-red-400 hover:text-red-600 font-bold text-lg leading-none transition-colors"
             style={{ fontSize: '16px', lineHeight: '1' }}
+            title="Закрыть"
           >
             ×
           </button>
@@ -130,34 +160,77 @@ interface OperationMessageCloudProps {
   isVisible: boolean
   message: string
   onClose?: () => void
+  autoClose?: boolean
+  autoCloseDelay?: number
 }
 
-export function OperationMessageCloud({ isVisible, message, onClose }: OperationMessageCloudProps) {
+export function OperationMessageCloud({ 
+  isVisible, 
+  message, 
+  onClose,
+  autoClose = true,
+  autoCloseDelay = 5000 
+}: OperationMessageCloudProps) {
   const isError = message.includes('Ошибка') || message.includes('исправьте')
+  
+  // Автозакрытие через заданное время
+  useEffect(() => {
+    if (isVisible && autoClose && onClose) {
+      const timer = setTimeout(() => {
+        onClose()
+      }, autoCloseDelay)
+
+      return () => clearTimeout(timer)
+    }
+  }, [isVisible, autoClose, autoCloseDelay, onClose])
   
   if (!isVisible || !message) return null
 
   return (
     <div className="fixed top-4 right-4 z-50 max-w-md">
-      <div className={`rounded-xl px-4 py-3 shadow-lg border-2 ${
-        isError ? 'bg-red-50 border-red-200' : 'bg-green-50 border-green-200'
-      }`}>
-        <p className={`text-sm font-medium ${
-          isError ? 'text-red-800' : 'text-green-800'
-        }`}>
-          {message}
-        </p>
-        {onClose && (
-          <button
-            onClick={onClose}
-            className={`absolute top-2 right-2 font-bold text-lg leading-none ${
-              isError ? 'text-red-400 hover:text-red-600' : 'text-green-400 hover:text-green-600'
-            }`}
-            style={{ fontSize: '16px', lineHeight: '1' }}
-          >
-            ×
-          </button>
-        )}
+      {/* Прозрачная область для закрытия по клику */}
+      <div 
+        className="fixed inset-0 z-40" 
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      
+      <div 
+        className={`relative z-50 rounded-xl px-4 py-3 shadow-lg border-2 cursor-pointer ${
+          isError ? 'bg-red-50 border-red-200' : 'bg-green-50 border-green-200'
+        }`}
+        onClick={onClose}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex-1">
+            <p className={`text-sm font-medium ${
+              isError ? 'text-red-800' : 'text-green-800'
+            }`}>
+              {message}
+            </p>
+          </div>
+          
+          {/* Кнопка закрытия */}
+          {onClose && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation()
+                onClose()
+              }}
+              className={`flex-shrink-0 font-bold text-lg leading-none transition-colors ${
+                isError 
+                  ? 'text-red-400 hover:text-red-600' 
+                  : 'text-green-400 hover:text-green-600'
+              }`}
+              style={{ fontSize: '16px', lineHeight: '1' }}
+              title="Закрыть"
+            >
+              ×
+            </button>
+          )}
+        </div>
+        
+        {/* Хвостик облака */}
         <div className={`absolute -bottom-2 right-6 w-4 h-4 border-r-2 border-b-2 transform rotate-45 ${
           isError ? 'bg-red-50 border-red-200' : 'bg-green-50 border-green-200'
         }`}></div>

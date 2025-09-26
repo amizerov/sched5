@@ -22,6 +22,7 @@ export const dynamic = 'force-dynamic' // Для интерактивного к
 // Типы данных на основе структуры БД
 interface ScheduleFormData {
   facultet: string
+  facultetId: number  // Добавляем ID факультета
   subject: string
   lessonType: string
   hours: string
@@ -32,6 +33,12 @@ interface ScheduleFormData {
   groups: string[]
   auditoriya: string
   prepods: string[]
+  hoursData?: { // Информация о часах по всем типам
+    lect: number;
+    sem: number;
+    lab: number;
+    pract: number;
+  };
 }
 
 interface ScheduleSlot {
@@ -146,6 +153,7 @@ function ScheduleContent() {
   
   const [formData, setFormData] = useState<ScheduleFormData>({
     facultet: 'Физический факультет',
+    facultetId: 1, // ID по умолчанию для Физического факультета
     subject: '',
     lessonType: 'Лекция',
     hours: '',
@@ -155,7 +163,8 @@ function ScheduleContent() {
     weeks: 18, // По умолчанию 18 недель
     groups: [],
     auditoriya: '',
-    prepods: []
+    prepods: [],
+    hoursData: { lect: 0, sem: 0, lab: 0, pract: 0 }
   })
 
   const [isNotificationVisible, setIsNotificationVisible] = useState(false)
@@ -237,7 +246,8 @@ function ScheduleContent() {
   const handleFacultySelect = (faculty: Faculty) => {
     setFormData(prev => ({
       ...prev,
-      facultet: faculty.Firm_Name
+      facultet: faculty.Firm_Name,
+      facultetId: faculty.Nfirm
     }));
     setIsFacultyModalOpen(false);
   };
@@ -271,14 +281,50 @@ function ScheduleContent() {
     }))
   }
 
-  const selectSubject = (subject: string) => {
+  // Функция для получения часов по типу занятия
+  const getHoursForLessonType = (lessonType: string, hoursData?: { lect: number; sem: number; lab: number; pract: number }): number => {
+    if (!hoursData) return 0;
+    
+    switch (lessonType) {
+      case 'Лекция':
+        return hoursData.lect;
+      case 'Семинар':
+        return hoursData.sem;
+      case 'Лабораторная работа':
+        return hoursData.lab;
+      case 'Практикум':
+        return hoursData.pract;
+      default:
+        return 0;
+    }
+  };
+
+  const selectSubject = (subject: string, hours?: { lect: number; sem: number; lab: number; pract: number }) => {
+    const currentHours = hours ? getHoursForLessonType(formData.lessonType, hours) : 0;
+    
     setFormData(prev => ({
       ...prev,
-      subject: subject
+      subject: subject,
+      hoursData: hours || { lect: 0, sem: 0, lab: 0, pract: 0 },
+      hours: currentHours.toString()
     }))
     setIsSubjectPickerOpen(false)
     setValidationState(null)
     setOperationMessage('')
+  }
+
+  // Обновление часов при изменении типа занятия
+  const updateHoursForLessonType = (field: keyof ScheduleFormData, value: any) => {
+    if (field === 'lessonType') {
+      const hours = getHoursForLessonType(value, formData.hoursData);
+      setFormData(prev => ({
+        ...prev,
+        [field]: value,
+        hours: hours.toString()
+      }));
+    } else {
+      handleInputChange(field, value);
+    }
   }
 
   const getCurrentTimeSlots = (): TimeSlot[] => {
@@ -524,13 +570,21 @@ function ScheduleContent() {
             <div>
               <select
                 value={formData.lessonType}
-                onChange={(e) => handleInputChange('lessonType', e.target.value)}
+                onChange={(e) => updateHoursForLessonType('lessonType', e.target.value)}
                 className="w-full px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm cursor-pointer"
               >
-                <option value="Лекция">Лекция</option>
-                <option value="Семинар">Семинар</option>
-                <option value="Лабораторная">Лабораторная</option>
-                <option value="Практика">Практика</option>
+                <option value="Лекция">
+                  Лекция {formData.hoursData ? `(${formData.hoursData.lect}ч)` : ''}
+                </option>
+                <option value="Семинар">
+                  Семинар {formData.hoursData ? `(${formData.hoursData.sem}ч)` : ''}
+                </option>
+                <option value="Лабораторная работа">
+                  Лабораторная работа {formData.hoursData ? `(${formData.hoursData.lab}ч)` : ''}
+                </option>
+                <option value="Практикум">
+                  Практикум {formData.hoursData ? `(${formData.hoursData.pract}ч)` : ''}
+                </option>
                 <option value="Зачет">Зачет</option>
                 <option value="Экзамен">Экзамен</option>
               </select>
@@ -870,10 +924,13 @@ function ScheduleContent() {
         <SubjectPicker
           isOpen={isSubjectPickerOpen}
           onClose={() => setIsSubjectPickerOpen(false)}
-          onSelect={(subject) => {
-            selectSubject(subject);
-            setIsSubjectPickerOpen(false);
+          onSelect={(subject, hours) => {
+            selectSubject(subject, hours);
           }}
+          facultyId={formData.facultetId}
+          course={formData.course}
+          studyYear={formData.year}
+          semester={formData.semester}
         />
 
         {/* PrepodPicker */}
@@ -926,6 +983,10 @@ function ScheduleContent() {
         }}
         onSubmit={handleAddLessonSubmit}
         editingLesson={editingLesson}
+        facultyId={formData.facultetId}
+        course={formData.course}
+        studyYear={formData.year}
+        semester={formData.semester}
       />
 
       {/* Модальное окно выбора аудитории */}
@@ -951,6 +1012,7 @@ function ScheduleContent() {
       <OperationMessageCloud
         isVisible={!!operationMessage}
         message={operationMessage}
+        onClose={() => setOperationMessage('')}
       />
     </div>
   )
