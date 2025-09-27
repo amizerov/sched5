@@ -7,7 +7,7 @@ import { getSubjects, Subject } from '@/lib/subjects';
 interface SubjectPickerProps {
   isOpen: boolean;
   onClose: () => void;
-  onSelect: (subject: string, hours?: { lect: number; sem: number; lab: number; pract: number }) => void;
+  onSelect: (subject: string, hours?: { lect: number; sem: number; lab: number; pract: number }, subjectId?: number) => void;
   selectedValue?: string;
   subjects?: string[]; // Опциональный - статичный список
   // Параметры для загрузки из БД
@@ -121,21 +121,28 @@ export default function SubjectPicker({
   const handleSelect = (item: PickerItem) => {
     const subjectData = subjectsData.find(s => (s.Display_Name || s.Subject_Name) === item.value);
     
+    console.log('DEBUG SubjectPicker handleSelect:', {
+      item,
+      subjectData,
+      hasSubjectId: subjectData?.Subject_ID
+    });
+    
     if (subjectData) {
-      // Передаем предмет с информацией о часах, используя исходное название для совместимости
+      // Передаем предмет с информацией о часах и ID предмета
       onSelect(subjectData.Subject_Name, {
         lect: subjectData.Lect_Hours,
         sem: subjectData.Sem_Hours,
         lab: subjectData.Lab_Hours,
         pract: subjectData.Pract_Hours
-      });
+      }, subjectData.Subject_ID);
     } else {
-      // Передаем только название предмета
+      // Передаем только название предмета (без ID для кастомного ввода)
       onSelect(item.value);
     }
   };
 
   const handleCustomInput = (value: string) => {
+    // Для кастомного ввода ID предмета не передается
     onSelect(value);
   };
 

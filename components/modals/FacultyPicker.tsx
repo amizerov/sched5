@@ -1,15 +1,13 @@
 'use client';
 
+import { useState, useEffect } from 'react';
 import PickerBase, { PickerItem } from './PickerBase';
 import { getFaculties, Faculty } from '@/app/groups/actions';
-
-// Список факультетов
-const FACULTIES_LIST: Faculty[] = await getFaculties();
 
 interface SelectFacultyModalProps {
   isOpen: boolean;
   onClose: () => void;
-  faculties?: Faculty[]; // Опциональный - если не передан, используем FACULTIES_LIST
+  faculties?: Faculty[]; // Опциональный - если не передан, загружаем через getFaculties
   onSelect: (faculty: Faculty) => void;
   selectedFacName: string;
 }
@@ -21,8 +19,71 @@ export default function SelectFacultyModal({
   onSelect, 
   selectedFacName 
 }: SelectFacultyModalProps) {
-  // Используем переданные факультеты или дефолтные
-  const facultiesToUse = faculties || FACULTIES_LIST;
+  const [loadedFaculties, setLoadedFaculties] = useState<Faculty[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string>('');
+
+  // Загружаем факультеты если они не переданы через пропсы и модалка открыта
+  useEffect(() => {
+    if (isOpen && !faculties) {
+      const loadFaculties = async () => {
+        try {
+          setIsLoading(true);
+          setError('');
+          const facultiesData = await getFaculties();
+          setLoadedFaculties(facultiesData);
+        } catch (err) {
+          setError('Ошибка загрузки факультетов');
+          console.error('Error loading faculties:', err);
+        } finally {
+          setIsLoading(false);
+        }
+      };
+
+      loadFaculties();
+    }
+  }, [isOpen, faculties]);
+
+  // Используем переданные факультеты или загруженные
+  const facultiesToUse = faculties || loadedFaculties;
+
+  // Если загружаем данные, показываем состояние загрузки
+  if (isLoading) {
+    return (
+      <PickerBase
+        isOpen={isOpen}
+        onClose={onClose}
+        title="Выберите факультет"
+        items={[]}
+        onSelect={() => {}}
+        selectedValue=""
+        searchPlaceholder="Загрузка..."
+        storageKey="selectFacultyModal"
+        defaultSize={{ width: 500, height: 400 }}
+        allowCustomInput={false}
+        loading={true}
+      />
+    );
+  }
+
+  // Если ошибка загрузки
+  if (error) {
+    return (
+      <PickerBase
+        isOpen={isOpen}
+        onClose={onClose}
+        title="Выберите факультет"
+        items={[]}
+        onSelect={() => {}}
+        selectedValue=""
+        searchPlaceholder="Ошибка загрузки"
+        storageKey="selectFacultyModal"
+        defaultSize={{ width: 500, height: 400 }}
+        allowCustomInput={false}
+        error={error}
+      />
+    );
+  }
 
   // Конвертируем Faculty в PickerItem формат
   const items: PickerItem[] = facultiesToUse.map((faculty) => ({

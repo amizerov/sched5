@@ -2,7 +2,7 @@
 
 import { useState, useTransition, useEffect } from 'react'
 import Link from 'next/link'
-import { saveScheduleTemplate, validateScheduleData } from './actions'
+import { saveScheduleTemplate, validateScheduleData, saveSeriesToDatabase, SeriesData } from './actions'
 import RoomPicker from '@/components/modals/RoomPicker'
 import SubjectPicker from '@/components/modals/SubjectPicker'
 import PrepodPicker from '@/components/modals/PrepodPicker'
@@ -23,6 +23,7 @@ interface ScheduleFormData {
   facultetId: number  // Добавляем ID факультета
   typeBusiness: number // Тип обучения (бакалавр, магистр, специалист)
   subject: string
+  subjectId?: number // Добавляем ID предмета
   lessonType: string
   hours: string
   course: string
@@ -32,6 +33,7 @@ interface ScheduleFormData {
   groups: string[]
   auditoriya: string
   prepods: string[]
+  prepodIds: number[] // Добавляем ID преподавателей
   hoursData?: { // Информация о часах по всем типам
     lect: number;
     sem: number;
@@ -68,6 +70,7 @@ function ScheduleContent() {
     facultetId: 0,
     typeBusiness: 1, // По умолчанию Бакалавр
     subject: '',
+    subjectId: undefined,
     lessonType: 'Лекция',
     hours: '',
     course: '1-ый',
@@ -77,6 +80,7 @@ function ScheduleContent() {
     groups: [],
     auditoriya: '',
     prepods: [],
+    prepodIds: [],
     hoursData: { lect: 0, sem: 0, lab: 0, pract: 0 }
   })
 
@@ -192,10 +196,14 @@ function ScheduleContent() {
   }
 
   const removePrepod = (prepod: string) => {
-    setFormData(prev => ({
-      ...prev,
-      prepods: prev.prepods.filter(p => p !== prepod)
-    }))
+    setFormData(prev => {
+      const prepodIndex = prev.prepods.indexOf(prepod);
+      return {
+        ...prev,
+        prepods: prev.prepods.filter(p => p !== prepod),
+        prepodIds: prepodIndex >= 0 ? prev.prepodIds.filter((_, index) => index !== prepodIndex) : prev.prepodIds
+      };
+    });
   }
 
   // Функция для получения часов по типу занятия
@@ -216,12 +224,13 @@ function ScheduleContent() {
     }
   };
 
-  const selectSubject = (subject: string, hours?: { lect: number; sem: number; lab: number; pract: number }) => {
+  const selectSubject = (subject: string, hours?: { lect: number; sem: number; lab: number; pract: number }, subjectId?: number) => {
     const currentHours = hours ? getHoursForLessonType(formData.lessonType, hours) : 0;
     
     setFormData(prev => ({
       ...prev,
       subject: subject,
+      subjectId: subjectId,
       hoursData: hours || { lect: 0, sem: 0, lab: 0, pract: 0 },
       hours: currentHours.toString()
     }))
@@ -267,7 +276,8 @@ function ScheduleContent() {
   const generateSchedule = async () => {
     startTransition(async () => {
       // Валидация на сервере
-      const validation = await validateScheduleData(formData)
+      const seriesData = convertToSeriesData(formData);
+      const validation = await validateScheduleData(seriesData)
       
       if (!validation.isValid) {
         setValidationState(validation)
@@ -303,7 +313,7 @@ function ScheduleContent() {
       newSeries.sort((a, b) => a.date.getTime() - b.date.getTime())
 
       // Сохранение шаблона и переход к редактируемому списку
-      const result = await saveScheduleTemplate(formData, selectedSlots)
+      const result = await saveScheduleTemplate(seriesData, selectedSlots)
       
       if (result.success) {
         setSeriesLessons(newSeries)
@@ -399,6 +409,57 @@ function ScheduleContent() {
     showNotification('Занятие удалено')
   }
 
+  // Функция преобразования ScheduleFormData в SeriesData
+  const convertToSeriesData = (formData: ScheduleFormData): SeriesData => {
+    return {
+      facultet: formData.facultet,
+      facultetId: formData.facultetId,
+      subject: formData.subject,
+      subjectId: formData.subjectId,
+      lessonType: formData.lessonType,
+      hours: formData.hours,
+      course: formData.course,
+      year: formData.year,
+      semester: formData.semester,
+      weeks: formData.weeks,
+      groups: formData.groups,
+      auditoriya: formData.auditoriya,
+      prepods: formData.prepods,
+      prepodIds: formData.prepodIds,
+      typeBusiness: formData.typeBusiness
+    };
+  };
+
+  const handleSaveSeries = async () => {
+    if (lessonRecords.length === 0) {
+      setOperationMessage('Нет занятий для сохранения')
+      return
+    }
+
+    startTransition(async () => {
+      try {
+        const seriesData = convertToSeriesData(formData);
+        const result = await saveSeriesToDatabase(seriesData, lessonRecords)
+        
+        if (result.success) {
+          setOperationMessage(result.message)
+          showNotification('Серия успешно сохранена в базу данных!')
+          
+          // Через 3 секунды перенаправляем на список серий
+          setTimeout(() => {
+            window.location.href = '/schedule/series'
+          }, 3000)
+          
+        } else {
+          setOperationMessage('Ошибка сохранения: ' + result.message)
+        }
+        
+      } catch (error) {
+        setOperationMessage('Ошибка при сохранении серии: ' + (error instanceof Error ? error.message : 'Неизвестная ошибка'))
+      }
+    })
+  }
+
   if (isLoading) {
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center">
@@ -425,7 +486,7 @@ function ScheduleContent() {
 
         {/* Главный заголовок */}
         <div className="text-center mb-4">
-          <h1 className="text-3xl font-bold text-gray-900">Создание серии мероприятий</h1>
+          <h1 className="text-3xl font-bold text-gray-900">Создание серии занятий</h1>
           <p className="text-sm text-gray-600 mt-1">Факультет: {formData.facultet}</p>
         </div>
 
@@ -668,6 +729,7 @@ function ScheduleContent() {
             onDelete={deleteLessonRecord}
             onAdd={() => setIsAddLessonPickerOpen(true)}
             onBackToTemplate={() => setCurrentStep('template')}
+            onSaveSeries={handleSaveSeries}
           />
         ) : null}
 
@@ -675,8 +737,8 @@ function ScheduleContent() {
         <SubjectPicker
           isOpen={isSubjectPickerOpen}
           onClose={() => setIsSubjectPickerOpen(false)}
-          onSelect={(subject, hours) => {
-            selectSubject(subject, hours);
+          onSelect={(subject, hours, subjectId) => {
+            selectSubject(subject, hours, subjectId);
           }}
           facultyId={formData.facultetId}
           course={formData.course}
@@ -689,12 +751,13 @@ function ScheduleContent() {
         <PrepodPicker
           isOpen={isPrepodPickerOpen}
           onClose={() => setIsPrepodPickerOpen(false)}
-          onSelect={(prepod) => {
+          onSelect={(prepod, prepodId) => {
             // Добавляем сразу в список, если еще нет
             if (!formData.prepods.includes(prepod)) {
               setFormData(prev => ({
                 ...prev,
-                prepods: [...prev.prepods, prepod]
+                prepods: [...prev.prepods, prepod],
+                prepodIds: [...prev.prepodIds, ...(prepodId ? [prepodId] : [])]
               }));
             }
             setIsPrepodPickerOpen(false);

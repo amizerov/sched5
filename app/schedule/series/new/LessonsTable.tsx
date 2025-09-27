@@ -21,6 +21,7 @@ interface LessonsTableProps {
   onDelete: (id: string) => void
   onAdd: () => void
   onBackToTemplate: () => void
+  onSaveSeries?: () => void
 }
 
 export default function LessonsTable({
@@ -28,7 +29,8 @@ export default function LessonsTable({
   onEdit,
   onDelete,
   onAdd,
-  onBackToTemplate
+  onBackToTemplate,
+  onSaveSeries
 }: LessonsTableProps) {
   const [deleteAlert, setDeleteAlert] = useState<{
     isOpen: boolean;
@@ -78,6 +80,14 @@ export default function LessonsTable({
           >
             Добавить занятие
           </button>
+          {onSaveSeries && lessons.length > 0 && (
+            <button
+              onClick={onSaveSeries}
+              className="px-4 py-1.5 bg-green-600 text-white font-medium rounded-md hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 text-sm cursor-pointer"
+            >
+              💾 Сохранить серию
+            </button>
+          )}
         </div>
       </div>
 

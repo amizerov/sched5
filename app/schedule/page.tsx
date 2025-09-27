@@ -57,36 +57,14 @@ export default function SchedulePage() {
             <label className="block text-sm font-medium text-gray-700 mb-2">
               Факультет
             </label>
-            <button
-              onClick={() => setIsFacultyModalOpen(true)}
-              className="w-full px-4 py-3 text-left border border-gray-300 rounded-md bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-            >
-              {selectedFaculty || 'Выберите факультет'}
-            </button>
-          </div>
-
-          {/* Информация о выбранном факультете */}
-          {selectedFaculty && (
-            <div className="mt-4 p-4 bg-blue-50 rounded-md">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center">
-                  <span className="text-blue-800 font-medium">Выбран факультет:</span>
-                  <span className="ml-2 text-blue-900">{selectedFaculty}</span>
-                  <span className="ml-2 text-blue-600">(ID: {selectedFacultyId})</span>
-                </div>
-                <button
-                  onClick={clearFacultySelection}
-                  className="text-blue-600 hover:text-blue-800 text-sm underline"
-                  title="Изменить факультет"
-                >
-                  Изменить
-                </button>
-              </div>
-            </div>
-          )}
+          <button
+            onClick={() => setIsFacultyModalOpen(true)}
+            className="w-full px-4 py-3 text-left border border-gray-300 rounded-md bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+          >
+            {selectedFaculty || 'Выберите факультет'}
+          </button>
         </div>
-
-        {/* Модули системы */}
+      </div>        {/* Модули системы */}
         {selectedFaculty && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-3xl mx-auto">
             {/* Серии занятий */}

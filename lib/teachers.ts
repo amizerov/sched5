@@ -3,6 +3,7 @@
 import { sql } from '@/lib/db'
 
 export interface Teacher {
+  prepod_id: number  // Добавляем ID преподавателя
   Last_Name: string
   First_Name: string
   Second_Name: string
@@ -10,6 +11,7 @@ export interface Teacher {
 }
 
 export interface TeacherDisplay {
+  id: number  // Добавляем ID
   fullName: string
   initials: string
   years: number
@@ -30,6 +32,7 @@ export async function getTeachers(facultyId: number, subjectName: string): Promi
       const initials = `${teacher.Last_Name.trim()} ${firstInitial}.${secondInitial}.`
       
       return {
+        id: teacher.prepod_id,
         fullName,
         initials,
         years: teacher.Count_Years

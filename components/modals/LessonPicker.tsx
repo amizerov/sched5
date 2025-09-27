@@ -186,7 +186,7 @@ export default function LessonPicker({
     }));
   };
 
-  const selectSubject = (subject: string, hours?: { lect: number; sem: number; lab: number; pract: number }) => {
+  const selectSubject = (subject: string, hours?: { lect: number; sem: number; lab: number; pract: number }, subjectId?: number) => {
     setFormData(prev => ({
       ...prev,
       subject: subject
@@ -194,7 +194,7 @@ export default function LessonPicker({
     setIsSubjectPickerOpen(false);
   };
 
-  const selectPrepod = (prepod: string) => {
+  const selectPrepod = (prepod: string, prepodId?: number) => {
     if (!formData.prepods.includes(prepod)) {
       setFormData(prev => ({
         ...prev,
@@ -579,8 +579,8 @@ export default function LessonPicker({
       <SubjectPicker
         isOpen={isSubjectPickerOpen}
         onClose={() => setIsSubjectPickerOpen(false)}
-        onSelect={(subject, hours) => {
-          selectSubject(subject, hours);
+        onSelect={(subject, hours, subjectId) => {
+          selectSubject(subject, hours, subjectId);
         }}
         facultyId={facultyId}
         course={course}
@@ -593,8 +593,8 @@ export default function LessonPicker({
       <PrepodPicker
         isOpen={isPrepodPickerOpen}
         onClose={() => setIsPrepodPickerOpen(false)}
-        onSelect={(prepod) => {
-          selectPrepod(prepod);
+        onSelect={(prepod, prepodId) => {
+          selectPrepod(prepod, prepodId);
           setIsPrepodPickerOpen(false);
         }}
         facultyId={facultyId || 1}

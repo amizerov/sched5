@@ -7,7 +7,7 @@ import { getTeachers, TeacherDisplay } from '@/lib/teachers';
 interface PrepodPickerProps {
   isOpen: boolean;
   onClose: () => void;
-  onSelect: (prepod: string) => void;
+  onSelect: (prepod: string, prepodId?: number) => void;
   selectedValue?: string;
   facultyId: number;
   subjectName: string;
@@ -45,20 +45,33 @@ export default function PrepodPicker({
 
   // Конвертируем преподавателей в PickerItem формат
   const items: PickerItem[] = teachers.map((teacher, index) => ({
-    id: index,
+    id: teacher.id, // Используем реальный ID преподавателя
     label: teacher.initials,
     value: teacher.initials,
-    subtitle: `${teacher.years} ${teacher.years === 1 ? 'год' : teacher.years <= 4 ? 'года' : 'лет'} работы`
+    subtitle: `ID: ${teacher.id} • ${teacher.years} ${teacher.years === 1 ? 'год' : teacher.years <= 4 ? 'года' : 'лет'} работы`
   }));
 
   const handleSelect = (item: PickerItem) => {
-    onSelect(item.value);
+    // Находим преподавателя по ID для передачи его данных
+    const teacher = teachers.find(t => t.id === item.id);
+    
+    console.log('DEBUG PrepodPicker handleSelect:', {
+      item,
+      teacher,
+      hasTeacherId: teacher?.id
+    });
+    
+    if (teacher) {
+      onSelect(item.value, teacher.id);
+    } else {
+      onSelect(item.value); // Без ID для кастомного ввода
+    }
   };
 
   const handleCustomInput = (value: string) => {
     // Добавляем точки если их нет (простая валидация ФИО)
     const formatted = value.includes('.') ? value : `${value} И.О.`;
-    onSelect(formatted);
+    onSelect(formatted); // Без ID для кастомного ввода
   };
 
   return (
