@@ -47,7 +47,7 @@ export default function Home() {
             </div>
           </Link>
 
-          <Link href="/schedule">
+          <Link href="/schedule/series/new">
             <div className="w-48 h-48 bg-gradient-to-br from-blue-400 to-blue-600 hover:from-blue-500 hover:to-blue-700 rounded-lg shadow-lg hover:shadow-xl transition-all duration-200 cursor-pointer flex flex-col items-center justify-center text-white group">
               <div className="text-6xl mb-4 group-hover:scale-110 transition-transform duration-200">
                 📅
