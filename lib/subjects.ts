@@ -24,14 +24,16 @@ export async function getSubjects(
   facultyId: number,
   yearEnter: number,
   yearStudy: number,
-  semester: number
+  semester: number,
+  typeBusinessId: number = 1
 ): Promise<{ success: boolean; subjects?: Subject[]; error?: string }> {
   try {
     console.log('Вызов getSubjects с параметрами:', {
       facultyId,
       yearEnter,
       yearStudy,
-      semester
+      semester,
+      typeBusinessId
     });
 
     const pool = await getDbPool();
@@ -42,11 +44,8 @@ export async function getSubjects(
     request.input('Year_Enter', sql.Int, yearEnter);    // INT тип
     request.input('Year_Study', sql.Int, yearStudy);    // INT тип
     request.input('Semester', sql.Int, semester);       // INT тип
-    
-    console.log('Выполнение процедуры am_GetSubjects...');
+    request.input('Fk_Type', sql.Int, typeBusinessId);  // INT тип - фильтр по Type_Business.PrK_Type
     const result = await request.execute('am_GetSubjects');
-    
-    console.log('Результат процедуры:', result.recordset);
     
     return {
       success: true,

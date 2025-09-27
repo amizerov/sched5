@@ -11,6 +11,8 @@ import LessonPicker, { LessonData } from '@/components/modals/LessonPicker'
 import InfoCloud, { ValidationErrorCloud, OperationMessageCloud } from '@/components/InfoCloud'
 import LessonsTable, { LessonRecord } from './LessonsTable'
 import ScheduleGrid, { ScheduleSlot, TimeSlot } from './ScheduleGrid'
+import TypeBusiness from '@/components/TypeBusiness'
+import BellScheme, { getTimeSlotsByScheduleId } from '@/components/BellScheme'
 
 // Типы для факультета
 interface Faculty {
@@ -25,6 +27,7 @@ export const dynamic = 'force-dynamic' // Для интерактивного к
 interface ScheduleFormData {
   facultet: string
   facultetId: number  // Добавляем ID факультета
+  typeBusiness: number // Тип обучения (бакалавр, магистр, специалист)
   subject: string
   lessonType: string
   hours: string
@@ -55,64 +58,6 @@ interface SeriesLesson {
   weekNumbers: number[]
 }
 
-interface BellSchedule {
-  id: string
-  name: string
-  timeSlots: TimeSlot[]
-}
-
-// Схемы звонков
-const BELL_SCHEDULES: BellSchedule[] = [
-  {
-    id: 'standard',
-    name: 'Стандартная схема',
-    timeSlots: [
-      { startTime: '08:30', endTime: '10:00' },
-      { startTime: '10:15', endTime: '11:45' },
-      { startTime: '12:00', endTime: '13:30' },
-      { startTime: '14:15', endTime: '15:45' },
-      { startTime: '16:00', endTime: '17:30' },
-      { startTime: '17:45', endTime: '19:15' }
-    ]
-  },
-  {
-    id: 'early',
-    name: 'Ранняя схема',
-    timeSlots: [
-      { startTime: '08:00', endTime: '09:30' },
-      { startTime: '09:45', endTime: '11:15' },
-      { startTime: '11:30', endTime: '13:00' },
-      { startTime: '13:45', endTime: '15:15' },
-      { startTime: '15:30', endTime: '17:00' },
-      { startTime: '17:15', endTime: '18:45' }
-    ]
-  },
-  {
-    id: 'evening',
-    name: 'Вечерняя схема',
-    timeSlots: [
-      { startTime: '18:00', endTime: '19:30' },
-      { startTime: '19:40', endTime: '21:10' },
-      { startTime: '21:20', endTime: '22:50' },
-      { startTime: '23:00', endTime: '00:30' },
-      { startTime: '00:40', endTime: '02:10' },
-      { startTime: '02:20', endTime: '03:50' }
-    ]
-  },
-  {
-    id: 'weekend',
-    name: 'Выходная схема',
-    timeSlots: [
-      { startTime: '09:00', endTime: '10:30' },
-      { startTime: '10:45', endTime: '12:15' },
-      { startTime: '13:00', endTime: '14:30' },
-      { startTime: '14:45', endTime: '16:15' },
-      { startTime: '16:30', endTime: '18:00' },
-      { startTime: '18:15', endTime: '19:45' }
-    ]
-  }
-]
-
 function ScheduleContent() {
   const [isPending, startTransition] = useTransition()
   const [validationState, setValidationState] = useState<{ isValid: boolean; errors: string[] } | null>(null)
@@ -128,7 +73,8 @@ function ScheduleContent() {
   
   const [formData, setFormData] = useState<ScheduleFormData>({
     facultet: 'Физический факультет',
-    facultetId: 1, // ID по умолчанию для Физического факультета
+    facultetId: 3, // ID по умолчанию для Физического факультета
+    typeBusiness: 1, // По умолчанию Бакалавр
     subject: '',
     lessonType: 'Лекция',
     hours: '',
@@ -303,8 +249,7 @@ function ScheduleContent() {
   }
 
   const getCurrentTimeSlots = (): TimeSlot[] => {
-    const currentSchedule = BELL_SCHEDULES.find(schedule => schedule.id === selectedBellSchedule)
-    return currentSchedule ? currentSchedule.timeSlots : BELL_SCHEDULES[0].timeSlots
+    return getTimeSlotsByScheduleId(selectedBellSchedule)
   }
 
   const toggleSlot = (day: number, slot: number, auditoriya?: string) => {
@@ -476,6 +421,10 @@ function ScheduleContent() {
             >
               {formData.facultet || 'Выберите факультет'}
             </button>
+            <TypeBusiness
+              value={formData.typeBusiness}
+              onChange={(value) => handleInputChange('typeBusiness', value)}
+            />
             <select
               value={formData.course}
               onChange={(e) => handleInputChange('course', e.target.value)}
@@ -670,17 +619,10 @@ function ScheduleContent() {
                 <label className="text-sm font-medium text-gray-700">
                   Схема звонков:
                 </label>
-                <select
-                  value={selectedBellSchedule}
-                  onChange={(e) => setSelectedBellSchedule(e.target.value)}
-                  className="px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm cursor-pointer"
-                >
-                  {BELL_SCHEDULES.map(schedule => (
-                    <option key={schedule.id} value={schedule.id}>
-                      {schedule.name}
-                    </option>
-                  ))}
-                </select>
+                <BellScheme
+                  selectedSchedule={selectedBellSchedule}
+                  onScheduleChange={setSelectedBellSchedule}
+                />
               </div>
               <div className="flex gap-2">
                 <button
@@ -733,6 +675,7 @@ function ScheduleContent() {
           course={formData.course}
           studyYear={formData.year}
           semester={formData.semester}
+          typeBusinessId={formData.typeBusiness}
         />
 
         {/* PrepodPicker */}
@@ -749,6 +692,8 @@ function ScheduleContent() {
             }
             setIsPrepodPickerOpen(false);
           }}
+          facultyId={formData.facultetId}
+          subjectName={formData.subject}
         />
 
         {/* GroupPicker */}
@@ -794,6 +739,7 @@ function ScheduleContent() {
         course={formData.course}
         studyYear={formData.year}
         semester={formData.semester}
+        typeBusinessId={formData.typeBusiness}
       />
 
       {/* Модальное окно выбора аудитории */}

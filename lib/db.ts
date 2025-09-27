@@ -21,3 +21,5 @@ export async function getDbPool() {
   }
   return pool;
 }
+
+export { sql };
