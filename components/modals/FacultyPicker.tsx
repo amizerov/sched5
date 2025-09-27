@@ -1,6 +1,5 @@
 'use client';
 
-import { get } from 'http';
 import PickerBase, { PickerItem } from './PickerBase';
 import { getFaculties, Faculty } from '@/app/groups/actions';
 

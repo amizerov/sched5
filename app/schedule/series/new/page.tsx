@@ -1,9 +1,9 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useState, useTransition, useEffect } from 'react'
+import Link from 'next/link'
 import { saveScheduleTemplate, validateScheduleData } from './actions'
 import RoomPicker from '@/components/modals/RoomPicker'
-import FacultyPicker from '@/components/modals/FacultyPicker'
 import SubjectPicker from '@/components/modals/SubjectPicker'
 import PrepodPicker from '@/components/modals/PrepodPicker'
 import GroupPicker from '@/components/modals/GroupPicker'
@@ -13,12 +13,6 @@ import LessonsTable, { LessonRecord } from './LessonsTable'
 import ScheduleGrid, { ScheduleSlot, TimeSlot } from './ScheduleGrid'
 import TypeBusiness from '@/components/TypeBusiness'
 import BellScheme, { getTimeSlotsByScheduleId } from '@/components/BellScheme'
-
-// Типы для факультета
-interface Faculty {
-  Nfirm: number;
-  Firm_Name: string;
-}
 
 // Экспорт метаданных для Next.js 15
 export const dynamic = 'force-dynamic' // Для интерактивного контента
@@ -63,17 +57,15 @@ function ScheduleContent() {
   const [validationState, setValidationState] = useState<{ isValid: boolean; errors: string[] } | null>(null)
   const [operationMessage, setOperationMessage] = useState<string>('')
   const [currentStep, setCurrentStep] = useState<'template' | 'list'>('template')
+  const [isLoading, setIsLoading] = useState(true)
   
   // Состояние модального окна выбора аудитории
   const [isAuditoriumModalOpen, setIsAuditoriumModalOpen] = useState(false)
   const [modalContext, setModalContext] = useState<{ day: number; slot: number } | null>(null)
   
-  // Состояние модального окна выбора факультета
-  const [isFacultyModalOpen, setIsFacultyModalOpen] = useState(false)
-  
   const [formData, setFormData] = useState<ScheduleFormData>({
     facultet: '',
-    facultetId: 0, // ID по умолчанию для Физического факультета
+    facultetId: 0,
     typeBusiness: 1, // По умолчанию Бакалавр
     subject: '',
     lessonType: 'Лекция',
@@ -95,6 +87,24 @@ function ScheduleContent() {
   const [isGroupPickerOpen, setIsGroupPickerOpen] = useState(false)
   const [selectedBellSchedule, setSelectedBellSchedule] = useState<string>('standard')
   
+  // Загрузка факультета из localStorage
+  useEffect(() => {
+    const savedFaculty = localStorage.getItem('selectedFaculty')
+    const savedFacultyId = localStorage.getItem('selectedFacultyId')
+    
+    if (savedFaculty && savedFacultyId) {
+      setFormData(prev => ({
+        ...prev,
+        facultet: savedFaculty,
+        facultetId: parseInt(savedFacultyId)
+      }))
+      setIsLoading(false)
+    } else {
+      // Если факультет не выбран, перенаправляем на главную страницу
+      window.location.href = '/schedule'
+    }
+  }, [])
+
   // Шаблонная неделя расписания
   const [weekTemplate, setWeekTemplate] = useState<ScheduleSlot[][]>(() => {
     return Array.from({ length: 6 }, (_, day) =>
@@ -162,20 +172,6 @@ function ScheduleContent() {
     setIsAuditoriumModalOpen(false);
     setModalContext(null);
   }
-
-  // Функции для модального окна выбора факультета
-  const handleFacultySelect = (faculty: Faculty) => {
-    setFormData(prev => ({
-      ...prev,
-      facultet: faculty.Firm_Name,
-      facultetId: faculty.Nfirm
-    }));
-    setIsFacultyModalOpen(false);
-  };
-
-  const handleFacultyModalClose = () => {
-    setIsFacultyModalOpen(false);
-  };
 
   const handleInputChange = (field: keyof ScheduleFormData, value: string | number) => {
     setFormData(prev => ({
@@ -403,24 +399,39 @@ function ScheduleContent() {
     showNotification('Занятие удалено')
   }
 
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+        <div className="text-center">
+          <div className="text-6xl mb-4">⏳</div>
+          <p className="text-gray-600">Загрузка...</p>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="min-h-screen bg-gray-50 p-2">
       <div className="max-w-7xl mx-auto">
+        {/* Навигация */}
+        <div className="mb-4">
+          <Link
+            href="/schedule/series"
+            className="text-gray-600 hover:text-gray-900 flex items-center mb-2"
+          >
+            ← Вернуться к списку серий
+          </Link>
+        </div>
+
         {/* Главный заголовок */}
         <div className="text-center mb-4">
           <h1 className="text-3xl font-bold text-gray-900">Создание серии мероприятий</h1>
+          <p className="text-sm text-gray-600 mt-1">Факультет: {formData.facultet}</p>
         </div>
 
-        {/* Строка с факультетом, курсом, годом и семестром */}
+        {/* Строка с параметрами */}
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-4">
-            <button
-              type="button"
-              onClick={() => setIsFacultyModalOpen(true)}
-              className="px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-left bg-white hover:bg-gray-50 text-lg font-semibold cursor-pointer"
-            >
-              {formData.facultet || 'Выберите факультет'}
-            </button>
             <TypeBusiness
               value={formData.typeBusiness}
               onChange={(value) => handleInputChange('typeBusiness', value)}
@@ -517,13 +528,12 @@ function ScheduleContent() {
             {/* Нагрузка в часах */}
             <div>
               <input
-                type="number"
-                value={formData.hours}
-                onChange={(e) => handleInputChange('hours', e.target.value)}
-                className="w-full px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+                type="text"
+                value={formData.hours || '0 ч. по УП'}
+                readOnly
+                className="w-full px-2 py-1.5 border border-gray-300 rounded-md bg-gray-50 text-sm cursor-not-allowed"
                 placeholder="Часов"
-                min="1"
-                max="999"
+                title="Значение устанавливается автоматически при выборе предмета и типа занятия"
               />
             </div>
           </div>
@@ -616,9 +626,6 @@ function ScheduleContent() {
             {/* Схема звонков и кнопка Далее в одной строке */}
             <div className="flex justify-between items-center mb-3">
               <div className="flex items-center gap-2">
-                <label className="text-sm font-medium text-gray-700">
-                  Схема звонков:
-                </label>
                 <BellScheme
                   selectedSchedule={selectedBellSchedule}
                   onScheduleChange={setSelectedBellSchedule}
@@ -710,14 +717,6 @@ function ScheduleContent() {
             }
             setIsGroupPickerOpen(false);
           }}
-        />
-
-        {/* Модальное окно выбора факультета */}
-        <FacultyPicker
-          isOpen={isFacultyModalOpen}
-          onClose={handleFacultyModalClose}
-          onSelect={handleFacultySelect}
-          selectedFacName={formData.facultet}
         />
       </div>
 
