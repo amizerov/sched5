@@ -157,9 +157,7 @@ export default function SubjectPicker({
       searchPlaceholder="Поиск предмета..."
       storageKey="subjectPickerModal"
       defaultSize={{ width: 600, height: 500 }}
-      allowCustomInput={true}
-      customInputPlaceholder="Или введите свой предмет"
-      onCustomInput={handleCustomInput}
+      allowCustomInput={false}
       loading={loading}
       error={error}
     />

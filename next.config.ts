@@ -34,11 +34,9 @@ const nextConfig: NextConfig = {
     ignoreBuildErrors: false,
   },
   
-  // Настройки ESLint
-  eslint: {
-    // Не останавливать сборку при ошибках ESLint в dev режиме
-    ignoreDuringBuilds: false,
-  },
+  // Примечание: настройка `eslint` в `next.config.ts` более не поддерживается
+  // (см. https://nextjs.org/docs). Управляйте ESLint через `.eslintrc` или
+  // через скрипты/опции CLI (`next lint`) вместо конфигурации в next.config.
   
   // Переменные среды для клиента
   env: {
