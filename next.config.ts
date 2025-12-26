@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // Включаем экспериментальные функции Next.js 15
+  // Экспериментальные функции Next.js 16
   experimental: {
     // Включаем оптимизации производительности
     optimizePackageImports: ['react', 'react-dom'],

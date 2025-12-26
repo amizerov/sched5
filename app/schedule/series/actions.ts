@@ -1,0 +1,224 @@
+'use server'
+
+import { getDbPool } from '@/lib/db'
+import sql from 'mssql'
+
+const MSU_SCHED = 'msu_sched.dbo'
+
+export interface TimetableListItem {
+  id: number
+  name: string
+  facultetId: number
+  educPlanId: number | null
+  educPlanName: string | null
+  academicYear: string
+  periodType: string
+  periodName: string
+  status: string
+  startDate: string | null
+  endDate: string | null
+}
+
+export interface SeriesListItem {
+  id: string
+  name: string
+  classTypeId: number | null
+  hoursLoad: number | null
+  createdAt: string | null
+  lessonsCount: number
+
+  timetableId: number | null
+  facultetId: number | null
+  academicYear: string | null
+  periodName: string | null
+}
+
+function toIsoDateTime(value: any): string | null {
+  if (!value) return null
+  const d = value instanceof Date ? value : new Date(value)
+  if (Number.isNaN(d.getTime())) return null
+  return d.toISOString()
+}
+
+function toIsoDate(value: any): string | null {
+  if (!value) return null
+  const d = value instanceof Date ? value : new Date(value)
+  if (Number.isNaN(d.getTime())) return null
+  return d.toISOString().slice(0, 10)
+}
+
+async function resolveMsuFacultetIdByNFirm(nFirm: number): Promise<number | null> {
+  const pool = await getDbPool()
+  const res = await pool
+    .request()
+    .input('nFirm', sql.Int, nFirm)
+    .query(
+      `
+      SELECT TOP 1 id
+      FROM ${MSU_SCHED}.Facultet
+      WHERE NFirm = @nFirm
+      `
+    )
+
+  const id = Number(res.recordset?.[0]?.id)
+  return Number.isFinite(id) && id > 0 ? id : null
+}
+
+export async function getTimetablesByFaculty(nFirm: number): Promise<TimetableListItem[]> {
+  try {
+    if (!Number.isFinite(nFirm) || nFirm <= 0) return []
+
+    // Timetable.facultet_id ссылается на msu_sched.dbo.Facultet.id,
+    // а в UI хранится NFirm из основной БД.
+    const msuFacultetId = await resolveMsuFacultetIdByNFirm(nFirm)
+    if (!msuFacultetId) return []
+
+    const pool = await getDbPool()
+    const res = await pool
+      .request()
+      .input('facultet_id', sql.Int, msuFacultetId)
+      .query(
+        `
+        SELECT
+          t.id,
+          t.name,
+          t.educplan_id,
+          t.facultet_id,
+          t.academic_year,
+          t.period_type,
+          t.period_name,
+          t.status,
+          t.start_date,
+          t.end_date
+        FROM ${MSU_SCHED}.Timetable t
+        WHERE t.facultet_id = @facultet_id
+        ORDER BY t.academic_year DESC, t.id DESC
+        `
+      )
+
+    const list = (res.recordset || []).map((r: any) => ({
+      id: Number(r.id),
+      name: String(r.name ?? ''),
+      facultetId: Number(r.facultet_id),
+      educPlanId: r.educplan_id == null ? null : Number(r.educplan_id),
+      academicYear: String(r.academic_year ?? ''),
+      periodType: String(r.period_type ?? ''),
+      periodName: String(r.period_name ?? ''),
+      status: String(r.status ?? ''),
+      startDate: toIsoDate(r.start_date),
+      endDate: toIsoDate(r.end_date)
+    }))
+
+    const planIds = Array.from(
+      new Set(
+        list
+          .map((item) => item.educPlanId)
+          .filter((id): id is number => id != null && Number.isFinite(id) && id > 0)
+      )
+    )
+
+    let planNameMap: Map<number, string> | null = null
+
+    if (planIds.length) {
+      try {
+        const planRequest = pool.request()
+        const placeholders = planIds
+          .map((planId, index) => {
+            const paramName = `plan${index}`
+            planRequest.input(paramName, sql.Int, planId)
+            return `@${paramName}`
+          })
+          .join(', ')
+
+        const planRes = await planRequest.query(
+          `
+          SELECT PrK_Plan AS id, Name_Plan AS name
+          FROM dbo.Educ_Plan
+          WHERE PrK_Plan IN (${placeholders})
+          `
+        )
+
+        planNameMap = new Map<number, string>()
+        for (const row of planRes.recordset || []) {
+          const id = Number(row.id)
+          const name = typeof row.name === 'string' ? row.name.trim() : ''
+          if (Number.isFinite(id) && name) {
+            planNameMap.set(id, name)
+          }
+        }
+      } catch (planError) {
+        console.error('Failed to load study plan names', planError)
+      }
+    }
+
+    return list.map((item) => ({
+      ...item,
+      educPlanName:
+        item.educPlanId != null && planNameMap ? planNameMap.get(item.educPlanId) ?? null : null
+    }))
+  } catch (error) {
+    console.error('getTimetablesByFaculty DB error:', error)
+    return []
+  }
+}
+
+export async function getSeriesList(params?: { timetableId?: number }): Promise<SeriesListItem[]> {
+  try {
+    const pool = await getDbPool()
+
+    const timetableId = params?.timetableId
+    const filterByTimetable = Number.isFinite(timetableId) && (timetableId as number) > 0
+
+    const req = pool.request()
+    if (filterByTimetable) {
+      req.input('timetable_id', sql.Int, timetableId as number)
+    }
+
+    const res = await req.query(
+      `
+      SELECT
+        s.id            AS id,
+        s.Name          AS name,
+        s.classType_id  AS classTypeId,
+        s.hoursLoad     AS hoursLoad,
+        s.created_at    AS createdAt,
+        s.timetable_id  AS timetableId,
+        t.facultet_id   AS facultetId,
+        t.academic_year AS academicYear,
+        t.period_name   AS periodName,
+        COUNT(sc.id)    AS lessonsCount
+      FROM ${MSU_SCHED}.Series s
+      LEFT JOIN ${MSU_SCHED}.Timetable t ON t.id = s.timetable_id
+      LEFT JOIN ${MSU_SCHED}.Schedule sc ON sc.series_id = s.id
+      ${filterByTimetable ? 'WHERE s.timetable_id = @timetable_id' : ''}
+      GROUP BY
+        s.id,
+        s.Name,
+        s.classType_id,
+        s.hoursLoad,
+        s.created_at,
+        s.timetable_id,
+        t.facultet_id,
+        t.academic_year,
+        t.period_name
+      ORDER BY s.id DESC
+      `
+    )
+
+    return (res.recordset || []).map((r: any) => ({
+      id: String(r.id),
+      name: String(r.name ?? ''),
+      classTypeId: r.classTypeId == null ? null : Number(r.classTypeId),
+      hoursLoad: r.hoursLoad == null ? null : Number(r.hoursLoad),
+      createdAt: toIsoDateTime(r.createdAt),
+      lessonsCount: Number(r.lessonsCount ?? 0),
+      timetableId: r.timetableId == null ? null : Number(r.timetableId),
+      facultetId: r.facultetId == null ? null : Number(r.facultetId),
+      academicYear: r.academicYear == null ? null : String(r.academicYear),
+      periodName: r.periodName == null ? null : String(r.periodName)
+    }))
+  } catch (error) {
+    console.error('getSeriesList DB error:', error)
+    return []
+  }
+}

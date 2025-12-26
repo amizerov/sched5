@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { loadFacultyFromSession, SelectedFaculty } from '@/lib/facultySession'
+import { getSeriesList, getTimetablesByFaculty, type TimetableListItem } from './actions'
 
 interface SeriesSummary {
   id: string
@@ -16,35 +17,33 @@ interface SeriesSummary {
   lessonsCount: number
 }
 
+function classTypeLabel(classTypeId: number | null): string {
+  switch (classTypeId) {
+    case 1:
+      return 'Лекция'
+    case 2:
+      return 'Семинар'
+    case 3:
+      return 'Лабораторная работа'
+    case 4:
+      return 'Практикум'
+    case 5:
+      return 'Зачет'
+    case 6:
+      return 'Экзамен'
+    default:
+      return '—'
+  }
+}
+
 export default function SeriesListPage() {
   const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
   const [isLoading, setIsLoading] = useState(true)
-
-  // Временные тестовые данные
-  const [series] = useState<SeriesSummary[]>([
-    {
-      id: '1',
-      subject: 'Математический анализ',
-      course: '1-ый',
-      year: '2025-2026',
-      semester: 'Осенний',
-      lessonType: 'Лекция',
-      typeBusiness: 'Бакалавр',
-      createdAt: '2025-09-27',
-      lessonsCount: 36
-    },
-    {
-      id: '2', 
-      subject: 'Органическая химия',
-      course: '2-ой',
-      year: '2025-2026',
-      semester: 'Осенний',
-      lessonType: 'Лабораторная работа',
-      typeBusiness: 'Магистр',
-      createdAt: '2025-09-26',
-      lessonsCount: 18
-    }
-  ])
+  const [series, setSeries] = useState<SeriesSummary[]>([])
+  const [isSeriesLoading, setIsSeriesLoading] = useState(false)
+  const [timetables, setTimetables] = useState<TimetableListItem[]>([])
+  const [selectedTimetableId, setSelectedTimetableId] = useState<number | null>(null)
+  const [isTimetablesLoading, setIsTimetablesLoading] = useState(false)
 
   // Загружаем данные о факультете из сессии при инициализации
   useEffect(() => {
@@ -52,6 +51,54 @@ export default function SeriesListPage() {
     setSelectedFaculty(faculty)
     setIsLoading(false)
   }, [])
+
+  useEffect(() => {
+    if (!selectedFaculty) return
+    setIsTimetablesLoading(true)
+    getTimetablesByFaculty(selectedFaculty.id)
+      .then((items) => {
+        const list = items || []
+        setTimetables(list)
+        setSelectedTimetableId(list.length ? list[0].id : null)
+      })
+      .catch((e) => {
+        console.error('Failed to load timetables', e)
+        setTimetables([])
+        setSelectedTimetableId(null)
+      })
+      .finally(() => setIsTimetablesLoading(false))
+  }, [selectedFaculty])
+
+  useEffect(() => {
+    if (!selectedFaculty) return
+    if (!selectedTimetableId) {
+      setSeries([])
+      return
+    }
+
+    setIsSeriesLoading(true)
+    getSeriesList({ timetableId: selectedTimetableId })
+      .then((items) => {
+        setSeries(
+          (items || []).map((s) => ({
+            id: s.id,
+            subject: s.name,
+            course: '—',
+            year: s.academicYear || '—',
+            semester: s.periodName || '—',
+            lessonType: classTypeLabel(s.classTypeId),
+            typeBusiness: '—',
+            createdAt: s.createdAt || '',
+            lessonsCount: s.lessonsCount || 0
+          }))
+        )
+      })
+      .catch((e) => {
+        console.error('Failed to load series list', e)
+        setSeries([])
+      })
+      .finally(() => setIsSeriesLoading(false))
+  }, [selectedFaculty, selectedTimetableId])
 
   const handleDeleteSeries = (id: string) => {
     if (window.confirm('Удалить серию занятий? Это действие нельзя отменить.')) {
@@ -95,26 +142,34 @@ export default function SeriesListPage() {
     )
   }
 
+  const activeTimetable = selectedTimetableId
+    ? timetables.find((item) => item.id === selectedTimetableId) ?? null
+    : null
+
+  const timetableTitle = isTimetablesLoading
+    ? 'Загрузка расписания...'
+    : activeTimetable?.name || 'Расписание не найдено'
+
   return (
     <div className="min-h-screen bg-gray-50 p-4">
       <div className="max-w-7xl mx-auto">
-        {/* Навигация */}
-        <div className="mb-4">
-          <Link
-            href="/schedule"
-            className="text-gray-600 hover:text-gray-900 flex items-center mb-2"
-          >
-            ← Вернуться к главной
-          </Link>
-        </div>
-
         {/* Заголовок и информация о факультете */}
         <div className="flex justify-between items-start mb-6">
           <div>
             <h1 className="text-3xl font-bold text-gray-900">Серии занятий</h1>
-            <div className="mt-2 text-sm text-gray-600">
-              <span className="font-medium">{selectedFaculty.name}</span>
-              <span className="ml-2">(ID: {selectedFaculty.id})</span>
+            <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-gray-600">
+              {activeTimetable ? (
+                <Link
+                  href={`/schedule/timetable/${activeTimetable.id}`}
+                  className="rounded-lg border border-gray-200 bg-white px-4 py-2 shadow-sm text-blue-700 hover:text-blue-900"
+                >
+                  <span className="text-sm font-medium">{timetableTitle}</span>
+                </Link>
+              ) : (
+                <div className="rounded-lg border border-gray-200 bg-white px-4 py-2 shadow-sm">
+                  <span className="text-sm font-medium text-gray-900">{timetableTitle}</span>
+                </div>
+              )}
             </div>
           </div>
           <Link
@@ -127,7 +182,25 @@ export default function SeriesListPage() {
 
         {/* Список серий */}
         <div className="bg-white rounded-lg shadow-md overflow-hidden">
-          {series.length === 0 ? (
+          {isTimetablesLoading ? (
+            <div className="text-center py-12">
+              <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600 mx-auto mb-3"></div>
+              <p className="text-gray-600">Загрузка расписаний...</p>
+            </div>
+          ) : !selectedTimetableId ? (
+            <div className="text-center py-12">
+              <div className="text-6xl mb-4">🗓️</div>
+              <h3 className="text-xl font-medium text-gray-900 mb-2">Нет доступных расписаний</h3>
+              <p className="text-gray-500">
+                Для факультета "{selectedFaculty.name}" не найдено расписаний. Добавьте расписание, чтобы продолжить работу с сериями.
+              </p>
+            </div>
+          ) : isSeriesLoading ? (
+            <div className="text-center py-12">
+              <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600 mx-auto mb-3"></div>
+              <p className="text-gray-600">Загрузка серий...</p>
+            </div>
+          ) : series.length === 0 ? (
             <div className="text-center py-12">
               <div className="text-6xl mb-4">📋</div>
               <h3 className="text-xl font-medium text-gray-900 mb-2">Нет созданных серий</h3>
@@ -185,7 +258,7 @@ export default function SeriesListPage() {
                         {item.lessonsCount}
                       </td>
                       <td className="px-6 py-4 text-sm text-gray-500">
-                        {new Date(item.createdAt).toLocaleDateString('ru-RU')}
+                        {item.createdAt ? new Date(item.createdAt).toLocaleDateString('ru-RU') : '—'}
                       </td>
                       <td className="px-6 py-4 text-sm font-medium space-x-2">
                         <Link

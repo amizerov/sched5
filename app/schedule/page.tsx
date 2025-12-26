@@ -91,13 +91,13 @@ export default function SchedulePage() {
                   <span className="text-2xl">📅</span>
                 </div>
                 <h3 className="text-xl font-semibold text-gray-900 mb-2">Расписание</h3>
-                <p className="text-gray-600 mb-4">Просмотр и управление расписанием</p>
-                <button
-                  disabled
-                  className="inline-block px-6 py-2 bg-gray-400 text-white font-medium rounded-md cursor-not-allowed"
+                <p className="text-gray-600 mb-4">Список расписаний по годам и семестрам</p>
+                <Link
+                  href="/schedule/timetable"
+                  className="inline-block px-6 py-2 bg-green-600 text-white font-medium rounded-md hover:bg-green-700 transition-colors"
                 >
-                  В разработке
-                </button>
+                  Управление расписаниями
+                </Link>
               </div>
             </div>
           </div>

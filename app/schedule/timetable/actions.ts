@@ -1,0 +1,498 @@
+'use server'
+
+import { getDbPool } from '@/lib/db'
+import sql from 'mssql'
+
+const MSU_SCHED = 'msu_sched.dbo'
+
+export type TimetableStatus = 'draft' | 'active' | 'archived'
+export type PeriodType = 'semester' | 'trimester'
+
+export interface TimetableRow {
+  id: number
+  name: string
+  description?: string | null
+  educPlanId?: number | null
+  educPlanName?: string | null
+  facultetId: number
+  academicYear: string
+  periodType: PeriodType
+  periodName: string
+  startDate: string
+  endDate: string
+  status: TimetableStatus
+  createdAt: string
+  updatedAt: string
+}
+
+export interface TimetableDetails extends TimetableRow {
+  description: string | null
+  nFirm?: number | null
+}
+
+export interface UpdateTimetableInput {
+  name: string
+  description?: string
+  educPlanId?: number | null
+  academicYear: string
+  periodType: PeriodType
+  periodName: string
+  startDate: string // YYYY-MM-DD
+  endDate: string // YYYY-MM-DD
+  status: TimetableStatus
+}
+
+export interface TimetableSeriesRow {
+  id: string
+  name: string
+  classTypeId: number | null
+  hoursLoad: number | null
+  createdAt: string | null
+  lessonsCount: number
+}
+
+export interface StudyPlanOption {
+  id: number
+  name: string
+  fkType: number | null
+  fkFormEduc: number | null
+  planClosed: boolean | null
+}
+
+export interface CreateTimetableInput {
+  nFirm: number
+  name: string
+  description?: string
+  educPlanId?: number | null
+  academicYear: string
+  periodType: PeriodType
+  periodName: string
+  startDate: string // YYYY-MM-DD
+  endDate: string // YYYY-MM-DD
+}
+
+function toIsoDate(value: any): string {
+  const d = value instanceof Date ? value : new Date(value)
+  if (Number.isNaN(d.getTime())) return ''
+  return d.toISOString().slice(0, 10)
+}
+
+function toIsoDateTime(value: any): string {
+  const d = value instanceof Date ? value : new Date(value)
+  if (Number.isNaN(d.getTime())) return ''
+  return d.toISOString()
+}
+
+function toIsoDateTimeOrNull(value: any): string | null {
+  if (!value) return null
+  const d = value instanceof Date ? value : new Date(value)
+  if (Number.isNaN(d.getTime())) return null
+  return d.toISOString()
+}
+
+function parseId(value: unknown): number {
+  const n = typeof value === 'number' ? value : Number.parseInt(String(value ?? ''), 10)
+  return Number.isFinite(n) ? n : NaN
+}
+
+async function resolveMsuFacultetIdByNFirm(nFirm: number): Promise<number | null> {
+  const pool = await getDbPool()
+  const res = await pool
+    .request()
+    .input('nFirm', sql.Int, nFirm)
+    .query(
+      `
+      SELECT TOP 1 id
+      FROM ${MSU_SCHED}.Facultet
+      WHERE NFirm = @nFirm
+      `
+    )
+
+  const id = Number(res.recordset?.[0]?.id)
+  return Number.isFinite(id) && id > 0 ? id : null
+}
+
+export async function listTimetablesByFaculty(nFirm: number): Promise<TimetableRow[]> {
+  try {
+    if (!Number.isFinite(nFirm) || nFirm <= 0) return []
+
+    const facultetId = await resolveMsuFacultetIdByNFirm(nFirm)
+    if (!facultetId) return []
+
+    const pool = await getDbPool()
+    const res = await pool
+      .request()
+      .input('facultet_id', sql.Int, facultetId)
+      .query(
+        `
+        SELECT
+          t.id,
+          t.name,
+          t.educplan_id,
+          ep.Name_Plan AS educPlanName,
+          t.facultet_id,
+          t.academic_year,
+          t.period_type,
+          t.period_name,
+          t.start_date,
+          t.end_date,
+          t.status,
+          t.created_at,
+          t.updated_at
+        FROM ${MSU_SCHED}.Timetable t
+        LEFT JOIN dbo.Educ_Plan ep ON ep.PrK_Plan = t.educplan_id
+        WHERE t.facultet_id = @facultet_id
+        ORDER BY t.academic_year DESC, t.period_name ASC, t.id DESC
+        `
+      )
+
+    return (res.recordset || []).map((r: any) => ({
+      id: Number(r.id),
+      name: String(r.name ?? ''),
+      educPlanId: r.educplan_id == null ? null : Number(r.educplan_id),
+      educPlanName: r.educPlanName == null ? null : String(r.educPlanName).trim() || null,
+      facultetId: Number(r.facultet_id),
+      academicYear: String(r.academic_year ?? ''),
+      periodType: String(r.period_type ?? 'semester') as PeriodType,
+      periodName: String(r.period_name ?? ''),
+      startDate: toIsoDate(r.start_date),
+      endDate: toIsoDate(r.end_date),
+      status: String(r.status ?? 'draft') as TimetableStatus,
+      createdAt: toIsoDateTime(r.created_at),
+      updatedAt: toIsoDateTime(r.updated_at)
+    }))
+  } catch (error) {
+    console.error('listTimetablesByFaculty DB error:', error)
+    return []
+  }
+}
+
+export async function createTimetable(input: CreateTimetableInput): Promise<{ success: boolean; message: string; id?: number }> {
+  try {
+    if (!Number.isFinite(input.nFirm) || input.nFirm <= 0) {
+      return { success: false, message: 'Некорректный NFirm факультета' }
+    }
+
+    const facultetId = await resolveMsuFacultetIdByNFirm(input.nFirm)
+    if (!facultetId) {
+      return { success: false, message: `Факультет с NFirm=${input.nFirm} не найден в msu_sched.dbo.Facultet` }
+    }
+
+    const name = (input.name || '').trim()
+    const academicYear = (input.academicYear || '').trim()
+    const periodName = (input.periodName || '').trim()
+    const periodType = input.periodType
+    const startDate = (input.startDate || '').trim()
+    const endDate = (input.endDate || '').trim()
+    const educPlanId = input.educPlanId == null ? null : parseId(input.educPlanId)
+
+    if (!name) return { success: false, message: 'Название расписания обязательно' }
+    if (!academicYear) return { success: false, message: 'Учебный год обязателен' }
+    if (!periodName) return { success: false, message: 'Семестр/период обязателен' }
+    if (!startDate || !endDate) return { success: false, message: 'Даты начала и окончания обязательны' }
+    if (periodType !== 'semester' && periodType !== 'trimester') {
+      return { success: false, message: 'Некорректный тип периода' }
+    }
+    if (educPlanId != null && (!Number.isFinite(educPlanId) || educPlanId <= 0)) {
+      return { success: false, message: 'Некорректный ID учебного плана' }
+    }
+
+    const pool = await getDbPool()
+    const res = await pool
+      .request()
+      .input('name', sql.NVarChar(255), name)
+      .input('description', sql.NText, input.description ?? null)
+      .input('educplan_id', sql.Int, educPlanId)
+      .input('facultet_id', sql.Int, facultetId)
+      .input('academic_year', sql.NVarChar(9), academicYear)
+      .input('period_type', sql.NVarChar(20), periodType)
+      .input('period_name', sql.NVarChar(255), periodName)
+      .input('start_date', sql.Date, startDate)
+      .input('end_date', sql.Date, endDate)
+      .input('status', sql.NVarChar(20), 'draft')
+      .query(
+        `
+        INSERT INTO ${MSU_SCHED}.Timetable
+          (name, description, educplan_id, facultet_id, academic_year, period_type, period_name, start_date, end_date, status)
+        OUTPUT INSERTED.id AS id
+        VALUES
+          (@name, @description, @educplan_id, @facultet_id, @academic_year, @period_type, @period_name, @start_date, @end_date, @status)
+        `
+      )
+
+    const id = Number(res.recordset?.[0]?.id)
+    if (!Number.isFinite(id)) {
+      return { success: false, message: 'Не удалось получить ID созданного расписания' }
+    }
+
+    return { success: true, message: `Расписание создано (ID: ${id})`, id }
+  } catch (error) {
+    console.error('createTimetable DB error:', error)
+    return { success: false, message: error instanceof Error ? error.message : 'Ошибка создания расписания' }
+  }
+}
+
+export async function getTimetableById(id: number): Promise<TimetableDetails | null> {
+  try {
+    const idNum = parseId(id)
+    if (!Number.isFinite(idNum) || idNum <= 0) return null
+
+    const pool = await getDbPool()
+    const res = await pool
+      .request()
+      .input('id', sql.Int, idNum)
+      .query(
+        `
+        SELECT TOP 1
+          t.id,
+          t.name,
+          t.description,
+          t.educplan_id,
+          t.facultet_id,
+          f.NFirm AS nfirm,
+          t.academic_year,
+          t.period_type,
+          t.period_name,
+          t.start_date,
+          t.end_date,
+          t.status,
+          t.created_at,
+          t.updated_at
+        FROM ${MSU_SCHED}.Timetable t
+        LEFT JOIN ${MSU_SCHED}.Facultet f ON f.id = t.facultet_id
+        WHERE t.id = @id
+        `
+      )
+
+    if (!res.recordset?.length) return null
+    const r: any = res.recordset[0]
+
+    return {
+      id: Number(r.id),
+      name: String(r.name ?? ''),
+      description: r.description == null ? null : String(r.description),
+      educPlanId: r.educplan_id == null ? null : Number(r.educplan_id),
+      facultetId: Number(r.facultet_id),
+      nFirm: r.nfirm == null ? null : Number(r.nfirm),
+      academicYear: String(r.academic_year ?? ''),
+      periodType: String(r.period_type ?? 'semester') as PeriodType,
+      periodName: String(r.period_name ?? ''),
+      startDate: toIsoDate(r.start_date),
+      endDate: toIsoDate(r.end_date),
+      status: String(r.status ?? 'draft') as TimetableStatus,
+      createdAt: toIsoDateTime(r.created_at),
+      updatedAt: toIsoDateTime(r.updated_at)
+    }
+  } catch (error) {
+    console.error('getTimetableById DB error:', error)
+    return null
+  }
+}
+
+export async function updateTimetable(
+  id: number,
+  input: UpdateTimetableInput
+): Promise<{ success: boolean; message: string }>
+{
+  try {
+    const idNum = parseId(id)
+    if (!Number.isFinite(idNum) || idNum <= 0) return { success: false, message: 'Некорректный ID расписания' }
+
+    const name = (input.name || '').trim()
+    const academicYear = (input.academicYear || '').trim()
+    const periodName = (input.periodName || '').trim()
+    const periodType = input.periodType
+    const startDate = (input.startDate || '').trim()
+    const endDate = (input.endDate || '').trim()
+    const status = input.status
+    const educPlanId = input.educPlanId == null ? null : parseId(input.educPlanId)
+
+    if (!name) return { success: false, message: 'Название расписания обязательно' }
+    if (!academicYear) return { success: false, message: 'Учебный год обязателен' }
+    if (!periodName) return { success: false, message: 'Семестр/период обязателен' }
+    if (!startDate || !endDate) return { success: false, message: 'Даты начала и окончания обязательны' }
+    if (periodType !== 'semester' && periodType !== 'trimester') {
+      return { success: false, message: 'Некорректный тип периода' }
+    }
+    if (status !== 'draft' && status !== 'active' && status !== 'archived') {
+      return { success: false, message: 'Некорректный статус' }
+    }
+    if (educPlanId != null && (!Number.isFinite(educPlanId) || educPlanId <= 0)) {
+      return { success: false, message: 'Некорректный ID учебного плана' }
+    }
+    if (startDate > endDate) {
+      return { success: false, message: 'Дата начала не может быть позже даты окончания' }
+    }
+
+    const pool = await getDbPool()
+    await pool
+      .request()
+      .input('id', sql.Int, idNum)
+      .input('name', sql.NVarChar(255), name)
+      .input('description', sql.NText, (input.description ?? '').trim() || null)
+      .input('educplan_id', sql.Int, educPlanId)
+      .input('academic_year', sql.NVarChar(9), academicYear)
+      .input('period_type', sql.NVarChar(20), periodType)
+      .input('period_name', sql.NVarChar(255), periodName)
+      .input('start_date', sql.Date, startDate)
+      .input('end_date', sql.Date, endDate)
+      .input('status', sql.NVarChar(20), status)
+      .query(
+        `
+        UPDATE ${MSU_SCHED}.Timetable
+        SET
+          name = @name,
+          description = @description,
+          educplan_id = @educplan_id,
+          academic_year = @academic_year,
+          period_type = @period_type,
+          period_name = @period_name,
+          start_date = @start_date,
+          end_date = @end_date,
+          status = @status,
+          updated_at = GETDATE()
+        WHERE id = @id
+        `
+      )
+
+    return { success: true, message: 'Расписание сохранено' }
+  } catch (error) {
+    console.error('updateTimetable DB error:', error)
+    return { success: false, message: error instanceof Error ? error.message : 'Ошибка сохранения расписания' }
+  }
+}
+
+export async function listSeriesByTimetable(timetableId: number): Promise<TimetableSeriesRow[]> {
+  try {
+    const idNum = parseId(timetableId)
+    if (!Number.isFinite(idNum) || idNum <= 0) return []
+
+    const pool = await getDbPool()
+    const res = await pool
+      .request()
+      .input('timetable_id', sql.Int, idNum)
+      .query(
+        `
+        SELECT
+          s.id            AS id,
+          s.Name          AS name,
+          s.classType_id  AS classTypeId,
+          s.hoursLoad     AS hoursLoad,
+          s.created_at    AS createdAt,
+          COUNT(sc.id)    AS lessonsCount
+        FROM ${MSU_SCHED}.Series s
+        LEFT JOIN ${MSU_SCHED}.Schedule sc ON sc.series_id = s.id
+        WHERE s.timetable_id = @timetable_id
+        GROUP BY
+          s.id,
+          s.Name,
+          s.classType_id,
+          s.hoursLoad,
+          s.created_at
+        ORDER BY s.id DESC
+        `
+      )
+
+    return (res.recordset || []).map((r: any) => ({
+      id: String(r.id),
+      name: String(r.name ?? ''),
+      classTypeId: r.classTypeId == null ? null : Number(r.classTypeId),
+      hoursLoad: r.hoursLoad == null ? null : Number(r.hoursLoad),
+      createdAt: toIsoDateTimeOrNull(r.createdAt),
+      lessonsCount: Number(r.lessonsCount ?? 0)
+    }))
+  } catch (error) {
+    console.error('listSeriesByTimetable DB error:', error)
+    return []
+  }
+}
+
+export async function listActiveStudyPlans(params: {
+  nFirm: number
+  yearStudy: number
+  semester: 1 | 2
+  fkType?: number | null
+}): Promise<StudyPlanOption[]> {
+  try {
+    if (!Number.isFinite(params.nFirm) || params.nFirm <= 0) return []
+    if (!Number.isFinite(params.yearStudy) || params.yearStudy <= 1900) return []
+    if (params.semester !== 1 && params.semester !== 2) return []
+
+    const pool = await getDbPool()
+    const req = pool
+      .request()
+      .input('Nfirm', sql.Int, params.nFirm)
+      .input('Year_Study', sql.Int, params.yearStudy)
+      .input('Semester', sql.Int, params.semester)
+
+    if (params.fkType == null) {
+      req.input('Fk_Type', sql.Int, null)
+    } else {
+      req.input('Fk_Type', sql.Int, params.fkType)
+    }
+
+    const res = await req.execute('am_GetActivePlansForStudyYear')
+
+    return (res.recordset || [])
+      .map((r: any) => {
+        const id = Number(r.Plan_ID)
+        if (!Number.isFinite(id)) return null
+        return {
+          id,
+          name: String(r.Plan_Name ?? '').trim(),
+          fkType: r.Fk_Type == null ? null : Number(r.Fk_Type),
+          fkFormEduc: r.Fk_Form_Educ == null ? null : Number(r.Fk_Form_Educ),
+          planClosed: r.Plan_Closed == null ? null : Boolean(r.Plan_Closed)
+        } satisfies StudyPlanOption
+      })
+      .filter(Boolean) as StudyPlanOption[]
+  } catch (error) {
+    console.error('listActiveStudyPlans DB error:', error)
+    return []
+  }
+}
+
+export async function archiveTimetable(id: number): Promise<{ success: boolean; message: string }> {
+  try {
+    if (!Number.isFinite(id) || id <= 0) return { success: false, message: 'Некорректный ID расписания' }
+
+    const pool = await getDbPool()
+    await pool
+      .request()
+      .input('id', sql.Int, id)
+      .query(
+        `
+        UPDATE ${MSU_SCHED}.Timetable
+        SET status = 'archived', updated_at = GETDATE()
+        WHERE id = @id
+        `
+      )
+
+    return { success: true, message: 'Расписание отправлено в архив' }
+  } catch (error) {
+    console.error('archiveTimetable DB error:', error)
+    return { success: false, message: error instanceof Error ? error.message : 'Ошибка архивирования' }
+  }
+}
+
+export async function deleteTimetable(id: number): Promise<{ success: boolean; message: string }> {
+  try {
+    if (!Number.isFinite(id) || id <= 0) return { success: false, message: 'Некорректный ID расписания' }
+
+    const pool = await getDbPool()
+    await pool
+      .request()
+      .input('id', sql.Int, id)
+      .query(
+        `
+        DELETE FROM ${MSU_SCHED}.Timetable
+        WHERE id = @id
+        `
+      )
+
+    return { success: true, message: 'Расписание удалено' }
+  } catch (error) {
+    console.error('deleteTimetable DB error:', error)
+    return { success: false, message: error instanceof Error ? error.message : 'Ошибка удаления' }
+  }
+}
