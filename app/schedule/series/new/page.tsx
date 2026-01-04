@@ -225,6 +225,7 @@ function ScheduleContent() {
   };
 
   const selectSubject = (subject: string, hours?: { lect: number; sem: number; lab: number; pract: number }, subjectId?: number) => {
+    console.log('selectSubject вызван:', { subject, hours, subjectId });
     const currentHours = hours ? getHoursForLessonType(formData.lessonType, hours) : 0;
     
     setFormData(prev => ({
@@ -770,6 +771,14 @@ function ScheduleContent() {
         <GroupPicker
           isOpen={isGroupPickerOpen}
           onClose={() => setIsGroupPickerOpen(false)}
+          facultyId={formData.facultetId}
+          subjectId={formData.subjectId}
+          yearEnter={(() => {
+            // Вычисляем год поступления из курса и учебного года
+            const currentYear = parseInt(formData.year.split('-')[0]); // "2025-2026" -> 2025
+            const courseNumber = parseInt(formData.course.replace(/\D/g, '')); // "1-ый" -> 1
+            return currentYear - courseNumber + 1;
+          })()}
           onSelect={(group) => {
             // Добавляем сразу в список, если еще нет
             if (!formData.groups.includes(group)) {

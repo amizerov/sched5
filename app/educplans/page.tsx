@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import FacultyPicker from '@/components/modals/FacultyPicker'
 import type { Faculty } from '@/app/groups/actions'
@@ -8,14 +8,21 @@ import { loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySessi
 import {
 	fetchActivePlans,
 	fetchStandartGenerations,
+	fetchSubplans,
 	type StudyPlanRow,
-	type StandartGenerationOption
+	type StandartGenerationOption,
+	type SubPlanRow
 } from './actions'
 
 const TYPE_OPTIONS = [
 	{ value: '1', label: 'Основной (бакалавриат/специалитет)' },
 	{ value: '2', label: 'Магистратура' }
 ]
+
+const COURSE_OPTIONS: Record<string, string[]> = {
+	'1': ['1', '2', '3', '4', '5', '6'],
+	'2': ['1', '2', '3']
+}
 
 function currentYearStart(): number {
 	const now = new Date()
@@ -40,12 +47,19 @@ export default function EducPlansPage() {
 	const [yearStart, setYearStart] = useState<string>('')
 	const [semester, setSemester] = useState<'1' | '2'>(defaultSemester())
 	const [planType, setPlanType] = useState<string>('1')
+	const [course, setCourse] = useState<string>('1')
 	const [standartGeneration, setStandartGeneration] = useState<string>('4')
+	const [activePlan, setActivePlan] = useState<{ id: number; name: string } | null>(null)
+	const [subplans, setSubplans] = useState<SubPlanRow[]>([])
+	const [isLoadingSubplans, setIsLoadingSubplans] = useState(false)
+	const [subplansError, setSubplansError] = useState('')
 
 	const [standartOptions, setStandartOptions] = useState<StandartGenerationOption[]>([])
 	const [plans, setPlans] = useState<StudyPlanRow[]>([])
 	const [isLoadingPlans, setIsLoadingPlans] = useState(false)
 	const [plansError, setPlansError] = useState<string>('')
+
+	const selectedPlanIdRef = useRef<number | null>(null)
 
 	const yearOptions = useMemo(() => buildYearOptions(), [])
 
@@ -92,11 +106,27 @@ export default function EducPlansPage() {
 	}, [yearOptions, yearStart])
 
 	useEffect(() => {
+		const options = COURSE_OPTIONS[planType] ?? COURSE_OPTIONS['1']
+		if (!options.includes(course)) {
+			setCourse(options[0])
+		}
+	}, [planType, course])
+
+	useEffect(() => {
+		// сбрасываем подпланы при смене фильтров
+		setActivePlan(null)
+		setSubplans([])
+		setSubplansError('')
+		selectedPlanIdRef.current = null
+	}, [selectedFaculty, yearStart, semester, planType, course, standartGeneration])
+
+	useEffect(() => {
 		if (!selectedFaculty) return
 		if (!yearStart) return
-		const semesterNum = semester === '1' ? 1 : 2
 		const typeParam = planType ? Number(planType) : null
 		const standartParam = standartGeneration ? Number(standartGeneration) : null
+		const kursParam = course ? Number(course) : null
+		const semesterNum = semester === '1' ? 1 : 2
 
 		setIsLoadingPlans(true)
 		setPlansError('')
@@ -105,12 +135,38 @@ export default function EducPlansPage() {
 			yearStart: Number(yearStart),
 			semester: semesterNum,
 			fkType: typeParam,
-			standartGeneration: standartParam
+			standartGeneration: standartParam,
+			kurs: kursParam
 		})
 			.then(setPlans)
 			.catch(() => setPlansError('Не удалось загрузить учебные планы'))
 			.finally(() => setIsLoadingPlans(false))
-	}, [selectedFaculty, yearStart, semester, planType, standartGeneration])
+	}, [selectedFaculty, yearStart, semester, planType, course, standartGeneration])
+
+	const handlePlanRowClick = (plan: StudyPlanRow) => {
+		const planMeta = { id: plan.planId, name: plan.planName }
+		setActivePlan(planMeta)
+		selectedPlanIdRef.current = planMeta.id
+		setIsLoadingSubplans(true)
+		setSubplans([])
+		setSubplansError('')
+
+		fetchSubplans(planMeta.id, Number(yearStart), Number(course))
+			.then((rows) => {
+				if (selectedPlanIdRef.current !== planMeta.id) return
+				setSubplans(rows)
+			})
+			.catch(() => {
+				if (selectedPlanIdRef.current !== planMeta.id) return
+				setSubplans([])
+				setSubplansError('Не удалось загрузить подпланы')
+			})
+			.finally(() => {
+				if (selectedPlanIdRef.current === planMeta.id) {
+					setIsLoadingSubplans(false)
+				}
+			})
+	}
 
 	if (isLoadingFaculty) {
 		return (
@@ -137,21 +193,25 @@ export default function EducPlansPage() {
 						<div>
 							<h1 className="text-2xl font-bold text-gray-900">Учебные планы</h1>
 							{selectedFaculty ? (
-								<div className="mt-1 text-sm text-gray-600">
+								<button
+									type="button"
+									onClick={() => setIsFacultyPickerOpen(true)}
+									className="mt-1 inline-flex items-center rounded px-3 py-1 text-sm text-blue-700 bg-blue-50 hover:bg-blue-100 hover:text-blue-900 transition-colors cursor-pointer"
+								>
 									<span className="font-medium">{selectedFaculty.name}</span>
-									<span className="ml-2">(NFirm: {selectedFaculty.id})</span>
-								</div>
+									<span className="ml-2 text-gray-500">(NFirm: {selectedFaculty.id})</span>
+								</button>
 							) : (
-								<p className="mt-1 text-sm text-gray-500">Выберите факультет, чтобы увидеть учебные планы</p>
+								<button
+									type="button"
+									onClick={() => setIsFacultyPickerOpen(true)}
+									className="mt-1 inline-flex rounded px-3 py-1 text-sm text-blue-700 bg-blue-50 hover:bg-blue-100 hover:text-blue-900 underline-offset-2 transition-colors cursor-pointer"
+								>
+									Выберите факультет, чтобы увидеть учебные планы
+								</button>
 							)}
 						</div>
 						<div className="flex gap-2">
-							<button
-								onClick={() => setIsFacultyPickerOpen(true)}
-								className="px-4 py-2 bg-blue-600 text-white font-medium rounded-md hover:bg-blue-700 transition-colors"
-							>
-								{selectedFaculty ? 'Сменить факультет' : 'Выбрать факультет'}
-							</button>
 							<Link
 								href="/schedule/timetable"
 								className="px-4 py-2 bg-gray-100 text-gray-800 font-medium rounded-md hover:bg-gray-200 transition-colors"
@@ -161,9 +221,9 @@ export default function EducPlansPage() {
 						</div>
 					</div>
 
-					<div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-						<div>
-							<label className="block text-xs font-medium text-gray-600 mb-1">Учебный год (начало)</label>
+					<div className="grid gap-3 md:gap-4 mb-6 grid-cols-1 md:grid-cols-[130px_160px_minmax(220px,1fr)_110px_minmax(260px,1.2fr)] md:items-end">
+						<div className="flex flex-col">
+							<label className="block text-xs font-medium text-gray-600 mb-1">Учебный год</label>
 							<select
 								className="w-full px-3 py-2 border rounded-md bg-white text-sm"
 								value={yearStart}
@@ -178,7 +238,7 @@ export default function EducPlansPage() {
 							</select>
 						</div>
 
-						<div>
+						<div className="flex flex-col">
 							<label className="block text-xs font-medium text-gray-600 mb-1">Семестр</label>
 							<select
 								className="w-full px-3 py-2 border rounded-md bg-white text-sm"
@@ -191,7 +251,7 @@ export default function EducPlansPage() {
 							</select>
 						</div>
 
-						<div>
+						<div className="flex flex-col">
 							<label className="block text-xs font-medium text-gray-600 mb-1">Тип обучения</label>
 							<select
 								className="w-full px-3 py-2 border rounded-md bg-white text-sm"
@@ -207,7 +267,23 @@ export default function EducPlansPage() {
 							</select>
 						</div>
 
-						<div>
+						<div className="flex flex-col">
+							<label className="block text-xs font-medium text-gray-600 mb-1">Курс</label>
+							<select
+								className="w-full px-3 py-2 border rounded-md bg-white text-sm"
+								value={course}
+								onChange={(e) => setCourse(e.target.value)}
+								disabled={!selectedFaculty}
+							>
+								{(COURSE_OPTIONS[planType] ?? COURSE_OPTIONS['1']).map((value) => (
+									<option key={value} value={value}>
+										{value}
+									</option>
+								))}
+							</select>
+						</div>
+
+						<div className="flex flex-col">
 							<label className="block text-xs font-medium text-gray-600 mb-1">Поколение стандарта</label>
 							<select
 								className="w-full px-3 py-2 border rounded-md bg-white text-sm"
@@ -248,34 +324,88 @@ export default function EducPlansPage() {
 								<table className="w-full">
 									<thead className="bg-gray-50 border-b border-gray-200">
 										<tr>
-											  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Название</th>
-											  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Тип</th>
-											  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Форма</th>
-											  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Стандарт</th>
+											<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Название</th>
+											<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Тип</th>
+											<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Форма</th>
+											<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Стандарт</th>
 										</tr>
 									</thead>
 									<tbody className="divide-y divide-gray-200">
-										{plans.map((plan) => (
-											<tr key={plan.planId} className="hover:bg-gray-50">
-												<td className="px-6 py-4">
-													<div className="text-sm font-medium text-gray-900">{plan.planName}</div>
-													<div className="text-xs text-gray-500">ID: {plan.planId}</div>
-												</td>
-												<td className="px-6 py-4 text-sm text-gray-700">
-													<div>{plan.typeName || '—'}</div>
-													<div className="text-xs text-gray-500">{plan.typeShortName || ''}</div>
-												</td>
-												<td className="px-6 py-4 text-sm text-gray-700">
-													<div>{plan.formName || '—'}</div>
-													<div className="text-xs text-gray-500">{plan.formShortName || ''}</div>
-												</td>
-												<td className="px-6 py-4 text-sm text-gray-700">{plan.standartName || '—'}</td>
-											</tr>
-										))}
+										{plans.map((plan) => {
+											const isActive = activePlan?.id === plan.planId
+											return (
+												<tr
+													key={plan.planId}
+													onClick={() => handlePlanRowClick(plan)}
+													className={`transition-colors cursor-pointer ${isActive ? 'bg-blue-50 hover:bg-blue-100' : 'hover:bg-gray-50'}`}
+												>
+													<td className="px-6 py-4">
+														<div className="text-sm font-medium text-gray-900">{plan.planName}</div>
+														<div className="text-xs text-gray-500">ID: {plan.planId}</div>
+													</td>
+													<td className="px-6 py-4 text-sm text-gray-700">
+														<div>{plan.typeName || '—'}</div>
+														<div className="text-xs text-gray-500">{plan.typeShortName || ''}</div>
+													</td>
+													<td className="px-6 py-4 text-sm text-gray-700">
+														<div>{plan.formName || '—'}</div>
+														<div className="text-xs text-gray-500">{plan.formShortName || ''}</div>
+													</td>
+													<td className="px-6 py-4 text-sm text-gray-700">{plan.standartName || '—'}</td>
+												</tr>
+											)
+										})}
 									</tbody>
 								</table>
 							</div>
 						)}
+
+						<div className="mt-6 border-t border-gray-100 pt-6">
+							{activePlan ? (
+								<div>
+									<div className="flex flex-wrap items-end justify-between gap-2 mb-4">
+										<div>
+											<h3 className="text-lg font-semibold text-gray-900">Подпланы</h3>
+											<p className="text-sm text-gray-500">{activePlan.name}</p>
+										</div>
+										<div className="text-sm text-gray-500">Plan ID: {activePlan.id}</div>
+									</div>
+									{isLoadingSubplans ? (
+										<div className="text-center py-8">
+											<div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto mb-3"></div>
+											<p className="text-gray-600">Загрузка подпланов...</p>
+										</div>
+									) : subplansError ? (
+										<p className="text-sm text-red-500">{subplansError}</p>
+									) : subplans.length === 0 ? (
+										<p className="text-sm text-gray-500">У этого плана нет активных подпланов.</p>
+									) : (
+										<div className="overflow-x-auto">
+											<table className="w-full mt-2">
+												<thead className="bg-gray-50 border-b border-gray-200">
+													<tr>
+														<th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Номер</th>
+														<th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Название подплана</th>
+														<th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Активные студенты</th>
+													</tr>
+												</thead>
+												<tbody className="divide-y divide-gray-200">
+													{subplans.map((subplan) => (
+														<tr key={subplan.subPlanId}>
+															<td className="px-4 py-2 text-sm text-gray-700">{subplan.subPlanNumber || '—'}</td>
+															<td className="px-4 py-2 text-sm text-gray-900">{subplan.subPlanName}</td>
+															<td className="px-4 py-2 text-sm text-gray-700">{subplan.activeStudents}</td>
+														</tr>
+													))}
+												</tbody>
+											</table>
+										</div>
+									)}
+								</div>
+							) : (
+								<p className="text-sm text-gray-500">Выберите учебный план, чтобы увидеть его подпланы.</p>
+							)}
+						</div>
 					</div>
 				</div>
 			</div>

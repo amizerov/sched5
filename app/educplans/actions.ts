@@ -18,6 +18,13 @@ export interface StudyPlanRow {
   standartName: string | null
 }
 
+export interface SubPlanRow {
+  subPlanId: number
+  subPlanNumber: string | null
+  subPlanName: string
+  activeStudents: number
+}
+
 export interface StandartGenerationOption {
   value: number
   label: string
@@ -29,6 +36,7 @@ export interface FetchPlansParams {
   semester: SemesterOption
   fkType?: number | null
   standartGeneration?: number | null
+  kurs?: number | null
 }
 
 export async function fetchActivePlans(params: FetchPlansParams): Promise<StudyPlanRow[]> {
@@ -56,6 +64,12 @@ export async function fetchActivePlans(params: FetchPlansParams): Promise<StudyP
       req.input('Standart_Generation', sql.Int, params.standartGeneration)
     }
 
+    if (params.kurs == null) {
+      req.input('Kurs', sql.Int, null)
+    } else {
+      req.input('Kurs', sql.Int, params.kurs)
+    }
+
     const result = await req.execute('am_GetActivePlansForStudyYear_v3')
 
     return (result.recordset || []).map((row: any) => ({
@@ -72,6 +86,33 @@ export async function fetchActivePlans(params: FetchPlansParams): Promise<StudyP
     }))
   } catch (error) {
     console.error('fetchActivePlans error', error)
+    return []
+  }
+}
+
+export async function fetchSubplans(planId: number, yearStart: number, course: number): Promise<SubPlanRow[]> {
+  if (!Number.isFinite(planId) || planId <= 0) return []
+  if (!Number.isFinite(yearStart) || !Number.isFinite(course)) return []
+
+  // Calculate YearEnter = YearStart - Course + 1
+  const yearEnter = yearStart - course + 1
+
+  try {
+    const pool = await getDbPool()
+    const result = await pool
+      .request()
+      .input('PrK_Plan', sql.Int, planId)
+      .input('YearEnter', sql.Int, yearEnter)
+      .execute('am_GetActiveSubplans_v4')
+
+    return (result.recordset || []).map((row: any) => ({
+      subPlanId: Number(row.Sub_Plan_ID),
+      subPlanNumber: row.Sub_Plan_Num == null ? null : String(row.Sub_Plan_Num),
+      subPlanName: row.Sub_Plan_Name == null ? 'Без названия' : String(row.Sub_Plan_Name),
+      activeStudents: row.Active_Students == null ? 0 : Number(row.Active_Students)
+    }))
+  } catch (error) {
+    console.error('fetchSubplans error', error)
     return []
   }
 }

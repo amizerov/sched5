@@ -1,29 +1,23 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import PickerBase, { PickerItem } from './PickerBase';
-
-// Список групп (базовый набор по факультетам и курсам)
-const GROUPS_LIST: string[] = [
-  // 1 курс
-  'Г1-1', 'Г1-2', 'Г1-3', 'Г1-4',
-  // 2 курс  
-  'Г2-1', 'Г2-2', 'Г2-3', 'Г2-4',
-  // 3 курс
-  'Г3-1', 'Г3-2', 'Г3-3', 'Г3-4',
-  // 4 курс
-  'Г4-1', 'Г4-2', 'Г4-3', 'Г4-4',
-  // Магистратура
-  'М1-1', 'М1-2', 'М2-1', 'М2-2',
-  // Аспирантура
-  'А1', 'А2', 'А3', 'А4'
-];
+import type { GroupData } from '@/lib/groups';
+import { fetchGroupsBySubject } from '@/app/groups/groupActions';
 
 interface GroupPickerProps {
   isOpen: boolean;
   onClose: () => void;
-  onSelect: (group: string) => void;
+  onSelect: (group: string, groupData?: GroupData) => void;
   selectedValue?: string;
-  groups?: string[]; // Опциональный - если не передан, используем GROUPS_LIST
+  groups?: string[]; // Опциональный - статичный список
+  // Параметры для загрузки из БД
+  facultyId?: number;  // NFirm
+  subjectId?: number;  // PrK_Subject_Name
+  yearEnter?: number;  // год набора
+  planId?: number;     // PrK_Plan
+  numTerm?: number;    // семестр (1..12)
+  onlyActive?: boolean; // только активные студенты
 }
 
 export default function GroupPicker({
@@ -31,26 +25,109 @@ export default function GroupPicker({
   onClose,
   onSelect,
   selectedValue,
-  groups
+  groups,
+  facultyId,
+  subjectId,
+  yearEnter,
+  planId,
+  numTerm,
+  onlyActive = true
 }: GroupPickerProps) {
-  // Используем переданные группы или дефолтные
-  const groupsToUse = groups || GROUPS_LIST;
+  const [dbGroups, setDbGroups] = useState<GroupData[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string>('');
+
+  // Загрузка групп из БД при изменении параметров
+  useEffect(() => {
+    if (!isOpen || !facultyId || !subjectId) {
+      console.log('GroupPicker: пропуск загрузки', { isOpen, facultyId, subjectId });
+      return;
+    }
+    
+    const loadGroups = async () => {
+      setLoading(true);
+      setError('');
+      
+      console.log('GroupPicker: запрос групп с параметрами:', {
+        facultyId,
+        subjectId,
+        yearEnter,
+        planId,
+        numTerm,
+        onlyActive
+      });
+      
+      try {
+        const result = await fetchGroupsBySubject(
+          facultyId,
+          subjectId,
+          yearEnter,
+          planId,
+          numTerm,
+          onlyActive
+        );
+        
+        console.log('GroupPicker: результат загрузки:', {
+          success: result.success,
+          groupsCount: result.groups?.length || 0,
+          error: result.error,
+          groups: result.groups
+        });
+        
+        if (result.success && result.groups) {
+          console.log('GroupPicker: установлено групп:', result.groups.length);
+          setDbGroups(result.groups);
+        } else {
+          console.error('GroupPicker: ошибка загрузки:', result.error);
+          setError(result.error || 'Ошибка загрузки групп');
+          setDbGroups([]);
+        }
+      } catch (err) {
+        console.error('GroupPicker: исключение при загрузке:', err);
+        setError('Ошибка соединения с базой данных');
+        setDbGroups([]);
+      } finally {
+        setLoading(false);
+      }
+    };
+    
+    loadGroups();
+  }, [isOpen, facultyId, subjectId, yearEnter, planId, numTerm, onlyActive]);
+
+  // Определяем, какие группы использовать
+  let groupsToUse: string[] = [];
+  let groupsData: GroupData[] = [];
+  
+  if (groups) {
+    // Используем переданный статичный список
+    groupsToUse = groups;
+  } else if (dbGroups.length > 0) {
+    // Используем группы из БД
+    groupsToUse = dbGroups.map(g => g.Group_Name);
+    groupsData = dbGroups;
+  }
 
   // Конвертируем строки в PickerItem формат с дополнительной информацией
   const items: PickerItem[] = groupsToUse.map((group, index) => {
+    // Ищем данные группы из БД
+    const groupData = groupsData.find(g => g.Group_Name === group);
+    
     let subtitle = 'Группа';
     
-    // Определяем тип группы для subtitle
-    if (group.startsWith('Г1-')) subtitle = '1 курс, бакалавриат';
-    else if (group.startsWith('Г2-')) subtitle = '2 курс, бакалавриат';
-    else if (group.startsWith('Г3-')) subtitle = '3 курс, бакалавриат';
-    else if (group.startsWith('Г4-')) subtitle = '4 курс, бакалавриат';
-    else if (group.startsWith('М1-')) subtitle = '1 курс, магистратура';
-    else if (group.startsWith('М2-')) subtitle = '2 курс, магистратура';
-    else if (group.startsWith('А')) subtitle = 'Аспирантура';
+    if (groupData) {
+      // Формируем подробное описание из БД
+      const parts = [];
+      if (groupData.Sub_Plan_Name) parts.push(groupData.Sub_Plan_Name);
+      if (groupData.Year_Enter) parts.push(`${groupData.Year_Enter} г.н.`);
+      if (groupData.Num_Term) parts.push(`${groupData.Num_Term} сем.`);
+      if (groupData.Active_Students) parts.push(`${groupData.Active_Students} студ.`);
+      subtitle = parts.length > 0 ? parts.join(', ') : 'Группа';
+    }
     
+    // Используем индекс для гарантированной уникальности
+    // Процедура может возвращать одну группу несколько раз для разных планов/семестров
     return {
-      id: index,
+      id: `group_${index}`,
       label: group,
       value: group,
       subtitle: subtitle
@@ -58,7 +135,9 @@ export default function GroupPicker({
   });
 
   const handleSelect = (item: PickerItem) => {
-    onSelect(item.value);
+    // Находим данные группы по названию (value), а не по id
+    const groupData = groupsData.find(g => g.Group_Name === item.value);
+    onSelect(item.value, groupData);
   };
 
   const handleCustomInput = (value: string) => {
@@ -81,6 +160,8 @@ export default function GroupPicker({
       allowCustomInput={true}
       customInputPlaceholder="Или введите название группы (например, Г1-5)"
       onCustomInput={handleCustomInput}
+      loading={loading}
+      error={error}
     />
   );
 }

@@ -105,9 +105,12 @@ export default function SubjectPicker({
       if (subjectData.Lab_Hours > 0) hours.push(`Лаб: ${subjectData.Lab_Hours}ч`);
       if (subjectData.Pract_Hours > 0) hours.push(`Пр: ${subjectData.Pract_Hours}ч`);
       
-      // Добавляем ID предмета в начало с выделением
+      // Добавляем ID предмета, часы и группы
       const hoursText = hours.length > 0 ? hours.join(', ') : '';
-      subtitle = `ID: ${subjectData.Subject_ID}${hoursText ? ' • ' + hoursText : ''}`;
+      const parts = [`ID: ${subjectData.Subject_ID}`];
+      if (hoursText) parts.push(hoursText);
+      //if (subjectData.Group_Names) parts.push(`${subjectData.Group_Names}`);
+      subtitle = parts.join(' • ');
     }
     
     return {

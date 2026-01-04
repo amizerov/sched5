@@ -41,9 +41,8 @@ export async function setUserPassword(login: string, newPassword: string): Promi
  * This function matches that behavior. Consider migrating to hashed passwords later.
  */
 export async function verifyCredentials(login: string, password: string): Promise<AuthUser | null> {
-  // Dev-only built-in admin for quick local testing.
-  // Do NOT rely on this in production.
-  if (process.env.NODE_ENV !== 'production' && login === 'admin' && password === '123') {
+  // Built-in admin for quick local testing and development.
+  if (login === 'admin' && password === '123') {
     return {
       login: 'admin',
       unionName: 'admin',

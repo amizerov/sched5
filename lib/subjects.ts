@@ -16,10 +16,12 @@ export interface Subject {
   Plan_Name?: string
   Sub_Plan_ID?: number
   Sub_Plan_Name?: string
+  Sub_Plan_Names?: string // Подпланы через запятую (из объединенных данных)
+  Group_Names?: string // Группы через запятую
   Display_Name?: string // Для отображения с программой
 }
 
-// Функция для получения предметов из БД через процедуру am_GetSubjects
+// Функция для получения предметов из БД через процедуру am_GetSubjLoadsWithGroups
 export async function getSubjects(
   facultyId: number,
   yearEnter: number,
@@ -38,14 +40,14 @@ export async function getSubjects(
 
     const pool = await getDbPool();
     
-    // Вызов хранимой процедуры am_GetSubjects
+    // Вызов хранимой процедуры am_GetSubjLoadsWithGroups
     const request = pool.request();
     request.input('Nfirm', sql.Int, facultyId);        // INT тип
     request.input('Year_Enter', sql.Int, yearEnter);    // INT тип
     request.input('Year_Study', sql.Int, yearStudy);    // INT тип
     request.input('Semester', sql.Int, semester);       // INT тип
     request.input('Fk_Type', sql.Int, typeBusinessId);  // INT тип - фильтр по Type_Business.PrK_Type
-    const result = await request.execute('am_GetSubjects');
+    const result = await request.execute('am_GetSubjLoadsWithGroups');
     
     return {
       success: true,
