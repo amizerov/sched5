@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
 import { loadFacultyFromSession, SelectedFaculty } from '@/lib/facultySession'
 import { getSeriesList, getTimetablesByFaculty, type TimetableListItem } from './actions'
 
@@ -37,6 +38,7 @@ function classTypeLabel(classTypeId: number | null): string {
 }
 
 export default function SeriesListPage() {
+  const searchParams = useSearchParams()
   const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [series, setSeries] = useState<SeriesSummary[]>([])
@@ -44,6 +46,13 @@ export default function SeriesListPage() {
   const [timetables, setTimetables] = useState<TimetableListItem[]>([])
   const [selectedTimetableId, setSelectedTimetableId] = useState<number | null>(null)
   const [isTimetablesLoading, setIsTimetablesLoading] = useState(false)
+
+  const preferredTimetableId = (() => {
+    const raw = searchParams?.get('timetableId')
+    if (!raw) return null
+    const n = Number.parseInt(raw, 10)
+    return Number.isFinite(n) && n > 0 ? n : null
+  })()
 
   // Загружаем данные о факультете из сессии при инициализации
   useEffect(() => {
@@ -59,7 +68,11 @@ export default function SeriesListPage() {
       .then((items) => {
         const list = items || []
         setTimetables(list)
-        setSelectedTimetableId(list.length ? list[0].id : null)
+        if (preferredTimetableId && list.some((t) => t.id === preferredTimetableId)) {
+          setSelectedTimetableId(preferredTimetableId)
+        } else {
+          setSelectedTimetableId(list.length ? list[0].id : null)
+        }
       })
       .catch((e) => {
         console.error('Failed to load timetables', e)
@@ -67,7 +80,7 @@ export default function SeriesListPage() {
         setSelectedTimetableId(null)
       })
       .finally(() => setIsTimetablesLoading(false))
-  }, [selectedFaculty])
+  }, [selectedFaculty, preferredTimetableId])
 
   useEffect(() => {
     if (!selectedFaculty) return

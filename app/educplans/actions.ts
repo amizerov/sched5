@@ -16,6 +16,7 @@ export interface StudyPlanRow {
   formShortName: string | null
   standartGeneration: number | null
   standartName: string | null
+  activeStudentsCnt: number
 }
 
 export interface SubPlanRow {
@@ -25,52 +26,45 @@ export interface SubPlanRow {
   activeStudents: number
 }
 
-export interface StandartGenerationOption {
-  value: number
-  label: string
-}
-
 export interface FetchPlansParams {
   nFirm: number
   yearStart: number
-  semester: SemesterOption
+  numTerm: number
+  fkFormEduc?: number | null
   fkType?: number | null
-  standartGeneration?: number | null
-  kurs?: number | null
 }
 
 export async function fetchActivePlans(params: FetchPlansParams): Promise<StudyPlanRow[]> {
-  const { nFirm, yearStart, semester } = params
+  const { nFirm, yearStart, numTerm } = params
   if (!Number.isFinite(nFirm) || nFirm <= 0) return []
   if (!Number.isFinite(yearStart) || yearStart < 1950) return []
-  if (semester !== 1 && semester !== 2) return []
+  if (!Number.isFinite(numTerm) || numTerm < 1) return []
+
+  console.log('[fetchActivePlans] Calling am_GetEducPlans with params:', {
+    Nfirm: nFirm,
+    Year_Study: yearStart,
+    Num_Term: numTerm,
+    Fk_Form_Educ: params.fkFormEduc,
+    Fk_Type: params.fkType
+  })
 
   try {
     const pool = await getDbPool()
     const req = pool.request()
       .input('Nfirm', sql.Int, nFirm)
       .input('Year_Study', sql.Int, yearStart)
-      .input('Semester', sql.Int, semester)
+      .input('Num_Term', sql.Int, numTerm)
 
-    if (params.fkType == null) {
-      req.input('Fk_Type', sql.Int, null)
-    } else {
-      req.input('Fk_Type', sql.Int, params.fkType)
+    // Процедура использует 0 для фильтра "любой", а не NULL
+    req.input('Fk_Form_Educ', sql.Int, params.fkFormEduc ?? 0)
+    req.input('Fk_Type', sql.Int, params.fkType ?? 0)
+
+    const result = await req.execute('am_GetEducPlans')
+
+    console.log('[fetchActivePlans] Received recordset count:', result.recordset?.length || 0)
+    if (result.recordset?.length > 0) {
+      console.log('[fetchActivePlans] First row sample:', result.recordset[0])
     }
-
-    if (params.standartGeneration == null) {
-      req.input('Standart_Generation', sql.Int, null)
-    } else {
-      req.input('Standart_Generation', sql.Int, params.standartGeneration)
-    }
-
-    if (params.kurs == null) {
-      req.input('Kurs', sql.Int, null)
-    } else {
-      req.input('Kurs', sql.Int, params.kurs)
-    }
-
-    const result = await req.execute('am_GetActivePlansForStudyYear_v3')
 
     return (result.recordset || []).map((row: any) => ({
       planId: Number(row.Plan_ID),
@@ -82,7 +76,8 @@ export async function fetchActivePlans(params: FetchPlansParams): Promise<StudyP
       formName: row.Form_Name == null ? null : String(row.Form_Name),
       formShortName: row.Form_Short_Name == null ? null : String(row.Form_Short_Name),
       standartGeneration: row.Standart_Generation == null ? null : Number(row.Standart_Generation),
-      standartName: row.Standart_Name == null ? null : String(row.Standart_Name)
+      standartName: row.Standart_Name == null ? null : String(row.Standart_Name),
+      activeStudentsCnt: row.ActiveStudentsCnt == null ? 0 : Number(row.ActiveStudentsCnt)
     }))
   } catch (error) {
     console.error('fetchActivePlans error', error)
@@ -113,30 +108,6 @@ export async function fetchSubplans(planId: number, yearStart: number, course: n
     }))
   } catch (error) {
     console.error('fetchSubplans error', error)
-    return []
-  }
-}
-
-export async function fetchStandartGenerations(): Promise<StandartGenerationOption[]> {
-  try {
-    const pool = await getDbPool()
-    const res = await pool
-      .request()
-      .query(`
-        SELECT DISTINCT
-          Standart_Generation AS value,
-          COALESCE(Name_Standart, CONCAT(N'Стандарт ', Standart_Generation)) AS label
-        FROM dbo.Standart
-        WHERE Standart_Generation IS NOT NULL
-        ORDER BY Standart_Generation ASC
-      `)
-
-    return (res.recordset || []).map((row: any) => ({
-      value: Number(row.value),
-      label: String(row.label ?? '')
-    }))
-  } catch (error) {
-    console.error('fetchStandartGenerations error', error)
     return []
   }
 }

@@ -7,16 +7,20 @@ import type { Faculty } from '@/app/groups/actions'
 import { loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
 import {
 	fetchActivePlans,
-	fetchStandartGenerations,
 	fetchSubplans,
 	type StudyPlanRow,
-	type StandartGenerationOption,
 	type SubPlanRow
 } from './actions'
 
 const TYPE_OPTIONS = [
 	{ value: '1', label: 'Основной (бакалавриат/специалитет)' },
 	{ value: '2', label: 'Магистратура' }
+]
+
+const FORM_OPTIONS = [
+	{ value: '1', label: 'Очная' },
+	{ value: '2', label: 'Очно-заочная' },
+	{ value: '3', label: 'Заочная' }
 ]
 
 const COURSE_OPTIONS: Record<string, string[]> = {
@@ -26,7 +30,10 @@ const COURSE_OPTIONS: Record<string, string[]> = {
 
 function currentYearStart(): number {
 	const now = new Date()
-	return now.getFullYear()
+	const month = now.getMonth()
+	const year = now.getFullYear()
+	// Если январь-июнь (весенний семестр), то учебный год начался в прошлом году
+	return month < 7 ? year - 1 : year
 }
 
 function defaultSemester(): '1' | '2' {
@@ -46,15 +53,13 @@ export default function EducPlansPage() {
 
 	const [yearStart, setYearStart] = useState<string>('')
 	const [semester, setSemester] = useState<'1' | '2'>(defaultSemester())
-	const [planType, setPlanType] = useState<string>('1')
+	const [planType, setPlanType] = useState<string>('')
 	const [course, setCourse] = useState<string>('1')
-	const [standartGeneration, setStandartGeneration] = useState<string>('4')
+	const [formEduc, setFormEduc] = useState<string>('')
 	const [activePlan, setActivePlan] = useState<{ id: number; name: string } | null>(null)
 	const [subplans, setSubplans] = useState<SubPlanRow[]>([])
 	const [isLoadingSubplans, setIsLoadingSubplans] = useState(false)
 	const [subplansError, setSubplansError] = useState('')
-
-	const [standartOptions, setStandartOptions] = useState<StandartGenerationOption[]>([])
 	const [plans, setPlans] = useState<StudyPlanRow[]>([])
 	const [isLoadingPlans, setIsLoadingPlans] = useState(false)
 	const [plansError, setPlansError] = useState<string>('')
@@ -81,25 +86,6 @@ export default function EducPlansPage() {
 	}
 
 	useEffect(() => {
-		let cancelled = false
-		fetchStandartGenerations().then((items) => {
-			if (cancelled) return
-			setStandartOptions(items)
-			if (!items.length) return
-			setStandartGeneration((current) => {
-				if (current && items.some((item) => String(item.value) === current)) {
-					return current
-				}
-				const preferred = items.find((item) => item.value === 4) ?? items[0]
-				return String(preferred.value)
-			})
-		})
-		return () => {
-			cancelled = true
-		}
-	}, [])
-
-	useEffect(() => {
 		if (!yearStart && yearOptions.length) {
 			setYearStart(String(yearOptions[0]))
 		}
@@ -118,30 +104,36 @@ export default function EducPlansPage() {
 		setSubplans([])
 		setSubplansError('')
 		selectedPlanIdRef.current = null
-	}, [selectedFaculty, yearStart, semester, planType, course, standartGeneration])
+	}, [selectedFaculty, yearStart, semester, planType, course, formEduc])
 
 	useEffect(() => {
 		if (!selectedFaculty) return
 		if (!yearStart) return
 		const typeParam = planType ? Number(planType) : null
-		const standartParam = standartGeneration ? Number(standartGeneration) : null
-		const kursParam = course ? Number(course) : null
+		const formEducParam = formEduc ? Number(formEduc) : null
+		const kursParam = course ? Number(course) : 1
 		const semesterNum = semester === '1' ? 1 : 2
+		// Calculate Num_Term = (course - 1) * 2 + semester
+		const numTerm = (kursParam - 1) * 2 + semesterNum
+
+		console.log(`[EducPlans] Fetching plans: Year=${yearStart}, Course=${kursParam}, Semester=${semesterNum}, NumTerm=${numTerm}, FormEduc=${formEducParam}, Type=${typeParam}`)
 
 		setIsLoadingPlans(true)
 		setPlansError('')
 		fetchActivePlans({
 			nFirm: selectedFaculty.id,
 			yearStart: Number(yearStart),
-			semester: semesterNum,
-			fkType: typeParam,
-			standartGeneration: standartParam,
-			kurs: kursParam
+			numTerm: numTerm,
+			fkFormEduc: formEducParam,
+			fkType: typeParam
 		})
-			.then(setPlans)
+			.then((plans) => {
+				console.log(`[EducPlans] Received ${plans.length} plans`, plans)
+				setPlans(plans)
+			})
 			.catch(() => setPlansError('Не удалось загрузить учебные планы'))
 			.finally(() => setIsLoadingPlans(false))
-	}, [selectedFaculty, yearStart, semester, planType, course, standartGeneration])
+	}, [selectedFaculty, yearStart, semester, planType, course, formEduc])
 
 	const handlePlanRowClick = (plan: StudyPlanRow) => {
 		const planMeta = { id: plan.planId, name: plan.planName }
@@ -221,86 +213,89 @@ export default function EducPlansPage() {
 						</div>
 					</div>
 
-					<div className="grid gap-3 md:gap-4 mb-6 grid-cols-1 md:grid-cols-[130px_160px_minmax(220px,1fr)_110px_minmax(260px,1.2fr)] md:items-end">
-						<div className="flex flex-col">
-							<label className="block text-xs font-medium text-gray-600 mb-1">Учебный год</label>
-							<select
-								className="w-full px-3 py-2 border rounded-md bg-white text-sm"
-								value={yearStart}
-								onChange={(e) => setYearStart(e.target.value)}
-								disabled={!selectedFaculty}
-							>
-								{yearOptions.map((year) => (
-									<option key={year} value={year}>
-										{year}
-									</option>
-								))}
-							</select>
-						</div>
-
-						<div className="flex flex-col">
-							<label className="block text-xs font-medium text-gray-600 mb-1">Семестр</label>
-							<select
-								className="w-full px-3 py-2 border rounded-md bg-white text-sm"
-								value={semester}
-								onChange={(e) => setSemester(e.target.value as '1' | '2')}
-								disabled={!selectedFaculty}
-							>
-								<option value="1">1 (осенний)</option>
-								<option value="2">2 (весенний)</option>
-							</select>
-						</div>
-
-						<div className="flex flex-col">
-							<label className="block text-xs font-medium text-gray-600 mb-1">Тип обучения</label>
-							<select
-								className="w-full px-3 py-2 border rounded-md bg-white text-sm"
-								value={planType}
-								onChange={(e) => setPlanType(e.target.value)}
-								disabled={!selectedFaculty}
-							>
-								{TYPE_OPTIONS.map((option) => (
-									<option key={option.value} value={option.value}>
-										{option.label}
-									</option>
-								))}
-							</select>
-						</div>
-
-						<div className="flex flex-col">
-							<label className="block text-xs font-medium text-gray-600 mb-1">Курс</label>
-							<select
-								className="w-full px-3 py-2 border rounded-md bg-white text-sm"
-								value={course}
-								onChange={(e) => setCourse(e.target.value)}
-								disabled={!selectedFaculty}
-							>
-								{(COURSE_OPTIONS[planType] ?? COURSE_OPTIONS['1']).map((value) => (
-									<option key={value} value={value}>
-										{value}
-									</option>
-								))}
-							</select>
-						</div>
-
-						<div className="flex flex-col">
-							<label className="block text-xs font-medium text-gray-600 mb-1">Поколение стандарта</label>
-							<select
-								className="w-full px-3 py-2 border rounded-md bg-white text-sm"
-								value={standartGeneration}
-								onChange={(e) => setStandartGeneration(e.target.value)}
-								disabled={!selectedFaculty}
-							>
-								{standartOptions.map((option) => (
-									<option key={option.value} value={option.value}>
-										{option.label}
-									</option>
-								))}
-							</select>
-						</div>
+<div className="grid gap-3 md:gap-4 mb-6 grid-cols-1 md:grid-cols-[130px_110px_160px_minmax(180px,1fr)_minmax(180px,1fr)] md:items-end">
+					<div className="flex flex-col">
+						<label className="block text-xs font-medium text-gray-600 mb-1">Учебный год</label>
+						<select
+							className="w-full px-3 py-2 border rounded-md bg-white text-sm"
+							value={yearStart}
+							onChange={(e) => setYearStart(e.target.value)}
+							disabled={!selectedFaculty}
+						>
+							{yearOptions.map((year) => (
+								<option key={year} value={year}>
+									{year}
+								</option>
+							))}
+						</select>
 					</div>
 
-					<div className="bg-white rounded-lg border border-gray-200">
+					<div className="flex flex-col">
+						<label className="block text-xs font-medium text-gray-600 mb-1">Курс</label>
+						<select
+							className="w-full px-3 py-2 border rounded-md bg-white text-sm"
+							value={course}
+							onChange={(e) => setCourse(e.target.value)}
+							disabled={!selectedFaculty}
+						>
+							{(COURSE_OPTIONS[planType] ?? COURSE_OPTIONS['1']).map((value) => (
+								<option key={value} value={value}>
+									{value}
+								</option>
+							))}
+						</select>
+					</div>
+
+					<div className="flex flex-col">
+						<label className="block text-xs font-medium text-gray-600 mb-1">Семестр</label>
+						<select
+							className="w-full px-3 py-2 border rounded-md bg-white text-sm"
+							value={semester}
+							onChange={(e) => setSemester(e.target.value as '1' | '2')}
+							disabled={!selectedFaculty}
+						>
+							<option value="1">1 (осенний)</option>
+							<option value="2">2 (весенний)</option>
+						</select>
+					</div>
+
+					<div className="flex flex-col">
+						<label className="block text-xs font-medium text-gray-600 mb-1">Тип обучения</label>
+						<select
+							className="w-full px-3 py-2 border rounded-md bg-white text-sm"
+							value={planType}
+							onChange={(e) => setPlanType(e.target.value)}
+							disabled={!selectedFaculty}
+						>
+							<option value="">Все</option>
+							{TYPE_OPTIONS.map((option) => (
+								<option key={option.value} value={option.value}>
+									{option.label}
+								</option>
+							))}
+						</select>
+					</div>
+
+					<div className="flex flex-col">
+						<label className="block text-xs font-medium text-gray-600 mb-1">Форма обучения</label>
+						<select
+							className="w-full px-3 py-2 border rounded-md bg-white text-sm"
+							value={formEduc}
+							onChange={(e) => setFormEduc(e.target.value)}
+							disabled={!selectedFaculty}
+						>
+							<option value="">Все</option>
+							{FORM_OPTIONS.map((option) => (
+								<option key={option.value} value={option.value}>
+									{option.label}
+								</option>
+							))}
+						</select>
+					</div>
+
+				</div>
+
+				<div className="bg-white rounded-lg border border-gray-200">
 						{isLoadingPlans ? (
 							<div className="text-center py-12">
 								<div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600 mx-auto mb-3"></div>
@@ -328,6 +323,7 @@ export default function EducPlansPage() {
 											<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Тип</th>
 											<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Форма</th>
 											<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Стандарт</th>
+											<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Студенты</th>
 										</tr>
 									</thead>
 									<tbody className="divide-y divide-gray-200">
@@ -351,8 +347,14 @@ export default function EducPlansPage() {
 														<div>{plan.formName || '—'}</div>
 														<div className="text-xs text-gray-500">{plan.formShortName || ''}</div>
 													</td>
-													<td className="px-6 py-4 text-sm text-gray-700">{plan.standartName || '—'}</td>
-												</tr>
+													<td className="px-6 py-4 text-sm text-gray-700">
+													{plan.standartName
+														?.replace(/образовательный стандарт Московского университета/gi, 'ОС МГУ')
+														.replace(/федеральный государственный образовательный стандарт высшего профессионального образования/gi, 'ФГОСВПО')
+														|| '—'}
+												</td>
+												<td className="px-6 py-4 text-sm text-gray-700 text-center">{plan.activeStudentsCnt}</td>
+											</tr>
 											)
 										})}
 									</tbody>

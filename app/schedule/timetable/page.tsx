@@ -6,8 +6,15 @@ import { useRouter } from 'next/navigation'
 import { loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
 import {
   listTimetablesByFaculty,
+  type Semestr,
   type TimetableRow
 } from './actions'
+
+const SEMESTER_OPTIONS = ['Осенний', 'Весенний'] as const
+
+function semestrLabel(s: Semestr): string {
+  return s === 1 ? 'Осенний' : 'Весенний'
+}
 
 function uniqueSorted(values: string[]): string[] {
   return Array.from(new Set(values.filter(Boolean))).sort((a, b) => b.localeCompare(a, 'ru'))
@@ -21,7 +28,7 @@ export default function TimetableListPage() {
   const [isLoadingList, setIsLoadingList] = useState(false)
 
   const [yearFilter, setYearFilter] = useState<string>('')
-  const [semesterFilter, setSemesterFilter] = useState<string>('')
+  const [semesterFilter, setSemesterFilter] = useState<'' | Semestr>('')
   const [planFilter, setPlanFilter] = useState<string>('')
 
   useEffect(() => {
@@ -51,7 +58,6 @@ export default function TimetableListPage() {
   }, [selectedFaculty])
 
   const availableYears = useMemo(() => uniqueSorted(rows.map((r) => r.academicYear)), [rows])
-  const availableSemesters = useMemo(() => uniqueSorted(rows.map((r) => r.periodName)), [rows])
   const availablePlans = useMemo(() => {
     const map = new Map<string, string>()
     rows.forEach((r) => {
@@ -73,7 +79,7 @@ export default function TimetableListPage() {
   const filteredRows = useMemo(() => {
     return rows.filter((r) => {
       if (yearFilter && r.academicYear !== yearFilter) return false
-      if (semesterFilter && r.periodName !== semesterFilter) return false
+      if (semesterFilter && r.semestr !== semesterFilter) return false
       if (planFilter) {
         const rowPlanValue = r.educPlanId != null ? String(r.educPlanId) : '__none__'
         if (rowPlanValue !== planFilter) return false
@@ -157,16 +163,16 @@ export default function TimetableListPage() {
                   <label className="block text-xs font-medium text-gray-600 mb-1">Семестр</label>
                   <select
                     className="px-3 py-2 border rounded-md bg-white text-sm min-w-[200px]"
-                    value={semesterFilter}
-                    onChange={(e) => setSemesterFilter(e.target.value)}
+                    value={semesterFilter === '' ? '' : String(semesterFilter)}
+                    onChange={(e) => {
+                      const v = Number.parseInt(e.target.value, 10)
+                      setSemesterFilter(v === 1 ? 1 : v === 2 ? 2 : '')
+                    }}
                     disabled={isLoadingList}
                   >
                     <option value="">Все</option>
-                    {availableSemesters.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
+                    <option value="1">{SEMESTER_OPTIONS[0]}</option>
+                    <option value="2">{SEMESTER_OPTIONS[1]}</option>
                   </select>
                 </div>
 
@@ -225,7 +231,6 @@ export default function TimetableListPage() {
                   <tr>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Название</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Год / семестр</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Период</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Статус</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Создано</th>
                   </tr>
@@ -243,10 +248,7 @@ export default function TimetableListPage() {
                       </td>
                       <td className="px-6 py-4">
                         <div className="text-sm text-gray-900">{t.academicYear}</div>
-                        <div className="text-sm text-gray-500">{t.periodName}</div>
-                      </td>
-                      <td className="px-6 py-4 text-sm text-gray-900">
-                        {t.startDate} — {t.endDate}
+                        <div className="text-sm text-gray-500">{semestrLabel(t.semestr)}</div>
                       </td>
                       <td className="px-6 py-4 text-sm">
                         <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-gray-100 text-gray-800">

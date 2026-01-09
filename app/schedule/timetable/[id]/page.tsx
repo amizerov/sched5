@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import TimetableEditorClient from './TimetableEditor'
-import { getTimetableById, listSeriesByTimetable } from '../actions'
+import { getTimetableById } from '../actions'
 
 function parseId(value: string): number {
 	const n = Number.parseInt(value, 10)
@@ -16,8 +16,6 @@ export default async function TimetableEditorPage({ params }: { params: Promise<
 	const timetable = await getTimetableById(idNum)
 	if (!timetable) notFound()
 
-	const series = await listSeriesByTimetable(idNum)
-
 	return (
 		<div className="min-h-screen bg-gray-50 p-4">
 			<div className="max-w-5xl mx-auto">
@@ -27,7 +25,7 @@ export default async function TimetableEditorPage({ params }: { params: Promise<
 					</Link>
 				</div>
 
-				<TimetableEditorClient timetable={timetable} series={series} />
+				<TimetableEditorClient timetable={timetable} />
 			</div>
 		</div>
 	)

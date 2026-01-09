@@ -64,13 +64,6 @@ export default function InfoCloud({
 
   return (
     <div className="fixed top-4 right-4 z-[9999] animate-bounce">
-      {/* Прозрачная область для закрытия по клику в любом месте экрана */}
-      <div 
-        className="fixed inset-0 z-[9998]" 
-        onClick={onClose}
-        aria-hidden="true"
-      />
-      
       <div 
         className={`relative z-[9999] ${styles.container} border-2 rounded-xl px-4 py-3 shadow-lg max-w-sm cursor-pointer`}
         onClick={onClose}
@@ -115,15 +108,6 @@ export function ValidationErrorCloud({ isVisible, errors, onClose }: ValidationE
 
   return (
     <div className="fixed top-4 right-4 z-50 max-w-md">
-      {/* Прозрачная область для закрытия по клику */}
-      {onClose && (
-        <div 
-          className="fixed inset-0 z-40" 
-          onClick={onClose}
-          aria-hidden="true"
-        />
-      )}
-      
       <div 
         className="relative z-50 bg-red-50 border-2 border-red-200 rounded-xl px-4 py-3 shadow-lg cursor-pointer"
         onClick={onClose}
@@ -188,13 +172,6 @@ export function OperationMessageCloud({
 
   return (
     <div className="fixed top-4 right-4 z-50 max-w-md">
-      {/* Прозрачная область для закрытия по клику */}
-      <div 
-        className="fixed inset-0 z-40" 
-        onClick={onClose}
-        aria-hidden="true"
-      />
-      
       <div 
         className={`relative z-50 rounded-xl px-4 py-3 shadow-lg border-2 cursor-pointer ${
           isError ? 'bg-red-50 border-red-200' : 'bg-green-50 border-green-200'
