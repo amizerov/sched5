@@ -29,7 +29,6 @@ export default function TimetableListPage() {
 
   const [yearFilter, setYearFilter] = useState<string>('')
   const [semesterFilter, setSemesterFilter] = useState<'' | Semestr>('')
-  const [planFilter, setPlanFilter] = useState<string>('')
 
   useEffect(() => {
     const faculty = loadFacultyFromSession()
@@ -58,17 +57,6 @@ export default function TimetableListPage() {
   }, [selectedFaculty])
 
   const availableYears = useMemo(() => uniqueSorted(rows.map((r) => r.academicYear)), [rows])
-  const availablePlans = useMemo(() => {
-    const map = new Map<string, string>()
-    rows.forEach((r) => {
-      const value = r.educPlanId != null ? String(r.educPlanId) : '__none__'
-      const label = r.educPlanName || 'Без учебного плана'
-      if (!map.has(value)) map.set(value, label)
-    })
-    return Array.from(map.entries())
-      .map(([value, label]) => ({ value, label }))
-      .sort((a, b) => a.label.localeCompare(b.label, 'ru'))
-  }, [rows])
 
   useEffect(() => {
     if (!availableYears.length) return
@@ -80,13 +68,9 @@ export default function TimetableListPage() {
     return rows.filter((r) => {
       if (yearFilter && r.academicYear !== yearFilter) return false
       if (semesterFilter && r.semestr !== semesterFilter) return false
-      if (planFilter) {
-        const rowPlanValue = r.educPlanId != null ? String(r.educPlanId) : '__none__'
-        if (rowPlanValue !== planFilter) return false
-      }
       return true
     })
-  }, [rows, yearFilter, semesterFilter, planFilter])
+  }, [rows, yearFilter, semesterFilter])
 
   const openTimetable = (id: number) => {
     router.push(`/schedule/timetable/${id}`)
@@ -173,23 +157,6 @@ export default function TimetableListPage() {
                     <option value="">Все</option>
                     <option value="1">{SEMESTER_OPTIONS[0]}</option>
                     <option value="2">{SEMESTER_OPTIONS[1]}</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-gray-600 mb-1">Учебный план</label>
-                  <select
-                    className="px-3 py-2 border rounded-md bg-white text-sm min-w-[200px]"
-                    value={planFilter}
-                    onChange={(e) => setPlanFilter(e.target.value)}
-                    disabled={isLoadingList}
-                  >
-                    <option value="">Все</option>
-                    {availablePlans.map((plan) => (
-                      <option key={plan.value} value={plan.value}>
-                        {plan.label}
-                      </option>
-                    ))}
                   </select>
                 </div>
               </div>

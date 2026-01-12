@@ -3,9 +3,96 @@
 import { getDbPool } from '@/lib/db';
 import sql from 'mssql';
 
+export type TermDatesResult =
+  |
+    {
+      success: true
+      planId: number
+      yearStudy: number
+      term: number
+      course: number | null
+      durationWeeks: number | null
+      startDate: string
+      endDate: string
+    }
+  |
+    {
+      success: false
+      message: string
+    }
+
+function toIsoDate(value: unknown): string | null {
+  if (!value) return null
+  const d = value instanceof Date ? value : new Date(String(value))
+  if (Number.isNaN(d.getTime())) return null
+  return d.toISOString().slice(0, 10)
+}
+
+/**
+ * Получает даты начала/окончания терма по учебному плану.
+ * Обёртка над dbo.am_GetTermDates.
+ */
+export async function getTermDates(args: {
+  planId: number
+  yearStudy: number
+  term: number
+}): Promise<TermDatesResult> {
+  try {
+    const planId = Number(args.planId)
+    const yearStudy = Number(args.yearStudy)
+    const term = Number(args.term)
+
+    if (!Number.isFinite(planId) || planId <= 0) {
+      return { success: false, message: 'Некорректный PlanID' }
+    }
+    if (!Number.isFinite(yearStudy) || yearStudy < 1900 || yearStudy > 2200) {
+      return { success: false, message: 'Некорректный Year_Study' }
+    }
+    if (!Number.isFinite(term) || term <= 0 || term > 20) {
+      return { success: false, message: 'Некорректный Term' }
+    }
+
+    const pool = await getDbPool()
+    const req = pool.request()
+    req.input('PlanID', sql.Int, planId)
+    req.input('Year_Study', sql.Int, yearStudy)
+    req.input('Term', sql.Int, term)
+
+    const res = await req.execute('dbo.am_GetTermDates')
+    const row = res.recordset?.[0]
+    if (!row) {
+      return { success: false, message: 'Процедура не вернула данных' }
+    }
+
+    const startDate = toIsoDate(row.StartDate)
+    const endDate = toIsoDate(row.EndDate)
+    if (!startDate || !endDate) {
+      return { success: false, message: 'Не удалось распарсить даты терма' }
+    }
+
+    return {
+      success: true,
+      planId,
+      yearStudy,
+      term,
+      course: row.Course != null ? Number(row.Course) : null,
+      durationWeeks: row.DurationWeeks != null ? Number(row.DurationWeeks) : null,
+      startDate,
+      endDate
+    }
+  } catch (error) {
+    console.error('[getTermDates] error:', error)
+    return {
+      success: false,
+      message: error instanceof Error ? error.message : 'Неизвестная ошибка'
+    }
+  }
+}
+
 export interface SeriesData {
   facultet: string
   facultetId: number
+  educPlanId?: number | null
   subject: string
   subjectId?: number  // Добавляем ID предмета
   lessonType: string
@@ -65,6 +152,18 @@ function getClassTypeId(lessonType: string): number {
   }
 }
 
+function parseKursValue(value: unknown): number {
+  if (typeof value === 'number') {
+    if (Number.isFinite(value) && value > 0) return Math.trunc(value)
+  }
+  const raw = String(value ?? '').trim()
+  const n = Number.parseInt(raw, 10)
+  if (Number.isFinite(n) && n > 0) return n
+  const m = raw.match(/\d+/)
+  const n2 = m ? Number.parseInt(m[0], 10) : NaN
+  return Number.isFinite(n2) && n2 > 0 ? n2 : 1
+}
+
 /**
  * Сохраняет серию занятий в базу данных (таблицы Series и Schedule)
  */
@@ -97,7 +196,8 @@ export async function saveSeriesToDatabase(
       
       seriesRequest.input('Name', sql.NVarChar(200), `${seriesData.subject} - ${seriesData.lessonType}`);
       seriesRequest.input('TypeBusiness', sql.Int, seriesData.typeBusiness); // 1-бакалавр, 2-магистр, 3-специалист
-      seriesRequest.input('Kurs', sql.Int, seriesData.course); // "1-ый", "2-ой", etc.
+      const kursNumber = parseKursValue(seriesData.course)
+      seriesRequest.input('Kurs', sql.Int, kursNumber);
       seriesRequest.input('Educ_Year', sql.Int, educYear); // 2025
       seriesRequest.input('subject_id', sql.Int, seriesData.subjectId || null); // ID предмета из SubjectPicker
       seriesRequest.input('prepod_id', sql.Int, mainPrepodId); // ID главного преподавателя серии
@@ -112,6 +212,19 @@ export async function saveSeriesToDatabase(
 
       const seriesId = seriesResult.recordset[0].series_id;
       console.log('Серия создана с ID:', seriesId);
+
+      // 1.1. Привязываем учебный план к серии (Series.educplan_id)
+      const educPlanId = seriesData.educPlanId == null ? null : Number(seriesData.educPlanId)
+      if (educPlanId != null && Number.isFinite(educPlanId) && educPlanId > 0) {
+        const linkReq = transaction.request()
+        linkReq.input('series_id', sql.Int, seriesId)
+        linkReq.input('educplan_id', sql.Int, educPlanId)
+        await linkReq.query(`
+          UPDATE msu_sched.dbo.Series
+          SET educplan_id = @educplan_id
+          WHERE id = @series_id
+        `)
+      }
 
       // 2. Сохраняем занятия в таблицу Schedule (связанную с Series через series_id)
       for (let i = 0; i < lessons.length; i++) {

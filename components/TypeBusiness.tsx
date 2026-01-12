@@ -17,17 +17,20 @@ interface TypeBusinessProps {
   value: number;
   onChange: (value: number) => void;
   className?: string;
+  disabled?: boolean;
 }
 
 export default function TypeBusiness({
   value,
   onChange,
-  className = ""
+  className = "",
+  disabled = false
 }: TypeBusinessProps) {
   return (
     <select
       value={value}
       onChange={(e) => onChange(parseInt(e.target.value))}
+      disabled={disabled}
       className={`px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm cursor-pointer ${className}`}
     >
       {TYPE_BUSINESS_OPTIONS.map(option => (

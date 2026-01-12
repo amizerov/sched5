@@ -20,8 +20,6 @@ export interface TimetableRow {
   id: number
   name: string
   description?: string | null
-  educPlanId?: number | null
-  educPlanName?: string | null
   facultetId: number
   academicYear: string
   semestr: Semestr
@@ -34,6 +32,7 @@ export interface TimetableRow {
 
 export interface TimetableDetails extends TimetableRow {
   description: string | null
+  educPlanId?: number | null
   nFirm?: number | null
   facultyName?: string | null
 }
@@ -84,7 +83,6 @@ export interface CreateTimetableInput {
   nFirm: number
   name: string
   description?: string
-  educPlanId?: number | null
   academicYear: string
   semestr: Semestr
   startDate: string // YYYY-MM-DD
@@ -148,8 +146,6 @@ export async function listTimetablesByFaculty(nFirm: number): Promise<TimetableR
         SELECT
           t.id,
           t.name,
-          t.educplan_id,
-          ep.Name_Plan AS educPlanName,
           t.facultet_id,
           t.academic_year,
           t.period_name,
@@ -159,7 +155,6 @@ export async function listTimetablesByFaculty(nFirm: number): Promise<TimetableR
           t.created_at,
           t.updated_at
         FROM ${MSU_SCHED}.Timetable t
-        LEFT JOIN dbo.Educ_Plan ep ON ep.PrK_Plan = t.educplan_id
         WHERE t.facultet_id = @facultet_id
         ORDER BY t.academic_year DESC, t.period_name ASC, t.id DESC
         `
@@ -168,8 +163,6 @@ export async function listTimetablesByFaculty(nFirm: number): Promise<TimetableR
     return (res.recordset || []).map((r: any) => ({
       id: Number(r.id),
       name: String(r.name ?? ''),
-      educPlanId: r.educplan_id == null ? null : Number(r.educplan_id),
-      educPlanName: r.educPlanName == null ? null : String(r.educPlanName).trim() || null,
       facultetId: Number(r.facultet_id),
       academicYear: String(r.academic_year ?? ''),
       semestr: parseSemestr(r.period_name),
@@ -201,22 +194,17 @@ export async function createTimetable(input: CreateTimetableInput): Promise<{ su
     const semestr = input.semestr
     const startDate = (input.startDate || '').trim()
     const endDate = (input.endDate || '').trim()
-    const educPlanId = input.educPlanId == null ? null : parseId(input.educPlanId)
 
     if (!name) return { success: false, message: 'Название расписания обязательно' }
     if (!academicYear) return { success: false, message: 'Учебный год обязателен' }
     if (semestr !== 1 && semestr !== 2) return { success: false, message: 'Некорректный семестр' }
     if (!startDate || !endDate) return { success: false, message: 'Даты начала и окончания обязательны' }
-    if (educPlanId != null && (!Number.isFinite(educPlanId) || educPlanId <= 0)) {
-      return { success: false, message: 'Некорректный ID учебного плана' }
-    }
 
     const pool = await getDbPool()
     const res = await pool
       .request()
       .input('name', sql.NVarChar(255), name)
       .input('description', sql.NText, input.description ?? null)
-      .input('educplan_id', sql.Int, educPlanId)
       .input('facultet_id', sql.Int, facultetId)
       .input('academic_year', sql.NVarChar(9), academicYear)
       .input('period_type', sql.NVarChar(20), 'semester')
@@ -227,10 +215,10 @@ export async function createTimetable(input: CreateTimetableInput): Promise<{ su
       .query(
         `
         INSERT INTO ${MSU_SCHED}.Timetable
-          (name, description, educplan_id, facultet_id, academic_year, period_type, period_name, start_date, end_date, status)
+          (name, description, facultet_id, academic_year, period_type, period_name, start_date, end_date, status)
         OUTPUT INSERTED.id AS id
         VALUES
-          (@name, @description, @educplan_id, @facultet_id, @academic_year, @period_type, @period_name, @start_date, @end_date, @status)
+          (@name, @description, @facultet_id, @academic_year, @period_type, @period_name, @start_date, @end_date, @status)
         `
       )
 

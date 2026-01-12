@@ -2,7 +2,7 @@
 
 import { useState, useTransition, useEffect } from 'react'
 import Link from 'next/link'
-import { saveScheduleTemplate, validateScheduleData, saveSeriesToDatabase, SeriesData } from './actions'
+import { saveScheduleTemplate, validateScheduleData, saveSeriesToDatabase, SeriesData, getTermDates, type TermDatesResult } from './actions'
 import RoomPicker from '@/components/modals/RoomPicker'
 import SubjectPicker from '@/components/modals/SubjectPicker'
 import PrepodPicker from '@/components/modals/PrepodPicker'
@@ -11,8 +11,8 @@ import LessonPicker, { LessonData } from '@/components/modals/LessonPicker'
 import InfoCloud, { ValidationErrorCloud, OperationMessageCloud } from '@/components/InfoCloud'
 import LessonsTable, { LessonRecord } from './LessonsTable'
 import ScheduleGrid, { ScheduleSlot, TimeSlot } from './ScheduleGrid'
-import TypeBusiness from '@/components/TypeBusiness'
 import BellScheme, { getTimeSlotsByScheduleId } from '@/components/BellScheme'
+import { useSeriesContext } from '../../SeriesContext'
 
 // Экспорт метаданных для Next.js 15
 export const dynamic = 'force-dynamic' // Для интерактивного контента
@@ -21,6 +21,7 @@ export const dynamic = 'force-dynamic' // Для интерактивного к
 interface ScheduleFormData {
   facultet: string
   facultetId: number  // Добавляем ID факультета
+  educPlanId?: number | null
   typeBusiness: number // Тип обучения (бакалавр, магистр, специалист)
   subject: string
   subjectId?: number // Добавляем ID предмета
@@ -55,11 +56,16 @@ interface SeriesLesson {
 }
 
 function ScheduleContent() {
+  const { state: seriesCtx } = useSeriesContext()
   const [isPending, startTransition] = useTransition()
   const [validationState, setValidationState] = useState<{ isValid: boolean; errors: string[] } | null>(null)
   const [operationMessage, setOperationMessage] = useState<string>('')
   const [currentStep, setCurrentStep] = useState<'template' | 'list'>('template')
   const [isLoading, setIsLoading] = useState(true)
+  const [isContextApplied, setIsContextApplied] = useState(false)
+
+  const [termDates, setTermDates] = useState<TermDatesResult | null>(null)
+  const [isTermDatesLoading, setIsTermDatesLoading] = useState(false)
   
   // Состояние модального окна выбора аудитории
   const [isAuditoriumModalOpen, setIsAuditoriumModalOpen] = useState(false)
@@ -68,6 +74,7 @@ function ScheduleContent() {
   const [formData, setFormData] = useState<ScheduleFormData>({
     facultet: '',
     facultetId: 0,
+    educPlanId: null,
     typeBusiness: 1, // По умолчанию Бакалавр
     subject: '',
     subjectId: undefined,
@@ -108,6 +115,115 @@ function ScheduleContent() {
       window.location.href = '/schedule'
     }
   }, [])
+
+  // Однократно применяем параметры из глобального контекста серии (если они есть)
+  useEffect(() => {
+    if (isContextApplied) return
+
+    const patch: Partial<ScheduleFormData> = {}
+
+    if (seriesCtx.educPlanId != null) patch.educPlanId = seriesCtx.educPlanId
+
+    if (seriesCtx.academicYearStart != null) {
+      const y = Number(seriesCtx.academicYearStart)
+      if (Number.isFinite(y) && y > 1900) patch.year = `${y}-${y + 1}`
+    }
+
+    if (seriesCtx.semestr != null) {
+      patch.semester = seriesCtx.semestr === 1 ? 'Осенний' : 'Весенний'
+    }
+
+    if (seriesCtx.kurs != null) {
+      const k = Math.max(1, Math.min(6, Number(seriesCtx.kurs)))
+      const kursLabelMap: Record<number, string> = {
+        1: '1-ый',
+        2: '2-ой',
+        3: '3-ий',
+        4: '4-ый',
+        5: '5-ый',
+        6: '6-ой'
+      }
+      patch.course = kursLabelMap[k] ?? `${k}-ый`
+    }
+
+    if (seriesCtx.typeBusinessId != null) {
+      const tb = Number(seriesCtx.typeBusinessId)
+      if (Number.isFinite(tb) && tb > 0) patch.typeBusiness = tb
+    }
+
+    if (seriesCtx.subjectId != null) {
+      patch.subjectId = seriesCtx.subjectId
+      if (seriesCtx.subjectName) patch.subject = seriesCtx.subjectName
+    }
+
+    if (seriesCtx.lessonTypeName) {
+      patch.lessonType = seriesCtx.lessonTypeName
+    }
+
+    setFormData((prev) => ({ ...prev, ...patch }))
+    setIsContextApplied(true)
+  }, [isContextApplied, seriesCtx])
+
+  const yearStudy = seriesCtx.academicYearStart != null ? Number(seriesCtx.academicYearStart) : null
+  const term = seriesCtx.kurs != null && seriesCtx.semestr != null ? (Number(seriesCtx.kurs) - 1) * 2 + Number(seriesCtx.semestr) : null
+  const planId = seriesCtx.educPlanId != null ? Number(seriesCtx.educPlanId) : null
+
+  const formatAcademicYear = (start: number | null): string => {
+    if (!start) return '—'
+    return `${start}-${start + 1}`
+  }
+
+  const formatSemestr = (s: number | null): string => {
+    if (s === 1) return 'Осенний'
+    if (s === 2) return 'Весенний'
+    return '—'
+  }
+
+  const formatTypeBusiness = (id: number | null): string => {
+    if (id === 1) return 'Бакалавр'
+    if (id === 2) return 'Магистр'
+    if (id === 3) return 'Специалист'
+    return id != null ? `ID ${id}` : '—'
+  }
+
+  const formatFormEduc = (id: number | null): string => {
+    if (id === 1) return 'Очная'
+    if (id === 2) return 'Очно-заочная'
+    if (id === 3) return 'Заочная'
+    return id != null ? `ID ${id}` : '—'
+  }
+
+  // Подтягиваем даты начала/окончания серии (терма) строго из SeriesContextState
+  useEffect(() => {
+    if (!planId || !yearStudy || !term) {
+      setTermDates(null)
+      return
+    }
+
+    let cancelled = false
+    setIsTermDatesLoading(true)
+    getTermDates({ planId, yearStudy, term })
+      .then((res) => {
+        if (!cancelled) setTermDates(res)
+      })
+      .finally(() => {
+        if (!cancelled) setIsTermDatesLoading(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [planId, yearStudy, term])
+
+  // Количество недель берём из am_GetTermDates.DurationWeeks
+  useEffect(() => {
+    if (!termDates?.success) return
+    const w = termDates.durationWeeks
+    if (w == null) return
+    const weeks = Number(w)
+    if (!Number.isFinite(weeks) || weeks <= 0) return
+    setFormData((prev) => (prev.weeks === weeks ? prev : { ...prev, weeks }))
+  }, [termDates])
 
   // Шаблонная неделя расписания
   const [weekTemplate, setWeekTemplate] = useState<ScheduleSlot[][]>(() => {
@@ -415,6 +531,7 @@ function ScheduleContent() {
     return {
       facultet: formData.facultet,
       facultetId: formData.facultetId,
+      educPlanId: formData.educPlanId ?? null,
       subject: formData.subject,
       subjectId: formData.subjectId,
       lessonType: formData.lessonType,
@@ -472,6 +589,13 @@ function ScheduleContent() {
     )
   }
 
+  const showFallbackSelectors =
+    seriesCtx.academicYearStart == null ||
+    seriesCtx.semestr == null ||
+    seriesCtx.kurs == null ||
+    seriesCtx.typeBusinessId == null ||
+    seriesCtx.formEducId == null
+
   return (
     <div className="min-h-screen bg-gray-50 p-2">
       <div className="max-w-7xl mx-auto">
@@ -489,64 +613,87 @@ function ScheduleContent() {
         <div className="text-center mb-4">
           <h1 className="text-3xl font-bold text-gray-900">Создание серии занятий</h1>
           <p className="text-sm text-gray-600 mt-1">Факультет: {formData.facultet}</p>
+          <p className="text-sm text-gray-600 mt-1">
+            Учебный план:{' '}
+            <span className="font-medium text-gray-900">{seriesCtx.educPlanName ?? '—'}</span>
+            {seriesCtx.educPlanId != null ? <span className="text-gray-500"> (ID: {seriesCtx.educPlanId})</span> : null}
+          </p>
         </div>
 
-        {/* Строка с параметрами */}
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-4">
-            <TypeBusiness
-              value={formData.typeBusiness}
-              onChange={(value) => handleInputChange('typeBusiness', value)}
-            />
-            <select
-              value={formData.course}
-              onChange={(e) => handleInputChange('course', e.target.value)}
-              className="px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm cursor-pointer"
-            >
-              <option value="1-ый">1-ый курс</option>
-              <option value="2-ой">2-ой курс</option>
-              <option value="3-ий">3-ий курс</option>
-              <option value="4-ый">4-ый курс</option>
-              <option value="5-ый">5-ый курс</option>
-              <option value="6-ой">6-ой курс</option>
-            </select>
-          </div>
-          
-          {/* Выбор года и семестра */}
-          <div className="flex items-center gap-2">
-            <select
-              value={formData.year}
-              onChange={(e) => handleInputChange('year', e.target.value)}
-              className="px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm cursor-pointer"
-            >
-              <option value="2022-2023">2022-2023</option>
-              <option value="2023-2024">2023-2024</option>
-              <option value="2024-2025">2024-2025</option>
-              <option value="2025-2026">2025-2026</option>
-              <option value="2026-2027">2026-2027</option>
-            </select>
-            
-            <select
-              value={formData.semester}
-              onChange={(e) => handleInputChange('semester', e.target.value)}
-              className="px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm cursor-pointer"
-            >
-              <option value="Осенний">Осенний семестр</option>
-              <option value="Весенний">Весенний семестр</option>
-            </select>
-            
-            <select
-              value={formData.weeks}
-              onChange={(e) => handleInputChange('weeks', parseInt(e.target.value))}
-              className="px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm cursor-pointer"
-              title="Количество недель в семестре"
-            >
-              <option value={16}>16 недель</option>
-              <option value={17}>17 недель</option>
-              <option value={18}>18 недель</option>
-            </select>
+        {/* Информационная строка (как на макете) */}
+        <div className="bg-white rounded-lg shadow-md px-4 py-2 mb-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+            <div className="flex flex-wrap items-center gap-1 text-gray-700">
+              <span className="px-2 py-1 rounded-md bg-gray-50">Год обучения: {formatAcademicYear(yearStudy)}</span>
+              <span className="px-2 py-1 rounded-md bg-gray-50">Семестр: {formatSemestr(seriesCtx.semestr)}</span>
+              <span className="px-2 py-1 rounded-md bg-gray-50">Курс: {formData.course}</span>
+              <span className="px-2 py-1 rounded-md bg-gray-50">Тип: {formatTypeBusiness(seriesCtx.typeBusinessId)}</span>
+              <span className="px-2 py-1 rounded-md bg-gray-50">Форма: {formatFormEduc(seriesCtx.formEducId)}</span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-gray-700">
+              <span className="text-gray-500">Даты серии:</span>
+              {isTermDatesLoading ? (
+                <span className="text-gray-500">загрузка…</span>
+              ) : termDates?.success ? (
+                <>
+                  <span className="font-medium">{termDates.startDate}</span>
+                  <span className="text-gray-500">—</span>
+                  <span className="font-medium">{termDates.endDate}</span>
+                </>
+              ) : termDates && !termDates.success ? (
+                <span className="text-red-600">{termDates.message}</span>
+              ) : (
+                <span className="text-gray-500">—</span>
+              )}
+
+              <span className="mx-2 text-gray-300">|</span>
+              <span className="px-2 py-1 rounded-md bg-gray-50 border">{formData.weeks} недель</span>
+            </div>
           </div>
         </div>
+
+        {/* Фолбэк: если контекст не заполнен — даём возможность выбрать параметры вручную */}
+        {showFallbackSelectors ? (
+          <div className="bg-white rounded-lg shadow-md p-3 mb-3">
+            <div className="text-sm text-gray-600 mb-2">Контекст серии заполнен не полностью — можно указать параметры вручную.</div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={formData.year}
+                onChange={(e) => handleInputChange('year', e.target.value)}
+                className="px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm cursor-pointer"
+              >
+                <option value="2022-2023">2022-2023</option>
+                <option value="2023-2024">2023-2024</option>
+                <option value="2024-2025">2024-2025</option>
+                <option value="2025-2026">2025-2026</option>
+                <option value="2026-2027">2026-2027</option>
+              </select>
+
+              <select
+                value={formData.semester}
+                onChange={(e) => handleInputChange('semester', e.target.value)}
+                className="px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm cursor-pointer"
+              >
+                <option value="Осенний">Осенний семестр</option>
+                <option value="Весенний">Весенний семестр</option>
+              </select>
+
+              <select
+                value={formData.course}
+                onChange={(e) => handleInputChange('course', e.target.value)}
+                className="px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm cursor-pointer"
+              >
+                <option value="1-ый">1-ый курс</option>
+                <option value="2-ой">2-ой курс</option>
+                <option value="3-ий">3-ий курс</option>
+                <option value="4-ый">4-ый курс</option>
+                <option value="5-ый">5-ый курс</option>
+                <option value="6-ой">6-ой курс</option>
+              </select>
+            </div>
+          </div>
+        ) : null}
 
         {/* Предмет, тип занятия, преподаватели и группы */}
         <div className="bg-white rounded-lg shadow-md p-3 mb-3">

@@ -33,6 +33,11 @@ export interface SeriesListItem {
   periodName: string | null
 }
 
+export interface EducPlanSummary {
+  id: number
+  name: string
+}
+
 function toIsoDateTime(value: any): string | null {
   if (!value) return null
   const d = value instanceof Date ? value : new Date(value)
@@ -162,16 +167,24 @@ export async function getTimetablesByFaculty(nFirm: number): Promise<TimetableLi
   }
 }
 
-export async function getSeriesList(params?: { timetableId?: number }): Promise<SeriesListItem[]> {
+export async function getSeriesList(params?: { timetableId?: number; educPlanId?: number | null }): Promise<SeriesListItem[]> {
   try {
     const pool = await getDbPool()
 
     const timetableId = params?.timetableId
     const filterByTimetable = Number.isFinite(timetableId) && (timetableId as number) > 0
 
+    const educPlanId = params?.educPlanId
+    const filterByEducPlan =
+      Number.isFinite(educPlanId) && (educPlanId as number) > 0
+
     const req = pool.request()
     if (filterByTimetable) {
       req.input('timetable_id', sql.Int, timetableId as number)
+    }
+
+    if (filterByEducPlan) {
+      req.input('educplan_id', sql.Int, educPlanId as number)
     }
 
     const res = await req.query(
@@ -190,7 +203,18 @@ export async function getSeriesList(params?: { timetableId?: number }): Promise<
       FROM ${MSU_SCHED}.Series s
       LEFT JOIN ${MSU_SCHED}.Timetable t ON t.id = s.timetable_id
       LEFT JOIN ${MSU_SCHED}.Schedule sc ON sc.series_id = s.id
-      ${filterByTimetable ? 'WHERE s.timetable_id = @timetable_id' : ''}
+      ${
+        filterByTimetable || filterByEducPlan
+          ? `WHERE ${
+              [
+                filterByTimetable ? 's.timetable_id = @timetable_id' : null,
+                filterByEducPlan ? 's.educplan_id = @educplan_id' : null
+              ]
+                .filter(Boolean)
+                .join(' AND ')
+            }`
+          : ''
+      }
       GROUP BY
         s.id,
         s.Name,
@@ -220,5 +244,34 @@ export async function getSeriesList(params?: { timetableId?: number }): Promise<
   } catch (error) {
     console.error('getSeriesList DB error:', error)
     return []
+  }
+}
+
+export async function getEducPlanSummary(educPlanId: number): Promise<EducPlanSummary | null> {
+  try {
+    if (!Number.isFinite(educPlanId) || educPlanId <= 0) return null
+
+    const pool = await getDbPool()
+    const res = await pool
+      .request()
+      .input('id', sql.Int, educPlanId)
+      .query(
+        `
+        SELECT TOP 1 PrK_Plan AS id, Name_Plan AS name
+        FROM dbo.Educ_Plan
+        WHERE PrK_Plan = @id
+        `
+      )
+
+    const row = res.recordset?.[0]
+    if (!row) return null
+
+    const id = Number(row.id)
+    const name = typeof row.name === 'string' ? row.name.trim() : ''
+    if (!Number.isFinite(id) || id <= 0 || !name) return null
+    return { id, name }
+  } catch (error) {
+    console.error('getEducPlanSummary DB error:', error)
+    return null
   }
 }

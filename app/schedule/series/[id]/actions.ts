@@ -4,14 +4,27 @@ import { getDbPool } from '@/lib/db'
 import type { LessonRecord } from '../new/LessonsTable'
 import sql from 'mssql'
 
+type Semestr = 1 | 2
+
 export interface SeriesEditorData {
   series: {
     id: string
     subject: string
     course: string
     year: string
+    semester: string
     lessonType: string
     hours: string
+
+    // Optional metadata for SeriesContext
+    timetableId?: number | null
+    educPlanId?: number | null
+    typeBusinessId?: number | null
+    kursNumber?: number | null
+    academicYearStart?: number | null
+    semestr?: Semestr | null
+    subjectId?: number | null
+    classTypeId?: number | null
   }
   lessons: LessonRecord[]
 }
@@ -40,6 +53,80 @@ function toHHmm(dateValue: any): string {
   return d.toTimeString().slice(0, 5)
 }
 
+function classTypeLabel(classTypeId: number | null): string {
+  switch (classTypeId) {
+    case 1:
+      return 'Лекция'
+    case 2:
+      return 'Семинар'
+    case 3:
+      return 'Лабораторная работа'
+    case 4:
+      return 'Практикум'
+    case 5:
+      return 'Зачет'
+    case 6:
+      return 'Экзамен'
+    default:
+      return ''
+  }
+}
+
+function parseAcademicYearStart(value: string | null | undefined): number | null {
+  const raw = String(value ?? '').trim()
+  if (!raw) return null
+  const m = raw.match(/^(\d{4})\s*-/)
+  if (m) {
+    const y = Number(m[1])
+    return Number.isFinite(y) ? y : null
+  }
+  const y = Number.parseInt(raw, 10)
+  return Number.isFinite(y) ? y : null
+}
+
+function semestrLabelFromPeriodName(periodName: string | null | undefined): string {
+  const raw = String(periodName ?? '').toLowerCase()
+  if (raw.includes('1') || raw.includes('перв') || raw.includes('осен')) return 'Осенний'
+  if (raw.includes('2') || raw.includes('втор') || raw.includes('весен')) return 'Весенний'
+  return ''
+}
+
+function parseSemestrFromPeriodName(periodName: string | null | undefined): Semestr | null {
+  const raw = String(periodName ?? '').toLowerCase()
+  if (raw.includes('1') || raw.includes('перв') || raw.includes('осен')) return 1
+  if (raw.includes('2') || raw.includes('втор') || raw.includes('весен')) return 2
+  return null
+}
+
+function courseLabelFromNumber(kursNumber: number | null): string {
+  const k = kursNumber == null ? NaN : Number(kursNumber)
+  if (!Number.isFinite(k) || k <= 0) return ''
+  const map: Record<number, string> = { 1: '1-ый', 2: '2-ой', 3: '3-ий', 4: '4-ый', 5: '5-ый', 6: '6-ой' }
+  return map[k] ?? `${k}-ый`
+}
+
+function getClassTypeId(lessonType: string): number | null {
+  const raw = String(lessonType ?? '').trim()
+  const n = Number.parseInt(raw, 10)
+  if (Number.isFinite(n) && n > 0) return n
+  switch (raw) {
+    case 'Лекция':
+      return 1
+    case 'Семинар':
+      return 2
+    case 'Лабораторная работа':
+      return 3
+    case 'Практикум':
+      return 4
+    case 'Зачет':
+      return 5
+    case 'Экзамен':
+      return 6
+    default:
+      return null
+  }
+}
+
 export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorData> {
   try {
     const idNum = parseId(seriesId)
@@ -58,7 +145,14 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
           s.Name          AS Name,
           s.hoursLoad     AS hoursLoad,
           s.classType_id  AS classType_id,
-          t.academic_year AS academic_year
+          s.subject_id    AS subject_id,
+          s.TypeBusiness  AS typeBusiness,
+          s.Kurs          AS kurs,
+          s.Educ_Year     AS educ_year,
+          s.timetable_id  AS timetable_id,
+          s.educplan_id   AS educplan_id,
+          t.academic_year AS academic_year,
+          t.period_name   AS period_name
         FROM ${MSU_SCHED}.Series s
         LEFT JOIN ${MSU_SCHED}.Timetable t ON t.id = s.timetable_id
         WHERE s.id = @series_id
@@ -72,6 +166,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
           subject: '',
           course: '',
           year: '',
+          semester: '',
           lessonType: '',
           hours: ''
         },
@@ -80,6 +175,23 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
     }
 
     const row: any = seriesRes.recordset[0]
+
+    const classTypeId = row.classType_id == null ? null : Number(row.classType_id)
+    const subjectId = row.subject_id == null ? null : Number(row.subject_id)
+    const typeBusinessId = row.typeBusiness == null ? null : Number(row.typeBusiness)
+    const kursNumber = row.kurs == null ? null : Number(row.kurs)
+    const timetableId = row.timetable_id == null ? null : Number(row.timetable_id)
+    const educPlanId = row.educplan_id == null ? null : Number(row.educplan_id)
+
+    const academicYearRaw = row.academic_year == null ? '' : String(row.academic_year).trim()
+    const yearStartFromTimetable = parseAcademicYearStart(academicYearRaw)
+    const yearStartFromSeries = row.educ_year == null ? null : Number(row.educ_year)
+    const academicYearStart = yearStartFromTimetable ?? (Number.isFinite(yearStartFromSeries) ? yearStartFromSeries : null)
+    const yearStr = academicYearRaw || (academicYearStart ? `${academicYearStart}-${academicYearStart + 1}` : '')
+
+    const semesterLabel = semestrLabelFromPeriodName(row.period_name)
+    const semestr = parseSemestrFromPeriodName(row.period_name)
+    const courseLabel = courseLabelFromNumber(Number.isFinite(kursNumber as number) ? (kursNumber as number) : null)
 
     const lessonsRes = await pool
       .request()
@@ -99,23 +211,30 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
       startTime: toHHmm(r.startDt),
       endTime: toHHmm(r.endDt),
       subject: row.Name || '',
-      lessonType: String(row.classType_id ?? ''),
+      lessonType: classTypeLabel(classTypeId),
       prepods: [],
       auditoriya: '',
       groups: []
     }))
 
-    const academicYear = row.academic_year ? Number(row.academic_year) : null
-    const yearStr = academicYear ? `${academicYear}-${academicYear + 1}` : ''
-
     return {
       series: {
         id: String(row.series_id),
         subject: String(row.Name ?? ''),
-        course: '',
+        course: courseLabel,
         year: yearStr,
-        lessonType: String(row.classType_id ?? ''),
-        hours: String(row.hoursLoad ?? '')
+        semester: semesterLabel,
+        lessonType: classTypeLabel(classTypeId) || '',
+        hours: String(row.hoursLoad ?? ''),
+
+        timetableId: Number.isFinite(timetableId as number) ? (timetableId as number) : null,
+        educPlanId: Number.isFinite(educPlanId as number) ? (educPlanId as number) : null,
+        typeBusinessId: Number.isFinite(typeBusinessId as number) ? (typeBusinessId as number) : null,
+        kursNumber: Number.isFinite(kursNumber as number) ? (kursNumber as number) : null,
+        academicYearStart,
+        semestr,
+        subjectId: Number.isFinite(subjectId as number) ? (subjectId as number) : null,
+        classTypeId: Number.isFinite(classTypeId as number) ? (classTypeId as number) : null
       },
       lessons
     }
@@ -128,8 +247,17 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         subject: 'Серия (offline)',
         course: '1-ый',
         year: '2025-2026',
+        semester: 'Осенний',
         lessonType: 'Лекция',
-        hours: '0'
+        hours: '0',
+        timetableId: null,
+        educPlanId: null,
+        typeBusinessId: 1,
+        kursNumber: 1,
+        academicYearStart: 2025,
+        semestr: 1,
+        subjectId: null,
+        classTypeId: 1
       },
       lessons: []
     }
@@ -148,12 +276,13 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
 
   try {
     // 1) Обновляем Series (минимально: Name, hoursLoad, classType_id)
+    const classTypeId = getClassTypeId(data.series.lessonType)
     await tx
       .request()
       .input('id', sql.Int, idNum)
       .input('Name', sql.NVarChar(200), data.series.subject ?? '')
       .input('hoursLoad', sql.Int, Number.parseInt(data.series.hours || '0', 10) || 0)
-      .input('classType_id', sql.Int, Number.parseInt(data.series.lessonType || '0', 10) || null)
+      .input('classType_id', sql.Int, classTypeId)
       .query(
         `
         UPDATE ${MSU_SCHED}.Series
@@ -202,7 +331,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           .request()
           .input('series_id', sql.Int, idNum)
           .input('prepod_id', sql.Int, null)
-          .input('classType_id', sql.Int, Number.parseInt(data.series.lessonType || '0', 10) || null)
+          .input('classType_id', sql.Int, classTypeId)
           .input('room_id', sql.Int, null)
           .input('paraNum', sql.Int, null)
           .input('startDt', sql.DateTime, startDt)

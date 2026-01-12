@@ -1,20 +1,17 @@
 /* eslint-disable react-hooks/exhaustive-deps */
 'use client'
 
-import { useEffect, useState, useTransition } from 'react'
+import { useEffect, useMemo, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
-import { createTimetable, listEducPlansForTimetable, type EducPlanListRow, type Semestr } from '../actions'
-
-type CreateFormState = {
-	name: string
-	yearStart: number
-	semestr: Semestr
-	startDate: string
-	endDate: string
-	studyPlanId: number | null
-}
+import { createTimetable, type Semestr, type TimetableStatus } from '../actions'
+import {
+	getCurrentAcademicYearStart,
+	NewTimetableDetailsForm,
+	toAcademicYearString,
+	type TimetableFormState
+} from '../components/details'
 
 type ComputedDefaults = {
 	yearStart: number
@@ -81,18 +78,12 @@ function computeDefaults(now: Date): ComputedDefaults {
 	}
 }
 
-function toAcademicYearString(yearStart: number): string {
-	const y = Number(yearStart)
-	if (!Number.isFinite(y) || y < 1900) return ''
-	return `${y}-${y + 1}`
-}
-
 function semestrLabel(semestr: Semestr): string {
 	return semestr === 1 ? 'Осенний' : 'Весенний'
 }
 
-function buildAutoName(facultyName: string, academicYear: string, semestr: Semestr, studyPlanName?: string): string {
-	const parts = [facultyName?.trim(), academicYear?.trim(), semestrLabel(semestr), studyPlanName?.trim()].filter(Boolean)
+function buildAutoName(facultyName: string, academicYear: string, semestr: Semestr): string {
+	const parts = [facultyName?.trim(), academicYear?.trim(), semestrLabel(semestr)].filter(Boolean)
 	return parts.join(' ')
 }
 
@@ -102,19 +93,18 @@ export default function NewTimetablePage() {
 	const [isLoadingFaculty, setIsLoadingFaculty] = useState(true)
 	const [isPending, startTransition] = useTransition()
 
-	const [createForm, setCreateForm] = useState<CreateFormState>({
+	const [form, setForm] = useState<TimetableFormState>({
 		name: '',
-		yearStart: new Date().getFullYear(),
+		description: '',
+		educPlanId: null,
+		yearStart: getCurrentAcademicYearStart(),
 		semestr: 1,
 		startDate: '',
 		endDate: '',
-		studyPlanId: null
+		status: 'draft' as TimetableStatus
 	})
 	const [nameTouched, setNameTouched] = useState(false)
 	const [datesTouched, setDatesTouched] = useState(false)
-	const [plans, setPlans] = useState<EducPlanListRow[]>([])
-	const [isPlansLoading, setIsPlansLoading] = useState(false)
-	const [kurs, setKurs] = useState<number>(1)
 
 	useEffect(() => {
 		const faculty = loadFacultyFromSession()
@@ -125,7 +115,7 @@ export default function NewTimetablePage() {
 	useEffect(() => {
 		if (!selectedFaculty) return
 		// Initial auto-fill only
-		setCreateForm((s) => {
+		setForm((s) => {
 			if (s.yearStart) return s
 			const d = computeDefaults(new Date())
 			return {
@@ -141,95 +131,51 @@ export default function NewTimetablePage() {
 		setDatesTouched(false)
 	}, [selectedFaculty])
 
-	const academicYear = toAcademicYearString(createForm.yearStart)
-	const numTerm = (Math.min(6, Math.max(1, kurs)) - 1) * 2 + createForm.semestr
-
-	useEffect(() => {
-		if (!selectedFaculty) return
-		if (!createForm.yearStart) {
-			setPlans([])
-			setCreateForm((s) => ({ ...s, studyPlanId: null }))
-			return
-		}
-
-		setIsPlansLoading(true)
-		listEducPlansForTimetable({
-			nFirm: selectedFaculty.id,
-			yearStudy: createForm.yearStart,
-			numTerm,
-			fkType: 0,
-			fkFormEduc: 0
-		})
-			.then((items) => {
-				const list = items || []
-				setPlans(list)
-				setCreateForm((s) => ({
-					...s,
-					studyPlanId: s.studyPlanId ?? (list.length ? list[0].id : null)
-				}))
-			})
-			.catch((e) => {
-				console.error('Failed to load study plans', e)
-				setPlans([])
-				setCreateForm((s) => ({ ...s, studyPlanId: null }))
-			})
-			.finally(() => setIsPlansLoading(false))
-	}, [selectedFaculty, createForm.yearStart, createForm.semestr, numTerm])
+	const academicYear = useMemo(() => toAcademicYearString(form.yearStart), [form.yearStart])
 
 	useEffect(() => {
 		if (!selectedFaculty) return
 		if (nameTouched) return
 		if (!academicYear) return
-		const planName = createForm.studyPlanId
-			? plans.find((p) => p.id === createForm.studyPlanId)?.name
-			: undefined
-		setCreateForm((s) => ({
+		setForm((s) => ({
 			...s,
-			name: buildAutoName(selectedFaculty.name, academicYear, s.semestr, planName)
+			name: buildAutoName(selectedFaculty.name, academicYear, s.semestr)
 		}))
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [selectedFaculty?.name, academicYear, createForm.semestr, createForm.studyPlanId, plans])
+	}, [selectedFaculty?.name, academicYear, form.semestr])
 
 	useEffect(() => {
 		if (datesTouched) return
-		const yStart = createForm.yearStart
+		const yStart = form.yearStart
 		if (!yStart) return
 		// recompute dates when year/semester changes
-		if (createForm.semestr === 1) {
-			setCreateForm((s) => ({
+		if (form.semestr === 1) {
+			setForm((s) => ({
 				...s,
 				startDate: ymd(yStart, 9, 1),
 				endDate: ymd(yStart + 1, 1, 31)
 			}))
 		} else {
-			setCreateForm((s) => ({
+			setForm((s) => ({
 				...s,
 				startDate: ymd(yStart + 1, 2, 1),
 				endDate: ymd(yStart + 1, 6, 30)
 			}))
 		}
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [createForm.yearStart, createForm.semestr])
+	}, [form.yearStart, form.semestr])
 
 	const handleCreate = () => {
 		if (!selectedFaculty) return
 		startTransition(async () => {
-			const selectedPlan = createForm.studyPlanId
-				? plans.find((p) => p.id === createForm.studyPlanId) ?? null
-				: null
-			const description = selectedPlan
-				? `Учебный план: ${selectedPlan.name} (ID: ${selectedPlan.id})`
-				: undefined
-
 			const res = await createTimetable({
 				nFirm: selectedFaculty.id,
-				name: createForm.name,
-				description,
-				educPlanId: createForm.studyPlanId,
+				name: form.name,
+				description: form.description?.trim() || undefined,
 				academicYear,
-				semestr: createForm.semestr,
-				startDate: createForm.startDate,
-				endDate: createForm.endDate
+				semestr: form.semestr,
+				startDate: form.startDate,
+				endDate: form.endDate
 			})
 
 			if (!res.success || !res.id) {
@@ -285,133 +231,23 @@ export default function NewTimetablePage() {
 				</div>
 
 				<div className="bg-white rounded-lg shadow-md p-6">
-					<h1 className="text-2xl font-bold text-gray-900">Новое расписание</h1>
-					<div className="mt-2 text-sm text-gray-600">
-						<span className="font-medium">{selectedFaculty.name}</span>
-						<span className="ml-2">(NFirm: {selectedFaculty.id})</span>
-					</div>
-
-					<div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-3">
-						<div className="md:col-span-3">
-							<label className="block text-xs font-medium text-gray-600 mb-1">Название</label>
-							<input
-								className="w-full px-3 py-2 border rounded-md"
-								value={createForm.name}
-								onChange={(e) => {
-									setNameTouched(true)
-									setCreateForm((s) => ({ ...s, name: e.target.value }))
-								}}
-							/>
-						</div>
-
-						<div>
-							<label className="block text-xs font-medium text-gray-600 mb-1">Учебный год</label>
-							<input
-								type="number"
-								className="w-full px-3 py-2 border rounded-md"
-								min={1950}
-								max={2100}
-								step={1}
-								value={createForm.yearStart}
-								onChange={(e) => {
-									const v = Number.parseInt(e.target.value, 10)
-									setCreateForm((s) => ({ ...s, yearStart: Number.isFinite(v) ? v : s.yearStart }))
-								}}
-							/>
-							<div className="mt-1 text-xs text-gray-500">{academicYear || '—'}</div>
-						</div>
-
-						<div>
-							<label className="block text-xs font-medium text-gray-600 mb-1">Семестр</label>
-							<select
-								className="w-full px-3 py-2 border rounded-md bg-white"
-								value={String(createForm.semestr)}
-								onChange={(e) => {
-									const v = Number.parseInt(e.target.value, 10)
-									setCreateForm((s) => ({ ...s, semestr: v === 1 ? 1 : 2 }))
-								}}
-							>
-								<option value="1">Первый (осенний)</option>
-								<option value="2">Второй (весенний)</option>
-							</select>
-						</div>
-
-						<div className="md:col-span-3">
-							<div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-								<div>
-									<label className="block text-xs font-medium text-gray-600 mb-1">Дата начала</label>
-									<input
-										type="date"
-										className="w-full px-3 py-2 border rounded-md"
-										value={createForm.startDate}
-										onChange={(e) => {
-											setDatesTouched(true)
-											setCreateForm((s) => ({ ...s, startDate: e.target.value }))
-										}}
-									/>
-								</div>
-
-								<div>
-									<label className="block text-xs font-medium text-gray-600 mb-1">Дата окончания</label>
-									<input
-										type="date"
-										className="w-full px-3 py-2 border rounded-md"
-										value={createForm.endDate}
-										onChange={(e) => {
-											setDatesTouched(true)
-											setCreateForm((s) => ({ ...s, endDate: e.target.value }))
-										}}
-									/>
-								</div>
-							</div>
-						</div>
-
-						<div className="md:col-span-3">
-							<label className="block text-xs font-medium text-gray-600 mb-1">Учебный план</label>
-							<div className="mb-2 flex items-center gap-2">
-								<div className="text-sm text-gray-700">Курс:</div>
-								<input
-									type="number"
-									className="w-[90px] px-3 py-2 border rounded-md"
-									min={1}
-									max={6}
-									step={1}
-									value={kurs}
-									onChange={(e) => {
-										const v = Number.parseInt(e.target.value, 10)
-										setKurs(Number.isFinite(v) ? Math.min(6, Math.max(1, v)) : 1)
-									}}
-								/>
-							</div>
-							<select
-								className="w-full px-3 py-2 border rounded-md bg-white"
-								disabled={isPlansLoading || plans.length === 0}
-								value={createForm.studyPlanId ?? ''}
-								onChange={(e) => {
-									const v = Number.parseInt(e.target.value, 10)
-									setCreateForm((s) => ({ ...s, studyPlanId: Number.isFinite(v) ? v : null }))
-								}}
-							>
-								{plans.length === 0 ? <option value="">Нет учебных планов</option> : null}
-								{plans.map((p) => (
-									<option key={p.id} value={p.id}>
-										{p.name}
-									</option>
-								))}
-							</select>
-							{isPlansLoading ? <div className="mt-1 text-xs text-gray-500">Загрузка учебных планов…</div> : null}
-						</div>
-					</div>
+					<NewTimetableDetailsForm
+						facultyName={selectedFaculty.name}
+						nFirm={selectedFaculty.id}
+						form={form}
+						setForm={(updater) => {
+							setForm((prev) => {
+								const next = typeof updater === 'function' ? (updater as any)(prev) : updater
+								if (next.name !== prev.name) setNameTouched(true)
+								if (next.startDate !== prev.startDate || next.endDate !== prev.endDate) setDatesTouched(true)
+								return next
+							})
+						}}
+						isPending={isPending}
+						onCreate={handleCreate}
+					/>
 
 					<div className="mt-6 flex gap-2">
-						<button
-							onClick={handleCreate}
-							disabled={isPending}
-							className="px-4 py-2 bg-blue-600 text-white font-medium rounded-md hover:bg-blue-700 transition-colors disabled:opacity-50"
-						>
-							{isPending ? 'Сохранение...' : 'Создать'}
-						</button>
-
 						<Link
 							href="/schedule/timetable"
 							className="px-4 py-2 bg-gray-100 text-gray-800 font-medium rounded-md hover:bg-gray-200 transition-colors"

@@ -1,0 +1,112 @@
+'use client'
+
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import type { Semestr } from '@/app/schedule/timetable/actions'
+import { loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
+
+export type SeriesContextState = {
+	faculty: SelectedFaculty | null
+	academicYearStart: number | null
+	semestr: Semestr | null
+	kurs: number | null
+	formEducId: number | null
+	typeBusinessId: number | null
+	educPlanId: number | null
+	educPlanName: string | null
+	subjectId: number | null
+	subjectName: string | null
+	lessonTypeId: number | null
+	lessonTypeName: string | null
+	timetableId: number | null
+}
+
+const STORAGE_KEY = 'sched5.seriesContext.v1'
+
+const DEFAULT_STATE: SeriesContextState = {
+	faculty: null,
+	academicYearStart: null,
+	semestr: null,
+	kurs: null,
+	formEducId: null,
+	typeBusinessId: null,
+	educPlanId: null,
+	educPlanName: null,
+	subjectId: null,
+	subjectName: null,
+	lessonTypeId: null,
+	lessonTypeName: null,
+	timetableId: null
+}
+
+function safeParseState(raw: string | null): SeriesContextState | null {
+	if (!raw) return null
+	try {
+		const data = JSON.parse(raw)
+		if (!data || typeof data !== 'object') return null
+		return {
+			...DEFAULT_STATE,
+			...data
+		}
+	} catch {
+		return null
+	}
+}
+
+type SeriesContextValue = {
+	state: SeriesContextState
+	setState: (patch: Partial<SeriesContextState> | ((prev: SeriesContextState) => Partial<SeriesContextState>)) => void
+	reset: () => void
+}
+
+const SeriesContext = createContext<SeriesContextValue | null>(null)
+
+export function SeriesContextProvider(props: { children: React.ReactNode }) {
+	const [state, setStateInternal] = useState<SeriesContextState>(() => {
+		// SSR-safe init
+		return DEFAULT_STATE
+	})
+
+	// Hydrate from sessionStorage and faculty session
+	useEffect(() => {
+		const stored = safeParseState(typeof window !== 'undefined' ? window.sessionStorage.getItem(STORAGE_KEY) : null)
+		const faculty = loadFacultyFromSession()
+
+		setStateInternal((prev) => {
+			const next: SeriesContextState = {
+				...prev,
+				...(stored ?? {}),
+				faculty: stored?.faculty ?? faculty ?? prev.faculty
+			}
+			return next
+		})
+	}, [])
+
+	// Persist to sessionStorage
+	useEffect(() => {
+		try {
+			window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+		} catch {
+			// ignore
+		}
+	}, [state])
+
+
+	const setState = useCallback<SeriesContextValue['setState']>((patch) => {
+		setStateInternal((prev) => {
+			const nextPatch = typeof patch === 'function' ? patch(prev) : patch
+			return { ...prev, ...nextPatch }
+		})
+	}, [])
+
+	const reset = useCallback(() => setStateInternal(DEFAULT_STATE), [])
+
+	const api = useMemo<SeriesContextValue>(() => ({ state, setState, reset }), [state, setState, reset])
+
+	return <SeriesContext.Provider value={api}>{props.children}</SeriesContext.Provider>
+}
+
+export function useSeriesContext(): SeriesContextValue {
+	const ctx = useContext(SeriesContext)
+	if (!ctx) throw new Error('useSeriesContext must be used within SeriesContextProvider')
+	return ctx
+}
