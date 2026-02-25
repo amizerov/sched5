@@ -14,11 +14,9 @@ import {
 interface SeriesSummary {
   id: string
   subject: string
-  course: string
   year: string
   semester: string
   lessonType: string
-  typeBusiness: string
   createdAt: string
   lessonsCount: number
 }
@@ -48,6 +46,36 @@ function formatAcademicYear(value: string | null | undefined): string {
   const start = Number.parseInt(raw, 10)
   if (!Number.isFinite(start) || start < 1900) return raw
   return `${start}-${start + 1}`
+}
+
+function formatRuDate(value: string | null | undefined): string {
+  const raw = String(value ?? '').trim()
+  if (!raw) return '—'
+
+  // Expect ISO date (YYYY-MM-DD) from DB.
+  const d = new Date(raw.length === 10 ? `${raw}T00:00:00` : raw)
+  if (Number.isNaN(d.getTime())) return raw
+  return d.toLocaleDateString('ru-RU')
+}
+
+function formatDateRange(start: string, end: string): string {
+  if (start === '—' && end === '—') return '—'
+  if (start === '—') return `до ${end}`
+  if (end === '—') return `с ${start}`
+  return `${start} — ${end}`
+}
+
+function formatSemester(value: unknown): string {
+  const raw = String(value ?? '').trim().toLowerCase()
+  if (!raw) return '—'
+  if (raw === '1' || raw.includes('осен')) return 'Осенний'
+  if (raw === '2' || raw.includes('весен')) return 'Весенний'
+  return raw
+}
+
+function formatOptionalName(value: unknown): string {
+  const s = typeof value === 'string' ? value.trim() : ''
+  return s || '—'
 }
 
 export default function SeriesListClient() {
@@ -137,17 +165,13 @@ export default function SeriesListClient() {
       educPlanId: seriesCtx.educPlanId
     })
       .then((items) => {
-        const course = seriesCtx.kurs ? String(seriesCtx.kurs) : '—'
-
         setSeries(
           (items || []).map((s) => ({
             id: s.id,
             subject: s.name,
-            course,
             year: s.academicYear || '—',
-            semester: s.periodName || '—',
+            semester: formatSemester(s.periodName),
             lessonType: classTypeLabel(s.classTypeId),
-            typeBusiness: '—',
             createdAt: s.createdAt || '',
             lessonsCount: s.lessonsCount || 0
           }))
@@ -158,7 +182,7 @@ export default function SeriesListClient() {
         setSeries([])
       })
       .finally(() => setIsSeriesLoading(false))
-  }, [selectedFaculty, selectedTimetableId, seriesCtx.educPlanId, seriesCtx.kurs])
+  }, [selectedFaculty, selectedTimetableId, seriesCtx.educPlanId])
 
   const handleDeleteSeries = (id: string) => {
     if (window.confirm('Удалить серию занятий? Это действие нельзя отменить.')) {
@@ -206,8 +230,13 @@ export default function SeriesListClient() {
     : activeTimetable?.name || 'Расписание не найдено'
 
   const staticYear = formatAcademicYear(activeTimetable?.academicYear)
-  const staticSemester = activeTimetable?.periodName ? String(activeTimetable.periodName) : '—'
+  const staticSemester = formatSemester(activeTimetable?.periodName)
   const staticCourse = seriesCtx.kurs ? String(seriesCtx.kurs) : '—'
+  const staticStartDate = formatRuDate(activeTimetable?.startDate)
+  const staticEndDate = formatRuDate(activeTimetable?.endDate)
+  const staticDates = formatDateRange(staticStartDate, staticEndDate)
+  const staticTypeBusiness = formatOptionalName(seriesCtx.typeBusinessName)
+  const staticFormEduc = formatOptionalName(seriesCtx.formEducName)
 
   const staticPlan = (() => {
     if (!seriesCtx.educPlanId) return '—'
@@ -228,14 +257,12 @@ export default function SeriesListClient() {
               {activeTimetable ? (
                 <Link
                   href={`/schedule/timetable/${activeTimetable.id}`}
-                  className="rounded-lg border border-gray-200 bg-white px-4 py-2 shadow-sm text-blue-700 hover:text-blue-900"
+                  className="text-gray-600 hover:text-gray-900 flex items-center"
                 >
-                  <span className="text-sm font-medium">{timetableTitle}</span>
+                  ← Вернуться к расписанию  {activeTimetable?.name}
                 </Link>
               ) : (
-                <div className="rounded-lg border border-gray-200 bg-white px-4 py-2 shadow-sm">
-                  <span className="text-sm font-medium text-gray-900">{timetableTitle}</span>
-                </div>
+                <div className="text-sm font-medium text-gray-900">{timetableTitle}</div>
               )}
             </div>
           </div>
@@ -249,14 +276,12 @@ export default function SeriesListClient() {
         </div>
 
         <div className="mb-6 rounded-lg border border-gray-200 bg-white shadow-sm">
-          <div className="px-6 py-4 border-b border-gray-100">
-            <div className="text-sm font-semibold text-gray-900">Параметры набора</div>
+          <div className="px-6 py-3 border-b border-gray-100 flex flex-wrap items-center gap-x-2 gap-y-1">
+            <div className="text-xs uppercase tracking-wider text-gray-500">Учебный план:</div>
+            <div className="text-sm font-medium text-gray-900">{staticPlan}</div>
           </div>
-          <div className="px-6 py-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
-            <div>
-              <div className="text-xs uppercase tracking-wider text-gray-500">Факультет</div>
-              <div className="mt-1 text-sm font-medium text-gray-900">{selectedFaculty.name}</div>
-            </div>
+
+          <div className="px-6 py-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-4">
             <div>
               <div className="text-xs uppercase tracking-wider text-gray-500">Учебный год</div>
               <div className="mt-1 text-sm font-medium text-gray-900">{staticYear}</div>
@@ -270,8 +295,16 @@ export default function SeriesListClient() {
               <div className="mt-1 text-sm font-medium text-gray-900">{staticCourse}</div>
             </div>
             <div>
-              <div className="text-xs uppercase tracking-wider text-gray-500">Учебный план</div>
-              <div className="mt-1 text-sm font-medium text-gray-900">{staticPlan}</div>
+              <div className="text-xs uppercase tracking-wider text-gray-500">Тип обучения</div>
+              <div className="mt-1 text-sm font-medium text-gray-900">{staticTypeBusiness}</div>
+            </div>
+            <div>
+              <div className="text-xs uppercase tracking-wider text-gray-500">Форма обучения</div>
+              <div className="mt-1 text-sm font-medium text-gray-900">{staticFormEduc}</div>
+            </div>
+            <div>
+              <div className="text-xs uppercase tracking-wider text-gray-500">Даты</div>
+              <div className="mt-1 text-sm font-medium text-gray-900">{staticDates}</div>
             </div>
           </div>
         </div>
@@ -333,7 +366,7 @@ export default function SeriesListClient() {
                         <div className="text-sm font-medium text-gray-900">{item.subject}</div>
                       </td>
                       <td className="px-6 py-4">
-                        <div className="text-sm text-gray-900">{item.course} курс • {item.typeBusiness}</div>
+                        <div className="text-sm text-gray-900">{staticCourse} курс • {staticTypeBusiness}</div>
                         <div className="text-sm text-gray-500">{formatAcademicYear(item.year)} • {item.semester}</div>
                       </td>
                       <td className="px-6 py-4">

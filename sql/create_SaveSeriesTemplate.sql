@@ -12,7 +12,11 @@
             @Name, @TypeBusiness, @Kurs, @Educ_Year, @subject_id, @prepod_id, @classType_id, @hoursLoad
         Even though dbo.Series does NOT have TypeBusiness/Kurs/Educ_Year columns.
         We keep these parameters for compatibility, but ignore them in INSERT.
-    - Extra optional parameters are appended so the positional call still works.
+        - Extra optional parameters are appended so the positional call still works.
+        - To support multiple teachers per series template, pass:
+                @prepods_json as JSON array of objects: [{"id":123,"name":"Иванов"}, ...]
+            (preferred; allows auto-creating missing rows in dbo.Prepod), or
+                @prepod_ids_json as JSON array of ints: [123, 456, ...]
 */
 
 USE [msu_sched];
@@ -35,7 +39,10 @@ ALTER PROCEDURE dbo.SaveSeriesTemplate
     @hoursLoad    INT = NULL,
     @Description  NVARCHAR(MAX) = NULL,
     @timetable_id INT = NULL,
-    @educplan_id  INT = NULL
+    @educplan_id  INT = NULL,
+    @prepod_ids_json NVARCHAR(MAX) = NULL,
+    @prepods_json NVARCHAR(MAX) = NULL,
+    @facultet_id INT = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -53,6 +60,103 @@ BEGIN
         RETURN;
     END
 
+    IF NOT EXISTS (SELECT 1 FROM dbo.Subject WITH (NOLOCK) WHERE id = @subject_id)
+    BEGIN
+        RAISERROR(N'Некорректный subject_id: предмет не найден в dbo.Subject', 16, 1);
+        RETURN;
+    END
+
+    IF @facultet_id IS NOT NULL AND @facultet_id > 0
+    BEGIN
+        IF OBJECT_ID(N'dbo.Facultet', N'U') IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM dbo.Facultet WITH (NOLOCK) WHERE id = @facultet_id)
+        BEGIN
+            RAISERROR(N'Некорректный facultet_id: факультет не найден в dbo.Facultet', 16, 1);
+            RETURN;
+        END
+
+        UPDATE dbo.Subject
+        SET facultet_id = @facultet_id
+        WHERE id = @subject_id
+          AND (facultet_id IS NULL OR facultet_id <> @facultet_id);
+    END
+
+    DECLARE @Prepods TABLE (
+        prepod_id INT NOT NULL PRIMARY KEY,
+        prepod_name NVARCHAR(200) NULL,
+        sort_key INT NOT NULL
+    );
+
+    IF @prepods_json IS NOT NULL AND ISJSON(@prepods_json) = 1
+    BEGIN
+        INSERT INTO @Prepods (prepod_id, prepod_name, sort_key)
+        SELECT
+            t.id,
+            NULLIF(LTRIM(RTRIM(t.[name])), N''),
+            CONVERT(INT, j.[key])
+        FROM OPENJSON(@prepods_json) j
+        CROSS APPLY OPENJSON(j.[value]) WITH (
+            id INT '$.id',
+            [name] NVARCHAR(200) '$.name'
+        ) t
+        WHERE t.id IS NOT NULL
+          AND t.id > 0
+          AND NOT EXISTS (SELECT 1 FROM @Prepods p WHERE p.prepod_id = t.id);
+    END
+
+    IF @prepod_ids_json IS NOT NULL AND ISJSON(@prepod_ids_json) = 1
+    BEGIN
+        INSERT INTO @Prepods (prepod_id, prepod_name, sort_key)
+        SELECT
+            id,
+            NULL,
+            sort_key
+        FROM (
+            SELECT
+                CONVERT(INT, [value]) AS id,
+                CONVERT(INT, [key]) AS sort_key
+            FROM OPENJSON(@prepod_ids_json)
+        ) t
+        WHERE t.id IS NOT NULL
+          AND t.id > 0
+          AND NOT EXISTS (SELECT 1 FROM @Prepods p WHERE p.prepod_id = t.id);
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM @Prepods) AND @prepod_id IS NOT NULL AND @prepod_id > 0
+    BEGIN
+        INSERT INTO @Prepods (prepod_id, prepod_name, sort_key) VALUES (@prepod_id, NULL, 0);
+    END
+
+    DECLARE @main_prepod_id INT = NULL;
+
+    SELECT TOP (1)
+        @main_prepod_id = prepod_id
+    FROM @Prepods
+    ORDER BY sort_key;
+
+    -- Ensure teachers exist before inserting into dbo.Series (Series.prepod_id may have FK to dbo.Prepod.id)
+    IF OBJECT_ID(N'dbo.Prepod', N'U') IS NOT NULL
+       AND EXISTS (SELECT 1 FROM @Prepods)
+    BEGIN
+        DECLARE @is_identity BIT = 0;
+        SELECT @is_identity = CASE WHEN COLUMNPROPERTY(OBJECT_ID(N'dbo.Prepod'), N'id', 'IsIdentity') = 1 THEN 1 ELSE 0 END;
+
+        IF @is_identity = 1
+            SET IDENTITY_INSERT dbo.Prepod ON;
+
+        INSERT INTO dbo.Prepod (id, [Name])
+        SELECT
+            p.prepod_id,
+            COALESCE(p.prepod_name, CONCAT(N'Преподаватель #', p.prepod_id))
+        FROM @Prepods p
+        WHERE NOT EXISTS (SELECT 1 FROM dbo.Prepod pr WHERE pr.id = p.prepod_id);
+
+        IF @is_identity = 1
+            SET IDENTITY_INSERT dbo.Prepod OFF;
+    END
+
+    DECLARE @Inserted TABLE (series_id INT NOT NULL);
+
     INSERT INTO dbo.Series
     (
         [Name],
@@ -64,7 +168,7 @@ BEGIN
         classType_id,
         hoursLoad
     )
-    OUTPUT INSERTED.id AS series_id
+    OUTPUT INSERTED.id INTO @Inserted(series_id)
     VALUES
     (
         @Name,
@@ -72,10 +176,28 @@ BEGIN
         @subject_id,
         @timetable_id,
         @educplan_id,
-        @prepod_id,
+        @main_prepod_id,
         @classType_id,
         @hoursLoad
     );
+
+    DECLARE @series_id INT;
+    SELECT TOP (1) @series_id = series_id FROM @Inserted;
+
+    IF @series_id IS NOT NULL AND OBJECT_ID(N'dbo.v_Prepod_Series', N'U') IS NOT NULL
+    BEGIN
+        INSERT INTO dbo.v_Prepod_Series (series_id, prepod_id)
+        SELECT @series_id, p.prepod_id
+        FROM @Prepods p
+        WHERE NOT EXISTS (
+            SELECT 1
+            FROM dbo.v_Prepod_Series x
+            WHERE x.series_id = @series_id
+              AND x.prepod_id = p.prepod_id
+        );
+    END
+
+    SELECT @series_id AS series_id;
 END
 GO
 
@@ -86,7 +208,7 @@ GO
 --     @TypeBusiness = 1,
 --     @Kurs = 1,
 --     @Educ_Year = 2025,
---     @subject_id = NULL,
+--     @subject_id = 1,
 --     @prepod_id = NULL,
 --     @classType_id = 1,
 --     @hoursLoad = 0;

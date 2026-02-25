@@ -22,7 +22,7 @@ interface ScheduleFormData {
   facultet: string
   facultetId: number  // Добавляем ID факультета
   educPlanId?: number | null
-  typeBusiness: number // Тип обучения (бакалавр, магистр, специалист)
+  typeBusiness: number // Тип обучения (dbo.Type_Business)
   subject: string
   subjectId?: number // Добавляем ID предмета
   lessonType: string
@@ -75,7 +75,7 @@ function ScheduleContent() {
     facultet: '',
     facultetId: 0,
     educPlanId: null,
-    typeBusiness: 1, // По умолчанию Бакалавр
+    typeBusiness: 1, // По умолчанию: основное отделение
     subject: '',
     subjectId: undefined,
     lessonType: 'Лекция',
@@ -179,18 +179,14 @@ function ScheduleContent() {
     return '—'
   }
 
-  const formatTypeBusiness = (id: number | null): string => {
-    if (id === 1) return 'Бакалавр'
-    if (id === 2) return 'Магистр'
-    if (id === 3) return 'Специалист'
-    return id != null ? `ID ${id}` : '—'
+  const formatTypeBusiness = (): string => {
+    const s = (seriesCtx as any)?.typeBusinessName
+    return typeof s === 'string' && s.trim() ? s.trim() : '—'
   }
 
-  const formatFormEduc = (id: number | null): string => {
-    if (id === 1) return 'Очная'
-    if (id === 2) return 'Очно-заочная'
-    if (id === 3) return 'Заочная'
-    return id != null ? `ID ${id}` : '—'
+  const formatFormEduc = (): string => {
+    const s = (seriesCtx as any)?.formEducName
+    return typeof s === 'string' && s.trim() ? s.trim() : '—'
   }
 
   // Подтягиваем даты начала/окончания серии (терма) строго из SeriesContextState
@@ -531,6 +527,7 @@ function ScheduleContent() {
     return {
       facultet: formData.facultet,
       facultetId: formData.facultetId,
+      timetableId: seriesCtx.timetableId ?? null,
       educPlanId: formData.educPlanId ?? null,
       subject: formData.subject,
       subjectId: formData.subjectId,
@@ -627,8 +624,8 @@ function ScheduleContent() {
               <span className="px-2 py-1 rounded-md bg-gray-50">Год обучения: {formatAcademicYear(yearStudy)}</span>
               <span className="px-2 py-1 rounded-md bg-gray-50">Семестр: {formatSemestr(seriesCtx.semestr)}</span>
               <span className="px-2 py-1 rounded-md bg-gray-50">Курс: {formData.course}</span>
-              <span className="px-2 py-1 rounded-md bg-gray-50">Тип: {formatTypeBusiness(seriesCtx.typeBusinessId)}</span>
-              <span className="px-2 py-1 rounded-md bg-gray-50">Форма: {formatFormEduc(seriesCtx.formEducId)}</span>
+              <span className="px-2 py-1 rounded-md bg-gray-50">Тип: {formatTypeBusiness()}</span>
+              <span className="px-2 py-1 rounded-md bg-gray-50">Форма: {formatFormEduc()}</span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 text-gray-700">

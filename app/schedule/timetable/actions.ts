@@ -89,10 +89,95 @@ export interface CreateTimetableInput {
   endDate: string // YYYY-MM-DD
 }
 
+export type TermDatesResult =
+  |
+    {
+      success: true
+      planId: number
+      yearStudy: number
+      term: number
+      course: number | null
+      durationWeeks: number | null
+      startDate: string
+      endDate: string
+    }
+  |
+    {
+      success: false
+      message: string
+    }
+
 function toIsoDate(value: any): string {
   const d = value instanceof Date ? value : new Date(value)
   if (Number.isNaN(d.getTime())) return ''
   return d.toISOString().slice(0, 10)
+}
+
+function toIsoDateOrNull(value: unknown): string | null {
+  if (!value) return null
+  const d = value instanceof Date ? value : new Date(String(value))
+  if (Number.isNaN(d.getTime())) return null
+  return d.toISOString().slice(0, 10)
+}
+
+/**
+ * Обёртка над dbo.am_GetTermDates для получения дат начала/окончания терма.
+ */
+export async function getTermDates(args: {
+  planId: number
+  yearStudy: number
+  term: number
+}): Promise<TermDatesResult> {
+  try {
+    const planId = Number(args.planId)
+    const yearStudy = Number(args.yearStudy)
+    const term = Number(args.term)
+
+    if (!Number.isFinite(planId) || planId <= 0) {
+      return { success: false, message: 'Некорректный PlanID' }
+    }
+    if (!Number.isFinite(yearStudy) || yearStudy < 1900 || yearStudy > 2200) {
+      return { success: false, message: 'Некорректный Year_Study' }
+    }
+    if (!Number.isFinite(term) || term <= 0 || term > 40) {
+      return { success: false, message: 'Некорректный Term' }
+    }
+
+    const pool = await getDbPool()
+    const req = pool.request()
+    req.input('PlanID', sql.Int, planId)
+    req.input('Year_Study', sql.Int, yearStudy)
+    req.input('Term', sql.Int, term)
+
+    const res = await req.execute('dbo.am_GetTermDates')
+    const row = res.recordset?.[0]
+    if (!row) {
+      return { success: false, message: 'Процедура не вернула данных' }
+    }
+
+    const startDate = toIsoDateOrNull(row.StartDate)
+    const endDate = toIsoDateOrNull(row.EndDate)
+    if (!startDate || !endDate) {
+      return { success: false, message: 'Не удалось распарсить даты терма' }
+    }
+
+    return {
+      success: true,
+      planId,
+      yearStudy,
+      term,
+      course: row.Course != null ? Number(row.Course) : null,
+      durationWeeks: row.DurationWeeks != null ? Number(row.DurationWeeks) : null,
+      startDate,
+      endDate
+    }
+  } catch (error) {
+    console.error('[timetable/getTermDates] error:', error)
+    return {
+      success: false,
+      message: error instanceof Error ? error.message : 'Неизвестная ошибка'
+    }
+  }
 }
 
 function toIsoDateTime(value: any): string {

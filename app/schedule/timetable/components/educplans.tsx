@@ -28,6 +28,8 @@ export function EducPlansTable(props: {
 	nFirm: number | null
 	academicYearStart: number
 	semestr: Semestr
+		kurs: number
+		setKurs: (kurs: number) => void
 	selectedEducPlanId?: number | null
 	mode?: 'series' | 'select'
 	onSelectEducPlanId?: (id: number) => void
@@ -39,15 +41,14 @@ export function EducPlansTable(props: {
 	const [plans, setPlans] = useState<EducPlanListRow[]>([])
 	const [facetPlans, setFacetPlans] = useState<EducPlanListRow[]>([])
 	const [isPlansLoading, setIsPlansLoading] = useState(false)
-	const [kurs, setKurs] = useState<number>(1)
 	const [fkTypeFilter, setFkTypeFilter] = useState<number>(0)
 	const [fkFormEducFilter, setFkFormEducFilter] = useState<number>(0)
 
 	const numTerm = useMemo(() => {
-		const k = Number(kurs)
+		const k = Number(props.kurs)
 		if (!Number.isFinite(k) || k < 1) return NaN
 		return (k - 1) * 2 + props.semestr
-	}, [kurs, props.semestr])
+	}, [props.kurs, props.semestr])
 
 	const typeOptions = useMemo(() => {
 		const map = new Map<number, string>()
@@ -126,13 +127,17 @@ export function EducPlansTable(props: {
 	const goToSeriesList = (plan?: EducPlanListRow) => {
 		if (props.timetableId == null) return
 		const faculty = loadFacultyFromSession()
+		const typeBusinessName = plan?.typeName ?? plan?.typeShortName ?? null
+		const formEducName = plan?.formName ?? plan?.formShortName ?? null
 		setSeriesContext({
 			faculty,
 			academicYearStart: props.academicYearStart,
 			semestr: props.semestr,
-			kurs,
+			kurs: props.kurs,
 			formEducId: plan?.formId ?? null,
+			formEducName,
 			typeBusinessId: plan?.typeId ?? null,
+			typeBusinessName,
 			educPlanId: plan?.id ?? null,
 			educPlanName: plan?.name ?? null,
 			subjectId: null,
@@ -157,10 +162,10 @@ export function EducPlansTable(props: {
 							min={1}
 							max={6}
 							step={1}
-							value={kurs}
+							value={props.kurs}
 							onChange={(e) => {
 								const v = Number.parseInt(e.target.value, 10)
-								setKurs(Number.isFinite(v) ? Math.min(6, Math.max(1, v)) : 1)
+								props.setKurs(Number.isFinite(v) ? Math.min(6, Math.max(1, v)) : 1)
 							}}
 						/>
 					</div>

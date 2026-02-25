@@ -92,6 +92,7 @@ export async function getTermDates(args: {
 export interface SeriesData {
   facultet: string
   facultetId: number
+  timetableId?: number | null
   educPlanId?: number | null
   subject: string
   subjectId?: number  // Добавляем ID предмета
@@ -193,9 +194,24 @@ export async function saveSeriesToDatabase(
       if (seriesData.prepodIds && seriesData.prepodIds.length > 0) {
         mainPrepodId = seriesData.prepodIds[0];
       } 
+
+      const prepodIdsJson = JSON.stringify(
+        (seriesData.prepodIds || []).filter((id) => Number.isFinite(id) && id > 0)
+      )
+
+      const prepodsJson = JSON.stringify(
+        (seriesData.prepodIds || [])
+          .map((id, idx) => ({ id, name: seriesData.prepods?.[idx] ?? null }))
+          .filter((p) => Number.isFinite(p.id) && p.id > 0)
+      )
+
+      const templatePrepodIds = (seriesData.prepodIds || [])
+        .map((id) => (typeof id === 'number' ? Math.trunc(id) : Number.parseInt(String(id), 10)))
+        .filter((id) => Number.isFinite(id) && id > 0)
       
       seriesRequest.input('Name', sql.NVarChar(200), `${seriesData.subject} - ${seriesData.lessonType}`);
-      seriesRequest.input('TypeBusiness', sql.Int, seriesData.typeBusiness); // 1-бакалавр, 2-магистр, 3-специалист
+      // dbo.Type_Business: 1-основное, 2-магистратура, 3-специальное, 6-подготовительное, 7-стажировка
+      seriesRequest.input('TypeBusiness', sql.Int, seriesData.typeBusiness);
       const kursNumber = parseKursValue(seriesData.course)
       seriesRequest.input('Kurs', sql.Int, kursNumber);
       seriesRequest.input('Educ_Year', sql.Int, educYear); // 2025
@@ -203,15 +219,41 @@ export async function saveSeriesToDatabase(
       seriesRequest.input('prepod_id', sql.Int, mainPrepodId); // ID главного преподавателя серии
       seriesRequest.input('classType_id', sql.Int, classTypeId); // ID типа занятия
       seriesRequest.input('hoursLoad', sql.Int, parseInt(seriesData.hours) || 0);
+
+      seriesRequest.input('prepod_ids_json', sql.NVarChar(sql.MAX), prepodIdsJson)
+      seriesRequest.input('prepods_json', sql.NVarChar(sql.MAX), prepodsJson)
+      seriesRequest.input('facultet_id', sql.Int, seriesData.facultetId || null)
       
       const seriesResult = await seriesRequest.query(`
-        msu_sched..SaveSeriesTemplate 
-          @Name, @TypeBusiness, @Kurs, @Educ_Year, 
-          @subject_id, @prepod_id, @classType_id, @hoursLoad
+        EXEC msu_sched..SaveSeriesTemplate
+          @Name = @Name,
+          @TypeBusiness = @TypeBusiness,
+          @Kurs = @Kurs,
+          @Educ_Year = @Educ_Year,
+          @subject_id = @subject_id,
+          @prepod_id = @prepod_id,
+          @classType_id = @classType_id,
+          @hoursLoad = @hoursLoad,
+          @prepod_ids_json = @prepod_ids_json,
+            @prepods_json = @prepods_json,
+            @facultet_id = @facultet_id
       `);
 
       const seriesId = seriesResult.recordset[0].series_id;
       console.log('Серия создана с ID:', seriesId);
+
+      // 1.0. Привязываем расписание к серии (Series.timetable_id)
+      const timetableId = seriesData.timetableId == null ? null : Number(seriesData.timetableId)
+      if (timetableId != null && Number.isFinite(timetableId) && timetableId > 0) {
+        const linkReq = transaction.request()
+        linkReq.input('series_id', sql.Int, seriesId)
+        linkReq.input('timetable_id', sql.Int, timetableId)
+        await linkReq.query(`
+          UPDATE msu_sched.dbo.Series
+          SET timetable_id = @timetable_id
+          WHERE id = @series_id
+        `)
+      }
 
       // 1.1. Привязываем учебный план к серии (Series.educplan_id)
       const educPlanId = seriesData.educPlanId == null ? null : Number(seriesData.educPlanId)
@@ -243,19 +285,44 @@ export async function saveSeriesToDatabase(
           }
         }
         
-        const seriesRequest = transaction.request();
-        seriesRequest.input('series_id', sql.Int, seriesId);
-        seriesRequest.input('prepod_id', sql.Int, lessonPrepodId);
-        seriesRequest.input('classType_id', sql.Int, classTypeId); // Используем тот же тип занятия
-        seriesRequest.input('room_id', sql.Int, 1); // TODO: Получить ID аудитории по названию
-        seriesRequest.input('paraNum', sql.Int, i + 1); // Номер пары
-        seriesRequest.input('startDt', sql.DateTime, new Date(`${lesson.date}T${lesson.startTime}`));
-        seriesRequest.input('endDt', sql.DateTime, new Date(`${lesson.date}T${lesson.endTime}`));
+        const scheduleReq = transaction.request();
+        scheduleReq.input('series_id', sql.Int, seriesId);
+        scheduleReq.input('prepod_id', sql.Int, lessonPrepodId);
+        scheduleReq.input('classType_id', sql.Int, classTypeId); // Используем тот же тип занятия
+        scheduleReq.input('room_id', sql.Int, 1); // TODO: Получить ID аудитории по названию
+        scheduleReq.input('paraNum', sql.Int, i + 1); // Номер пары
+        scheduleReq.input('startDt', sql.DateTime, new Date(`${lesson.date}T${lesson.startTime}`));
+        scheduleReq.input('endDt', sql.DateTime, new Date(`${lesson.date}T${lesson.endTime}`));
 
-        await seriesRequest.query(`
-          INSERT INTO Schedule (series_id, prepod_id, classType_id, room_id, paraNum, startDt, endDt)
+        const scheduleInsert = await scheduleReq.query(`
+          INSERT INTO msu_sched.dbo.Schedule (series_id, prepod_id, classType_id, room_id, paraNum, startDt, endDt)
+          OUTPUT INSERTED.id AS schedule_id
           VALUES (@series_id, @prepod_id, @classType_id, @room_id, @paraNum, @startDt, @endDt)
         `);
+
+        const scheduleId: number | null = scheduleInsert.recordset?.[0]?.schedule_id ?? null
+
+        // Для каждого занятия привязываем всех преподавателей из шаблона
+        if (scheduleId && templatePrepodIds.length) {
+          const valuesSql = templatePrepodIds.map((id) => `(${id})`).join(',')
+          const linkPrepodsReq = transaction.request()
+          linkPrepodsReq.input('schedule_id', sql.Int, scheduleId)
+
+          await linkPrepodsReq.query(`
+            IF OBJECT_ID(N'msu_sched.dbo.v_Schedule_Prepod', N'U') IS NOT NULL
+            BEGIN
+              INSERT INTO msu_sched.dbo.v_Schedule_Prepod (schedule_id, prepod_id)
+              SELECT @schedule_id, v.prepod_id
+              FROM (VALUES ${valuesSql}) AS v(prepod_id)
+              WHERE NOT EXISTS (
+                SELECT 1
+                FROM msu_sched.dbo.v_Schedule_Prepod x
+                WHERE x.schedule_id = @schedule_id
+                  AND x.prepod_id = v.prepod_id
+              );
+            END
+          `)
+        }
       }
 
       // Подтверждаем транзакцию
