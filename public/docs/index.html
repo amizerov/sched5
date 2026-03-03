@@ -1,0 +1,957 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>База знаний для расписания</title>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --panel: #111a2e;
+      --panel-2: #0f172a;
+      --text: #e7ecf5;
+      --muted: #a9b4c8;
+      --accent: #5eead4;
+      --accent-2: #60a5fa;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --bad: #f87171;
+      --border: #233252;
+      --code: #0a1020;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: linear-gradient(180deg, #0b1220 0%, #0a1020 100%);
+      color: var(--text);
+      font-family: Inter, Segoe UI, Roboto, Arial, sans-serif;
+      line-height: 1.55;
+    }
+
+    .container {
+      max-width: 1160px;
+      margin: 0 auto;
+      padding: 24px;
+    }
+
+    .hero {
+      background: radial-gradient(1200px 300px at 10% -20%, rgba(96,165,250,.25), transparent),
+                  radial-gradient(1000px 300px at 80% -30%, rgba(94,234,212,.2), transparent),
+                  var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px;
+      margin-bottom: 20px;
+    }
+
+    h1, h2, h3 { margin: 0 0 10px 0; line-height: 1.25; }
+    h1 { font-size: 34px; }
+    h2 {
+      margin-top: 26px;
+      font-size: 24px;
+      border-left: 4px solid var(--accent-2);
+      padding-left: 10px;
+    }
+    h3 { margin-top: 18px; font-size: 19px; color: #d9e4fa; }
+
+    p, li { color: var(--text); }
+    .muted { color: var(--muted); }
+
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 14px;
+    }
+
+    .chip {
+      padding: 6px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.02);
+      color: #d9e8ff;
+      font-size: 13px;
+    }
+
+    .toc {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+      margin-bottom: 18px;
+    }
+
+    .toc a {
+      color: #b8d6ff;
+      text-decoration: none;
+    }
+
+    .toc a:hover { color: #e3f0ff; text-decoration: underline; }
+
+    .grid {
+      display: grid;
+      gap: 14px;
+    }
+
+    .grid.two {
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    }
+
+    .card {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+
+    .schema {
+      background: #0b1328;
+      border: 1px dashed #2a4470;
+      border-radius: 12px;
+      padding: 14px;
+      font-family: Consolas, monospace;
+      font-size: 14px;
+      color: #d8e8ff;
+      white-space: pre;
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 10px 0 14px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+
+    th, td {
+      padding: 10px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+      font-size: 14px;
+    }
+
+    th {
+      background: #17233f;
+      color: #e3efff;
+      font-weight: 600;
+    }
+
+    tr:last-child td { border-bottom: none; }
+
+    code {
+      font-family: Consolas, monospace;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 6px;
+      padding: 2px 6px;
+      color: #e8f2ff;
+    }
+
+    pre {
+      background: var(--code);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      overflow-x: auto;
+      color: #dcf2ff;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    pre.sql {
+      position: relative;
+      background: #ffffff;
+      color: #1f2937;
+      border: 1px solid #cfd8e3;
+      border-radius: 10px;
+      box-shadow: inset 0 0 0 1px #eef2f7;
+      padding: 42px 14px 14px;
+      line-height: 1.45;
+      font-size: 13px;
+      tab-size: 4;
+    }
+
+    pre.sql code {
+      display: block;
+      color: inherit;
+      background: transparent;
+      border: none;
+      padding: 0;
+      white-space: pre;
+      font-family: Consolas, 'Courier New', monospace;
+      counter-reset: sql-line;
+    }
+
+    pre.sql .sql-line {
+      display: block;
+      padding-left: calc(6ch + 1px);
+      min-height: 1.45em;
+      position: relative;
+    }
+
+    pre.sql .sql-line::before {
+      counter-increment: sql-line;
+      content: counter(sql-line);
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 4ch;
+      text-align: right;
+      color: #6b7280;
+      border-right: 1px solid #dbe3ef;
+      padding-right: 1ch;
+      user-select: none;
+    }
+
+    .sql-copy-btn {
+      position: absolute;
+      top: 8px;
+      right: 10px;
+      border: 1px solid #bfdbfe;
+      background: #eff6ff;
+      color: #1d4ed8;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 3px 9px;
+      cursor: pointer;
+      line-height: 1.2;
+      transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+    }
+
+    .sql-copy-btn:hover {
+      background: #dbeafe;
+      border-color: #93c5fd;
+    }
+
+    .sql-copy-btn.copied {
+      background: #ecfdf5;
+      border-color: #86efac;
+      color: #166534;
+    }
+
+    pre.sql .sql-kw { color: #0000ff; font-weight: 600; }
+    pre.sql .sql-fn { color: #795e26; }
+    pre.sql .sql-typ { color: #2b91af; }
+    pre.sql .sql-var { color: #001080; }
+    pre.sql .sql-str { color: #a31515; }
+    pre.sql .sql-num { color: #098658; }
+    pre.sql .sql-com { color: #008000; }
+
+    .badge {
+      display: inline-block;
+      font-size: 12px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      margin-left: 8px;
+      vertical-align: middle;
+    }
+
+    .ok { color: var(--ok); border-color: rgba(52,211,153,.35); }
+    .warn { color: var(--warn); border-color: rgba(251,191,36,.35); }
+    .bad { color: var(--bad); border-color: rgba(248,113,113,.35); }
+
+    .footer {
+      margin-top: 24px;
+      font-size: 13px;
+      color: var(--muted);
+      border-top: 1px solid var(--border);
+      padding-top: 12px;
+    }
+
+    @media (max-width: 720px) {
+      .container { padding: 14px; }
+      h1 { font-size: 28px; }
+      h2 { font-size: 21px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="hero">
+      <h1>База знаний для расписания</h1>
+      <p class="muted">
+        Нормативная учебная база университета: структура обучения, контингент студентов, академическая нагрузка
+        и календарная модель. Документ ориентирован на разработчиков, аналитиков, интеграции расписания и RAG-системы.
+      </p>
+      <div class="chips">
+        <span class="chip">Источник нормативных данных</span>
+        <span class="chip">Интеграция с расписанием</span>
+        <span class="chip">Контингент и статусы</span>
+        <span class="chip">Нагрузка и семестры</span>
+        <span class="chip">SQL-шаблоны</span>
+      </div>
+    </header>
+
+    <nav class="toc">
+      <strong>Содержание</strong>
+      <ol>
+        <li><a href="#purpose">Назначение NewStud</a></li>
+        <li><a href="#architecture">Роль в архитектуре систем</a></li>
+        <li><a href="#entities">Ключевые сущности и связи</a></li>
+        <li><a href="#contingent">Контингент и активные студенты</a></li>
+        <li><a href="#load">Нагрузка и учебные семестры</a></li>
+        <li><a href="#calendar">Календарная модель</a></li>
+        <li><a href="#schedule">Особенности для расписания</a></li>
+        <li><a href="#algorithms">Алгоритмы и SQL-примеры</a></li>
+        <li><a href="#errors">Типичные ошибки данных</a></li>
+        <li><a href="#rag">Рекомендации для RAG/AI</a></li>
+        <li><a href="#workflow-overview">Workflow системы расписания</a></li>
+        <li><a href="#workflow-steps">Этапы создания расписания</a></li>
+        <li><a href="#arch-solutions">Архитектурные решения</a></li>
+        <li><a href="#roadmap">План развития</a></li>
+        <li><a href="#project-status">Текущий статус проекта</a></li>
+        <li><a href="#deployment">Deployment и окружение</a></li>
+      </ol>
+    </nav>
+
+    <section id="purpose">
+      <h2>1. Назначение NewStud</h2>
+      <p>
+        <strong>NewStud</strong> — это нормативная (учётная) база, где хранится учебная модель университета:
+        планы, подпланы, наборы студентов по годам, группы, контингент, статусы обучения, структура дисциплин,
+        учебная нагрузка и календарь. База задаёт <strong>правила и структуру</strong>, а не фактические события расписания.
+      </p>
+      <div class="grid two">
+        <div class="card">
+          <h3>Что хранит NewStud</h3>
+          <ul>
+            <li>Нормативные учебные планы и подпланы</li>
+            <li>Наборы студентов по годам поступления</li>
+            <li>Группы и привязку студентов к группам</li>
+            <li>Последовательность статусов обучения</li>
+            <li>Нормативную нагрузку по семестрам</li>
+            <li>Календарные границы семестров</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Что не хранит NewStud</h3>
+          <ul>
+            <li>Фактическое расписание занятий</li>
+            <li>Перестановки и замены пар</li>
+            <li>Факт занятости аудиторий по дням/парам</li>
+          </ul>
+          <p class="muted">Эти данные, как правило, лежат в отдельной оперативной базе расписания.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture">
+      <h2>2. Роль в архитектуре систем</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Система</th>
+            <th>Роль NewStud</th>
+            <th>Тип данных</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Планирование расписания</td>
+            <td>Источник контингента, дисциплин, семестров и нормативной нагрузки</td>
+            <td>Нормативные</td>
+          </tr>
+          <tr>
+            <td>Расчёт педнагрузки</td>
+            <td>Поставка часов и параметров из <code>Comp_Term</code></td>
+            <td>Нормативные</td>
+          </tr>
+          <tr>
+            <td>Отчётность и аналитика</td>
+            <td>Базовый источник для агрегатов по планам/наборам/группам</td>
+            <td>Нормативные + справочные</td>
+          </tr>
+          <tr>
+            <td>RAG / Copilot / AI Agent</td>
+            <td>Контекст модели предметной области и корректные SQL-правила</td>
+            <td>Документируемые знания</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="entities">
+      <h2>3. Ключевые сущности и связи</h2>
+      <h3>3.1 Контингент студентов (цепочка владения годом набора)</h3>
+      <div class="schema">Educ_Plan
+  ↓
+Plan_Year_Enter (Year_Enter)
+  ↓
+Sub_Plan
+  ↓
+Group_Stud
+  ↓
+Entrant
+  ↓
+Status</div>
+      <p>
+        Ключевой принцип: <strong>год набора не берётся напрямую из <code>Entrant</code></strong>.
+        Правильная цепочка: <code>Entrant → Group_Stud → Plan_Year_Enter → Year_Enter</code>.
+      </p>
+
+      <h3>3.2 Академическая нагрузка</h3>
+      <div class="schema">Educ_Plan
+  ↓
+Subject_Name_Order
+  ↓
+Comp_Term (Num_Term, Quan_Week, Lect/Sem/Lab/Pract..., FK_Sub_Plan)</div>
+      <p>
+        Таблица <code>Comp_Term</code> — нормативный источник часов и семестров для планирования расписания и нагрузки.
+      </p>
+
+      <h3>3.3 Календарная модель</h3>
+      <div class="schema">Educ_Plan
+  ↓
+Graph (Term, Course, Duration, FK_Week)
+  ↓
+Num_Week (Date_Week)</div>
+      <p>
+        Таблица <code>Graph</code> задаёт рамки семестра, а <code>Num_Week</code> даёт опорные даты недель.
+      </p>
+    </section>
+
+    <section id="contingent">
+      <h2>4. Контингент и активные студенты</h2>
+      <h3>4.1 Правило активного студента</h3>
+      <p>
+        Активным считается студент, у которого <strong>последний</strong> статус имеет тип:
+        <code>1, 2, 3, 4, 5, 9</code>
+        <span class="badge ok">активные</span>
+        и исключаются <code>6, 7, 8</code>
+        <span class="badge bad">неактивные</span>.
+      </p>
+
+      <h3>4.2 SQL-шаблон определения актуального статуса</h3>
+      <pre class="sql"><code>WITH LastStatus AS (
+    SELECT s.*,
+           ROW_NUMBER() OVER (
+               PARTITION BY s.FK_Entrant
+               ORDER BY s.Status_Date DESC, s.PrK_Status DESC
+           ) AS rn
+    FROM Status s
+)
+SELECT *
+FROM LastStatus
+WHERE rn = 1
+  AND FK_Status_Type IN (1,2,3,4,5,9);</code></pre>
+
+      <p class="muted">
+        Для расписания это критично: без отбора последнего статуса в контингент попадают отчисленные/выпускники.
+      </p>
+    </section>
+
+    <section id="load">
+      <h2>5. Нагрузка и учебные семестры</h2>
+      <p>
+        Нормативные часы по дисциплинам нужно брать из <code>Comp_Term</code> через связку
+        <code>Subject_Name_Order → Comp_Term</code>. Параметр <code>Num_Term</code> — сквозной семестр (обычно 1..12).
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Поле</th>
+            <th>Смысл</th>
+            <th>Использование в расписании</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td><code>Num_Term</code></td><td>Номер семестра</td><td>Фильтр периода планирования</td></tr>
+          <tr><td><code>Quan_Week</code></td><td>Количество учебных недель</td><td>Шаблон распределения занятий</td></tr>
+          <tr><td><code>Lect_Load</code></td><td>Лекционные часы</td><td>Объём лекционных слотов</td></tr>
+          <tr><td><code>Sem_Load</code></td><td>Семинарские часы</td><td>Объём семинарских слотов</td></tr>
+          <tr><td><code>Lab_Load</code></td><td>Лабораторные часы</td><td>Объём лабораторных слотов</td></tr>
+          <tr><td><code>Pract_Load</code></td><td>Практические часы</td><td>Объём практических слотов</td></tr>
+          <tr><td><code>FK_Sub_Plan</code></td><td>Привязка к подплану</td><td>Разделение по образовательным программам</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="calendar">
+      <h2>6. Календарная модель семестров</h2>
+      <ul>
+        <li><code>Graph.Duration</code> — нормативная длительность семестра в неделях.</li>
+        <li><code>Graph.FK_Week → Num_Week.Date_Week</code> — якорь начала календарного периода.</li>
+        <li>Сопоставление <code>Duration</code> и <code>Comp_Term.Quan_Week</code> обязательно для корректной генерации расписания.</li>
+      </ul>
+      <p>
+        Если <code>Duration</code> и <code>Quan_Week</code> расходятся, возникнут ошибки в количестве учебных недель,
+        что ломает автоматическую раскладку занятий.
+      </p>
+    </section>
+
+    <section id="schedule">
+      <h2>7. Особенности NewStud для расписания</h2>
+      <div class="grid two">
+        <div class="card">
+          <h3>7.1 Что обязательно учитывать</h3>
+          <ul>
+            <li>Контингент строить только через <code>Plan_Year_Enter</code>.</li>
+            <li>Год набора вычислять через курс/семестр, а не брать «из головы».</li>
+            <li>Фильтровать только активных по последнему статусу.</li>
+            <li>Для нагрузки использовать именно <code>Comp_Term</code>.</li>
+            <li>Проверять согласованность календаря и нагрузки.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>7.2 Частые интеграционные риски</h3>
+          <ul>
+            <li>Дубли <code>Plan_Year_Enter</code> для одного года набора.</li>
+            <li><code>Group_Stud.FK_Sub_Plan = NULL</code> (общая часть, требует спец-обработки).</li>
+            <li>Смешение факультетских контуров по <code>Nfirm/Owner</code>.</li>
+            <li>Неполная фильтрация статусов при выгрузке контингента.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="algorithms">
+      <h2>8. Алгоритмы и SQL-примеры</h2>
+      <h3>8.1 Алгоритм получения контингента для расписания</h3>
+      <ol>
+        <li>Получить вход: <code>@PlanID</code>, <code>@Year_Study</code>, <code>@Num_Term</code>.</li>
+        <li>Вычислить курс: <code>Course = CEILING(@Num_Term / 2.0)</code>.</li>
+        <li>Вычислить год набора: <code>Year_Enter = @Year_Study - (Course - 1)</code>.</li>
+        <li>Найти <code>Plan_Year_Enter</code> по <code>FK_Plan</code> и <code>Year_Enter</code>.</li>
+        <li>Найти группы через <code>Group_Stud.FK_Plan_Year</code>.</li>
+        <li>Найти студентов через <code>Entrant.FK_Group_Stud</code>.</li>
+        <li>Оставить только тех, у кого последний статус активный.</li>
+      </ol>
+
+      <h3>8.2 Пример: активные студенты по плану и семестру</h3>
+      <pre class="sql"><code>DECLARE @PlanID INT = 671;
+DECLARE @Year_Study INT = 2025;
+DECLARE @Num_Term INT = 3;
+
+DECLARE @Course INT = CEILING(@Num_Term / 2.0);
+DECLARE @Year_Enter INT = @Year_Study - (@Course - 1);
+
+WITH LastStatus AS (
+    SELECT s.*,
+           ROW_NUMBER() OVER (
+               PARTITION BY s.FK_Entrant
+               ORDER BY s.Status_Date DESC, s.PrK_Status DESC
+           ) AS rn
+    FROM Status s
+)
+SELECT e.PrK_Entrant,
+       gs.PrK_Group_Stud,
+       pye.Year_Enter
+FROM Educ_Plan ep
+JOIN Plan_Year_Enter pye ON pye.FK_Plan = ep.PrK_Plan
+JOIN Group_Stud gs ON gs.FK_Plan_Year = pye.PrK_Plan_Year
+JOIN Entrant e ON e.FK_Group_Stud = gs.PrK_Group_Stud
+JOIN LastStatus ls ON ls.FK_Entrant = e.PrK_Entrant AND ls.rn = 1
+WHERE ep.PrK_Plan = @PlanID
+  AND pye.Year_Enter = @Year_Enter
+  AND ls.FK_Status_Type IN (1,2,3,4,5,9);</code></pre>
+
+      <h3>8.3 Пример: нормативная нагрузка по семестру</h3>
+      <pre class="sql"><code>SELECT sn.Full_Subject_Name,
+       ct.Num_Term,
+       ct.Quan_Week,
+       ct.Lect_Load,
+       ct.Sem_Load,
+       ct.Lab_Load,
+       ct.Pract_Load
+FROM Subject_Name_Order sno
+JOIN Subject_Name sn ON sn.PrK_Subject_Name = sno.FK_Subject_Name
+JOIN Comp_Term ct ON ct.CodOrderID = sno.PrK_Subject_Order
+WHERE sno.FK_Plan = @PlanID
+  AND ct.Num_Term = @Num_Term;</code></pre>
+    </section>
+
+    <section id="errors">
+      <h2>9. Типичные ошибки данных и последствия</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Проблема</th>
+            <th>Симптом</th>
+            <th>Последствие для расписания</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Дубли <code>Plan_Year_Enter</code></td>
+            <td>Один и тот же набор встречается несколько раз</td>
+            <td>Дубли групп и некорректный контингент</td>
+          </tr>
+          <tr>
+            <td><code>Group_Stud.FK_Sub_Plan = NULL</code></td>
+            <td>Группа вне явного подплана</td>
+            <td>Потеря/искажение нагрузки по программе</td>
+          </tr>
+          <tr>
+            <td>Неактуальные статусы</td>
+            <td>Нет фильтра по последнему статусу</td>
+            <td>В расписание попадают отчисленные</td>
+          </tr>
+          <tr>
+            <td>Расхождение <code>Graph.Duration</code> и <code>Comp_Term.Quan_Week</code></td>
+            <td>Недели не совпадают между блоками</td>
+            <td>Ошибки генерации семестра</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="rag">
+      <h2>10. Рекомендации для RAG / Copilot / AI Agent</h2>
+      <ol>
+        <li>Всегда формировать контингент через цепочку <code>Plan_Year_Enter → Group_Stud → Entrant</code>.</li>
+        <li>Всегда использовать оконную функцию для определения последнего статуса.</li>
+        <li>Не использовать «условный год набора из Entrant» как источник истины.</li>
+        <li>Нагрузку брать из <code>Comp_Term</code>, а календарные границы — из <code>Graph</code>.</li>
+        <li>Перед генерацией расписания валидировать дубли, NULL-подпланы и несогласованность недель.</li>
+      </ol>
+      <p>
+        Для автоматизированных агентов это обязательные правила, иначе ответы и SQL получаются логически неверными.
+      </p>
+    </section>
+
+    <section id="workflow-overview">
+      <h2>11. Workflow системы расписания</h2>
+      <p>
+        Подсистема расписания реализована как web-приложение на Next.js с server actions и SQL Server.
+        Она покрывает цикл от выбора факультета и расписания до генерации серий занятий и сохранения в
+        <code>msu_sched</code>.
+      </p>
+
+      <div class="grid two">
+        <div class="card">
+          <h3>11.1 Технологический стек</h3>
+          <ul>
+            <li><strong>Frontend:</strong> Next.js 16.1.1, React 19, TypeScript, Tailwind CSS.</li>
+            <li><strong>Backend:</strong> server actions (<code>'use server'</code>), <code>mssql</code>, SQL Server.</li>
+            <li><strong>State:</strong> React Context + <code>sessionStorage</code> (SeriesContext).</li>
+            <li><strong>DB-логика:</strong> хранимые процедуры (<code>am_GetTermDates</code>, <code>SaveSeriesTemplate</code>, <code>am_GetEducPlans</code>, <code>am_GetSubjects</code>, <code>am_GetGroupsBySubject</code>).</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <h3>11.2 Ключевые таблицы</h3>
+          <ul>
+            <li><strong>dbo:</strong> <code>Facultet</code>, <code>Educ_Plan</code>, <code>Subject</code>, <code>Prepod</code>, <code>Groups</code>.</li>
+            <li><strong>msu_sched.dbo:</strong> <code>Timetable</code>, <code>Series</code>, <code>Schedule</code>.</li>
+            <li><strong>Связи M:N:</strong> <code>v_Prepod_Series</code>, <code>v_Schedule_Prepod</code>.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="workflow-steps">
+      <h2>12. Этапы создания расписания</h2>
+      <h3>12.1 Переходы по страницам</h3>
+      <ol>
+        <li><code>/schedule</code> — выбор факультета и сохранение в <code>sessionStorage</code>.</li>
+        <li><code>/schedule/timetable</code> — список расписаний, фильтры по году и семестру, создание/редактирование.</li>
+        <li><code>/schedule/timetable/[id]</code> — редактор расписания и выбор учебного плана.</li>
+        <li><code>/schedule/series</code> — список серий для пары <code>timetable_id + educplan_id</code>.</li>
+        <li><code>/schedule/series/new</code> — настройка и генерация занятий серии.</li>
+        <li><code>/schedule/series/[id]</code> — последующее редактирование серии и занятий.</li>
+      </ol>
+
+      <h3>12.2 Логика редактора расписания</h3>
+      <ul>
+        <li>Загрузка: <code>getTimetableById(id)</code>.</li>
+        <li>Автодаты семестра: <code>getTermDates(planId, yearStudy, term)</code> с защитой ручных правок (<code>datesTouched</code>).</li>
+        <li>Выбор плана: <code>getEducPlans(...)</code>, затем запись параметров в SeriesContext и переход к сериям.</li>
+      </ul>
+
+      <h3>12.3 Генерация и сохранение серии</h3>
+      <p>
+        На экране создания серии пользователь задаёт предмет, тип занятия, часы, преподавателей, аудиторию,
+        группы и число недель. Затем в сетке выбираются слоты (день × пара), после чего формируется список
+        занятий по неделям и сохраняется транзакционно.
+      </p>
+
+      <pre class="sql"><code>SELECT s.*, t.*, COUNT(sc.id) AS lessonsCount
+FROM msu_sched.dbo.Series s
+LEFT JOIN msu_sched.dbo.Timetable t ON t.id = s.timetable_id
+LEFT JOIN msu_sched.dbo.Schedule sc ON sc.series_id = s.id
+WHERE s.timetable_id = @timetable_id
+  AND s.educplan_id = @educplan_id
+GROUP BY s.id, t.id
+ORDER BY s.id DESC;</code></pre>
+
+      <pre><code>for (week = 1..N) {
+  for (each selectedSlot) {
+    const lessonDate = calculateDate(startDate, week, dayOfWeek)
+    lessons.push({
+      date, startTime, endTime,
+      subject, lessonType, prepods, auditoriya, groups
+    })
+  }
+}</code></pre>
+    </section>
+
+    <section id="arch-solutions">
+      <h2>13. Архитектурные решения</h2>
+      <h3>13.1 State и клиентская консистентность</h3>
+      <ul>
+        <li><code>SeriesContext</code> хранит <code>timetableId</code>, <code>educPlanId</code>, курс, семестр, тип и форму обучения.</li>
+        <li>Состояние персистится в <code>sessionStorage</code> между переходами.</li>
+        <li>Используется merge-based update для частичных изменений контекста.</li>
+      </ul>
+
+      <h3>13.2 Server Actions + SQL</h3>
+      <ul>
+        <li>Все операции с БД идут через server actions и параметризованные запросы.</li>
+        <li>Подключение через pool (<code>getDbPool()</code>) для стабильной работы под нагрузкой.</li>
+        <li>Сохранение серии и занятий выполняется в транзакции с <code>COMMIT/ROLLBACK</code>.</li>
+      </ul>
+
+      <h3>13.3 Работа с датами</h3>
+      <ul>
+        <li>Хранение: SQL Server <code>DateTime</code>/<code>DateTime2</code>.</li>
+        <li>Транспорт: ISO 8601.</li>
+        <li>Отображение: <code>toLocaleDateString('ru-RU')</code>.</li>
+      </ul>
+    </section>
+
+    <section id="roadmap">
+      <h2>14. План развития</h2>
+      <div class="grid two">
+        <div class="card">
+          <h3>14.1 Верификация (critical)</h3>
+          <ul>
+            <li>Проверка конфликтов аудиторий (<code>CheckRoomConflicts</code>).</li>
+            <li>Проверка конфликтов преподавателей (<code>CheckPrepodConflicts</code>).</li>
+            <li>Проверка конфликтов групп (<code>CheckGroupConflicts</code>).</li>
+            <li>Контроль часов по учебному плану.</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <h3>14.2 Отчёты и интеграции</h3>
+          <ul>
+            <li>Отчёты: нагрузка преподавателей, загруженность аудиторий, расписание группы.</li>
+            <li>Экспорт: PDF, Excel, ICS, JSON API, RSS.</li>
+            <li>Интеграции: LMS (Moodle/Canvas), Zoom/Teams, импорт из Excel/1C.</li>
+          </ul>
+        </div>
+      </div>
+
+      <h3>14.3 Производительность и безопасность</h3>
+      <ul>
+        <li>Кэширование (Next.js cache + Redis) и revalidation-стратегии.</li>
+        <li>Индексы на <code>Schedule</code>, мониторинг медленных запросов и алерты.</li>
+        <li>Ролевая модель, RLS, аудит изменений (<code>Audit_Log</code>).</li>
+      </ul>
+
+      <h3>14.4 SQL-примеры из roadmap</h3>
+      <pre class="sql"><code>CREATE INDEX IX_Schedule_Room_Time
+  ON Schedule(room_id, startDt, endDt);
+
+CREATE INDEX IX_Schedule_Series
+  ON Schedule(series_id) INCLUDE (startDt, endDt);</code></pre>
+
+      <pre class="sql"><code>CREATE TABLE Audit_Log (
+  id INT IDENTITY PRIMARY KEY,
+  table_name NVARCHAR(100),
+  record_id INT,
+  action NVARCHAR(20),
+  old_values NVARCHAR(MAX),
+  new_values NVARCHAR(MAX),
+  user_id INT,
+  changed_at DATETIME2 DEFAULT GETDATE()
+);</code></pre>
+    </section>
+
+    <section id="project-status">
+      <h2>15. Текущий статус проекта</h2>
+      <div class="grid two">
+        <div class="card">
+          <h3>✅ Реализовано</h3>
+          <ul>
+            <li>Выбор факультета и сохранение в сессии.</li>
+            <li>CRUD расписаний (Timetable) и интеграция с учебными планами.</li>
+            <li>Автоопределение дат семестра через <code>am_GetTermDates</code>.</li>
+            <li>Создание серий на N недель, множественные преподаватели.</li>
+            <li>Транзакционное сохранение и редактирование серий/занятий.</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <h3>🚧 В разработке / 📋 Запланировано</h3>
+          <ul>
+            <li>Валидация конфликтов (аудитории, преподаватели, группы).</li>
+            <li>Контроль плановой нагрузки.</li>
+            <li>Отчётность, экспорты, drag &amp; drop, шаблоны серий.</li>
+            <li>Ролевая модель, аудит, оптимизация производительности.</li>
+            <li>Мобильное приложение.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="deployment">
+      <h2>16. Deployment и окружение</h2>
+      <h3>16.1 Команды запуска</h3>
+      <pre><code>npm run dev
+# http://localhost:3000
+
+npm run build
+npm start</code></pre>
+
+      <h3>16.2 Переменные окружения</h3>
+      <pre><code>DB_SERVER=your-sql-server
+DB_DATABASE=NewStud
+DB_USER=your-username
+DB_PASSWORD=your-password
+DB_ENCRYPT=true
+DB_TRUST_SERVER_CERTIFICATE=true</code></pre>
+
+      <h3>16.3 Шаги подготовки БД</h3>
+      <ol>
+        <li>Развернуть схему <code>msu_sched</code> (Timetable, Series, Schedule, junction tables).</li>
+        <li>Загрузить stored procedures из директории <code>sql/</code>.</li>
+        <li>Проверить compatibility level БД (не ниже 160 для <code>OPENJSON</code>/<code>TRY_CONVERT</code>).</li>
+        <li>Создать индексы для основных сценариев выборок.</li>
+      </ol>
+
+      <h3>16.4 Контакты и опорные пути</h3>
+      <ul>
+        <li>Репозиторий: <code>D:\Projects\nextjs\sched5</code></li>
+        <li>SQL-скрипты: <code>sql/</code></li>
+        <li>Документация: <code>public/docs/</code></li>
+      </ul>
+    </section>
+
+    <div class="footer">
+      Документ: <strong>NewStud — полное описание</strong>. Формат: HTML для просмотра в браузере и использования как единый источник знаний в папке docs.
+    </div>
+  </div>
+<script>
+  (function () {
+    const KEYWORDS = [
+      'SELECT','FROM','WHERE','JOIN','INNER','LEFT','RIGHT','FULL','OUTER','ON','AS','WITH','AND','OR','NOT','IN','IS','NULL',
+      'DECLARE','SET','INT','BIT','VARCHAR','NVARCHAR','CHAR','NCHAR','DATE','DATETIME','DECIMAL','NUMERIC','FLOAT','MONEY',
+      'INSERT','INTO','VALUES','UPDATE','DELETE','CREATE','ALTER','DROP','TABLE','VIEW','PROCEDURE','FUNCTION','TRIGGER',
+      'PRIMARY','KEY','FOREIGN','REFERENCES','CONSTRAINT','DEFAULT','CHECK','UNIQUE','IDENTITY','TOP','DISTINCT',
+      'GROUP','BY','ORDER','HAVING','OVER','PARTITION','ROW_NUMBER','CASE','WHEN','THEN','ELSE','END',
+      'UNION','ALL','EXISTS','BETWEEN','LIKE','DESC','ASC'
+    ];
+
+    const FUNCTIONS = [
+      'COUNT','SUM','AVG','MIN','MAX','CEILING','FLOOR','ROUND','COALESCE','ISNULL','CAST','CONVERT','GETDATE'
+    ];
+
+    const TYPES = ['INT','BIT','VARCHAR','NVARCHAR','CHAR','NCHAR','DATE','DATETIME','DECIMAL','NUMERIC','FLOAT','MONEY'];
+
+    function escapeHtml(text) {
+      return text
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    function wrapWordSet(input, words, className) {
+      const re = new RegExp('\\b(' + words.join('|') + ')\\b', 'gi');
+      return input.replace(re, '<span class="' + className + '">$1</span>');
+    }
+
+    function highlightSql(sql) {
+      const placeholders = [];
+
+      function stash(text, className) {
+        const idx = placeholders.push({ text, className }) - 1;
+        return `@@SQLTOK${idx}@@`;
+      }
+
+      let work = sql;
+
+      work = work.replace(/\/\*[\s\S]*?\*\//g, (m) => stash(m, 'sql-com'));
+      work = work.replace(/--.*$/gm, (m) => stash(m, 'sql-com'));
+      work = work.replace(/N?'(?:''|[^'])*'/g, (m) => stash(m, 'sql-str'));
+
+      let html = escapeHtml(work);
+
+      html = html.replace(/\b(@[A-Za-z_][A-Za-z0-9_]*)\b/g, '<span class="sql-var">$1</span>');
+      html = html.replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="sql-num">$1</span>');
+      html = wrapWordSet(html, TYPES, 'sql-typ');
+      html = wrapWordSet(html, FUNCTIONS, 'sql-fn');
+      html = wrapWordSet(html, KEYWORDS, 'sql-kw');
+
+      html = html.replace(/@@SQLTOK(\d+)@@/g, (_, i) => {
+        const token = placeholders[Number(i)];
+        return '<span class="' + token.className + '">' + escapeHtml(token.text) + '</span>';
+      });
+
+      return html;
+    }
+
+    function addLineNumbers(highlightedHtml) {
+      return highlightedHtml
+        .split('\n')
+        .map((line) => `<span class="sql-line">${line || '&nbsp;'}</span>`)
+        .join('');
+    }
+
+    document.querySelectorAll('pre.sql code').forEach((block) => {
+      const highlighted = highlightSql(block.textContent || '');
+      block.innerHTML = addLineNumbers(highlighted);
+    });
+
+    async function writeToClipboard(text) {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return;
+      }
+
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.left = '-9999px';
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+    }
+
+    document.querySelectorAll('pre.sql').forEach((pre) => {
+      if (pre.querySelector('.sql-copy-btn')) {
+        return;
+      }
+
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'sql-copy-btn';
+      button.textContent = 'Copy';
+
+      button.addEventListener('click', async () => {
+        const code = pre.querySelector('code');
+        const source = code ? (code.textContent || '') : '';
+
+        try {
+          await writeToClipboard(source);
+          button.textContent = 'Copied';
+          button.classList.add('copied');
+          window.setTimeout(() => {
+            button.textContent = 'Copy';
+            button.classList.remove('copied');
+          }, 1400);
+        } catch {
+          button.textContent = 'Error';
+          window.setTimeout(() => {
+            button.textContent = 'Copy';
+          }, 1400);
+        }
+      });
+
+      pre.appendChild(button);
+    });
+  })();
+</script>
+</body>
+</html>

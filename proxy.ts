@@ -2,15 +2,20 @@ import { NextRequest, NextResponse } from 'next/server'
 import { verifySession, SESSION_COOKIE_NAME } from '@/lib/auth/session'
 
 const publicRoutes = ['/login', '/forgot-password', '/reset-password']
+const publicRoutePrefixes = ['/docs']
 
 const redirectIfAuthedRoutes = ['/login', '/forgot-password']
 
 function isPublicRoute(pathname: string) {
-  return publicRoutes.includes(pathname)
+  return publicRoutes.includes(pathname) || publicRoutePrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))
 }
 
 export async function proxy(req: NextRequest) {
   const { pathname, searchParams } = req.nextUrl
+
+  if (isPublicRoute(pathname)) {
+    return NextResponse.next()
+  }
 
   const token = req.cookies.get(SESSION_COOKIE_NAME)?.value
   const session = await verifySession(token)
@@ -35,7 +40,7 @@ export async function proxy(req: NextRequest) {
   }
 
   // If not authenticated, block everything except public routes.
-  if (!authenticated && !isPublicRoute(pathname)) {
+  if (!authenticated) {
     const url = new URL('/login', req.nextUrl)
 
     // Preserve the original destination.
