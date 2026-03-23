@@ -9,6 +9,7 @@ type Semestr = 1 | 2
 export interface SeriesEditorData {
   series: {
     id: string
+    name: string
     subject: string
     course: string
     year: string
@@ -27,6 +28,7 @@ export interface SeriesEditorData {
     classTypeId?: number | null
   }
   lessons: LessonRecord[]
+  loadError?: string | null
 }
 
 const MSU_SCHED = 'msu_sched.dbo'
@@ -127,6 +129,16 @@ function getClassTypeId(lessonType: string): number | null {
   }
 }
 
+function buildSeriesName(subject: string, lessonType: string, fallbackName: string): string {
+  const cleanSubject = String(subject ?? '').trim()
+  const cleanLessonType = String(lessonType ?? '').trim()
+  const cleanFallback = String(fallbackName ?? '').trim()
+
+  if (cleanSubject && cleanLessonType) return `${cleanSubject} - ${cleanLessonType}`
+  if (cleanSubject) return cleanSubject
+  return cleanFallback
+}
+
 export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorData> {
   try {
     const idNum = parseId(seriesId)
@@ -142,19 +154,19 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         `
         SELECT TOP 1
           s.id            AS series_id,
-          s.Name          AS Name,
+          s.Name          AS series_name,
+          s.Description   AS series_description,
           s.hoursLoad     AS hoursLoad,
           s.classType_id  AS classType_id,
           s.subject_id    AS subject_id,
-          s.TypeBusiness  AS typeBusiness,
-          s.Kurs          AS kurs,
-          s.Educ_Year     AS educ_year,
           s.timetable_id  AS timetable_id,
           s.educplan_id   AS educplan_id,
           t.academic_year AS academic_year,
-          t.period_name   AS period_name
+          t.period_name   AS period_name,
+          sn.Full_Subject_Name AS subject_name
         FROM ${MSU_SCHED}.Series s
         LEFT JOIN ${MSU_SCHED}.Timetable t ON t.id = s.timetable_id
+        LEFT JOIN ${MSU_SCHED}.Subject_Name sn ON sn.PrK_Subject_Name = s.subject_id
         WHERE s.id = @series_id
         `
       )
@@ -163,6 +175,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
       return {
         series: {
           id: seriesId,
+          name: '',
           subject: '',
           course: '',
           year: '',
@@ -178,20 +191,18 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
 
     const classTypeId = row.classType_id == null ? null : Number(row.classType_id)
     const subjectId = row.subject_id == null ? null : Number(row.subject_id)
-    const typeBusinessId = row.typeBusiness == null ? null : Number(row.typeBusiness)
-    const kursNumber = row.kurs == null ? null : Number(row.kurs)
     const timetableId = row.timetable_id == null ? null : Number(row.timetable_id)
     const educPlanId = row.educplan_id == null ? null : Number(row.educplan_id)
 
     const academicYearRaw = row.academic_year == null ? '' : String(row.academic_year).trim()
     const yearStartFromTimetable = parseAcademicYearStart(academicYearRaw)
-    const yearStartFromSeries = row.educ_year == null ? null : Number(row.educ_year)
-    const academicYearStart = yearStartFromTimetable ?? (Number.isFinite(yearStartFromSeries) ? yearStartFromSeries : null)
+    const academicYearStart = yearStartFromTimetable
     const yearStr = academicYearRaw || (academicYearStart ? `${academicYearStart}-${academicYearStart + 1}` : '')
 
     const semesterLabel = semestrLabelFromPeriodName(row.period_name)
     const semestr = parseSemestrFromPeriodName(row.period_name)
-    const courseLabel = courseLabelFromNumber(Number.isFinite(kursNumber as number) ? (kursNumber as number) : null)
+    const seriesName = String(row.series_name ?? '').trim()
+    const subjectName = String(row.subject_name ?? '').trim() || seriesName
 
     const lessonsRes = await pool
       .request()
@@ -205,23 +216,65 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         `
       )
 
+    const lessonTeacherRes = await pool
+      .request()
+      .input('series_id', sql.Int, idNum)
+      .query(
+        `
+        IF OBJECT_ID(N'${MSU_SCHED}.v_Schedule_Prepod', N'U') IS NOT NULL
+           AND OBJECT_ID(N'${MSU_SCHED}.Prepod', N'U') IS NOT NULL
+        BEGIN
+          SELECT
+            sp.schedule_id AS schedule_id,
+            p.id           AS prepod_id,
+            p.Name         AS prepod_name
+          FROM ${MSU_SCHED}.v_Schedule_Prepod sp
+          JOIN ${MSU_SCHED}.Prepod p ON p.id = sp.prepod_id
+          WHERE sp.schedule_id IN (
+            SELECT sc.id
+            FROM ${MSU_SCHED}.Schedule sc
+            WHERE sc.series_id = @series_id
+          )
+        END
+        ELSE
+        BEGIN
+          SELECT
+            CAST(NULL AS INT) AS schedule_id,
+            CAST(NULL AS INT) AS prepod_id,
+            CAST(NULL AS NVARCHAR(200)) AS prepod_name
+          WHERE 1 = 0
+        END
+        `
+      )
+
+    const prepodsBySchedule = new Map<string, string[]>()
+    for (const row of lessonTeacherRes.recordset || []) {
+      const scheduleId = row?.schedule_id == null ? '' : String(row.schedule_id)
+      const prepodName = typeof row?.prepod_name === 'string' ? row.prepod_name.trim() : ''
+      if (!scheduleId || !prepodName) continue
+      const current = prepodsBySchedule.get(scheduleId) ?? []
+      current.push(prepodName)
+      prepodsBySchedule.set(scheduleId, current)
+    }
+
     const lessons: LessonRecord[] = (lessonsRes.recordset || []).map((r: any) => ({
       id: String(r.id),
       date: toIsoDate(r.startDt),
       startTime: toHHmm(r.startDt),
       endTime: toHHmm(r.endDt),
-      subject: row.Name || '',
-      lessonType: classTypeLabel(classTypeId),
-      prepods: [],
-      auditoriya: '',
+      subject: subjectName,
+      lessonType: classTypeLabel(r.classType_id == null ? classTypeId : Number(r.classType_id)),
+      prepods: prepodsBySchedule.get(String(r.id)) ?? [],
+      auditoriya: r.room_id == null ? '' : `Ауд. #${r.room_id}`,
       groups: []
     }))
 
     return {
       series: {
         id: String(row.series_id),
-        subject: String(row.Name ?? ''),
-        course: courseLabel,
+        name: seriesName,
+        subject: subjectName,
+        course: '',
         year: yearStr,
         semester: semesterLabel,
         lessonType: classTypeLabel(classTypeId) || '',
@@ -229,37 +282,39 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
 
         timetableId: Number.isFinite(timetableId as number) ? (timetableId as number) : null,
         educPlanId: Number.isFinite(educPlanId as number) ? (educPlanId as number) : null,
-        typeBusinessId: Number.isFinite(typeBusinessId as number) ? (typeBusinessId as number) : null,
-        kursNumber: Number.isFinite(kursNumber as number) ? (kursNumber as number) : null,
+        typeBusinessId: null,
+        kursNumber: null,
         academicYearStart,
         semestr,
         subjectId: Number.isFinite(subjectId as number) ? (subjectId as number) : null,
         classTypeId: Number.isFinite(classTypeId as number) ? (classTypeId as number) : null
       },
-      lessons
+      lessons,
+      loadError: null
     }
   } catch (error) {
     console.error('loadSeriesForEdit DB error:', error)
-    // Fallback (офлайн / нет доступа к БД)
     return {
       series: {
         id: seriesId,
-        subject: 'Серия (offline)',
-        course: '1-ый',
-        year: '2025-2026',
-        semester: 'Осенний',
-        lessonType: 'Лекция',
-        hours: '0',
+        name: '',
+        subject: '',
+        course: '',
+        year: '',
+        semester: '',
+        lessonType: '',
+        hours: '',
         timetableId: null,
         educPlanId: null,
-        typeBusinessId: 1,
-        kursNumber: 1,
-        academicYearStart: 2025,
-        semestr: 1,
+        typeBusinessId: null,
+        kursNumber: null,
+        academicYearStart: null,
+        semestr: null,
         subjectId: null,
-        classTypeId: 1
+        classTypeId: null
       },
-      lessons: []
+      lessons: [],
+      loadError: error instanceof Error ? error.message : 'Не удалось загрузить серию из базы данных'
     }
   }
 }
@@ -277,10 +332,11 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
   try {
     // 1) Обновляем Series (минимально: Name, hoursLoad, classType_id)
     const classTypeId = getClassTypeId(data.series.lessonType)
+    const nextSeriesName = buildSeriesName(data.series.subject, data.series.lessonType, data.series.name)
     await tx
       .request()
       .input('id', sql.Int, idNum)
-      .input('Name', sql.NVarChar(200), data.series.subject ?? '')
+      .input('Name', sql.NVarChar(200), nextSeriesName)
       .input('hoursLoad', sql.Int, Number.parseInt(data.series.hours || '0', 10) || 0)
       .input('classType_id', sql.Int, classTypeId)
       .query(
