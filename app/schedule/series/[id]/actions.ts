@@ -32,6 +32,7 @@ export interface SeriesEditorData {
 }
 
 const MSU_SCHED = 'msu_sched.dbo'
+const NAGRUZKA = 'nagruzka.dbo'
 
 function parseId(value: string): number {
   const n = Number.parseInt(value, 10)
@@ -166,7 +167,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
           sn.Full_Subject_Name AS subject_name
         FROM ${MSU_SCHED}.Series s
         LEFT JOIN ${MSU_SCHED}.Timetable t ON t.id = s.timetable_id
-        LEFT JOIN ${MSU_SCHED}.Subject_Name sn ON sn.PrK_Subject_Name = s.subject_id
+        LEFT JOIN ${NAGRUZKA}.Subject_Name sn ON sn.Prk_Subject_Id = s.subject_id
         WHERE s.id = @series_id
         `
       )
