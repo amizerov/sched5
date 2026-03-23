@@ -57,6 +57,38 @@ interface SeriesLesson {
   weekNumbers: number[]
 }
 
+function formatLocalDate(date: Date): string {
+  const year = date.getFullYear()
+  const month = `${date.getMonth() + 1}`.padStart(2, '0')
+  const day = `${date.getDate()}`.padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+function addDays(date: Date, days: number): Date {
+  const next = new Date(date)
+  next.setDate(next.getDate() + days)
+  return next
+}
+
+function normalizeLoadedLessons(lessons: LessonRecord[]): LessonRecord[] {
+  const hasSunday = lessons.some((lesson) => {
+    const date = new Date(lesson.date)
+    return !Number.isNaN(date.getTime()) && date.getDay() === 0
+  })
+
+  if (!hasSunday) return lessons
+
+  return lessons.map((lesson) => {
+    const date = new Date(lesson.date)
+    if (Number.isNaN(date.getTime())) return lesson
+
+    return {
+      ...lesson,
+      date: formatLocalDate(addDays(date, 1))
+    }
+  })
+}
+
 function createEmptyWeekTemplate(): ScheduleSlot[][] {
   return Array.from({ length: 6 }, (_, day) =>
     Array.from({ length: 6 }, (_, slot) => ({
@@ -232,7 +264,7 @@ function ScheduleContent() {
       .then((data) => {
         if (cancelled) return
 
-        const loadedLessons = data.lessons || []
+        const loadedLessons = normalizeLoadedLessons(data.lessons || [])
         const loadedWeeks = deriveWeeksFromLessons(loadedLessons)
         const loadedTimeSlots = getTimeSlotsByScheduleId(selectedBellSchedule)
 
@@ -378,10 +410,13 @@ function ScheduleContent() {
   // Функция для расчета дат занятий
   const calculateLessonDates = (dayOfWeek: number, weeksCount: number): Date[] => {
     const dates: Date[] = []
-    // Начинаем с 1 сентября текущего учебного года
-    const startDate = new Date(new Date().getFullYear(), 8, 1) // 8 = сентябрь (месяцы с 0)
+    const fallbackYear = Number.parseInt(formData.year.split('-')[0], 10) || new Date().getFullYear()
+    const fallbackMonth = formData.semester === 'Весенний' ? 1 : 8
+    const startDate = termDates?.success
+      ? new Date(`${termDates.startDate}T00:00:00`)
+      : new Date(fallbackYear, fallbackMonth, 1)
     
-    // Находим первый понедельник сентября
+    // Находим первый понедельник периода
     const firstMonday = new Date(startDate)
     while (firstMonday.getDay() !== 1) {
       firstMonday.setDate(firstMonday.getDate() + 1)
@@ -570,7 +605,7 @@ function ScheduleContent() {
       // Конвертируем серии в редактируемые записи
       const records: LessonRecord[] = newSeries.map((lesson, index) => ({
         id: `${lesson.day}-${lesson.slot}-${index}`,
-        date: lesson.date.toISOString().split('T')[0],
+        date: formatLocalDate(lesson.date),
         startTime: lesson.startTime,
         endTime: lesson.endTime,
         subject: formData.subject,
@@ -613,7 +648,7 @@ function ScheduleContent() {
     if (seriesLessons.length > 0) {
       const records: LessonRecord[] = seriesLessons.map((lesson, index) => ({
         id: `${lesson.day}-${lesson.slot}-${index}`,
-        date: lesson.date.toISOString().split('T')[0],
+        date: formatLocalDate(lesson.date),
         startTime: lesson.startTime,
         endTime: lesson.endTime,
         subject: formData.subject,
