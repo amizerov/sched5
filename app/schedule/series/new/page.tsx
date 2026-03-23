@@ -3,7 +3,7 @@
 import { useState, useTransition, useEffect } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { saveScheduleTemplate, validateScheduleData, saveSeriesToDatabase, SeriesData, getTermDates, type TermDatesResult } from './actions'
+import { saveScheduleTemplate, validateScheduleData, saveSeriesToDatabase, SeriesData, getTermDates, type SeriesTemplateSlot, type TermDatesResult } from './actions'
 import { loadSeriesForEdit, saveSeriesEdits } from '../[id]/actions'
 import RoomPicker from '@/components/modals/RoomPicker'
 import SubjectPicker from '@/components/modals/SubjectPicker'
@@ -125,6 +125,24 @@ function buildWeekTemplateFromLessons(lessons: LessonRecord[], timeSlots: TimeSl
   return template
 }
 
+function buildWeekTemplateFromTemplateSlots(templateSlots: SeriesTemplateSlot[]): ScheduleSlot[][] {
+  const template = createEmptyWeekTemplate()
+
+  for (const templateSlot of templateSlots) {
+    if (!Number.isInteger(templateSlot.day) || templateSlot.day < 0 || templateSlot.day > 5) continue
+    if (!Number.isInteger(templateSlot.slot) || templateSlot.slot < 0 || templateSlot.slot > 5) continue
+
+    template[templateSlot.day][templateSlot.slot] = {
+      day: templateSlot.day,
+      slot: templateSlot.slot,
+      isSelected: true,
+      auditoriya: templateSlot.auditoriya || undefined
+    }
+  }
+
+  return template
+}
+
 function deriveWeeksFromLessons(lessons: LessonRecord[]): number {
   if (!lessons.length) return 18
 
@@ -186,7 +204,7 @@ function ScheduleContent() {
   const [isSubjectPickerOpen, setIsSubjectPickerOpen] = useState(false)
   const [isPrepodPickerOpen, setIsPrepodPickerOpen] = useState(false)
   const [isGroupPickerOpen, setIsGroupPickerOpen] = useState(false)
-  const [selectedBellSchedule, setSelectedBellSchedule] = useState<string>('standard')
+  const [selectedBellSchedule, setSelectedBellSchedule] = useState<number>(1)
   
   // Загрузка факультета из localStorage
   useEffect(() => {
@@ -265,8 +283,8 @@ function ScheduleContent() {
         if (cancelled) return
 
         const loadedLessons = normalizeLoadedLessons(data.lessons || [])
-        const loadedWeeks = deriveWeeksFromLessons(loadedLessons)
-        const loadedTimeSlots = getTimeSlotsByScheduleId(selectedBellSchedule)
+        const loadedWeeks = data.series.weeksCount ?? deriveWeeksFromLessons(loadedLessons)
+        const nextBellScheduleId = data.series.bellScheduleId || 1
 
         setFormData((prev) => ({
           ...prev,
@@ -280,11 +298,16 @@ function ScheduleContent() {
           weeks: loadedWeeks,
           prepods: data.series.prepods || prev.prepods,
           prepodIds: data.series.prepodIds || prev.prepodIds,
-          groups: loadedLessons[0]?.groups?.length ? loadedLessons[0].groups : prev.groups
+          groups: data.series.groups?.length ? data.series.groups : prev.groups
         }))
 
+        setSelectedBellSchedule(nextBellScheduleId)
         setLessonRecords(loadedLessons)
-        setWeekTemplate(buildWeekTemplateFromLessons(loadedLessons, loadedTimeSlots))
+        setWeekTemplate(
+          data.templateSlots?.length
+            ? buildWeekTemplateFromTemplateSlots(data.templateSlots)
+            : buildWeekTemplateFromLessons(loadedLessons, getTimeSlotsByScheduleId(nextBellScheduleId))
+        )
         setCurrentStep('template')
 
         setSeriesCtx((prev) => ({
@@ -325,7 +348,7 @@ function ScheduleContent() {
     return () => {
       cancelled = true
     }
-  }, [editSeriesId, formData.facultetId, isEditSeriesLoaded, selectedBellSchedule, setSeriesCtx])
+  }, [editSeriesId, formData.facultetId, isEditSeriesLoaded, setSeriesCtx])
 
   const yearStudy = seriesCtx.academicYearStart != null ? Number(seriesCtx.academicYearStart) : null
   const term = seriesCtx.kurs != null && seriesCtx.semestr != null ? (Number(seriesCtx.kurs) - 1) * 2 + Number(seriesCtx.semestr) : null
@@ -733,8 +756,33 @@ function ScheduleContent() {
     };
   };
 
+  const buildTemplatePayload = () => {
+    const currentTimeSlots = getCurrentTimeSlots()
+    const slots: SeriesTemplateSlot[] = weekTemplate
+      .flat()
+      .filter((slot) => slot.isSelected)
+      .map((slot) => ({
+        day: slot.day,
+        slot: slot.slot,
+        paraNumId: slot.slot + 1,
+        startTime: currentTimeSlots[slot.slot]?.startTime || '',
+        endTime: currentTimeSlots[slot.slot]?.endTime || '',
+        auditoriya: slot.auditoriya || ''
+      }))
+
+    return {
+      weeksCount: formData.weeks,
+      startDate: termDates?.success ? termDates.startDate : null,
+      endDate: termDates?.success ? termDates.endDate : null,
+      bellScheduleId: selectedBellSchedule,
+      slots,
+      groups: [...formData.groups]
+    }
+  }
+
   const handleSaveSeries = async () => {
     const normalizedLessonRecords = applyTemplateFieldsToRecords(lessonRecords)
+    const templatePayload = buildTemplatePayload()
 
     if (normalizedLessonRecords.length === 0) {
       setOperationMessage('Нет занятий для сохранения')
@@ -762,10 +810,16 @@ function ScheduleContent() {
               academicYearStart: Number.parseInt(formData.year.split('-')[0], 10) || null,
               semestr: formData.semester === 'Осенний' ? 1 : formData.semester === 'Весенний' ? 2 : null,
               subjectId: formData.subjectId ?? null,
+              groups: [...formData.groups],
+              weeksCount: formData.weeks,
+              startDate: templatePayload.startDate,
+              endDate: templatePayload.endDate,
+              bellScheduleId: selectedBellSchedule,
               prepods: [...formData.prepods],
               prepodIds: [...formData.prepodIds]
             },
-            lessons: normalizedLessonRecords
+            lessons: normalizedLessonRecords,
+            templateSlots: templatePayload.slots
           })
 
           if (result.success) {
@@ -781,7 +835,7 @@ function ScheduleContent() {
           return
         }
 
-        const result = await saveSeriesToDatabase(seriesData, normalizedLessonRecords)
+        const result = await saveSeriesToDatabase(seriesData, normalizedLessonRecords, templatePayload)
         
         if (result.success) {
           setOperationMessage(result.message)

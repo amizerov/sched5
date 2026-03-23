@@ -2,6 +2,7 @@
 
 import { getDbPool } from '@/lib/db'
 import type { LessonRecord } from '../new/LessonsTable'
+import { syncSeriesTemplate, type SeriesTemplateSlot } from '../new/actions'
 import sql from 'mssql'
 
 type Semestr = 1 | 2
@@ -28,8 +29,14 @@ export interface SeriesEditorData {
     classTypeId?: number | null
     prepods?: string[]
     prepodIds?: number[]
+    groups?: string[]
+    weeksCount?: number | null
+    startDate?: string | null
+    endDate?: string | null
+    bellScheduleId?: number | null
   }
   lessons: LessonRecord[]
+  templateSlots?: SeriesTemplateSlot[]
   loadError?: string | null
 }
 
@@ -48,7 +55,10 @@ function toDateTime(date: string, time: string): Date {
 function toIsoDate(dateValue: any): string {
   const d = dateValue instanceof Date ? dateValue : new Date(dateValue)
   if (Number.isNaN(d.getTime())) return ''
-  return d.toISOString().split('T')[0]
+  const year = d.getFullYear()
+  const month = `${d.getMonth() + 1}`.padStart(2, '0')
+  const day = `${d.getDate()}`.padStart(2, '0')
+  return `${year}-${month}-${day}`
 }
 
 function toHHmm(dateValue: any): string {
@@ -210,6 +220,32 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         `
       )
 
+    const templateMetaRes = await pool
+      .request()
+      .input('series_id', sql.Int, idNum)
+      .query(
+        `
+        IF COL_LENGTH(N'${MSU_SCHED}.Series', N'weeks_count') IS NOT NULL
+        BEGIN
+          SELECT TOP 1
+            weeks_count,
+            start_date,
+            end_date,
+            bellSchema_id
+          FROM ${MSU_SCHED}.Series
+          WHERE id = @series_id
+        END
+        ELSE
+        BEGIN
+          SELECT
+            CAST(NULL AS INT) AS weeks_count,
+            CAST(NULL AS DATE) AS start_date,
+            CAST(NULL AS DATE) AS end_date,
+            CAST(NULL AS INT) AS bellSchema_id
+        END
+        `
+      )
+
     if (!seriesRes.recordset?.length) {
       return {
         series: {
@@ -227,6 +263,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
     }
 
     const row: any = seriesRes.recordset[0]
+    const metaRow: any = templateMetaRes.recordset?.[0] ?? {}
 
     const classTypeId = row.classType_id == null ? null : Number(row.classType_id)
     const subjectId = row.subject_id == null ? null : Number(row.subject_id)
@@ -253,6 +290,68 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         FROM ${MSU_SCHED}.Schedule
         WHERE series_id = @series_id
         ORDER BY startDt
+        `
+      )
+
+    const templateSlotsRes = await pool
+      .request()
+      .input('series_id', sql.Int, idNum)
+      .query(
+        `
+        IF OBJECT_ID(N'${MSU_SCHED}.SeriesSlot', N'U') IS NOT NULL
+        BEGIN
+          SELECT
+            ss.day_of_week,
+            ss.slot_index,
+            ss.paraNum_id,
+            pn.Number AS para_number,
+            COALESCE(bp.startTime, ss.start_time) AS start_time,
+            COALESCE(bp.endTime, ss.end_time) AS end_time,
+            ss.room_id,
+            ss.room_name,
+            ss.bellSchema_id
+          FROM ${MSU_SCHED}.SeriesSlot ss
+          LEFT JOIN ${MSU_SCHED}.ParaNum pn ON pn.id = ss.paraNum_id
+          LEFT JOIN ${MSU_SCHED}.v_BellSchema_ParaNum bp
+            ON bp.bellSchema_id = ss.bellSchema_id
+           AND bp.paraNum_id = ss.paraNum_id
+          WHERE series_id = @series_id
+            AND is_active = 1
+          ORDER BY ss.day_of_week, ss.slot_index
+        END
+        ELSE
+        BEGIN
+          SELECT
+            CAST(NULL AS TINYINT) AS day_of_week,
+            CAST(NULL AS TINYINT) AS slot_index,
+            CAST(NULL AS INT) AS paraNum_id,
+            CAST(NULL AS INT) AS para_number,
+            CAST(NULL AS TIME(0)) AS start_time,
+            CAST(NULL AS TIME(0)) AS end_time,
+            CAST(NULL AS INT) AS room_id,
+            CAST(NULL AS NVARCHAR(200)) AS room_name,
+            CAST(NULL AS INT) AS bellSchema_id
+          WHERE 1 = 0
+        END
+        `
+      )
+
+    const seriesGroupRes = await pool
+      .request()
+      .input('series_id', sql.Int, idNum)
+      .query(
+        `
+        IF OBJECT_ID(N'${MSU_SCHED}.v_Series_Group') IS NOT NULL
+        BEGIN
+          SELECT group_name
+          FROM ${MSU_SCHED}.v_Series_Group
+          WHERE series_id = @series_id
+          ORDER BY group_name
+        END
+        ELSE
+        BEGIN
+          SELECT CAST(NULL AS NVARCHAR(120)) AS group_name WHERE 1 = 0
+        END
         `
       )
 
@@ -330,6 +429,30 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
       }))
       .filter((teacher: { id: number | null; name: string }): teacher is { id: number; name: string } => Boolean(teacher.id && teacher.name))
 
+    const templateSlots: SeriesTemplateSlot[] = (templateSlotsRes.recordset || [])
+      .map((slotRow: any) => ({
+        day: slotRow?.day_of_week == null ? NaN : Number(slotRow.day_of_week),
+        slot: slotRow?.para_number == null ? (slotRow?.slot_index == null ? NaN : Number(slotRow.slot_index)) : Number(slotRow.para_number) - 1,
+        paraNumId: slotRow?.paraNum_id == null ? null : Number(slotRow.paraNum_id),
+        startTime: toHHmm(slotRow?.start_time),
+        endTime: toHHmm(slotRow?.end_time),
+        auditoriya: typeof slotRow?.room_name === 'string' && slotRow.room_name.trim()
+          ? slotRow.room_name.trim()
+          : slotRow?.room_id == null
+            ? ''
+            : `Ауд. #${slotRow.room_id}`,
+        roomId: slotRow?.room_id == null ? null : Number(slotRow.room_id)
+      }))
+      .filter((slot) => Number.isInteger(slot.day) && slot.day >= 0 && slot.day <= 5 && Number.isInteger(slot.slot) && slot.slot >= 0 && slot.slot <= 5 && slot.startTime && slot.endTime)
+
+    const seriesGroups = Array.from(
+      new Set(
+        (seriesGroupRes.recordset || [])
+          .map((groupRow: any) => (typeof groupRow?.group_name === 'string' ? groupRow.group_name.trim() : ''))
+          .filter(Boolean)
+      )
+    )
+
     const lessons: LessonRecord[] = (lessonsRes.recordset || []).map((r: any) => ({
       id: String(r.id),
       date: toIsoDate(r.startDt),
@@ -362,9 +485,15 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         subjectId: Number.isFinite(subjectId as number) ? (subjectId as number) : null,
         classTypeId: Number.isFinite(classTypeId as number) ? (classTypeId as number) : null,
         prepods: seriesPrepods.map((teacher) => teacher.name),
-        prepodIds: seriesPrepods.map((teacher) => teacher.id)
+        prepodIds: seriesPrepods.map((teacher) => teacher.id),
+        groups: seriesGroups,
+        weeksCount: metaRow?.weeks_count == null ? null : Number(metaRow.weeks_count),
+        startDate: metaRow?.start_date ? toIsoDate(metaRow.start_date) : null,
+        endDate: metaRow?.end_date ? toIsoDate(metaRow.end_date) : null,
+        bellScheduleId: metaRow?.bellSchema_id == null ? null : Number(metaRow.bellSchema_id)
       },
       lessons,
+      templateSlots,
       loadError: null
     }
   } catch (error) {
@@ -388,9 +517,15 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         subjectId: null,
         classTypeId: null,
         prepods: [],
-        prepodIds: []
+        prepodIds: [],
+        groups: [],
+        weeksCount: null,
+        startDate: null,
+        endDate: null,
+        bellScheduleId: null
       },
       lessons: [],
+      templateSlots: [],
       loadError: error instanceof Error ? error.message : 'Не удалось загрузить серию из базы данных'
     }
   }
@@ -452,6 +587,20 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         END
       `)
     }
+
+    await syncSeriesTemplate(tx, {
+      seriesId: idNum,
+      template: data.templateSlots || data.series.groups || data.series.weeksCount || data.series.startDate || data.series.endDate || data.series.bellScheduleId
+        ? {
+            weeksCount: data.series.weeksCount ?? data.lessons.length,
+            startDate: data.series.startDate ?? null,
+            endDate: data.series.endDate ?? null,
+            bellScheduleId: data.series.bellScheduleId ?? null,
+            slots: data.templateSlots ?? [],
+            groups: data.series.groups ?? []
+          }
+        : null
+    })
 
     // 2) Синхронизируем Schedule: delete missing, update existing, insert new
     const existingRes = await tx

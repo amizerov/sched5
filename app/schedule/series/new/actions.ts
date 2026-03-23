@@ -131,6 +131,25 @@ export interface LessonRecord {
   groups: string[]
 }
 
+export interface SeriesTemplateSlot {
+  day: number
+  slot: number
+  paraNumId?: number | null
+  startTime: string
+  endTime: string
+  auditoriya: string
+  roomId?: number | null
+}
+
+export interface SeriesTemplateData {
+  weeksCount: number
+  startDate?: string | null
+  endDate?: string | null
+  bellScheduleId?: number | null
+  slots: SeriesTemplateSlot[]
+  groups: string[]
+}
+
 /**
  * Получить ID типа занятия по названию
  */
@@ -165,12 +184,172 @@ function parseKursValue(value: unknown): number {
   return Number.isFinite(n2) && n2 > 0 ? n2 : 1
 }
 
+function toDateOnly(value: string | null | undefined): Date | null {
+  const raw = String(value ?? '').trim()
+  if (!raw) return null
+  const date = new Date(`${raw}T00:00:00`)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+function normalizeTemplateSlots(slots: SeriesTemplateSlot[] | null | undefined): SeriesTemplateSlot[] {
+  const seen = new Set<string>()
+
+  return (slots ?? [])
+    .map((slot) => ({
+      day: Number(slot?.day),
+      slot: Number(slot?.slot),
+      paraNumId: slot?.paraNumId == null ? null : Number(slot.paraNumId),
+      startTime: String(slot?.startTime ?? '').slice(0, 5),
+      endTime: String(slot?.endTime ?? '').slice(0, 5),
+      auditoriya: String(slot?.auditoriya ?? '').trim(),
+      roomId: slot?.roomId == null ? null : Number(slot.roomId)
+    }))
+    .filter((slot) => {
+      if (!Number.isInteger(slot.day) || slot.day < 0 || slot.day > 5) return false
+      if (!Number.isInteger(slot.slot) || slot.slot < 0 || slot.slot > 5) return false
+      if (!slot.startTime || !slot.endTime) return false
+
+      const key = `${slot.day}|${slot.slot}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+}
+
+export async function syncSeriesTemplate(
+  transaction: sql.Transaction,
+  args: {
+    seriesId: number
+    template?: SeriesTemplateData | null
+  }
+): Promise<void> {
+  const template = args.template
+  if (!template) return
+
+  const seriesId = Number(args.seriesId)
+  const weeksCount = Number.isFinite(template.weeksCount) && template.weeksCount > 0 ? Math.trunc(template.weeksCount) : null
+  const startDate = toDateOnly(template.startDate ?? null)
+  const endDate = toDateOnly(template.endDate ?? null)
+  const bellScheduleId = Number.isFinite(Number(template.bellScheduleId)) && Number(template.bellScheduleId) > 0
+    ? Math.trunc(Number(template.bellScheduleId))
+    : 1
+  const slots = normalizeTemplateSlots(template.slots)
+  const groups = Array.from(
+    new Set(
+      (template.groups ?? [])
+        .map((group) => String(group ?? '').trim())
+        .filter(Boolean)
+    )
+  )
+
+  await transaction
+    .request()
+    .input('series_id', sql.Int, seriesId)
+    .input('weeks_count', sql.Int, weeksCount)
+    .input('start_date', sql.Date, startDate)
+    .input('end_date', sql.Date, endDate)
+    .input('bellSchema_id', sql.Int, bellScheduleId)
+    .query(`
+      IF COL_LENGTH(N'msu_sched.dbo.Series', N'weeks_count') IS NOT NULL
+      BEGIN
+        UPDATE msu_sched.dbo.Series
+        SET weeks_count = @weeks_count,
+            start_date = @start_date,
+            end_date = @end_date,
+            bellSchema_id = @bellSchema_id,
+            updated_at = SYSUTCDATETIME()
+        WHERE id = @series_id;
+      END
+    `)
+
+  await transaction.request().input('series_id', sql.Int, seriesId).query(`
+    IF OBJECT_ID(N'msu_sched.dbo.SeriesSlot', N'U') IS NOT NULL
+    BEGIN
+      DELETE FROM msu_sched.dbo.SeriesSlot
+      WHERE series_id = @series_id;
+    END
+
+    IF OBJECT_ID(N'msu_sched.dbo.v_Series_Group') IS NOT NULL
+    BEGIN
+      DELETE FROM msu_sched.dbo.v_Series_Group
+      WHERE series_id = @series_id;
+    END
+  `)
+
+  for (const slot of slots) {
+    await transaction
+      .request()
+      .input('series_id', sql.Int, seriesId)
+      .input('day_of_week', sql.TinyInt, slot.day)
+      .input('slot_index', sql.TinyInt, slot.slot)
+      .input('paraNum_id', sql.Int, Number.isFinite(Number(slot.paraNumId)) && Number(slot.paraNumId) > 0 ? Math.trunc(Number(slot.paraNumId)) : slot.slot + 1)
+      .input('para_num', sql.Int, slot.slot + 1)
+      .input('start_time', sql.NVarChar(5), slot.startTime)
+      .input('end_time', sql.NVarChar(5), slot.endTime)
+      .input('room_id', sql.Int, slot.roomId ?? null)
+      .input('room_name', sql.NVarChar(200), slot.auditoriya || null)
+      .input('bellSchema_id', sql.Int, bellScheduleId)
+      .query(`
+        IF OBJECT_ID(N'msu_sched.dbo.SeriesSlot', N'U') IS NOT NULL
+        BEGIN
+          INSERT INTO msu_sched.dbo.SeriesSlot
+          (
+            series_id,
+            day_of_week,
+            slot_index,
+            paraNum_id,
+            para_num,
+            start_time,
+            end_time,
+            room_id,
+            room_name,
+            bellSchema_id,
+            is_active,
+            created_at,
+            updated_at
+          )
+          VALUES
+          (
+            @series_id,
+            @day_of_week,
+            @slot_index,
+            @paraNum_id,
+            @para_num,
+            CAST(@start_time AS time(0)),
+            CAST(@end_time AS time(0)),
+            @room_id,
+            @room_name,
+            @bellSchema_id,
+            1,
+            SYSUTCDATETIME(),
+            SYSUTCDATETIME()
+          );
+        END
+      `)
+  }
+
+  for (const groupName of groups) {
+    await transaction
+      .request()
+      .input('series_id', sql.Int, seriesId)
+      .input('group_name', sql.NVarChar(120), groupName)
+      .query(`
+        IF OBJECT_ID(N'msu_sched.dbo.v_Series_Group') IS NOT NULL
+        BEGIN
+          INSERT INTO msu_sched.dbo.v_Series_Group (series_id, group_name)
+          VALUES (@series_id, @group_name);
+        END
+      `)
+  }
+}
+
 /**
  * Сохраняет серию занятий в базу данных (таблицы Series и Schedule)
  */
 export async function saveSeriesToDatabase(
   seriesData: SeriesData,
-  lessons: LessonRecord[]
+  lessons: LessonRecord[],
+  template?: SeriesTemplateData
 ): Promise<{ success: boolean; message: string; seriesId?: number }> {
   try {
     const pool = await getDbPool();
@@ -267,6 +446,11 @@ export async function saveSeriesToDatabase(
           WHERE id = @series_id
         `)
       }
+
+      await syncSeriesTemplate(transaction, {
+        seriesId,
+        template
+      })
 
       // 2. Сохраняем занятия в таблицу Schedule (связанную с Series через series_id)
       for (let i = 0; i < lessons.length; i++) {

@@ -1,0 +1,243 @@
+USE [msu_sched];
+GO
+
+IF COL_LENGTH(N'dbo.Series', N'weeks_count') IS NULL
+BEGIN
+    ALTER TABLE dbo.Series ADD weeks_count INT NULL;
+END
+GO
+
+IF COL_LENGTH(N'dbo.Series', N'start_date') IS NULL
+BEGIN
+    ALTER TABLE dbo.Series ADD start_date DATE NULL;
+END
+GO
+
+IF COL_LENGTH(N'dbo.Series', N'end_date') IS NULL
+BEGIN
+    ALTER TABLE dbo.Series ADD end_date DATE NULL;
+END
+GO
+
+IF COL_LENGTH(N'dbo.Series', N'bellSchema_id') IS NULL
+BEGIN
+    ALTER TABLE dbo.Series ADD bellSchema_id INT NULL;
+END
+ELSE IF EXISTS (
+    SELECT 1
+    FROM sys.columns c
+    JOIN sys.tables t ON t.object_id = c.object_id
+    JOIN sys.types ty ON ty.user_type_id = c.user_type_id
+    WHERE t.name = N'Series'
+      AND c.name = N'bellSchema_id'
+      AND ty.name <> N'int'
+)
+BEGIN
+    ALTER TABLE dbo.Series ADD bellSchema_id_new INT NULL;
+
+    EXEC(N'UPDATE dbo.Series SET bellSchema_id_new = ISNULL(TRY_CONVERT(INT, bellSchema_id), 1);');
+
+    ALTER TABLE dbo.Series DROP COLUMN bellSchema_id;
+    EXEC sp_rename N'dbo.Series.bellSchema_id_new', N'bellSchema_id', N'COLUMN';
+END
+GO
+
+IF COL_LENGTH(N'dbo.Series', N'updated_at') IS NULL
+BEGIN
+    ALTER TABLE dbo.Series ADD updated_at DATETIME2(0) NULL;
+END
+GO
+
+IF EXISTS (SELECT 1 FROM dbo.BellSchema WHERE id = 1)
+BEGIN
+    UPDATE dbo.Series
+    SET bellSchema_id = ISNULL(bellSchema_id, 1)
+    WHERE bellSchema_id IS NULL;
+
+    IF EXISTS (
+        SELECT 1
+        FROM sys.columns c
+        JOIN sys.tables t ON t.object_id = c.object_id
+        WHERE t.name = N'Series'
+          AND c.name = N'bellSchema_id'
+          AND c.is_nullable = 1
+    )
+    BEGIN
+        ALTER TABLE dbo.Series ALTER COLUMN bellSchema_id INT NOT NULL;
+    END
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM sys.default_constraints dc
+        JOIN sys.columns c ON c.object_id = dc.parent_object_id AND c.column_id = dc.parent_column_id
+        JOIN sys.tables t ON t.object_id = c.object_id
+        WHERE t.name = N'Series'
+          AND c.name = N'bellSchema_id'
+    )
+    BEGIN
+        ALTER TABLE dbo.Series ADD CONSTRAINT DF_Series_bellSchema_id DEFAULT (1) FOR bellSchema_id;
+    END
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM sys.foreign_keys
+        WHERE name = N'FK_Series_BellSchema'
+    )
+    BEGIN
+        ALTER TABLE dbo.Series WITH CHECK
+        ADD CONSTRAINT FK_Series_BellSchema FOREIGN KEY (bellSchema_id) REFERENCES dbo.BellSchema(id);
+    END
+END
+GO
+
+IF NOT EXISTS (SELECT 1 FROM dbo.ParaNum WHERE id = 1)
+    INSERT INTO dbo.ParaNum (id, Number) VALUES (1, 1);
+IF NOT EXISTS (SELECT 1 FROM dbo.ParaNum WHERE id = 2)
+    INSERT INTO dbo.ParaNum (id, Number) VALUES (2, 2);
+IF NOT EXISTS (SELECT 1 FROM dbo.ParaNum WHERE id = 3)
+    INSERT INTO dbo.ParaNum (id, Number) VALUES (3, 3);
+IF NOT EXISTS (SELECT 1 FROM dbo.ParaNum WHERE id = 4)
+    INSERT INTO dbo.ParaNum (id, Number) VALUES (4, 4);
+IF NOT EXISTS (SELECT 1 FROM dbo.ParaNum WHERE id = 5)
+    INSERT INTO dbo.ParaNum (id, Number) VALUES (5, 5);
+IF NOT EXISTS (SELECT 1 FROM dbo.ParaNum WHERE id = 6)
+    INSERT INTO dbo.ParaNum (id, Number) VALUES (6, 6);
+GO
+
+IF EXISTS (SELECT 1 FROM dbo.BellSchema WHERE id = 1)
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM dbo.v_BellSchema_ParaNum WHERE bellSchema_id = 1 AND paraNum_id = 1)
+        INSERT INTO dbo.v_BellSchema_ParaNum (paraNum_id, bellSchema_id, startTime, endTime) VALUES (1, 1, '19000101 08:30:00', '19000101 10:00:00');
+    IF NOT EXISTS (SELECT 1 FROM dbo.v_BellSchema_ParaNum WHERE bellSchema_id = 1 AND paraNum_id = 2)
+        INSERT INTO dbo.v_BellSchema_ParaNum (paraNum_id, bellSchema_id, startTime, endTime) VALUES (2, 1, '19000101 10:15:00', '19000101 11:45:00');
+    IF NOT EXISTS (SELECT 1 FROM dbo.v_BellSchema_ParaNum WHERE bellSchema_id = 1 AND paraNum_id = 3)
+        INSERT INTO dbo.v_BellSchema_ParaNum (paraNum_id, bellSchema_id, startTime, endTime) VALUES (3, 1, '19000101 12:00:00', '19000101 13:30:00');
+    IF NOT EXISTS (SELECT 1 FROM dbo.v_BellSchema_ParaNum WHERE bellSchema_id = 1 AND paraNum_id = 4)
+        INSERT INTO dbo.v_BellSchema_ParaNum (paraNum_id, bellSchema_id, startTime, endTime) VALUES (4, 1, '19000101 14:15:00', '19000101 15:45:00');
+    IF NOT EXISTS (SELECT 1 FROM dbo.v_BellSchema_ParaNum WHERE bellSchema_id = 1 AND paraNum_id = 5)
+        INSERT INTO dbo.v_BellSchema_ParaNum (paraNum_id, bellSchema_id, startTime, endTime) VALUES (5, 1, '19000101 16:00:00', '19000101 17:30:00');
+    IF NOT EXISTS (SELECT 1 FROM dbo.v_BellSchema_ParaNum WHERE bellSchema_id = 1 AND paraNum_id = 6)
+        INSERT INTO dbo.v_BellSchema_ParaNum (paraNum_id, bellSchema_id, startTime, endTime) VALUES (6, 1, '19000101 17:45:00', '19000101 19:15:00');
+END
+GO
+
+IF OBJECT_ID(N'dbo.SeriesSlot', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.SeriesSlot
+    (
+        id INT IDENTITY(1,1) NOT NULL,
+        series_id INT NOT NULL,
+        day_of_week TINYINT NOT NULL,
+        slot_index TINYINT NOT NULL,
+        paraNum_id INT NOT NULL,
+        para_num INT NULL,
+        start_time TIME(0) NOT NULL,
+        end_time TIME(0) NOT NULL,
+        room_id INT NULL,
+        room_name NVARCHAR(200) NULL,
+        bellSchema_id INT NOT NULL CONSTRAINT DF_SeriesSlot_bellSchema_id DEFAULT (1),
+        is_active BIT NOT NULL CONSTRAINT DF_SeriesSlot_is_active DEFAULT (1),
+        created_at DATETIME2(0) NOT NULL CONSTRAINT DF_SeriesSlot_created_at DEFAULT (SYSUTCDATETIME()),
+        updated_at DATETIME2(0) NOT NULL CONSTRAINT DF_SeriesSlot_updated_at DEFAULT (SYSUTCDATETIME()),
+        CONSTRAINT PK_SeriesSlot PRIMARY KEY CLUSTERED (id),
+        CONSTRAINT FK_SeriesSlot_Series FOREIGN KEY (series_id) REFERENCES dbo.Series(id) ON DELETE CASCADE,
+        CONSTRAINT FK_SeriesSlot_ParaNum FOREIGN KEY (paraNum_id) REFERENCES dbo.ParaNum(id),
+        CONSTRAINT FK_SeriesSlot_BellSchema FOREIGN KEY (bellSchema_id) REFERENCES dbo.BellSchema(id),
+        CONSTRAINT CK_SeriesSlot_Day CHECK (day_of_week BETWEEN 0 AND 5),
+        CONSTRAINT CK_SeriesSlot_Slot CHECK (slot_index BETWEEN 0 AND 5)
+    );
+END
+GO
+
+IF OBJECT_ID(N'dbo.SeriesSlot', N'U') IS NOT NULL AND COL_LENGTH(N'dbo.SeriesSlot', N'paraNum_id') IS NULL
+BEGIN
+    ALTER TABLE dbo.SeriesSlot ADD paraNum_id INT NULL;
+    UPDATE dbo.SeriesSlot
+    SET paraNum_id = ISNULL(NULLIF(para_num, 0), slot_index + 1)
+    WHERE paraNum_id IS NULL;
+    ALTER TABLE dbo.SeriesSlot ALTER COLUMN paraNum_id INT NOT NULL;
+END
+GO
+
+IF OBJECT_ID(N'dbo.SeriesSlot', N'U') IS NOT NULL AND COL_LENGTH(N'dbo.SeriesSlot', N'bellSchema_id') IS NOT NULL
+   AND EXISTS (
+        SELECT 1
+        FROM sys.columns c
+        JOIN sys.tables t ON t.object_id = c.object_id
+        JOIN sys.types ty ON ty.user_type_id = c.user_type_id
+        WHERE t.name = N'SeriesSlot'
+          AND c.name = N'bellSchema_id'
+          AND ty.name <> N'int'
+   )
+BEGIN
+    ALTER TABLE dbo.SeriesSlot ADD bellSchema_id_new INT NULL;
+    EXEC(N'UPDATE dbo.SeriesSlot SET bellSchema_id_new = ISNULL(TRY_CONVERT(INT, bellSchema_id), 1);');
+    ALTER TABLE dbo.SeriesSlot DROP COLUMN bellSchema_id;
+    EXEC sp_rename N'dbo.SeriesSlot.bellSchema_id_new', N'bellSchema_id', N'COLUMN';
+END
+GO
+
+IF OBJECT_ID(N'dbo.SeriesSlot', N'U') IS NOT NULL
+BEGIN
+    UPDATE dbo.SeriesSlot
+    SET bellSchema_id = ISNULL(bellSchema_id, 1)
+    WHERE bellSchema_id IS NULL;
+
+    IF EXISTS (
+        SELECT 1
+        FROM sys.columns c
+        JOIN sys.tables t ON t.object_id = c.object_id
+        WHERE t.name = N'SeriesSlot'
+          AND c.name = N'bellSchema_id'
+          AND c.is_nullable = 1
+    )
+    BEGIN
+        ALTER TABLE dbo.SeriesSlot ALTER COLUMN bellSchema_id INT NOT NULL;
+    END
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM sys.default_constraints dc
+        JOIN sys.columns c ON c.object_id = dc.parent_object_id AND c.column_id = dc.parent_column_id
+        JOIN sys.tables t ON t.object_id = c.object_id
+        WHERE t.name = N'SeriesSlot'
+          AND c.name = N'bellSchema_id'
+    )
+    BEGIN
+        ALTER TABLE dbo.SeriesSlot ADD CONSTRAINT DF_SeriesSlot_bellSchema_id DEFAULT (1) FOR bellSchema_id;
+    END
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM sys.foreign_keys
+        WHERE name = N'FK_SeriesSlot_ParaNum'
+    )
+    BEGIN
+        ALTER TABLE dbo.SeriesSlot WITH CHECK
+        ADD CONSTRAINT FK_SeriesSlot_ParaNum FOREIGN KEY (paraNum_id) REFERENCES dbo.ParaNum(id);
+    END
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM sys.foreign_keys
+        WHERE name = N'FK_SeriesSlot_BellSchema'
+    )
+    BEGIN
+        ALTER TABLE dbo.SeriesSlot WITH CHECK
+        ADD CONSTRAINT FK_SeriesSlot_BellSchema FOREIGN KEY (bellSchema_id) REFERENCES dbo.BellSchema(id);
+    END
+END
+GO
+
+IF NOT EXISTS (
+    SELECT 1
+    FROM sys.indexes
+    WHERE object_id = OBJECT_ID(N'dbo.SeriesSlot')
+      AND name = N'UX_SeriesSlot_series_day_slot'
+)
+BEGIN
+    CREATE UNIQUE INDEX UX_SeriesSlot_series_day_slot
+        ON dbo.SeriesSlot(series_id, day_of_week, slot_index)
+        WHERE is_active = 1;
+END
+GO
