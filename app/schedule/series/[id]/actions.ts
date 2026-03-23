@@ -342,11 +342,13 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
       .query(
         `
         IF OBJECT_ID(N'${MSU_SCHED}.v_Series_Group') IS NOT NULL
+           AND OBJECT_ID(N'${MSU_SCHED}.[Group]') IS NOT NULL
         BEGIN
-          SELECT group_name
-          FROM ${MSU_SCHED}.v_Series_Group
-          WHERE series_id = @series_id
-          ORDER BY group_name
+          SELECT g.Name AS group_name
+          FROM ${MSU_SCHED}.v_Series_Group sg
+          JOIN ${MSU_SCHED}.[Group] g ON g.id = sg.group_id
+          WHERE sg.series_id = @series_id
+          ORDER BY g.Name
         END
         ELSE
         BEGIN

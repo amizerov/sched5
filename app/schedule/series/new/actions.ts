@@ -335,9 +335,18 @@ export async function syncSeriesTemplate(
       .input('group_name', sql.NVarChar(120), groupName)
       .query(`
         IF OBJECT_ID(N'msu_sched.dbo.v_Series_Group') IS NOT NULL
+           AND OBJECT_ID(N'msu_sched.dbo.[Group]') IS NOT NULL
         BEGIN
-          INSERT INTO msu_sched.dbo.v_Series_Group (series_id, group_name)
-          VALUES (@series_id, @group_name);
+          INSERT INTO msu_sched.dbo.v_Series_Group (series_id, group_id)
+          SELECT @series_id, g.id
+          FROM msu_sched.dbo.[Group] g
+          WHERE g.Name = @group_name
+            AND NOT EXISTS (
+              SELECT 1
+              FROM msu_sched.dbo.v_Series_Group x
+              WHERE x.series_id = @series_id
+                AND x.group_id = g.id
+            );
         END
       `)
   }
