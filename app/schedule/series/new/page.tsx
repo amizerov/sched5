@@ -997,18 +997,10 @@ function ScheduleContent() {
                 onChange={(e) => updateHoursForLessonType('lessonType', e.target.value)}
                 className="w-full px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm cursor-pointer"
               >
-                <option value="Лекция">
-                  Лекция {formData.hoursData ? `(${formData.hoursData.lect}ч)` : ''}
-                </option>
-                <option value="Семинар">
-                  Семинар {formData.hoursData ? `(${formData.hoursData.sem}ч)` : ''}
-                </option>
-                <option value="Лабораторная работа">
-                  Лабораторная работа {formData.hoursData ? `(${formData.hoursData.lab}ч)` : ''}
-                </option>
-                <option value="Практикум">
-                  Практикум {formData.hoursData ? `(${formData.hoursData.pract}ч)` : ''}
-                </option>
+                <option value="Лекция">Лекция</option>
+                <option value="Семинар">Семинар</option>
+                <option value="Лабораторная работа">Лабораторная работа</option>
+                <option value="Практикум">Практикум</option>
                 <option value="Зачет">Зачет</option>
                 <option value="Экзамен">Экзамен</option>
               </select>
