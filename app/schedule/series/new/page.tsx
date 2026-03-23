@@ -2,7 +2,9 @@
 
 import { useState, useTransition, useEffect } from 'react'
 import Link from 'next/link'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { saveScheduleTemplate, validateScheduleData, saveSeriesToDatabase, SeriesData, getTermDates, type TermDatesResult } from './actions'
+import { loadSeriesForEdit, saveSeriesEdits } from '../[id]/actions'
 import RoomPicker from '@/components/modals/RoomPicker'
 import SubjectPicker from '@/components/modals/SubjectPicker'
 import PrepodPicker from '@/components/modals/PrepodPicker'
@@ -55,14 +57,70 @@ interface SeriesLesson {
   weekNumbers: number[]
 }
 
+function createEmptyWeekTemplate(): ScheduleSlot[][] {
+  return Array.from({ length: 6 }, (_, day) =>
+    Array.from({ length: 6 }, (_, slot) => ({
+      day,
+      slot,
+      isSelected: false
+    }))
+  )
+}
+
+function buildWeekTemplateFromLessons(lessons: LessonRecord[], timeSlots: TimeSlot[]): ScheduleSlot[][] {
+  const template = createEmptyWeekTemplate()
+
+  for (const lesson of lessons) {
+    const date = new Date(lesson.date)
+    if (Number.isNaN(date.getTime())) continue
+
+    const dayIndex = (date.getDay() + 6) % 7
+    if (dayIndex < 0 || dayIndex > 5) continue
+
+    const slotIndex = timeSlots.findIndex(
+      (slot) => slot.startTime === lesson.startTime && slot.endTime === lesson.endTime
+    )
+    if (slotIndex < 0 || slotIndex > 5) continue
+
+    template[dayIndex][slotIndex] = {
+      day: dayIndex,
+      slot: slotIndex,
+      isSelected: true,
+      auditoriya: lesson.auditoriya || undefined
+    }
+  }
+
+  return template
+}
+
+function deriveWeeksFromLessons(lessons: LessonRecord[]): number {
+  if (!lessons.length) return 18
+
+  const uniqueSlots = new Set(
+    lessons.map((lesson) => {
+      const date = new Date(lesson.date)
+      const dayIndex = Number.isNaN(date.getTime()) ? -1 : (date.getDay() + 6) % 7
+      return `${dayIndex}|${lesson.startTime}|${lesson.endTime}`
+    })
+  )
+
+  const slotCount = uniqueSlots.size || 1
+  return Math.max(1, Math.ceil(lessons.length / slotCount))
+}
+
 function ScheduleContent() {
-  const { state: seriesCtx } = useSeriesContext()
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const editSeriesId = searchParams.get('seriesId')
+  const isEditMode = Boolean(editSeriesId)
+  const { state: seriesCtx, setState: setSeriesCtx } = useSeriesContext()
   const [isPending, startTransition] = useTransition()
   const [validationState, setValidationState] = useState<{ isValid: boolean; errors: string[] } | null>(null)
   const [operationMessage, setOperationMessage] = useState<string>('')
   const [currentStep, setCurrentStep] = useState<'template' | 'list'>('template')
   const [isLoading, setIsLoading] = useState(true)
   const [isContextApplied, setIsContextApplied] = useState(false)
+  const [isEditSeriesLoaded, setIsEditSeriesLoaded] = useState(false)
 
   const [termDates, setTermDates] = useState<TermDatesResult | null>(null)
   const [isTermDatesLoading, setIsTermDatesLoading] = useState(false)
@@ -164,6 +222,79 @@ function ScheduleContent() {
     setIsContextApplied(true)
   }, [isContextApplied, seriesCtx])
 
+  useEffect(() => {
+    if (!editSeriesId || isEditSeriesLoaded || !formData.facultetId) return
+
+    let cancelled = false
+    setIsLoading(true)
+
+    loadSeriesForEdit(editSeriesId)
+      .then((data) => {
+        if (cancelled) return
+
+        const loadedLessons = data.lessons || []
+        const loadedWeeks = deriveWeeksFromLessons(loadedLessons)
+        const loadedTimeSlots = getTimeSlotsByScheduleId(selectedBellSchedule)
+
+        setFormData((prev) => ({
+          ...prev,
+          educPlanId: data.series.educPlanId ?? prev.educPlanId ?? null,
+          subject: data.series.subject || prev.subject,
+          subjectId: data.series.subjectId ?? prev.subjectId,
+          lessonType: data.series.lessonType || prev.lessonType,
+          hours: data.series.hours || prev.hours,
+          year: data.series.year || prev.year,
+          semester: data.series.semester || prev.semester,
+          weeks: loadedWeeks,
+          prepods: data.series.prepods || prev.prepods,
+          prepodIds: data.series.prepodIds || prev.prepodIds,
+          groups: loadedLessons[0]?.groups?.length ? loadedLessons[0].groups : prev.groups
+        }))
+
+        setLessonRecords(loadedLessons)
+        setWeekTemplate(buildWeekTemplateFromLessons(loadedLessons, loadedTimeSlots))
+        setCurrentStep('template')
+
+        setSeriesCtx((prev) => ({
+          faculty: prev.faculty,
+          timetableId: data.series.timetableId ?? prev.timetableId ?? null,
+          educPlanId: data.series.educPlanId ?? prev.educPlanId ?? null,
+          educPlanName: prev.educPlanName ?? null,
+          typeBusinessId: prev.typeBusinessId ?? null,
+          typeBusinessName: prev.typeBusinessName ?? null,
+          formEducId: prev.formEducId ?? null,
+          formEducName: prev.formEducName ?? null,
+          kurs: data.series.kursNumber ?? prev.kurs ?? null,
+          academicYearStart: data.series.academicYearStart ?? prev.academicYearStart ?? null,
+          semestr: data.series.semestr ?? prev.semestr ?? null,
+          subjectId: data.series.subjectId ?? prev.subjectId ?? null,
+          subjectName: data.series.subject || prev.subjectName || null,
+          lessonTypeId: data.series.classTypeId ?? prev.lessonTypeId ?? null,
+          lessonTypeName: data.series.lessonType || prev.lessonTypeName || null
+        }))
+
+        if (data.loadError) {
+          setOperationMessage(`Часть данных серии не удалось загрузить: ${data.loadError}`)
+        }
+
+        setIsEditSeriesLoaded(true)
+      })
+      .catch((error) => {
+        if (cancelled) return
+        setOperationMessage(
+          `Ошибка загрузки шаблона серии: ${error instanceof Error ? error.message : 'Неизвестная ошибка'}`
+        )
+        setIsEditSeriesLoaded(true)
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [editSeriesId, formData.facultetId, isEditSeriesLoaded, selectedBellSchedule, setSeriesCtx])
+
   const yearStudy = seriesCtx.academicYearStart != null ? Number(seriesCtx.academicYearStart) : null
   const term = seriesCtx.kurs != null && seriesCtx.semestr != null ? (Number(seriesCtx.kurs) - 1) * 2 + Number(seriesCtx.semestr) : null
   const planId = seriesCtx.educPlanId != null ? Number(seriesCtx.educPlanId) : null
@@ -222,15 +353,7 @@ function ScheduleContent() {
   }, [termDates])
 
   // Шаблонная неделя расписания
-  const [weekTemplate, setWeekTemplate] = useState<ScheduleSlot[][]>(() => {
-    return Array.from({ length: 6 }, (_, day) =>
-      Array.from({ length: 6 }, (_, slot) => ({
-        day,
-        slot,
-        isSelected: false
-      }))
-    )
-  })
+  const [weekTemplate, setWeekTemplate] = useState<ScheduleSlot[][]>(() => createEmptyWeekTemplate())
 
   // Серии занятий для формирования в таблицу Timetable
   const [seriesLessons, setSeriesLessons] = useState<SeriesLesson[]>([])
@@ -301,19 +424,26 @@ function ScheduleContent() {
   }
 
   const removeGroup = (group: string) => {
-    setFormData(prev => ({
-      ...prev,
-      groups: prev.groups.filter(g => g !== group)
-    }))
+    setFormData(prev => {
+      const nextGroups = prev.groups.filter(g => g !== group)
+      setLessonRecords(current => current.map((lesson) => ({ ...lesson, groups: [...nextGroups] })))
+      return {
+        ...prev,
+        groups: nextGroups
+      }
+    })
   }
 
   const removePrepod = (prepod: string) => {
     setFormData(prev => {
       const prepodIndex = prev.prepods.indexOf(prepod);
+      const nextPrepods = prev.prepods.filter(p => p !== prepod)
+      const nextPrepodIds = prepodIndex >= 0 ? prev.prepodIds.filter((_, index) => index !== prepodIndex) : prev.prepodIds
+      setLessonRecords(current => current.map((lesson) => ({ ...lesson, prepods: [...nextPrepods] })))
       return {
         ...prev,
-        prepods: prev.prepods.filter(p => p !== prepod),
-        prepodIds: prepodIndex >= 0 ? prev.prepodIds.filter((_, index) => index !== prepodIndex) : prev.prepodIds
+        prepods: nextPrepods,
+        prepodIds: nextPrepodIds
       };
     });
   }
@@ -347,6 +477,7 @@ function ScheduleContent() {
       hoursData: hours || { lect: 0, sem: 0, lab: 0, pract: 0 },
       hours: currentHours.toString()
     }))
+    setLessonRecords(prev => prev.map((lesson) => ({ ...lesson, subject })))
     setIsSubjectPickerOpen(false)
     setValidationState(null)
     setOperationMessage('')
@@ -361,6 +492,7 @@ function ScheduleContent() {
         [field]: value,
         hours: hours.toString()
       }));
+      setLessonRecords(prev => prev.map((lesson) => ({ ...lesson, lessonType: value })))
     } else {
       handleInputChange(field, value);
     }
@@ -368,6 +500,16 @@ function ScheduleContent() {
 
   const getCurrentTimeSlots = (): TimeSlot[] => {
     return getTimeSlotsByScheduleId(selectedBellSchedule)
+  }
+
+  const applyTemplateFieldsToRecords = (records: LessonRecord[]): LessonRecord[] => {
+    return records.map((record) => ({
+      ...record,
+      subject: formData.subject,
+      lessonType: formData.lessonType,
+      prepods: [...formData.prepods],
+      groups: [...formData.groups]
+    }))
   }
 
   const toggleSlot = (day: number, slot: number, auditoriya?: string) => {
@@ -425,23 +567,32 @@ function ScheduleContent() {
       // Сортируем по дате
       newSeries.sort((a, b) => a.date.getTime() - b.date.getTime())
 
+      // Конвертируем серии в редактируемые записи
+      const records: LessonRecord[] = newSeries.map((lesson, index) => ({
+        id: `${lesson.day}-${lesson.slot}-${index}`,
+        date: lesson.date.toISOString().split('T')[0],
+        startTime: lesson.startTime,
+        endTime: lesson.endTime,
+        subject: formData.subject,
+        lessonType: formData.lessonType,
+        prepods: lesson.prepods,
+        auditoriya: lesson.auditoriya,
+        groups: formData.groups
+      }))
+
+      if (isEditMode) {
+        setSeriesLessons(newSeries)
+        setLessonRecords(records)
+        setCurrentStep('list')
+        setOperationMessage(`Шаблон серии обновлен на ${formData.weeks} недель. Подготовлено ${newSeries.length} занятий для сохранения.`)
+        return
+      }
+
       // Сохранение шаблона и переход к редактируемому списку
       const result = await saveScheduleTemplate(seriesData, selectedSlots)
       
       if (result.success) {
         setSeriesLessons(newSeries)
-        // Конвертируем серии в редактируемые записи
-        const records: LessonRecord[] = newSeries.map((lesson, index) => ({
-          id: `${lesson.day}-${lesson.slot}-${index}`,
-          date: lesson.date.toISOString().split('T')[0],
-          startTime: lesson.startTime,
-          endTime: lesson.endTime,
-          subject: formData.subject,
-          lessonType: formData.lessonType,
-          prepods: lesson.prepods,
-          auditoriya: lesson.auditoriya,
-          groups: formData.groups
-        }))
         setLessonRecords(records)
         setCurrentStep('list')
         setOperationMessage(`Создан шаблон расписания на ${formData.weeks} недель семестра. Показано ${newSeries.length} занятий для редактирования.`)
@@ -472,6 +623,8 @@ function ScheduleContent() {
         groups: formData.groups
       }))
       setLessonRecords(records)
+    } else {
+      setLessonRecords(prev => applyTemplateFieldsToRecords(prev))
     }
     setCurrentStep('list')
     setOperationMessage('')
@@ -546,7 +699,9 @@ function ScheduleContent() {
   };
 
   const handleSaveSeries = async () => {
-    if (lessonRecords.length === 0) {
+    const normalizedLessonRecords = applyTemplateFieldsToRecords(lessonRecords)
+
+    if (normalizedLessonRecords.length === 0) {
       setOperationMessage('Нет занятий для сохранения')
       return
     }
@@ -554,7 +709,44 @@ function ScheduleContent() {
     startTransition(async () => {
       try {
         const seriesData = convertToSeriesData(formData);
-        const result = await saveSeriesToDatabase(seriesData, lessonRecords)
+        if (isEditMode && editSeriesId) {
+          const result = await saveSeriesEdits(editSeriesId, {
+            series: {
+              id: editSeriesId,
+              name: `${formData.subject} - ${formData.lessonType}`,
+              subject: formData.subject,
+              course: formData.course,
+              year: formData.year,
+              semester: formData.semester,
+              lessonType: formData.lessonType,
+              hours: formData.hours,
+              timetableId: seriesCtx.timetableId ?? null,
+              educPlanId: formData.educPlanId ?? null,
+              typeBusinessId: formData.typeBusiness,
+              kursNumber: Number.parseInt(formData.course.replace(/\D/g, ''), 10) || null,
+              academicYearStart: Number.parseInt(formData.year.split('-')[0], 10) || null,
+              semestr: formData.semester === 'Осенний' ? 1 : formData.semester === 'Весенний' ? 2 : null,
+              subjectId: formData.subjectId ?? null,
+              prepods: [...formData.prepods],
+              prepodIds: [...formData.prepodIds]
+            },
+            lessons: normalizedLessonRecords
+          })
+
+          if (result.success) {
+            setLessonRecords(normalizedLessonRecords)
+            setOperationMessage(result.message)
+            showNotification('Изменения серии сохранены')
+            setTimeout(() => {
+              router.push(`/schedule/series/${editSeriesId}`)
+            }, 1200)
+          } else {
+            setOperationMessage('Ошибка сохранения: ' + result.message)
+          }
+          return
+        }
+
+        const result = await saveSeriesToDatabase(seriesData, normalizedLessonRecords)
         
         if (result.success) {
           setOperationMessage(result.message)
@@ -599,16 +791,18 @@ function ScheduleContent() {
         {/* Навигация */}
         <div className="mb-4">
           <Link
-            href="/schedule/series"
+            href={isEditMode && editSeriesId ? `/schedule/series/${editSeriesId}` : '/schedule/series'}
             className="text-gray-600 hover:text-gray-900 flex items-center mb-2"
           >
-            ← Вернуться к списку серий
+            {isEditMode ? '← Вернуться в редактор серии' : '← Вернуться к списку серий'}
           </Link>
         </div>
 
         {/* Главный заголовок */}
         <div className="text-center mb-4">
-          <h1 className="text-3xl font-bold text-gray-900">Создание серии занятий</h1>
+          <h1 className="text-3xl font-bold text-gray-900">
+            {isEditMode ? 'Редактирование шаблона серии' : 'Создание серии занятий'}
+          </h1>
           <p className="text-sm text-gray-600 mt-1">Факультет: {formData.facultet}</p>
           <p className="text-sm text-gray-600 mt-1">
             Учебный план:{' '}
@@ -851,7 +1045,7 @@ function ScheduleContent() {
                   disabled={isPending}
                   className="px-4 py-2 bg-indigo-600 text-white font-medium rounded-md hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  {isPending ? 'Создание...' : 'Создать серию'}
+                  {isPending ? (isEditMode ? 'Обновление...' : 'Создание...') : (isEditMode ? 'Применить шаблон' : 'Создать серию')}
                 </button>
               </div>
             </div>
@@ -899,11 +1093,16 @@ function ScheduleContent() {
           onSelect={(prepod, prepodId) => {
             // Добавляем сразу в список, если еще нет
             if (!formData.prepods.includes(prepod)) {
-              setFormData(prev => ({
-                ...prev,
-                prepods: [...prev.prepods, prepod],
-                prepodIds: [...prev.prepodIds, ...(prepodId ? [prepodId] : [])]
-              }));
+              setFormData(prev => {
+                const nextPrepods = [...prev.prepods, prepod]
+                const nextPrepodIds = [...prev.prepodIds, ...(prepodId ? [prepodId] : [])]
+                setLessonRecords(current => current.map((lesson) => ({ ...lesson, prepods: [...nextPrepods] })))
+                return {
+                  ...prev,
+                  prepods: nextPrepods,
+                  prepodIds: nextPrepodIds
+                }
+              });
             }
             setIsPrepodPickerOpen(false);
           }}
@@ -926,10 +1125,14 @@ function ScheduleContent() {
           onSelect={(group) => {
             // Добавляем сразу в список, если еще нет
             if (!formData.groups.includes(group)) {
-              setFormData(prev => ({
-                ...prev,
-                groups: [...prev.groups, group]
-              }));
+              setFormData(prev => {
+                const nextGroups = [...prev.groups, group]
+                setLessonRecords(current => current.map((lesson) => ({ ...lesson, groups: [...nextGroups] })))
+                return {
+                  ...prev,
+                  groups: nextGroups
+                }
+              });
             }
             setIsGroupPickerOpen(false);
           }}

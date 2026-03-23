@@ -26,6 +26,8 @@ export interface SeriesEditorData {
     semestr?: Semestr | null
     subjectId?: number | null
     classTypeId?: number | null
+    prepods?: string[]
+    prepodIds?: number[]
   }
   lessons: LessonRecord[]
   loadError?: string | null
@@ -154,6 +156,30 @@ function extractSubjectFromSeriesName(seriesName: string, lessonType: string): s
   return cleanSeriesName
 }
 
+function normalizeTeacherIds(values: Array<number | string> | null | undefined): number[] {
+  return Array.from(
+    new Set(
+      (values ?? [])
+        .map((value) => (typeof value === 'number' ? Math.trunc(value) : Number.parseInt(String(value), 10)))
+        .filter((value) => Number.isFinite(value) && value > 0)
+    )
+  )
+}
+
+function buildTeacherIdMap(names: string[] | null | undefined, ids: Array<number | string> | null | undefined): Map<string, number> {
+  const map = new Map<string, number>()
+  const normalizedIds = normalizeTeacherIds(ids)
+
+  ;(names ?? []).forEach((name, index) => {
+    const key = String(name ?? '').trim()
+    const id = normalizedIds[index]
+    if (!key || !id) return
+    map.set(key, id)
+  })
+
+  return map
+}
+
 export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorData> {
   try {
     const idNum = parseId(seriesId)
@@ -261,6 +287,32 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         `
       )
 
+    const seriesTeacherRes = await pool
+      .request()
+      .input('series_id', sql.Int, idNum)
+      .query(
+        `
+        IF OBJECT_ID(N'${MSU_SCHED}.v_Prepod_Series', N'U') IS NOT NULL
+           AND OBJECT_ID(N'${MSU_SCHED}.Prepod', N'U') IS NOT NULL
+        BEGIN
+          SELECT
+            ps.prepod_id AS prepod_id,
+            p.Name       AS prepod_name
+          FROM ${MSU_SCHED}.v_Prepod_Series ps
+          JOIN ${MSU_SCHED}.Prepod p ON p.id = ps.prepod_id
+          WHERE ps.series_id = @series_id
+          ORDER BY p.Name
+        END
+        ELSE
+        BEGIN
+          SELECT
+            CAST(NULL AS INT) AS prepod_id,
+            CAST(NULL AS NVARCHAR(200)) AS prepod_name
+          WHERE 1 = 0
+        END
+        `
+      )
+
     const prepodsBySchedule = new Map<string, string[]>()
     for (const row of lessonTeacherRes.recordset || []) {
       const scheduleId = row?.schedule_id == null ? '' : String(row.schedule_id)
@@ -270,6 +322,13 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
       current.push(prepodName)
       prepodsBySchedule.set(scheduleId, current)
     }
+
+    const seriesPrepods: Array<{ id: number; name: string }> = (seriesTeacherRes.recordset || [])
+      .map((teacher: any) => ({
+        id: teacher?.prepod_id == null ? null : Number(teacher.prepod_id),
+        name: typeof teacher?.prepod_name === 'string' ? teacher.prepod_name.trim() : ''
+      }))
+      .filter((teacher: { id: number | null; name: string }): teacher is { id: number; name: string } => Boolean(teacher.id && teacher.name))
 
     const lessons: LessonRecord[] = (lessonsRes.recordset || []).map((r: any) => ({
       id: String(r.id),
@@ -301,7 +360,9 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         academicYearStart,
         semestr,
         subjectId: Number.isFinite(subjectId as number) ? (subjectId as number) : null,
-        classTypeId: Number.isFinite(classTypeId as number) ? (classTypeId as number) : null
+        classTypeId: Number.isFinite(classTypeId as number) ? (classTypeId as number) : null,
+        prepods: seriesPrepods.map((teacher) => teacher.name),
+        prepodIds: seriesPrepods.map((teacher) => teacher.id)
       },
       lessons,
       loadError: null
@@ -325,7 +386,9 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         academicYearStart: null,
         semestr: null,
         subjectId: null,
-        classTypeId: null
+        classTypeId: null,
+        prepods: [],
+        prepodIds: []
       },
       lessons: [],
       loadError: error instanceof Error ? error.message : 'Не удалось загрузить серию из базы данных'
@@ -347,21 +410,48 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
     // 1) Обновляем Series (минимально: Name, hoursLoad, classType_id)
     const classTypeId = getClassTypeId(data.series.lessonType)
     const nextSeriesName = buildSeriesName(data.series.subject, data.series.lessonType, data.series.name)
+    const normalizedSeriesTeacherIds = normalizeTeacherIds(data.series.prepodIds)
+    const mainSeriesTeacherId = normalizedSeriesTeacherIds[0] ?? null
+    const teacherIdMap = buildTeacherIdMap(data.series.prepods, data.series.prepodIds)
     await tx
       .request()
       .input('id', sql.Int, idNum)
       .input('Name', sql.NVarChar(200), nextSeriesName)
       .input('hoursLoad', sql.Int, Number.parseInt(data.series.hours || '0', 10) || 0)
       .input('classType_id', sql.Int, classTypeId)
+      .input('subject_id', sql.Int, data.series.subjectId ?? null)
+      .input('prepod_id', sql.Int, mainSeriesTeacherId)
       .query(
         `
         UPDATE ${MSU_SCHED}.Series
         SET Name = @Name,
             hoursLoad = @hoursLoad,
-            classType_id = COALESCE(@classType_id, classType_id)
+            classType_id = COALESCE(@classType_id, classType_id),
+            subject_id = COALESCE(@subject_id, subject_id),
+            prepod_id = @prepod_id
         WHERE id = @id
         `
       )
+
+    await tx.request().input('series_id', sql.Int, idNum).query(`
+      IF OBJECT_ID(N'${MSU_SCHED}.v_Prepod_Series', N'U') IS NOT NULL
+      BEGIN
+        DELETE FROM ${MSU_SCHED}.v_Prepod_Series
+        WHERE series_id = @series_id;
+      END
+    `)
+
+    if (normalizedSeriesTeacherIds.length) {
+      const seriesTeacherValuesSql = normalizedSeriesTeacherIds.map((id) => `(${id})`).join(',')
+      await tx.request().input('series_id', sql.Int, idNum).query(`
+        IF OBJECT_ID(N'${MSU_SCHED}.v_Prepod_Series', N'U') IS NOT NULL
+        BEGIN
+          INSERT INTO ${MSU_SCHED}.v_Prepod_Series (series_id, prepod_id)
+          SELECT @series_id, v.prepod_id
+          FROM (VALUES ${seriesTeacherValuesSql}) AS v(prepod_id);
+        END
+      `)
+    }
 
     // 2) Синхронизируем Schedule: delete missing, update existing, insert new
     const existingRes = await tx
@@ -379,6 +469,10 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
 
       const startDt = toDateTime(lesson.date, lesson.startTime)
       const endDt = toDateTime(lesson.date, lesson.endTime)
+      const lessonTeacherIds = normalizeTeacherIds(
+        (lesson.prepods || []).map((teacherName) => teacherIdMap.get(String(teacherName).trim()) ?? NaN)
+      )
+      const mainLessonTeacherId = lessonTeacherIds[0] ?? mainSeriesTeacherId
 
       if (isExisting) {
         await tx
@@ -386,21 +480,45 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           .input('id', sql.Int, lessonIdNum)
           .input('startDt', sql.DateTime, startDt)
           .input('endDt', sql.DateTime, endDt)
+          .input('classType_id', sql.Int, classTypeId)
+          .input('prepod_id', sql.Int, mainLessonTeacherId)
           .query(
             `
             UPDATE ${MSU_SCHED}.Schedule
             SET startDt = @startDt,
-                endDt = @endDt
+                endDt = @endDt,
+                classType_id = COALESCE(@classType_id, classType_id),
+                prepod_id = @prepod_id
             WHERE id = @id
             `
           )
+
+        await tx.request().input('schedule_id', sql.Int, lessonIdNum).query(`
+          IF OBJECT_ID(N'${MSU_SCHED}.v_Schedule_Prepod', N'U') IS NOT NULL
+          BEGIN
+            DELETE FROM ${MSU_SCHED}.v_Schedule_Prepod
+            WHERE schedule_id = @schedule_id;
+          END
+        `)
+
+        if (lessonTeacherIds.length) {
+          const lessonTeacherValuesSql = lessonTeacherIds.map((id) => `(${id})`).join(',')
+          await tx.request().input('schedule_id', sql.Int, lessonIdNum).query(`
+            IF OBJECT_ID(N'${MSU_SCHED}.v_Schedule_Prepod', N'U') IS NOT NULL
+            BEGIN
+              INSERT INTO ${MSU_SCHED}.v_Schedule_Prepod (schedule_id, prepod_id)
+              SELECT @schedule_id, v.prepod_id
+              FROM (VALUES ${lessonTeacherValuesSql}) AS v(prepod_id);
+            END
+          `)
+        }
       } else {
         // Вставка новой записи: минимально обязательные поля
         // prepod_id/room_id/paraNum пока не вычисляем из UI (нет id)
-        await tx
+        const insertRes = await tx
           .request()
           .input('series_id', sql.Int, idNum)
-          .input('prepod_id', sql.Int, null)
+          .input('prepod_id', sql.Int, mainLessonTeacherId)
           .input('classType_id', sql.Int, classTypeId)
           .input('room_id', sql.Int, null)
           .input('paraNum', sql.Int, null)
@@ -409,9 +527,23 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           .query(
             `
             INSERT INTO ${MSU_SCHED}.Schedule (series_id, prepod_id, classType_id, room_id, paraNum, startDt, endDt)
+            OUTPUT INSERTED.id AS id
             VALUES (@series_id, @prepod_id, COALESCE(@classType_id, 1), @room_id, @paraNum, @startDt, @endDt)
             `
           )
+
+        const insertedScheduleId = Number(insertRes.recordset?.[0]?.id)
+        if (Number.isFinite(insertedScheduleId) && lessonTeacherIds.length) {
+          const lessonTeacherValuesSql = lessonTeacherIds.map((id) => `(${id})`).join(',')
+          await tx.request().input('schedule_id', sql.Int, insertedScheduleId).query(`
+            IF OBJECT_ID(N'${MSU_SCHED}.v_Schedule_Prepod', N'U') IS NOT NULL
+            BEGIN
+              INSERT INTO ${MSU_SCHED}.v_Schedule_Prepod (schedule_id, prepod_id)
+              SELECT @schedule_id, v.prepod_id
+              FROM (VALUES ${lessonTeacherValuesSql}) AS v(prepod_id);
+            END
+          `)
+        }
       }
     }
 

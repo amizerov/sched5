@@ -99,8 +99,8 @@ export default function SeriesEditorPage() {
     setIsPickerOpen(true)
   }
 
-  const handleBackToList = () => {
-    router.push('/schedule/series')
+  const handleBackToTemplate = () => {
+    router.push(`/schedule/series/new?seriesId=${seriesId}`)
   }
 
   const handleSave = async () => {
@@ -198,7 +198,7 @@ export default function SeriesEditorPage() {
           onEdit={handleEdit}
           onDelete={handleDelete}
           onAdd={handleAdd}
-          onBackToTemplate={handleBackToList}
+          onBackToTemplate={handleBackToTemplate}
           onSaveSeries={handleSave}
         />
       </div>
