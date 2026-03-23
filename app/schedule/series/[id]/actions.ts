@@ -32,7 +32,6 @@ export interface SeriesEditorData {
 }
 
 const MSU_SCHED = 'msu_sched.dbo'
-const NAGRUZKA = 'nagruzka.dbo'
 
 function parseId(value: string): number {
   const n = Number.parseInt(value, 10)
@@ -140,6 +139,21 @@ function buildSeriesName(subject: string, lessonType: string, fallbackName: stri
   return cleanFallback
 }
 
+function extractSubjectFromSeriesName(seriesName: string, lessonType: string): string {
+  const cleanSeriesName = String(seriesName ?? '').trim()
+  const cleanLessonType = String(lessonType ?? '').trim()
+
+  if (!cleanSeriesName) return ''
+  if (!cleanLessonType) return cleanSeriesName
+
+  const suffix = ` - ${cleanLessonType}`
+  if (cleanSeriesName.endsWith(suffix)) {
+    return cleanSeriesName.slice(0, -suffix.length).trim()
+  }
+
+  return cleanSeriesName
+}
+
 export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorData> {
   try {
     const idNum = parseId(seriesId)
@@ -163,11 +177,9 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
           s.timetable_id  AS timetable_id,
           s.educplan_id   AS educplan_id,
           t.academic_year AS academic_year,
-          t.period_name   AS period_name,
-          sn.Full_Subject_Name AS subject_name
+          t.period_name   AS period_name
         FROM ${MSU_SCHED}.Series s
         LEFT JOIN ${MSU_SCHED}.Timetable t ON t.id = s.timetable_id
-        LEFT JOIN ${NAGRUZKA}.Subject_Name sn ON sn.Prk_Subject_Id = s.subject_id
         WHERE s.id = @series_id
         `
       )
@@ -202,8 +214,9 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
 
     const semesterLabel = semestrLabelFromPeriodName(row.period_name)
     const semestr = parseSemestrFromPeriodName(row.period_name)
+  const lessonTypeLabel = classTypeLabel(classTypeId) || ''
     const seriesName = String(row.series_name ?? '').trim()
-    const subjectName = String(row.subject_name ?? '').trim() || seriesName
+  const subjectName = extractSubjectFromSeriesName(seriesName, lessonTypeLabel)
 
     const lessonsRes = await pool
       .request()
@@ -278,7 +291,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         course: '',
         year: yearStr,
         semester: semesterLabel,
-        lessonType: classTypeLabel(classTypeId) || '',
+        lessonType: lessonTypeLabel,
         hours: String(row.hoursLoad ?? ''),
 
         timetableId: Number.isFinite(timetableId as number) ? (timetableId as number) : null,
