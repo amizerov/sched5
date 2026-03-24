@@ -40,6 +40,17 @@ function classTypeLabel(classTypeId: number | null): string {
   }
 }
 
+function stripLessonTypeFromSeriesName(name: string, classTypeId: number | null): string {
+  const rawName = String(name ?? '').trim()
+  if (!rawName) return '—'
+
+  const lessonType = classTypeLabel(classTypeId)
+  if (lessonType === '—') return rawName
+
+  const suffix = ` - ${lessonType}`
+  return rawName.endsWith(suffix) ? rawName.slice(0, -suffix.length).trim() || rawName : rawName
+}
+
 function formatAcademicYear(value: string | null | undefined): string {
   const raw = String(value ?? '').trim()
   if (!raw) return '—'
@@ -171,7 +182,7 @@ export default function SeriesListClient() {
         setSeries(
           (items || []).map((s) => ({
             id: s.id,
-            subject: s.name,
+            subject: stripLessonTypeFromSeriesName(s.name, s.classTypeId),
             year: s.academicYear || '—',
             semester: formatSemester(s.periodName),
             lessonType: classTypeLabel(s.classTypeId),
