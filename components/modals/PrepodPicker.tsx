@@ -69,8 +69,8 @@ export default function PrepodPicker({
   };
 
   const handleCustomInput = (value: string) => {
-    // Добавляем точки если их нет (простая валидация ФИО)
-    const formatted = value.includes('.') ? value : `${value} И.О.`;
+    const formatted = value.trim();
+    if (!formatted) return;
     onSelect(formatted); // Без ID для кастомного ввода
   };
 

@@ -3,7 +3,7 @@
 import { getDbPool } from '@/lib/db'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata'
 import type { LessonRecord } from '../new/LessonsTable'
-import { syncSeriesTemplate, type SeriesTemplateSlot } from '../new/actions'
+import { ensureTeacherRefs, syncSeriesTemplate, type SeriesTemplateSlot } from '../new/actions'
 import sql from 'mssql'
 
 type Semestr = 1 | 2
@@ -29,7 +29,7 @@ export interface SeriesEditorData {
     subjectId?: number | null
     classTypeId?: number | null
     prepods?: string[]
-    prepodIds?: number[]
+    prepodIds?: Array<number | null>
     groups?: string[]
     weeksCount?: number | null
     startDate?: string | null
@@ -557,9 +557,10 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
     // 1) Обновляем Series (минимально: Name, hoursLoad, classType_id)
     const classTypeId = getClassTypeId(data.series.lessonType)
     const nextSeriesName = buildSeriesName(data.series.subject, data.series.lessonType, data.series.name)
-    const normalizedSeriesTeacherIds = normalizeTeacherIds(data.series.prepodIds)
+    const resolvedTeachers = await ensureTeacherRefs(tx, data.series.prepods, data.series.prepodIds)
+    const normalizedSeriesTeacherIds = resolvedTeachers.teacherIds
     const mainSeriesTeacherId = normalizedSeriesTeacherIds[0] ?? null
-    const teacherIdMap = buildTeacherIdMap(data.series.prepods, data.series.prepodIds)
+    const teacherIdMap = resolvedTeachers.teacherIdMap
     const updateSeriesReq = tx
       .request()
       .input('id', sql.Int, idNum)

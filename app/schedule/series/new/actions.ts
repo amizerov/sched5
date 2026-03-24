@@ -106,7 +106,7 @@ export interface SeriesData {
   groups: string[]
   auditoriya: string
   prepods: string[]
-  prepodIds?: number[]  // Добавляем ID преподавателей
+  prepodIds?: Array<number | null>  // ID преподавателей по тем же индексам, что и prepods
   typeBusiness: number
 }
 
@@ -183,6 +183,94 @@ function parseKursValue(value: unknown): number {
   const m = raw.match(/\d+/)
   const n2 = m ? Number.parseInt(m[0], 10) : NaN
   return Number.isFinite(n2) && n2 > 0 ? n2 : 1
+}
+
+function normalizeTeacherName(value: unknown): string {
+  return String(value ?? '').trim().replace(/\s+/g, ' ')
+}
+
+function parseTeacherId(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value > 0 ? Math.trunc(value) : null
+  }
+
+  if (typeof value === 'string') {
+    const n = Number.parseInt(value, 10)
+    return Number.isFinite(n) && n > 0 ? n : null
+  }
+
+  return null
+}
+
+export async function ensureTeacherRefs(
+  transaction: sql.Transaction,
+  teacherNames: string[] | null | undefined,
+  teacherIds: Array<number | string | null> | null | undefined
+): Promise<{ teacherNames: string[]; teacherIds: number[]; teacherIdMap: Map<string, number> }> {
+  const pairs = (teacherNames ?? [])
+    .map((name, index) => ({
+      name: normalizeTeacherName(name),
+      id: parseTeacherId(teacherIds?.[index])
+    }))
+    .filter((pair) => pair.name)
+
+  const resolvedTeacherNames: string[] = []
+  const resolvedTeacherIds: number[] = []
+  const teacherIdMap = new Map<string, number>()
+  const cacheByName = new Map<string, number>()
+
+  for (const pair of pairs) {
+    let teacherId = pair.id
+
+    if (!teacherId) {
+      teacherId = cacheByName.get(pair.name) ?? null
+    }
+
+    if (!teacherId) {
+      const existingTeacherRes = await transaction
+        .request()
+        .input('Name', sql.NVarChar(200), pair.name)
+        .query(`
+          SELECT TOP 1 id
+          FROM msu_sched.dbo.Prepod
+          WHERE LTRIM(RTRIM(Name)) = LTRIM(RTRIM(@Name))
+        `)
+
+      const existingTeacherId = Number(existingTeacherRes.recordset?.[0]?.id)
+      teacherId = Number.isFinite(existingTeacherId) && existingTeacherId > 0 ? existingTeacherId : null
+    }
+
+    if (!teacherId) {
+      const insertTeacherRes = await transaction
+        .request()
+        .input('Name', sql.NVarChar(200), pair.name)
+        .query(`
+          INSERT INTO msu_sched.dbo.Prepod (Name)
+          OUTPUT INSERTED.id AS id
+          VALUES (@Name)
+        `)
+
+      const insertedTeacherId = Number(insertTeacherRes.recordset?.[0]?.id)
+      if (!Number.isFinite(insertedTeacherId) || insertedTeacherId <= 0) {
+        throw new Error(`Не удалось создать преподавателя "${pair.name}"`)
+      }
+      teacherId = insertedTeacherId
+    }
+
+    cacheByName.set(pair.name, teacherId)
+    if (!teacherIdMap.has(pair.name)) {
+      teacherIdMap.set(pair.name, teacherId)
+    }
+
+    resolvedTeacherNames.push(pair.name)
+    resolvedTeacherIds.push(teacherId)
+  }
+
+  return {
+    teacherNames: resolvedTeacherNames,
+    teacherIds: resolvedTeacherIds,
+    teacherIdMap
+  }
 }
 
 function toDateOnly(value: string | null | undefined): Date | null {
@@ -378,26 +466,27 @@ export async function saveSeriesToDatabase(
       
       // Определяем ID типа занятия
       const classTypeId = getClassTypeId(seriesData.lessonType);
+
+      const resolvedTeachers = await ensureTeacherRefs(
+        transaction,
+        seriesData.prepods,
+        seriesData.prepodIds
+      )
       
       // Получаем ID главного преподавателя (берем первого)
-      let mainPrepodId: number | null = null;
-      if (seriesData.prepodIds && seriesData.prepodIds.length > 0) {
-        mainPrepodId = seriesData.prepodIds[0];
-      } 
+      const mainPrepodId = resolvedTeachers.teacherIds[0] ?? null;
 
       const prepodIdsJson = JSON.stringify(
-        (seriesData.prepodIds || []).filter((id) => Number.isFinite(id) && id > 0)
+        resolvedTeachers.teacherIds.filter((id) => Number.isFinite(id) && id > 0)
       )
 
       const prepodsJson = JSON.stringify(
-        (seriesData.prepodIds || [])
-          .map((id, idx) => ({ id, name: seriesData.prepods?.[idx] ?? null }))
+        resolvedTeachers.teacherIds
+          .map((id, idx) => ({ id, name: resolvedTeachers.teacherNames[idx] ?? null }))
           .filter((p) => Number.isFinite(p.id) && p.id > 0)
       )
 
-      const templatePrepodIds = (seriesData.prepodIds || [])
-        .map((id) => (typeof id === 'number' ? Math.trunc(id) : Number.parseInt(String(id), 10)))
-        .filter((id) => Number.isFinite(id) && id > 0)
+      const templatePrepodIds = resolvedTeachers.teacherIds.filter((id) => Number.isFinite(id) && id > 0)
       
       seriesRequest.input('Name', sql.NVarChar(200), `${seriesData.subject} - ${seriesData.lessonType}`);
       // dbo.Type_Business: 1-основное, 2-магистратура, 3-специальное, 6-подготовительное, 7-стажировка
@@ -484,13 +573,9 @@ export async function saveSeriesToDatabase(
         // Определяем ID преподавателя для этого занятия
         let lessonPrepodId = mainPrepodId; // По умолчанию главный преподаватель серии
         if (lesson.prepods.length > 0) {
-          // Если для занятия указан конкретный преподаватель, пытаемся найти его ID
-          if (seriesData.prepodIds) {
-            // Находим индекс преподавателя в списке
-            const prepodIndex = seriesData.prepods.findIndex(p => p === lesson.prepods[0]);
-            if (prepodIndex >= 0 && seriesData.prepodIds[prepodIndex]) {
-              lessonPrepodId = seriesData.prepodIds[prepodIndex];
-            }
+          const mappedTeacherId = resolvedTeachers.teacherIdMap.get(normalizeTeacherName(lesson.prepods[0]))
+          if (mappedTeacherId) {
+            lessonPrepodId = mappedTeacherId;
           }
         }
         

@@ -36,7 +36,7 @@ interface ScheduleFormData {
   groups: string[]
   auditoriya: string
   prepods: string[]
-  prepodIds: number[] // Добавляем ID преподавателей
+  prepodIds: Array<number | null> // Храним ID по тем же индексам, что и имена преподавателей
   hoursData?: { // Информация о часах по всем типам
     lect: number;
     sem: number;
@@ -1176,7 +1176,7 @@ function ScheduleContent() {
             if (!formData.prepods.includes(prepod)) {
               setFormData(prev => {
                 const nextPrepods = [...prev.prepods, prepod]
-                const nextPrepodIds = [...prev.prepodIds, ...(prepodId ? [prepodId] : [])]
+                const nextPrepodIds = [...prev.prepodIds, prepodId ?? null]
                 setLessonRecords(current => current.map((lesson) => ({ ...lesson, prepods: [...nextPrepods] })))
                 return {
                   ...prev,
