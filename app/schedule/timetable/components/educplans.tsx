@@ -7,6 +7,57 @@ import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import type { EducPlanListRow, Semestr } from '../actions'
 import { listEducPlansForTimetable } from '../actions'
 
+const FILTERS_STORAGE_KEY = 'sched5.educPlans.filters.v1'
+
+type StoredEducPlanFilters = {
+	fkTypeFilter: number
+	fkFormEducFilter: number
+}
+
+function loadStoredFilters(): StoredEducPlanFilters | null {
+	if (typeof window === 'undefined') return null
+
+	try {
+		const raw = window.sessionStorage.getItem(FILTERS_STORAGE_KEY)
+		if (!raw) return null
+
+		const parsed = JSON.parse(raw) as Partial<StoredEducPlanFilters> | null
+		if (!parsed || typeof parsed !== 'object') return null
+
+		const fkTypeFilter = Number(parsed.fkTypeFilter)
+		const fkFormEducFilter = Number(parsed.fkFormEducFilter)
+
+		return {
+			fkTypeFilter: Number.isFinite(fkTypeFilter) && fkTypeFilter >= 0 ? fkTypeFilter : 0,
+			fkFormEducFilter: Number.isFinite(fkFormEducFilter) && fkFormEducFilter >= 0 ? fkFormEducFilter : 0
+		}
+	} catch {
+		return null
+	}
+}
+
+function normalizeLabel(value: string | null | undefined): string {
+	return String(value ?? '')
+		.trim()
+		.toLowerCase()
+		.replace(/\s+/g, ' ')
+}
+
+function findDefaultTypeFilterId(plans: EducPlanListRow[]): number {
+	const match = plans.find((plan) => {
+		const typeName = normalizeLabel(plan.typeName)
+		const typeShortName = normalizeLabel(plan.typeShortName)
+		return typeName === 'основное отделение' || typeShortName === 'осн'
+	})
+
+	return match?.typeId ?? 0
+}
+
+function findDefaultFormFilterId(plans: EducPlanListRow[]): number {
+	const match = plans.find((plan) => normalizeLabel(plan.formName) === 'очная')
+	return match?.formId ?? 0
+}
+
 function formatStandardShort(standartName: string | null, generation: number | null): string {
 	const s = String(standartName ?? '').trim()
 	const gen = generation == null ? null : Number(generation)
@@ -38,11 +89,12 @@ export function EducPlansTable(props: {
 	const router = useRouter()
 	const { setState: setSeriesContext } = useSeriesContext()
 	const mode = props.mode ?? 'series'
+	const [didHydrateStoredFilters, setDidHydrateStoredFilters] = useState(false)
 	const [plans, setPlans] = useState<EducPlanListRow[]>([])
 	const [facetPlans, setFacetPlans] = useState<EducPlanListRow[]>([])
 	const [isPlansLoading, setIsPlansLoading] = useState(false)
-	const [fkTypeFilter, setFkTypeFilter] = useState<number>(0)
-	const [fkFormEducFilter, setFkFormEducFilter] = useState<number>(0)
+	const [fkTypeFilter, setFkTypeFilter] = useState<number>(() => loadStoredFilters()?.fkTypeFilter ?? 0)
+	const [fkFormEducFilter, setFkFormEducFilter] = useState<number>(() => loadStoredFilters()?.fkFormEducFilter ?? 0)
 
 	const numTerm = useMemo(() => {
 		const k = Number(props.kurs)
@@ -79,6 +131,40 @@ export function EducPlansTable(props: {
 			.map(([value, label]) => ({ value, label }))
 			.sort((a, b) => a.label.localeCompare(b.label, 'ru'))
 	}, [facetPlans])
+
+	useEffect(() => {
+		setDidHydrateStoredFilters(true)
+	}, [])
+
+	useEffect(() => {
+		if (!didHydrateStoredFilters) return
+		if (!facetPlans.length) return
+
+		const stored = loadStoredFilters()
+		if (stored) return
+
+		const defaultTypeId = findDefaultTypeFilterId(facetPlans)
+		const defaultFormId = findDefaultFormFilterId(facetPlans)
+
+		if (defaultTypeId !== fkTypeFilter) setFkTypeFilter(defaultTypeId)
+		if (defaultFormId !== fkFormEducFilter) setFkFormEducFilter(defaultFormId)
+	}, [didHydrateStoredFilters, facetPlans, fkTypeFilter, fkFormEducFilter])
+
+	useEffect(() => {
+		if (!didHydrateStoredFilters) return
+
+		try {
+			window.sessionStorage.setItem(
+				FILTERS_STORAGE_KEY,
+				JSON.stringify({
+					fkTypeFilter,
+					fkFormEducFilter
+				} satisfies StoredEducPlanFilters)
+			)
+		} catch {
+			// ignore storage errors
+		}
+	}, [didHydrateStoredFilters, fkTypeFilter, fkFormEducFilter])
 
 	useEffect(() => {
 		if (!props.nFirm || !Number.isFinite(props.academicYearStart) || props.academicYearStart <= 1900 || !Number.isFinite(numTerm)) {
