@@ -746,3 +746,71 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
     return { success: false, message: error instanceof Error ? error.message : 'Ошибка сохранения серии' }
   }
 }
+
+export async function deleteSeries(seriesId: string): Promise<{ success: boolean; message: string }> {
+  const idNum = parseId(seriesId)
+  if (!Number.isFinite(idNum)) {
+    return { success: false, message: 'Некорректный ID серии' }
+  }
+
+  const pool = await getDbPool()
+  const tx = pool.transaction()
+  await tx.begin()
+
+  try {
+    const scheduleIdsRes = await tx
+      .request()
+      .input('series_id', sql.Int, idNum)
+      .query(`SELECT id FROM ${MSU_SCHED}.Schedule WHERE series_id = @series_id`)
+
+    const scheduleIds = (scheduleIdsRes.recordset || [])
+      .map((row: any) => Number(row.id))
+      .filter((id: number) => Number.isFinite(id) && id > 0)
+
+    if (scheduleIds.length) {
+      const valuesSql = scheduleIds.map((id) => `(${id})`).join(',')
+
+      await tx.request().query(`
+        IF OBJECT_ID(N'${MSU_SCHED}.v_Schedule_Prepod', N'U') IS NOT NULL
+        BEGIN
+          DELETE sp
+          FROM ${MSU_SCHED}.v_Schedule_Prepod sp
+          INNER JOIN (VALUES ${valuesSql}) AS keep_ids(id) ON keep_ids.id = sp.schedule_id;
+        END
+      `)
+    }
+
+    await tx.request().input('series_id', sql.Int, idNum).query(`
+      DELETE FROM ${MSU_SCHED}.Schedule
+      WHERE series_id = @series_id;
+    `)
+
+    await tx.request().input('series_id', sql.Int, idNum).query(`
+      IF OBJECT_ID(N'${MSU_SCHED}.v_Prepod_Series', N'U') IS NOT NULL
+      BEGIN
+        DELETE FROM ${MSU_SCHED}.v_Prepod_Series
+        WHERE series_id = @series_id;
+      END
+    `)
+
+    await tx.request().input('series_id', sql.Int, idNum).query(`
+      IF OBJECT_ID(N'${MSU_SCHED}.SeriesSlot', N'U') IS NOT NULL
+      BEGIN
+        DELETE FROM ${MSU_SCHED}.SeriesSlot
+        WHERE series_id = @series_id;
+      END
+    `)
+
+    await tx.request().input('id', sql.Int, idNum).query(`
+      DELETE FROM ${MSU_SCHED}.Series
+      WHERE id = @id;
+    `)
+
+    await tx.commit()
+    return { success: true, message: 'Серия удалена' }
+  } catch (error) {
+    await tx.rollback()
+    console.error('deleteSeries error:', error)
+    return { success: false, message: error instanceof Error ? error.message : 'Ошибка удаления серии' }
+  }
+}

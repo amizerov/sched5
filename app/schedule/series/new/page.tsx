@@ -4,7 +4,7 @@ import { useState, useTransition, useEffect } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { saveScheduleTemplate, validateScheduleData, saveSeriesToDatabase, SeriesData, getTermDates, type SeriesTemplateSlot, type TermDatesResult } from './actions'
-import { loadSeriesForEdit, saveSeriesEdits } from '../[id]/actions'
+import { deleteSeries, loadSeriesForEdit, saveSeriesEdits } from '../[id]/actions'
 import RoomPicker from '@/components/modals/RoomPicker'
 import SubjectPicker from '@/components/modals/SubjectPicker'
 import PrepodPicker from '@/components/modals/PrepodPicker'
@@ -165,6 +165,7 @@ function ScheduleContent() {
   const isEditMode = Boolean(editSeriesId)
   const { state: seriesCtx, setState: setSeriesCtx } = useSeriesContext()
   const [isPending, startTransition] = useTransition()
+  const [isDeletePending, startDeleteTransition] = useTransition()
   const [validationState, setValidationState] = useState<{ isValid: boolean; errors: string[] } | null>(null)
   const [operationMessage, setOperationMessage] = useState<string>('')
   const [currentStep, setCurrentStep] = useState<'template' | 'list'>('template')
@@ -856,6 +857,24 @@ function ScheduleContent() {
     })
   }
 
+  const handleDeleteSeries = () => {
+    if (!editSeriesId) return
+    if (!window.confirm('Удалить серию занятий? Это действие нельзя отменить.')) return
+
+    startDeleteTransition(async () => {
+      const result = await deleteSeries(editSeriesId)
+      if (!result.success) {
+        setOperationMessage('Ошибка удаления: ' + result.message)
+        return
+      }
+
+      showNotification('Серия удалена')
+      setTimeout(() => {
+        router.push('/schedule/series')
+      }, 600)
+    })
+  }
+
   if (isLoading) {
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center">
@@ -878,13 +897,24 @@ function ScheduleContent() {
     <div className="min-h-screen bg-gray-50 p-2">
       <div className="max-w-7xl mx-auto">
         {/* Навигация */}
-        <div className="mb-4">
+        <div className="mb-4 flex items-center justify-between gap-3">
           <Link
             href="/schedule/series"
             className="text-gray-600 hover:text-gray-900 flex items-center mb-2"
           >
             ← Вернуться к списку серий
           </Link>
+
+          {isEditMode ? (
+            <button
+              type="button"
+              onClick={handleDeleteSeries}
+              disabled={isDeletePending}
+              className="px-4 py-2 bg-red-600 text-white font-medium rounded-md hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {isDeletePending ? 'Удаление...' : 'Удалить серию'}
+            </button>
+          ) : null}
         </div>
 
         {/* Главный заголовок */}

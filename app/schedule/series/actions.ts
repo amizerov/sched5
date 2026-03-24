@@ -23,6 +23,7 @@ export interface TimetableListItem {
 export interface SeriesListItem {
   id: string
   name: string
+  teacherName: string | null
   classTypeId: number | null
   hoursLoad: number | null
   createdAt: string | null
@@ -252,6 +253,7 @@ export async function getSeriesList(params?: {
       SELECT
         s.id            AS id,
         s.Name          AS name,
+        p.Name          AS teacherName,
         s.classType_id  AS classTypeId,
         s.hoursLoad     AS hoursLoad,
         s.created_at    AS createdAt,
@@ -263,11 +265,13 @@ export async function getSeriesList(params?: {
         COUNT(sc.id)    AS lessonsCount
       FROM ${MSU_SCHED}.Series s
       LEFT JOIN ${MSU_SCHED}.Timetable t ON t.id = s.timetable_id
+      LEFT JOIN ${MSU_SCHED}.Prepod p ON p.id = s.prepod_id
       LEFT JOIN ${MSU_SCHED}.Schedule sc ON sc.series_id = s.id
       ${whereClauses.length ? `WHERE ${whereClauses.join(' AND ')}` : ''}
       GROUP BY
         s.id,
         s.Name,
+        p.Name,
         s.classType_id,
         s.hoursLoad,
         s.created_at,
@@ -282,6 +286,7 @@ export async function getSeriesList(params?: {
     return (res.recordset || []).map((r: any) => ({
       id: String(r.id),
       name: String(r.name ?? ''),
+      teacherName: r.teacherName == null ? null : String(r.teacherName),
       classTypeId: r.classTypeId == null ? null : Number(r.classTypeId),
       hoursLoad: r.hoursLoad == null ? null : Number(r.hoursLoad),
       createdAt: toIsoDateTime(r.createdAt),

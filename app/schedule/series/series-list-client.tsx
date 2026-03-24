@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { loadFacultyFromSession, SelectedFaculty } from '@/lib/facultySession'
 import { useSeriesContext } from '../SeriesContext'
 import {
@@ -14,6 +15,7 @@ import {
 interface SeriesSummary {
   id: string
   subject: string
+  teacherName: string
   year: string
   semester: string
   lessonType: string
@@ -90,6 +92,7 @@ function formatOptionalName(value: unknown): string {
 }
 
 export default function SeriesListClient() {
+  const router = useRouter()
   const { state: seriesCtx, setState: setSeriesCtx } = useSeriesContext()
   const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
   const [isLoading, setIsLoading] = useState(true)
@@ -183,6 +186,7 @@ export default function SeriesListClient() {
           (items || []).map((s) => ({
             id: s.id,
             subject: stripLessonTypeFromSeriesName(s.name, s.classTypeId),
+            teacherName: formatOptionalName(s.teacherName),
             year: s.academicYear || '—',
             semester: formatSemester(s.periodName),
             lessonType: classTypeLabel(s.classTypeId),
@@ -197,12 +201,6 @@ export default function SeriesListClient() {
       })
       .finally(() => setIsSeriesLoading(false))
   }, [selectedFaculty, selectedTimetableId, seriesCtx.educPlanId])
-
-  const handleDeleteSeries = (id: string) => {
-    if (window.confirm('Удалить серию занятий? Это действие нельзя отменить.')) {
-      console.log('Удаление серии:', id)
-    }
-  }
 
   if (isLoading) {
     return (
@@ -366,32 +364,40 @@ export default function SeriesListClient() {
                 <thead className="bg-gray-50 border-b border-gray-200">
                   <tr>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Предмет</th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Преподаватель</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Тип</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Занятий</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Создано</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Действия</th>
                   </tr>
                 </thead>
                 <tbody className="bg-white divide-y divide-gray-200">
                   {series.map((item) => (
-                    <tr key={item.id} className="hover:bg-gray-50">
+                    <tr
+                      key={item.id}
+                      className="group cursor-pointer border-l-4 border-l-transparent transition-colors hover:bg-blue-50 hover:border-l-blue-500 focus-within:bg-blue-50"
+                      onClick={() => router.push(`/schedule/series/new?seriesId=${item.id}`)}
+                      title="Открыть редактор серии"
+                    >
                       <td className="px-6 py-4">
-                        <div className="text-sm font-medium text-gray-900">{item.subject}</div>
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="text-sm font-medium text-gray-900 group-hover:text-blue-900">{item.subject}</div>
+                          <span className="text-xs text-blue-600 opacity-0 transition-opacity group-hover:opacity-100">
+                            Открыть
+                          </span>
+                        </div>
                       </td>
+                      <td className="px-6 py-4 text-sm text-gray-700">{item.teacherName}</td>
                       <td className="px-6 py-4">
                         <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-blue-100 text-blue-800">{item.lessonType}</span>
                       </td>
                       <td className="px-6 py-4 text-sm text-gray-900">{item.lessonsCount}</td>
                       <td className="px-6 py-4 text-sm text-gray-500">
-                        {item.createdAt ? new Date(item.createdAt).toLocaleDateString('ru-RU') : '—'}
-                      </td>
-                      <td className="px-6 py-4 text-sm font-medium space-x-2">
-                        <Link href={`/schedule/series/new?seriesId=${item.id}`} className="text-blue-600 hover:text-blue-900">
-                          Редактировать
-                        </Link>
-                        <button onClick={() => handleDeleteSeries(item.id)} className="text-red-600 hover:text-red-900">
-                          Удалить
-                        </button>
+                        <div className="flex items-center justify-between gap-3">
+                          <span>{item.createdAt ? new Date(item.createdAt).toLocaleDateString('ru-RU') : '—'}</span>
+                          <span className="text-lg leading-none text-blue-400 transition-transform group-hover:translate-x-1 group-hover:text-blue-600">
+                            ›
+                          </span>
+                        </div>
                       </td>
                     </tr>
                   ))}
