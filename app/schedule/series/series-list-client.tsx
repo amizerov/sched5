@@ -162,7 +162,10 @@ export default function SeriesListClient() {
     setIsSeriesLoading(true)
     getSeriesList({
       timetableId: selectedTimetableId,
-      educPlanId: seriesCtx.educPlanId
+      educPlanId: seriesCtx.educPlanId,
+      kurs: seriesCtx.kurs,
+      typeBusinessId: seriesCtx.typeBusinessId,
+      academicYearStart: seriesCtx.academicYearStart
     })
       .then((items) => {
         setSeries(

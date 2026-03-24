@@ -1,6 +1,7 @@
 'use server'
 
 import { getDbPool } from '@/lib/db'
+import { getSeriesMetadataColumns } from '@/lib/seriesMetadata'
 import type { LessonRecord } from '../new/LessonsTable'
 import { syncSeriesTemplate, type SeriesTemplateSlot } from '../new/actions'
 import sql from 'mssql'
@@ -197,6 +198,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
       throw new Error('Invalid series id')
     }
     const pool = await getDbPool()
+    const metadataColumns = await getSeriesMetadataColumns()
 
     const seriesRes = await pool
       .request()
@@ -212,6 +214,9 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
           s.subject_id    AS subject_id,
           s.timetable_id  AS timetable_id,
           s.educplan_id   AS educplan_id,
+          ${metadataColumns.kurs ? 's.kurs          AS kurs_number,' : 'CAST(NULL AS INT) AS kurs_number,'}
+          ${metadataColumns.typeBusinessId ? 's.type_business_id AS type_business_id,' : 'CAST(NULL AS INT) AS type_business_id,'}
+          ${metadataColumns.educYearStart ? 's.educ_year_start  AS educ_year_start,' : 'CAST(NULL AS INT) AS educ_year_start,'}
           t.academic_year AS academic_year,
           t.period_name   AS period_name
         FROM ${MSU_SCHED}.Series s
@@ -269,10 +274,13 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
     const subjectId = row.subject_id == null ? null : Number(row.subject_id)
     const timetableId = row.timetable_id == null ? null : Number(row.timetable_id)
     const educPlanId = row.educplan_id == null ? null : Number(row.educplan_id)
+    const kursNumber = row.kurs_number == null ? null : Number(row.kurs_number)
+    const typeBusinessId = row.type_business_id == null ? null : Number(row.type_business_id)
+    const academicYearStartFromSeries = row.educ_year_start == null ? null : Number(row.educ_year_start)
 
     const academicYearRaw = row.academic_year == null ? '' : String(row.academic_year).trim()
     const yearStartFromTimetable = parseAcademicYearStart(academicYearRaw)
-    const academicYearStart = yearStartFromTimetable
+    const academicYearStart = academicYearStartFromSeries ?? yearStartFromTimetable
     const yearStr = academicYearRaw || (academicYearStart ? `${academicYearStart}-${academicYearStart + 1}` : '')
 
     const semesterLabel = semestrLabelFromPeriodName(row.period_name)
@@ -472,7 +480,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         id: String(row.series_id),
         name: seriesName,
         subject: subjectName,
-        course: '',
+        course: courseLabelFromNumber(kursNumber),
         year: yearStr,
         semester: semesterLabel,
         lessonType: lessonTypeLabel,
@@ -480,8 +488,8 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
 
         timetableId: Number.isFinite(timetableId as number) ? (timetableId as number) : null,
         educPlanId: Number.isFinite(educPlanId as number) ? (educPlanId as number) : null,
-        typeBusinessId: null,
-        kursNumber: null,
+        typeBusinessId: Number.isFinite(typeBusinessId as number) ? (typeBusinessId as number) : null,
+        kursNumber: Number.isFinite(kursNumber as number) ? (kursNumber as number) : null,
         academicYearStart,
         semestr,
         subjectId: Number.isFinite(subjectId as number) ? (subjectId as number) : null,
@@ -544,13 +552,15 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
   await tx.begin()
 
   try {
+    const metadataColumns = await getSeriesMetadataColumns()
+
     // 1) Обновляем Series (минимально: Name, hoursLoad, classType_id)
     const classTypeId = getClassTypeId(data.series.lessonType)
     const nextSeriesName = buildSeriesName(data.series.subject, data.series.lessonType, data.series.name)
     const normalizedSeriesTeacherIds = normalizeTeacherIds(data.series.prepodIds)
     const mainSeriesTeacherId = normalizedSeriesTeacherIds[0] ?? null
     const teacherIdMap = buildTeacherIdMap(data.series.prepods, data.series.prepodIds)
-    await tx
+    const updateSeriesReq = tx
       .request()
       .input('id', sql.Int, idNum)
       .input('Name', sql.NVarChar(200), nextSeriesName)
@@ -558,17 +568,39 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       .input('classType_id', sql.Int, classTypeId)
       .input('subject_id', sql.Int, data.series.subjectId ?? null)
       .input('prepod_id', sql.Int, mainSeriesTeacherId)
-      .query(
-        `
+      .input('timetable_id', sql.Int, data.series.timetableId ?? null)
+      .input('educplan_id', sql.Int, data.series.educPlanId ?? null)
+
+    const optionalAssignments: string[] = []
+
+    if (metadataColumns.kurs) {
+      updateSeriesReq.input('kurs', sql.Int, data.series.kursNumber ?? null)
+      optionalAssignments.push('kurs = COALESCE(@kurs, kurs)')
+    }
+
+    if (metadataColumns.typeBusinessId) {
+      updateSeriesReq.input('type_business_id', sql.Int, data.series.typeBusinessId ?? null)
+      optionalAssignments.push('type_business_id = COALESCE(@type_business_id, type_business_id)')
+    }
+
+    if (metadataColumns.educYearStart) {
+      updateSeriesReq.input('educ_year_start', sql.Int, data.series.academicYearStart ?? null)
+      optionalAssignments.push('educ_year_start = COALESCE(@educ_year_start, educ_year_start)')
+    }
+
+    await updateSeriesReq.query(
+      `
         UPDATE ${MSU_SCHED}.Series
         SET Name = @Name,
             hoursLoad = @hoursLoad,
             classType_id = COALESCE(@classType_id, classType_id),
             subject_id = COALESCE(@subject_id, subject_id),
-            prepod_id = @prepod_id
+            prepod_id = @prepod_id,
+            timetable_id = COALESCE(@timetable_id, timetable_id),
+            educplan_id = COALESCE(@educplan_id, educplan_id)${optionalAssignments.length ? `,\n            ${optionalAssignments.join(',\n            ')}` : ''}
         WHERE id = @id
-        `
-      )
+      `
+    )
 
     await tx.request().input('series_id', sql.Int, idNum).query(`
       IF OBJECT_ID(N'${MSU_SCHED}.v_Prepod_Series', N'U') IS NOT NULL

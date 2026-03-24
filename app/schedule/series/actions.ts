@@ -1,6 +1,7 @@
 'use server'
 
 import { getDbPool } from '@/lib/db'
+import { getSeriesMetadataColumns } from '@/lib/seriesMetadata'
 import sql from 'mssql'
 
 const MSU_SCHED = 'msu_sched.dbo'
@@ -26,6 +27,9 @@ export interface SeriesListItem {
   hoursLoad: number | null
   createdAt: string | null
   lessonsCount: number
+  courseNumber: number | null
+  typeBusinessId: number | null
+  academicYearStart: number | null
 
   timetableId: number | null
   facultetId: number | null
@@ -167,9 +171,16 @@ export async function getTimetablesByFaculty(nFirm: number): Promise<TimetableLi
   }
 }
 
-export async function getSeriesList(params?: { timetableId?: number; educPlanId?: number | null }): Promise<SeriesListItem[]> {
+export async function getSeriesList(params?: {
+  timetableId?: number
+  educPlanId?: number | null
+  kurs?: number | null
+  typeBusinessId?: number | null
+  academicYearStart?: number | null
+}): Promise<SeriesListItem[]> {
   try {
     const pool = await getDbPool()
+    const metadataColumns = await getSeriesMetadataColumns()
 
     const timetableId = params?.timetableId
     const filterByTimetable = Number.isFinite(timetableId) && (timetableId as number) > 0
@@ -177,6 +188,19 @@ export async function getSeriesList(params?: { timetableId?: number; educPlanId?
     const educPlanId = params?.educPlanId
     const filterByEducPlan =
       Number.isFinite(educPlanId) && (educPlanId as number) > 0
+
+    const kurs = params?.kurs
+    const filterByKurs = metadataColumns.kurs && Number.isFinite(kurs) && (kurs as number) > 0
+
+    const typeBusinessId = params?.typeBusinessId
+    const filterByTypeBusiness =
+      metadataColumns.typeBusinessId && Number.isFinite(typeBusinessId) && (typeBusinessId as number) > 0
+
+    const academicYearStart = params?.academicYearStart
+    const filterByAcademicYearStart =
+      metadataColumns.educYearStart &&
+      Number.isFinite(academicYearStart) &&
+      (academicYearStart as number) > 1900
 
     const req = pool.request()
     if (filterByTimetable) {
@@ -186,6 +210,42 @@ export async function getSeriesList(params?: { timetableId?: number; educPlanId?
     if (filterByEducPlan) {
       req.input('educplan_id', sql.Int, educPlanId as number)
     }
+
+    if (filterByKurs) {
+      req.input('kurs', sql.Int, kurs as number)
+    }
+
+    if (filterByTypeBusiness) {
+      req.input('type_business_id', sql.Int, typeBusinessId as number)
+    }
+
+    if (filterByAcademicYearStart) {
+      req.input('educ_year_start', sql.Int, academicYearStart as number)
+    }
+
+    const whereClauses = [
+      filterByTimetable ? 's.timetable_id = @timetable_id' : null,
+      filterByEducPlan ? 's.educplan_id = @educplan_id' : null,
+      filterByKurs ? 's.kurs = @kurs' : null,
+      filterByTypeBusiness ? 's.type_business_id = @type_business_id' : null,
+      filterByAcademicYearStart ? 's.educ_year_start = @educ_year_start' : null
+    ].filter(Boolean)
+
+    const optionalSelects = [
+      metadataColumns.kurs ? 's.kurs AS kursNumber' : 'CAST(NULL AS INT) AS kursNumber',
+      metadataColumns.typeBusinessId
+        ? 's.type_business_id AS typeBusinessId'
+        : 'CAST(NULL AS INT) AS typeBusinessId',
+      metadataColumns.educYearStart
+        ? 's.educ_year_start AS academicYearStart'
+        : 'CAST(NULL AS INT) AS academicYearStart'
+    ]
+
+    const optionalGroupBy = [
+      metadataColumns.kurs ? 's.kurs' : null,
+      metadataColumns.typeBusinessId ? 's.type_business_id' : null,
+      metadataColumns.educYearStart ? 's.educ_year_start' : null
+    ].filter(Boolean)
 
     const res = await req.query(
       `
@@ -199,22 +259,12 @@ export async function getSeriesList(params?: { timetableId?: number; educPlanId?
         t.facultet_id   AS facultetId,
         t.academic_year AS academicYear,
         t.period_name   AS periodName,
+        ${optionalSelects.join(',\n        ')},
         COUNT(sc.id)    AS lessonsCount
       FROM ${MSU_SCHED}.Series s
       LEFT JOIN ${MSU_SCHED}.Timetable t ON t.id = s.timetable_id
       LEFT JOIN ${MSU_SCHED}.Schedule sc ON sc.series_id = s.id
-      ${
-        filterByTimetable || filterByEducPlan
-          ? `WHERE ${
-              [
-                filterByTimetable ? 's.timetable_id = @timetable_id' : null,
-                filterByEducPlan ? 's.educplan_id = @educplan_id' : null
-              ]
-                .filter(Boolean)
-                .join(' AND ')
-            }`
-          : ''
-      }
+      ${whereClauses.length ? `WHERE ${whereClauses.join(' AND ')}` : ''}
       GROUP BY
         s.id,
         s.Name,
@@ -224,7 +274,7 @@ export async function getSeriesList(params?: { timetableId?: number; educPlanId?
         s.timetable_id,
         t.facultet_id,
         t.academic_year,
-        t.period_name
+        t.period_name${optionalGroupBy.length ? `,\n        ${optionalGroupBy.join(',\n        ')}` : ''}
       ORDER BY s.id DESC
       `
     )
@@ -236,6 +286,9 @@ export async function getSeriesList(params?: { timetableId?: number; educPlanId?
       hoursLoad: r.hoursLoad == null ? null : Number(r.hoursLoad),
       createdAt: toIsoDateTime(r.createdAt),
       lessonsCount: Number(r.lessonsCount ?? 0),
+      courseNumber: r.kursNumber == null ? null : Number(r.kursNumber),
+      typeBusinessId: r.typeBusinessId == null ? null : Number(r.typeBusinessId),
+      academicYearStart: r.academicYearStart == null ? null : Number(r.academicYearStart),
       timetableId: r.timetableId == null ? null : Number(r.timetableId),
       facultetId: r.facultetId == null ? null : Number(r.facultetId),
       academicYear: r.academicYear == null ? null : String(r.academicYear),

@@ -1,6 +1,7 @@
 'use server'
 
 import { getDbPool } from '@/lib/db';
+import { getSeriesMetadataColumns } from '@/lib/seriesMetadata';
 import sql from 'mssql';
 
 export type TermDatesResult =
@@ -362,6 +363,7 @@ export async function saveSeriesToDatabase(
 ): Promise<{ success: boolean; message: string; seriesId?: number }> {
   try {
     const pool = await getDbPool();
+    const metadataColumns = await getSeriesMetadataColumns();
     
     // Начинаем транзакцию
     const transaction = pool.transaction();
@@ -430,28 +432,42 @@ export async function saveSeriesToDatabase(
       const seriesId = seriesResult.recordset[0].series_id;
       console.log('Серия создана с ID:', seriesId);
 
-      // 1.0. Привязываем расписание к серии (Series.timetable_id)
       const timetableId = seriesData.timetableId == null ? null : Number(seriesData.timetableId)
+      const educPlanId = seriesData.educPlanId == null ? null : Number(seriesData.educPlanId)
+      const seriesMetaReq = transaction.request()
+      const seriesAssignments: string[] = []
+
+      seriesMetaReq.input('series_id', sql.Int, seriesId)
+
       if (timetableId != null && Number.isFinite(timetableId) && timetableId > 0) {
-        const linkReq = transaction.request()
-        linkReq.input('series_id', sql.Int, seriesId)
-        linkReq.input('timetable_id', sql.Int, timetableId)
-        await linkReq.query(`
-          UPDATE msu_sched.dbo.Series
-          SET timetable_id = @timetable_id
-          WHERE id = @series_id
-        `)
+        seriesMetaReq.input('timetable_id', sql.Int, timetableId)
+        seriesAssignments.push('timetable_id = @timetable_id')
       }
 
-      // 1.1. Привязываем учебный план к серии (Series.educplan_id)
-      const educPlanId = seriesData.educPlanId == null ? null : Number(seriesData.educPlanId)
       if (educPlanId != null && Number.isFinite(educPlanId) && educPlanId > 0) {
-        const linkReq = transaction.request()
-        linkReq.input('series_id', sql.Int, seriesId)
-        linkReq.input('educplan_id', sql.Int, educPlanId)
-        await linkReq.query(`
+        seriesMetaReq.input('educplan_id', sql.Int, educPlanId)
+        seriesAssignments.push('educplan_id = @educplan_id')
+      }
+
+      if (metadataColumns.kurs) {
+        seriesMetaReq.input('kurs', sql.Int, kursNumber)
+        seriesAssignments.push('kurs = @kurs')
+      }
+
+      if (metadataColumns.typeBusinessId) {
+        seriesMetaReq.input('type_business_id', sql.Int, seriesData.typeBusiness)
+        seriesAssignments.push('type_business_id = @type_business_id')
+      }
+
+      if (metadataColumns.educYearStart) {
+        seriesMetaReq.input('educ_year_start', sql.Int, educYear)
+        seriesAssignments.push('educ_year_start = @educ_year_start')
+      }
+
+      if (seriesAssignments.length) {
+        await seriesMetaReq.query(`
           UPDATE msu_sched.dbo.Series
-          SET educplan_id = @educplan_id
+          SET ${seriesAssignments.join(', ')}
           WHERE id = @series_id
         `)
       }

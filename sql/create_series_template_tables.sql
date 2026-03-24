@@ -19,6 +19,24 @@ BEGIN
 END
 GO
 
+IF COL_LENGTH(N'dbo.Series', N'kurs') IS NULL
+BEGIN
+    ALTER TABLE dbo.Series ADD kurs INT NULL;
+END
+GO
+
+IF COL_LENGTH(N'dbo.Series', N'type_business_id') IS NULL
+BEGIN
+    ALTER TABLE dbo.Series ADD type_business_id INT NULL;
+END
+GO
+
+IF COL_LENGTH(N'dbo.Series', N'educ_year_start') IS NULL
+BEGIN
+    ALTER TABLE dbo.Series ADD educ_year_start INT NULL;
+END
+GO
+
 IF COL_LENGTH(N'dbo.Series', N'bellSchema_id') IS NULL
 BEGIN
     ALTER TABLE dbo.Series ADD bellSchema_id INT NULL;
