@@ -245,9 +245,28 @@ export async function ensureTeacherRefs(
         .request()
         .input('Name', sql.NVarChar(200), pair.name)
         .query(`
-          INSERT INTO msu_sched.dbo.Prepod (Name)
-          OUTPUT INSERTED.id AS id
-          VALUES (@Name)
+          DECLARE @is_identity BIT = CASE
+            WHEN COLUMNPROPERTY(OBJECT_ID(N'msu_sched.dbo.Prepod'), N'id', 'IsIdentity') = 1 THEN 1
+            ELSE 0
+          END;
+
+          IF @is_identity = 1
+          BEGIN
+            INSERT INTO msu_sched.dbo.Prepod ([Name])
+            OUTPUT INSERTED.id AS id
+            VALUES (@Name);
+          END
+          ELSE
+          BEGIN
+            DECLARE @next_id INT;
+
+            SELECT @next_id = ISNULL(MAX(id), 0) + 1
+            FROM msu_sched.dbo.Prepod WITH (UPDLOCK, HOLDLOCK);
+
+            INSERT INTO msu_sched.dbo.Prepod (id, [Name])
+            OUTPUT INSERTED.id AS id
+            VALUES (@next_id, @Name);
+          END
         `)
 
       const insertedTeacherId = Number(insertTeacherRes.recordset?.[0]?.id)
