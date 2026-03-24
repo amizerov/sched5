@@ -22,6 +22,8 @@ export interface SeriesEditorData {
     // Optional metadata for SeriesContext
     timetableId?: number | null
     educPlanId?: number | null
+    subPlanId?: number | null
+    subPlanName?: string | null
     typeBusinessId?: number | null
     kursNumber?: number | null
     academicYearStart?: number | null
@@ -214,6 +216,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
           s.subject_id    AS subject_id,
           s.timetable_id  AS timetable_id,
           s.educplan_id   AS educplan_id,
+          ${metadataColumns.subPlanId ? 's.subplan_id     AS subplan_id,' : 'CAST(NULL AS INT) AS subplan_id,'}
           ${metadataColumns.kurs ? 's.kurs          AS kurs_number,' : 'CAST(NULL AS INT) AS kurs_number,'}
           ${metadataColumns.typeBusinessId ? 's.type_business_id AS type_business_id,' : 'CAST(NULL AS INT) AS type_business_id,'}
           ${metadataColumns.educYearStart ? 's.educ_year_start  AS educ_year_start,' : 'CAST(NULL AS INT) AS educ_year_start,'}
@@ -274,9 +277,29 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
     const subjectId = row.subject_id == null ? null : Number(row.subject_id)
     const timetableId = row.timetable_id == null ? null : Number(row.timetable_id)
     const educPlanId = row.educplan_id == null ? null : Number(row.educplan_id)
+    const subPlanId = row.subplan_id == null ? null : Number(row.subplan_id)
     const kursNumber = row.kurs_number == null ? null : Number(row.kurs_number)
     const typeBusinessId = row.type_business_id == null ? null : Number(row.type_business_id)
     const academicYearStartFromSeries = row.educ_year_start == null ? null : Number(row.educ_year_start)
+
+    let subPlanName: string | null = null
+    if (Number.isFinite(subPlanId as number) && (subPlanId as number) > 0) {
+      try {
+        const subPlanRes = await pool
+          .request()
+          .input('subplan_id', sql.Int, subPlanId as number)
+          .query(`
+            SELECT TOP 1 Sub_Plan_Name AS subplan_name
+            FROM dbo.Sub_Plan
+            WHERE PrK_Sub_Plan = @subplan_id
+          `)
+
+        const rawSubPlanName = subPlanRes.recordset?.[0]?.subplan_name
+        subPlanName = typeof rawSubPlanName === 'string' && rawSubPlanName.trim() ? rawSubPlanName.trim() : null
+      } catch (subPlanError) {
+        console.error('Failed to load subplan summary', subPlanError)
+      }
+    }
 
     const academicYearRaw = row.academic_year == null ? '' : String(row.academic_year).trim()
     const yearStartFromTimetable = parseAcademicYearStart(academicYearRaw)
@@ -488,6 +511,8 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
 
         timetableId: Number.isFinite(timetableId as number) ? (timetableId as number) : null,
         educPlanId: Number.isFinite(educPlanId as number) ? (educPlanId as number) : null,
+        subPlanId: Number.isFinite(subPlanId as number) ? (subPlanId as number) : null,
+        subPlanName,
         typeBusinessId: Number.isFinite(typeBusinessId as number) ? (typeBusinessId as number) : null,
         kursNumber: Number.isFinite(kursNumber as number) ? (kursNumber as number) : null,
         academicYearStart,
@@ -520,6 +545,8 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         hours: '',
         timetableId: null,
         educPlanId: null,
+        subPlanId: null,
+        subPlanName: null,
         typeBusinessId: null,
         kursNumber: null,
         academicYearStart: null,
@@ -577,6 +604,11 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
     if (metadataColumns.kurs) {
       updateSeriesReq.input('kurs', sql.Int, data.series.kursNumber ?? null)
       optionalAssignments.push('kurs = COALESCE(@kurs, kurs)')
+    }
+
+    if (metadataColumns.subPlanId) {
+      updateSeriesReq.input('subplan_id', sql.Int, data.series.subPlanId ?? null)
+      optionalAssignments.push('subplan_id = COALESCE(@subplan_id, subplan_id)')
     }
 
     if (metadataColumns.typeBusinessId) {

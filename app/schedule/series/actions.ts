@@ -24,6 +24,7 @@ export interface SeriesListItem {
   id: string
   name: string
   teacherName: string | null
+  subPlanId: number | null
   classTypeId: number | null
   hoursLoad: number | null
   createdAt: string | null
@@ -175,6 +176,7 @@ export async function getTimetablesByFaculty(nFirm: number): Promise<TimetableLi
 export async function getSeriesList(params?: {
   timetableId?: number
   educPlanId?: number | null
+  subPlanId?: number | null
   kurs?: number | null
   typeBusinessId?: number | null
   academicYearStart?: number | null
@@ -189,6 +191,9 @@ export async function getSeriesList(params?: {
     const educPlanId = params?.educPlanId
     const filterByEducPlan =
       Number.isFinite(educPlanId) && (educPlanId as number) > 0
+
+    const subPlanId = params?.subPlanId
+    const filterBySubPlan = metadataColumns.subPlanId && Number.isFinite(subPlanId) && (subPlanId as number) > 0
 
     const kurs = params?.kurs
     const filterByKurs = metadataColumns.kurs && Number.isFinite(kurs) && (kurs as number) > 0
@@ -212,6 +217,10 @@ export async function getSeriesList(params?: {
       req.input('educplan_id', sql.Int, educPlanId as number)
     }
 
+    if (filterBySubPlan) {
+      req.input('subplan_id', sql.Int, subPlanId as number)
+    }
+
     if (filterByKurs) {
       req.input('kurs', sql.Int, kurs as number)
     }
@@ -227,12 +236,14 @@ export async function getSeriesList(params?: {
     const whereClauses = [
       filterByTimetable ? 's.timetable_id = @timetable_id' : null,
       filterByEducPlan ? 's.educplan_id = @educplan_id' : null,
+      filterBySubPlan ? 's.subplan_id = @subplan_id' : null,
       filterByKurs ? 's.kurs = @kurs' : null,
       filterByTypeBusiness ? 's.type_business_id = @type_business_id' : null,
       filterByAcademicYearStart ? 's.educ_year_start = @educ_year_start' : null
     ].filter(Boolean)
 
     const optionalSelects = [
+      metadataColumns.subPlanId ? 's.subplan_id AS subPlanId' : 'CAST(NULL AS INT) AS subPlanId',
       metadataColumns.kurs ? 's.kurs AS kursNumber' : 'CAST(NULL AS INT) AS kursNumber',
       metadataColumns.typeBusinessId
         ? 's.type_business_id AS typeBusinessId'
@@ -243,6 +254,7 @@ export async function getSeriesList(params?: {
     ]
 
     const optionalGroupBy = [
+      metadataColumns.subPlanId ? 's.subplan_id' : null,
       metadataColumns.kurs ? 's.kurs' : null,
       metadataColumns.typeBusinessId ? 's.type_business_id' : null,
       metadataColumns.educYearStart ? 's.educ_year_start' : null
@@ -287,6 +299,7 @@ export async function getSeriesList(params?: {
       id: String(r.id),
       name: String(r.name ?? ''),
       teacherName: r.teacherName == null ? null : String(r.teacherName),
+      subPlanId: r.subPlanId == null ? null : Number(r.subPlanId),
       classTypeId: r.classTypeId == null ? null : Number(r.classTypeId),
       hoursLoad: r.hoursLoad == null ? null : Number(r.hoursLoad),
       createdAt: toIsoDateTime(r.createdAt),

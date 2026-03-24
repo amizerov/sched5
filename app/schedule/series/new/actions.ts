@@ -95,6 +95,7 @@ export interface SeriesData {
   facultetId: number
   timetableId?: number | null
   educPlanId?: number | null
+  subPlanId?: number | null
   subject: string
   subjectId?: number  // Добавляем ID предмета
   lessonType: string
@@ -542,6 +543,7 @@ export async function saveSeriesToDatabase(
 
       const timetableId = seriesData.timetableId == null ? null : Number(seriesData.timetableId)
       const educPlanId = seriesData.educPlanId == null ? null : Number(seriesData.educPlanId)
+      const subPlanId = seriesData.subPlanId == null ? null : Number(seriesData.subPlanId)
       const seriesMetaReq = transaction.request()
       const seriesAssignments: string[] = []
 
@@ -555,6 +557,11 @@ export async function saveSeriesToDatabase(
       if (educPlanId != null && Number.isFinite(educPlanId) && educPlanId > 0) {
         seriesMetaReq.input('educplan_id', sql.Int, educPlanId)
         seriesAssignments.push('educplan_id = @educplan_id')
+      }
+
+      if (metadataColumns.subPlanId && subPlanId != null && Number.isFinite(subPlanId) && subPlanId > 0) {
+        seriesMetaReq.input('subplan_id', sql.Int, subPlanId)
+        seriesAssignments.push('subplan_id = @subplan_id')
       }
 
       if (metadataColumns.kurs) {

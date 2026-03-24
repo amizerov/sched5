@@ -11,6 +11,7 @@ export async function fetchGroupsBySubject(
   subjectId: number,
   yearEnter?: number,
   planId?: number,
+  subPlanId?: number,
   numTerm?: number,
   onlyActive: boolean = true
 ): Promise<{
@@ -23,6 +24,7 @@ export async function fetchGroupsBySubject(
     subjectId,
     yearEnter,
     planId,
+    subPlanId,
     numTerm,
     onlyActive
   });
@@ -32,6 +34,7 @@ export async function fetchGroupsBySubject(
     subjectId,
     yearEnter,
     planId,
+    subPlanId,
     numTerm,
     onlyActive
   });

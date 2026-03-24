@@ -37,6 +37,12 @@ BEGIN
 END
 GO
 
+IF COL_LENGTH(N'dbo.Series', N'subplan_id') IS NULL
+BEGIN
+    ALTER TABLE dbo.Series ADD subplan_id INT NULL;
+END
+GO
+
 IF COL_LENGTH(N'dbo.Series', N'bellSchema_id') IS NULL
 BEGIN
     ALTER TABLE dbo.Series ADD bellSchema_id INT NULL;

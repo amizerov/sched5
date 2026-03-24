@@ -17,6 +17,7 @@ export interface GetGroupsParams {
   subjectId: number;      // PrK_Subject_Name
   yearEnter?: number;     // год набора
   planId?: number;        // PrK_Plan
+  subPlanId?: number;     // FK_Sub_Plan
   numTerm?: number;       // семестр (1..12)
   onlyActive?: boolean;   // только активные студенты
 }
@@ -45,6 +46,7 @@ export async function getGroupsBySubject(params: GetGroupsParams): Promise<{
       Subject_ID: params.subjectId,
       Year_Enter: params.yearEnter || null,
       Plan_ID: params.planId || null,
+      Sub_Plan_ID: params.subPlanId || null,
       Num_Term: params.numTerm || null,
       OnlyActive: params.onlyActive !== false ? 1 : 0
     });
@@ -54,7 +56,11 @@ export async function getGroupsBySubject(params: GetGroupsParams): Promise<{
     console.log('[lib/groups] SQL выполнен, получено записей:', result.recordset.length);
     console.log('[lib/groups] Данные групп:', result.recordset);
 
-    const groups = result.recordset as GroupData[];
+    const allGroups = result.recordset as GroupData[];
+    const normalizedSubPlanId = Number(params.subPlanId);
+    const groups = Number.isFinite(normalizedSubPlanId) && normalizedSubPlanId > 0
+      ? allGroups.filter((group) => Number(group.Sub_Plan_ID) === normalizedSubPlanId)
+      : allGroups;
 
     return {
       success: true,

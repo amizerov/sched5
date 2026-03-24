@@ -30,6 +30,7 @@ export interface LessonPickerProps {
   studyYear?: string;
   semester?: string;
   typeBusinessId?: number; // Тип бизнеса (1 - бакалавр, 2 - магистр, 3 - специалист)
+  subPlanId?: number;
 }
 
 export interface WindowState {
@@ -56,7 +57,8 @@ export default function LessonPicker({
   course,
   studyYear,
   semester,
-  typeBusinessId = 1
+  typeBusinessId = 1,
+  subPlanId
 }: LessonPickerProps) {
   const [windowState, setWindowState] = useState<WindowState>(DEFAULT_STATE);
   const [isDragging, setIsDragging] = useState(false);
@@ -587,6 +589,7 @@ export default function LessonPicker({
         studyYear={studyYear}
         semester={semester}
         typeBusinessId={typeBusinessId}
+        subPlanId={subPlanId}
       />
 
       {/* PrepodPicker */}
@@ -619,6 +622,7 @@ export default function LessonPicker({
           selectGroup(group);
           setIsGroupPickerOpen(false);
         }}
+        subPlanId={subPlanId}
       />
 
       {/* Alert для подтверждения удаления */}

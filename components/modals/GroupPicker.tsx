@@ -16,6 +16,7 @@ interface GroupPickerProps {
   subjectId?: number;  // PrK_Subject_Name
   yearEnter?: number;  // год набора
   planId?: number;     // PrK_Plan
+  subPlanId?: number;  // FK_Sub_Plan
   numTerm?: number;    // семестр (1..12)
   onlyActive?: boolean; // только активные студенты
 }
@@ -30,6 +31,7 @@ export default function GroupPicker({
   subjectId,
   yearEnter,
   planId,
+  subPlanId,
   numTerm,
   onlyActive = true
 }: GroupPickerProps) {
@@ -53,6 +55,7 @@ export default function GroupPicker({
         subjectId,
         yearEnter,
         planId,
+        subPlanId,
         numTerm,
         onlyActive
       });
@@ -63,6 +66,7 @@ export default function GroupPicker({
           subjectId,
           yearEnter,
           planId,
+          subPlanId,
           numTerm,
           onlyActive
         );
@@ -92,7 +96,7 @@ export default function GroupPicker({
     };
     
     loadGroups();
-  }, [isOpen, facultyId, subjectId, yearEnter, planId, numTerm, onlyActive]);
+  }, [isOpen, facultyId, subjectId, yearEnter, planId, subPlanId, numTerm, onlyActive]);
 
   // Определяем, какие группы использовать
   let groupsToUse: string[] = [];

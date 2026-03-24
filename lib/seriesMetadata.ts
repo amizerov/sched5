@@ -4,6 +4,7 @@ export type SeriesMetadataColumns = {
   kurs: boolean;
   typeBusinessId: boolean;
   educYearStart: boolean;
+  subPlanId: boolean;
 };
 
 let seriesMetadataColumnsPromise: Promise<SeriesMetadataColumns> | null = null;
@@ -17,21 +18,24 @@ export async function getSeriesMetadataColumns(): Promise<SeriesMetadataColumns>
           SELECT
             CASE WHEN COL_LENGTH(N'msu_sched.dbo.Series', N'kurs') IS NOT NULL THEN 1 ELSE 0 END AS has_kurs,
             CASE WHEN COL_LENGTH(N'msu_sched.dbo.Series', N'type_business_id') IS NOT NULL THEN 1 ELSE 0 END AS has_type_business_id,
-            CASE WHEN COL_LENGTH(N'msu_sched.dbo.Series', N'educ_year_start') IS NOT NULL THEN 1 ELSE 0 END AS has_educ_year_start
+            CASE WHEN COL_LENGTH(N'msu_sched.dbo.Series', N'educ_year_start') IS NOT NULL THEN 1 ELSE 0 END AS has_educ_year_start,
+            CASE WHEN COL_LENGTH(N'msu_sched.dbo.Series', N'subplan_id') IS NOT NULL THEN 1 ELSE 0 END AS has_subplan_id
         `);
 
         const row: any = res.recordset?.[0] ?? {};
         return {
           kurs: Number(row.has_kurs) === 1,
           typeBusinessId: Number(row.has_type_business_id) === 1,
-          educYearStart: Number(row.has_educ_year_start) === 1
+          educYearStart: Number(row.has_educ_year_start) === 1,
+          subPlanId: Number(row.has_subplan_id) === 1
         } satisfies SeriesMetadataColumns;
       } catch (error) {
         console.error('Failed to inspect Series metadata columns', error);
         return {
           kurs: false,
           typeBusinessId: false,
-          educYearStart: false
+          educYearStart: false,
+          subPlanId: false
         } satisfies SeriesMetadataColumns;
       }
     })();

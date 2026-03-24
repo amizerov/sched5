@@ -15,6 +15,8 @@ export type SeriesContextState = {
 	typeBusinessName: string | null
 	educPlanId: number | null
 	educPlanName: string | null
+	subPlanId: number | null
+	subPlanName: string | null
 	subjectId: number | null
 	subjectName: string | null
 	lessonTypeId: number | null
@@ -35,6 +37,8 @@ const DEFAULT_STATE: SeriesContextState = {
 	typeBusinessName: null,
 	educPlanId: null,
 	educPlanName: null,
+	subPlanId: null,
+	subPlanName: null,
 	subjectId: null,
 	subjectName: null,
 	lessonTypeId: null,

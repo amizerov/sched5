@@ -177,6 +177,7 @@ export default function SeriesListClient() {
     getSeriesList({
       timetableId: selectedTimetableId,
       educPlanId: seriesCtx.educPlanId,
+      subPlanId: seriesCtx.subPlanId,
       kurs: seriesCtx.kurs,
       typeBusinessId: seriesCtx.typeBusinessId,
       academicYearStart: seriesCtx.academicYearStart
@@ -200,7 +201,7 @@ export default function SeriesListClient() {
         setSeries([])
       })
       .finally(() => setIsSeriesLoading(false))
-  }, [selectedFaculty, selectedTimetableId, seriesCtx.educPlanId])
+  }, [selectedFaculty, selectedTimetableId, seriesCtx.educPlanId, seriesCtx.subPlanId, seriesCtx.kurs, seriesCtx.typeBusinessId, seriesCtx.academicYearStart])
 
   if (isLoading) {
     return (
@@ -249,6 +250,7 @@ export default function SeriesListClient() {
   const staticDates = formatDateRange(staticStartDate, staticEndDate)
   const staticTypeBusiness = formatOptionalName(seriesCtx.typeBusinessName)
   const staticFormEduc = formatOptionalName(seriesCtx.formEducName)
+  const staticSubPlan = formatOptionalName(seriesCtx.subPlanName)
 
   const staticPlan = (() => {
     if (!seriesCtx.educPlanId) return '—'
@@ -292,6 +294,14 @@ export default function SeriesListClient() {
             <div className="text-xs uppercase tracking-wider text-gray-500">Учебный план:</div>
             <div className="text-sm font-medium text-gray-900">{staticPlan}</div>
           </div>
+
+          {seriesCtx.subPlanId ? (
+            <div className="px-6 py-3 border-b border-gray-100 flex flex-wrap items-center gap-x-2 gap-y-1 bg-gray-50/60">
+              <div className="text-xs uppercase tracking-wider text-gray-500">Подплан:</div>
+              <div className="text-sm font-medium text-gray-900">{staticSubPlan}</div>
+              <div className="text-xs text-gray-500">ID: {seriesCtx.subPlanId}</div>
+            </div>
+          ) : null}
 
           <div className="px-6 py-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-4">
             <div>

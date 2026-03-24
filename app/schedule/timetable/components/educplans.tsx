@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { fetchSubplans, type SubPlanRow } from '@/app/educplans/actions'
 import { loadFacultyFromSession } from '@/lib/facultySession'
 import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import type { EducPlanListRow, Semestr } from '../actions'
@@ -87,12 +88,16 @@ export function EducPlansTable(props: {
 	onPlansLoaded?: (plans: EducPlanListRow[]) => void
 }) {
 	const router = useRouter()
-	const { setState: setSeriesContext } = useSeriesContext()
+	const { state: seriesContext, setState: setSeriesContext } = useSeriesContext()
 	const mode = props.mode ?? 'series'
 	const [didHydrateStoredFilters, setDidHydrateStoredFilters] = useState(false)
 	const [plans, setPlans] = useState<EducPlanListRow[]>([])
 	const [facetPlans, setFacetPlans] = useState<EducPlanListRow[]>([])
 	const [isPlansLoading, setIsPlansLoading] = useState(false)
+	const [activePlan, setActivePlan] = useState<EducPlanListRow | null>(null)
+	const [subplans, setSubplans] = useState<SubPlanRow[]>([])
+	const [isSubplansLoading, setIsSubplansLoading] = useState(false)
+	const [subplansError, setSubplansError] = useState<string>('')
 	const [fkTypeFilter, setFkTypeFilter] = useState<number>(() => loadStoredFilters()?.fkTypeFilter ?? 0)
 	const [fkFormEducFilter, setFkFormEducFilter] = useState<number>(() => loadStoredFilters()?.fkFormEducFilter ?? 0)
 
@@ -187,6 +192,8 @@ export function EducPlansTable(props: {
 	useEffect(() => {
 		if (!props.nFirm || !Number.isFinite(props.academicYearStart) || props.academicYearStart <= 1900 || !Number.isFinite(numTerm)) {
 			setPlans([])
+			setActivePlan(null)
+			setSubplans([])
 			return
 		}
 
@@ -210,7 +217,15 @@ export function EducPlansTable(props: {
 			.finally(() => setIsPlansLoading(false))
 	}, [props.nFirm, props.academicYearStart, numTerm, fkTypeFilter, fkFormEducFilter])
 
-	const goToSeriesList = (plan?: EducPlanListRow) => {
+	useEffect(() => {
+		if (!activePlan) return
+		if (plans.some((plan) => plan.id === activePlan.id)) return
+		setActivePlan(null)
+		setSubplans([])
+		setSubplansError('')
+	}, [plans, activePlan])
+
+	const goToSeriesList = (plan?: EducPlanListRow, subplan?: SubPlanRow | null) => {
 		if (props.timetableId == null) return
 		const faculty = loadFacultyFromSession()
 		const typeBusinessName = plan?.typeName ?? plan?.typeShortName ?? null
@@ -226,6 +241,8 @@ export function EducPlansTable(props: {
 			typeBusinessName,
 			educPlanId: plan?.id ?? null,
 			educPlanName: plan?.name ?? null,
+			subPlanId: subplan?.subPlanId ?? null,
+			subPlanName: subplan?.subPlanName ?? null,
 			subjectId: null,
 			subjectName: null,
 			lessonTypeId: null,
@@ -233,6 +250,24 @@ export function EducPlansTable(props: {
 			timetableId: props.timetableId
 		})
 		router.push('/schedule/series')
+	}
+
+	const loadPlanSubplans = (plan: EducPlanListRow) => {
+		setActivePlan(plan)
+		setSubplans([])
+		setSubplansError('')
+		setIsSubplansLoading(true)
+
+		fetchSubplans(plan.id, props.academicYearStart, props.kurs)
+			.then((items) => {
+				setSubplans(items || [])
+			})
+			.catch((error) => {
+				console.error('Failed to load subplans', error)
+				setSubplans([])
+				setSubplansError('Не удалось загрузить подпланы.')
+			})
+			.finally(() => setIsSubplansLoading(false))
 	}
 
 	return (
@@ -322,7 +357,7 @@ export function EducPlansTable(props: {
 							</tr>
 						) : (
 							plans.map((p) => {
-								const isSelected = props.selectedEducPlanId != null && p.id === props.selectedEducPlanId
+								const isSelected = activePlan?.id === p.id || (props.selectedEducPlanId != null && p.id === props.selectedEducPlanId)
 								return (
 									<tr
 										key={p.id}
@@ -332,9 +367,9 @@ export function EducPlansTable(props: {
 												props.onSelectEducPlanId?.(p.id)
 												return
 											}
-											goToSeriesList(p)
+											loadPlanSubplans(p)
 										}}
-										title={mode === 'select' ? 'Выбрать учебный план' : 'Открыть список серий'}
+										title={mode === 'select' ? 'Выбрать учебный план' : 'Показать подпланы и серии'}
 									>
 										<td className="px-4 py-3">
 											<div className="text-sm font-medium text-gray-900">{p.name}</div>
@@ -359,6 +394,72 @@ export function EducPlansTable(props: {
 					</tbody>
 				</table>
 			</div>
+
+			{mode === 'series' ? (
+				<div className="mt-6 border-t border-gray-100 pt-6">
+					{activePlan ? (
+						<div>
+							<div className="mb-4 flex flex-wrap items-end justify-between gap-2">
+								<div>
+									<h3 className="text-lg font-semibold text-gray-900">Подпланы</h3>
+									<p className="text-sm text-gray-500">{activePlan.name}</p>
+								</div>
+								<div className="text-sm text-gray-500">Plan ID: {activePlan.id}</div>
+							</div>
+							{isSubplansLoading ? (
+								<div className="py-8 text-center">
+									<div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-b-2 border-blue-600"></div>
+									<p className="text-gray-600">Загрузка подпланов...</p>
+								</div>
+							) : subplansError ? (
+								<p className="text-sm text-red-500">{subplansError}</p>
+							) : subplans.length === 0 ? (
+								<div className="rounded-lg border border-dashed border-gray-300 bg-gray-50 px-4 py-5">
+									<p className="text-sm text-gray-700">У этого плана нет активных подпланов. Для первого курса это может быть общий план.</p>
+									<button
+										type="button"
+										onClick={() => goToSeriesList(activePlan, null)}
+										className="mt-3 rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+									>
+										Открыть серии общего плана
+									</button>
+								</div>
+							) : (
+								<div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
+									<table className="w-full">
+										<thead className="border-b border-gray-200 bg-gray-50">
+											<tr>
+												<th className="px-4 py-2 text-left text-xs font-medium uppercase tracking-wider text-gray-500">Номер</th>
+												<th className="px-4 py-2 text-left text-xs font-medium uppercase tracking-wider text-gray-500">Название подплана</th>
+												<th className="px-4 py-2 text-left text-xs font-medium uppercase tracking-wider text-gray-500">Активные студенты</th>
+											</tr>
+										</thead>
+										<tbody className="divide-y divide-gray-200">
+											{subplans.map((subplan) => {
+												const isSelectedSubPlan = seriesContext.subPlanId != null && subplan.subPlanId === seriesContext.subPlanId
+												return (
+													<tr
+														key={subplan.subPlanId}
+														className={isSelectedSubPlan ? 'cursor-pointer bg-blue-50' : 'cursor-pointer hover:bg-gray-50'}
+														onClick={() => goToSeriesList(activePlan, subplan)}
+														title="Открыть серии по подплану"
+													>
+														<td className="px-4 py-2 text-sm text-gray-700">{subplan.subPlanNumber || '—'}</td>
+														<td className="px-4 py-2 text-sm font-medium text-gray-900">{subplan.subPlanName}</td>
+														<td className="px-4 py-2 text-sm text-gray-700">{subplan.activeStudents}</td>
+													</tr>
+												)
+											})}
+										</tbody>
+									</table>
+								</div>
+							)}
+						</div>
+					) : (
+						<p className="text-sm text-gray-500">Выберите учебный план, чтобы увидеть его подпланы.</p>
+					)}
+				</div>
+			) : null}
 		</div>
 	)
 }

@@ -316,6 +316,8 @@ function ScheduleContent() {
           timetableId: data.series.timetableId ?? prev.timetableId ?? null,
           educPlanId: data.series.educPlanId ?? prev.educPlanId ?? null,
           educPlanName: prev.educPlanName ?? null,
+          subPlanId: data.series.subPlanId ?? prev.subPlanId ?? null,
+          subPlanName: data.series.subPlanName ?? prev.subPlanName ?? null,
           typeBusinessId: prev.typeBusinessId ?? null,
           typeBusinessName: prev.typeBusinessName ?? null,
           formEducId: prev.formEducId ?? null,
@@ -741,6 +743,7 @@ function ScheduleContent() {
       facultetId: formData.facultetId,
       timetableId: seriesCtx.timetableId ?? null,
       educPlanId: formData.educPlanId ?? null,
+      subPlanId: seriesCtx.subPlanId ?? null,
       subject: formData.subject,
       subjectId: formData.subjectId,
       lessonType: formData.lessonType,
@@ -1195,6 +1198,7 @@ function ScheduleContent() {
           studyYear={formData.year}
           semester={formData.semester}
           typeBusinessId={formData.typeBusiness}
+          subPlanId={seriesCtx.subPlanId ?? undefined}
         />
 
         {/* PrepodPicker */}
@@ -1227,6 +1231,8 @@ function ScheduleContent() {
           onClose={() => setIsGroupPickerOpen(false)}
           facultyId={formData.facultetId}
           subjectId={formData.subjectId}
+          planId={formData.educPlanId ?? undefined}
+          subPlanId={seriesCtx.subPlanId ?? undefined}
           yearEnter={(() => {
             // Вычисляем год поступления из курса и учебного года
             const currentYear = parseInt(formData.year.split('-')[0]); // "2025-2026" -> 2025
@@ -1269,6 +1275,7 @@ function ScheduleContent() {
         studyYear={formData.year}
         semester={formData.semester}
         typeBusinessId={formData.typeBusiness}
+        subPlanId={seriesCtx.subPlanId ?? undefined}
       />
 
       {/* Модальное окно выбора аудитории */}
