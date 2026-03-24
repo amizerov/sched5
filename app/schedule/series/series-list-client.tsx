@@ -377,7 +377,7 @@ export default function SeriesListClient() {
                         {item.createdAt ? new Date(item.createdAt).toLocaleDateString('ru-RU') : '—'}
                       </td>
                       <td className="px-6 py-4 text-sm font-medium space-x-2">
-                        <Link href={`/schedule/series/${item.id}`} className="text-blue-600 hover:text-blue-900">
+                        <Link href={`/schedule/series/new?seriesId=${item.id}`} className="text-blue-600 hover:text-blue-900">
                           Редактировать
                         </Link>
                         <button onClick={() => handleDeleteSeries(item.id)} className="text-red-600 hover:text-red-900">

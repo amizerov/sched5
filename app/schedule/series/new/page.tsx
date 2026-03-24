@@ -827,7 +827,7 @@ function ScheduleContent() {
             setOperationMessage(result.message)
             showNotification('Изменения серии сохранены')
             setTimeout(() => {
-              router.push(`/schedule/series/${editSeriesId}`)
+              router.replace(`/schedule/series/new?seriesId=${editSeriesId}`)
             }, 1200)
           } else {
             setOperationMessage('Ошибка сохранения: ' + result.message)
@@ -880,10 +880,10 @@ function ScheduleContent() {
         {/* Навигация */}
         <div className="mb-4">
           <Link
-            href={isEditMode && editSeriesId ? `/schedule/series/${editSeriesId}` : '/schedule/series'}
+            href="/schedule/series"
             className="text-gray-600 hover:text-gray-900 flex items-center mb-2"
           >
-            {isEditMode ? '← Вернуться в редактор серии' : '← Вернуться к списку серий'}
+            ← Вернуться к списку серий
           </Link>
         </div>
 

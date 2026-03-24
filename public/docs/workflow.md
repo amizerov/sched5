@@ -253,7 +253,7 @@ FOR EACH lesson:
 - Error handling с rollback транзакции
 
 ### 7. Просмотр и редактирование серии
-**URL:** `/schedule/series/[id]`
+**URL:** `/schedule/series/new?seriesId=<id>`
 
 **Функционал:**
 - Загрузка серии и всех занятий
@@ -262,7 +262,7 @@ FOR EACH lesson:
 - Сохранение изменений
 
 **Server actions:**
-- `getSeriesData(seriesId)` — загрузка данных
+- `loadSeriesForEdit(seriesId)` — загрузка данных
 - `saveSeriesEdits(seriesId, { series, lessons })` — сохранение изменений
 
 ## Архитектурные решения
