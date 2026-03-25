@@ -49,59 +49,51 @@ export async function getSubjects(
     request.input('Semester', sql.Int, semester);
     request.input('Fk_Type', sql.Int, typeBusinessId);
 
-    const normalizedSubPlanId = Number(subPlanId);
-    const shouldFilterBySubPlan = Number.isFinite(normalizedSubPlanId) && normalizedSubPlanId > 0;
+    const result = await request.execute('am_GetSubjLoadsWithGroups');
+    let subjects = (result.recordset || []) as Subject[];
 
-    const result = shouldFilterBySubPlan
-      ? await request
-          .input('Sub_Plan_ID', sql.Int, normalizedSubPlanId)
+    const normalizedSubPlanId = Number(subPlanId);
+    if (Number.isFinite(normalizedSubPlanId) && normalizedSubPlanId > 0 && subjects.length > 0) {
+      try {
+        const subPlanRes = await pool
+          .request()
+          .input('subPlanId', sql.Int, normalizedSubPlanId)
           .query(`
-            WITH SubjectData AS (
-              SELECT
-                cu.FK_Subject                          AS Subject_ID,
-                sn.Name_Subject                       AS Subject_Name,
-                cu.Num_Term                           AS Num_Term,
-                ct.FK_Plan                            AS Plan_ID,
-                ep.Name_Plan                          AS Plan_Name,
-                ct.FK_Sub_Plan                        AS Sub_Plan_ID,
-                sp.Sub_Plan_Name                      AS Sub_Plan_Name,
-                CAST(ISNULL(cu.Quan_Week, 0) * ISNULL(sn.Lect_Load, 0) AS INT)  AS Lect_Hours,
-                CAST(ISNULL(cu.Quan_Week, 0) * ISNULL(sn.Sem_Load, 0) AS INT)   AS Sem_Hours,
-                CAST(ISNULL(cu.Quan_Week, 0) * ISNULL(sn.Lab_Load, 0) AS INT)   AS Lab_Hours,
-                CAST(ISNULL(cu.Quan_Week, 0) * ISNULL(sn.Pract_Load, 0) AS INT) AS Pract_Hours
-              FROM dbo.Curriculum ct
-              JOIN dbo.CurrSubjects cu ON cu.PK_Curriculum = ct.PrK_Curriculum
-              JOIN dbo.Subject_Name sn ON sn.PrK_Subject_Name = cu.FK_Subject
-              LEFT JOIN dbo.Educ_Plan ep ON ep.PrK_Plan = ct.FK_Plan
-              LEFT JOIN dbo.Sub_Plan sp ON sp.PrK_Sub_Plan = ct.FK_Sub_Plan
-              WHERE ct.NFirm = @Nfirm
-                AND ct.Year_Enter = @Year_Enter
-                AND cu.Num_Term = @Semester
-                AND (@Fk_Type = 0 OR ct.FK_Type_Business = @Fk_Type)
-                AND ct.FK_Sub_Plan = @Sub_Plan_ID
-            )
-            SELECT
-              Subject_ID,
-              Subject_Name,
-              Num_Term,
-              SUM(Lect_Hours)  AS Lect_Hours,
-              SUM(Sem_Hours)   AS Sem_Hours,
-              SUM(Lab_Hours)   AS Lab_Hours,
-              SUM(Pract_Hours) AS Pract_Hours,
-              MAX(Plan_ID)     AS Plan_ID,
-              MAX(Plan_Name)   AS Plan_Name,
-              MAX(Sub_Plan_ID) AS Sub_Plan_ID,
-              MAX(Sub_Plan_Name) AS Sub_Plan_Name,
-              CAST(NULL AS NVARCHAR(MAX)) AS Group_Names
-            FROM SubjectData
-            GROUP BY Subject_ID, Subject_Name, Num_Term
-            ORDER BY Subject_Name
-          `)
-      : await request.execute('am_GetSubjLoadsWithGroups');
+            SELECT TOP 1 Sub_Plan_Name AS subPlanName
+            FROM dbo.Sub_Plan
+            WHERE PrK_Sub_Plan = @subPlanId
+          `);
+
+        const subPlanName = String(subPlanRes.recordset?.[0]?.subPlanName ?? '').trim();
+        if (subPlanName) {
+          subjects = subjects.filter((subject) => {
+            const subjectSubPlanId = Number(subject.Sub_Plan_ID);
+            if (Number.isFinite(subjectSubPlanId) && subjectSubPlanId === normalizedSubPlanId) {
+              return true;
+            }
+
+            const singleName = String(subject.Sub_Plan_Name ?? '').trim();
+            if (singleName && singleName === subPlanName) {
+              return true;
+            }
+
+            const combinedNames = String(subject.Sub_Plan_Names ?? '');
+            if (!combinedNames) return false;
+
+            return combinedNames
+              .split(',')
+              .map((value) => value.trim())
+              .includes(subPlanName);
+          });
+        }
+      } catch (subPlanError) {
+        console.error('Ошибка фильтрации предметов по подплану:', subPlanError);
+      }
+    }
     
     return {
       success: true,
-      subjects: result.recordset || []
+      subjects
     };
   } catch (error) {
     console.error('Ошибка получения предметов:', error);
