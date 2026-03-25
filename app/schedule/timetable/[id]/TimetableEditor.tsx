@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
+import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import type { TimetableDetails } from '../actions'
 import { deleteTimetable, getTermDates, updateTimetable } from '../actions'
 import { EducPlansTable } from '../components/educplans'
@@ -21,10 +22,21 @@ function computeNumTerm(kurs: number, semestr: number): number {
   return (k - 1) * 2 + s
 }
 
+function normalizeKurs(value: unknown): number {
+  const numeric = typeof value === 'number' ? value : Number.parseInt(String(value ?? ''), 10)
+  if (!Number.isFinite(numeric)) return 1
+  return Math.min(6, Math.max(1, Math.trunc(numeric)))
+}
+
+function getKursStorageKey(timetableId: number): string {
+  return `sched5.timetable.${timetableId}.kurs.v1`
+}
+
 export default function TimetableEditorClient(props: {
   timetable: TimetableDetails
 }) {
   const router = useRouter()
+  const { state: seriesContext } = useSeriesContext()
   const [isPending, startTransition] = useTransition()
   const [message, setMessage] = useState<string>('')
 
@@ -51,6 +63,36 @@ export default function TimetableEditorClient(props: {
   const isDirty = useMemo(() => {
     return JSON.stringify(form) !== JSON.stringify(initialState)
   }, [form, initialState])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+
+    const storageKey = getKursStorageKey(props.timetable.id)
+
+    try {
+      const stored = window.sessionStorage.getItem(storageKey)
+      if (stored != null) {
+        setKurs(normalizeKurs(stored))
+        return
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    if (seriesContext.kurs != null) {
+      setKurs(normalizeKurs(seriesContext.kurs))
+    }
+  }, [props.timetable.id, seriesContext.kurs])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+
+    try {
+      window.sessionStorage.setItem(getKursStorageKey(props.timetable.id), String(normalizeKurs(kurs)))
+    } catch {
+      // ignore storage errors
+    }
+  }, [props.timetable.id, kurs])
 
   useEffect(() => {
     const planId = form.educPlanId
