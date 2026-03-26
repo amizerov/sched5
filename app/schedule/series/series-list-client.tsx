@@ -91,6 +91,10 @@ function formatOptionalName(value: unknown): string {
   return s || '—'
 }
 
+function getKursStorageKey(timetableId: number): string {
+  return `sched5.timetable.${timetableId}.kurs.v1`
+}
+
 export default function SeriesListClient() {
   const router = useRouter()
   const { state: seriesCtx, setState: setSeriesCtx } = useSeriesContext()
@@ -271,6 +275,16 @@ export default function SeriesListClient() {
               {activeTimetable ? (
                 <Link
                   href={`/schedule/timetable/${activeTimetable.id}`}
+                  onClick={() => {
+                    if (typeof window === 'undefined') return
+                    if (!seriesCtx.kurs) return
+
+                    try {
+                      window.sessionStorage.setItem(getKursStorageKey(activeTimetable.id), String(seriesCtx.kurs))
+                    } catch {
+                      // ignore storage errors
+                    }
+                  }}
                   className="text-gray-600 hover:text-gray-900 flex items-center"
                 >
                   ← Вернуться к расписанию  {activeTimetable?.name}

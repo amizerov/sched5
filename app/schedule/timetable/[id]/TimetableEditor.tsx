@@ -69,6 +69,11 @@ export default function TimetableEditorClient(props: {
 
     const storageKey = getKursStorageKey(props.timetable.id)
 
+    if (seriesContext.timetableId === props.timetable.id && seriesContext.kurs != null) {
+      setKurs(normalizeKurs(seriesContext.kurs))
+      return
+    }
+
     try {
       const stored = window.sessionStorage.getItem(storageKey)
       if (stored != null) {
@@ -82,7 +87,7 @@ export default function TimetableEditorClient(props: {
     if (seriesContext.kurs != null) {
       setKurs(normalizeKurs(seriesContext.kurs))
     }
-  }, [props.timetable.id, seriesContext.kurs])
+  }, [props.timetable.id, seriesContext.timetableId, seriesContext.kurs])
 
   useEffect(() => {
     if (typeof window === 'undefined') return
