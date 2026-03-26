@@ -36,6 +36,74 @@ function dedupeGroups(groups: GroupData[]): GroupData[] {
   return result;
 }
 
+async function loadPlanGroupsFallback(pool: Awaited<ReturnType<typeof getDbPool>>, params: GetGroupsParams): Promise<GroupData[]> {
+  if (!Number.isFinite(Number(params.planId)) || Number(params.planId) <= 0) return [];
+  if (!Number.isFinite(Number(params.yearEnter)) || Number(params.yearEnter) <= 0) return [];
+
+  const result = await pool.request()
+    .input('Nfirm', sql.Int, params.facultyId)
+    .input('Plan_ID', sql.Int, Number(params.planId))
+    .input('Year_Enter', sql.Int, Number(params.yearEnter))
+    .input('OnlyActive', sql.Bit, params.onlyActive !== false ? 1 : 0)
+    .query(`
+      WITH LatestStatus AS (
+        SELECT
+          s.FK_Entrant,
+          s.NFirm,
+          s.FK_Status_Type,
+          ROW_NUMBER() OVER (
+            PARTITION BY s.FK_Entrant
+            ORDER BY s.Status_Date DESC, s.PrK_Status DESC
+          ) AS rn
+        FROM dbo.Status s
+        WHERE s.NFirm = @Nfirm
+      )
+      SELECT
+        py.FK_Plan AS Plan_ID,
+        ep.Name_Plan AS Plan_Name,
+        gs.FK_Sub_Plan AS Sub_Plan_ID,
+        sp.Sub_Plan_Name AS Sub_Plan_Name,
+        gs.PrK_Group_Stud AS Group_ID,
+        gs.Group_Name,
+        py.Year_Enter,
+        CAST(NULL AS INT) AS Num_Term,
+        Active_Students = SUM(CASE WHEN ls.FK_Status_Type IN (1,2,3,4,5,9) THEN 1 ELSE 0 END)
+      FROM dbo.Plan_Year_Enter py
+      JOIN dbo.Educ_Plan ep
+        ON ep.Nfirm = py.Nfirm
+       AND ep.PrK_Plan = py.FK_Plan
+      JOIN dbo.Group_Stud gs
+        ON gs.Nfirm = py.Nfirm
+       AND gs.FK_Plan_Year = py.PrK_Plan_Year
+      LEFT JOIN dbo.Sub_Plan sp
+        ON sp.Nfirm = gs.Nfirm
+       AND sp.PrK_Sub_Plan = gs.FK_Sub_Plan
+      LEFT JOIN dbo.Entrant en
+        ON en.Nfirm = gs.Nfirm
+       AND en.FK_Group_Stud = gs.PrK_Group_Stud
+       AND en.Owner_Group = gs.Owner
+      LEFT JOIN LatestStatus ls
+        ON ls.FK_Entrant = en.PrK_Entrant
+       AND ls.rn = 1
+      WHERE py.Nfirm = @Nfirm
+        AND py.FK_Plan = @Plan_ID
+        AND py.Year_Enter = @Year_Enter
+      GROUP BY
+        py.FK_Plan,
+        ep.Name_Plan,
+        gs.FK_Sub_Plan,
+        sp.Sub_Plan_Name,
+        gs.PrK_Group_Stud,
+        gs.Group_Name,
+        py.Year_Enter
+      HAVING (@OnlyActive = 0)
+         OR (SUM(CASE WHEN ls.FK_Status_Type IN (1,2,3,4,5,9) THEN 1 ELSE 0 END) > 0)
+      ORDER BY gs.Group_Name
+    `);
+
+  return dedupeGroups(result.recordset as GroupData[]);
+}
+
 export async function getGroupsBySubject(params: GetGroupsParams): Promise<{
   success: boolean;
   groups?: GroupData[];
@@ -87,7 +155,7 @@ export async function getGroupsBySubject(params: GetGroupsParams): Promise<{
 
       const subPlanNumber = Number(subPlanMeta.recordset?.[0]?.Sub_Plan_Num);
       if (subPlanNumber === 0) {
-        groups = allGroups;
+        groups = await loadPlanGroupsFallback(pool, params);
       }
     }
 
