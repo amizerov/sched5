@@ -105,6 +105,7 @@ export interface SeriesData {
   semester: string
   weeks: number
   groups: string[]
+  groupIds?: Array<number | null>
   auditoriya: string
   prepods: string[]
   prepodIds?: Array<number | null>  // ID преподавателей по тем же индексам, что и prepods
@@ -150,6 +151,7 @@ export interface SeriesTemplateData {
   bellScheduleId?: number | null
   slots: SeriesTemplateSlot[]
   groups: string[]
+  groupIds?: Array<number | null>
 }
 
 /**
@@ -191,6 +193,19 @@ function normalizeTeacherName(value: unknown): string {
 }
 
 function parseTeacherId(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value > 0 ? Math.trunc(value) : null
+  }
+
+  if (typeof value === 'string') {
+    const n = Number.parseInt(value, 10)
+    return Number.isFinite(n) && n > 0 ? n : null
+  }
+
+  return null
+}
+
+function parseGroupId(value: unknown): number | null {
   if (typeof value === 'number') {
     return Number.isFinite(value) && value > 0 ? Math.trunc(value) : null
   }
@@ -350,6 +365,7 @@ export async function syncSeriesTemplate(
         .filter(Boolean)
     )
   )
+  const groupIds = (template.groupIds ?? []).map((groupId) => parseGroupId(groupId))
 
   await transaction
     .request()
@@ -437,25 +453,44 @@ export async function syncSeriesTemplate(
       `)
   }
 
-  for (const groupName of groups) {
+  for (const [index, groupName] of groups.entries()) {
+    const groupId = groupIds[index] ?? null
+
     await transaction
       .request()
       .input('series_id', sql.Int, seriesId)
+      .input('group_id', sql.Int, groupId)
       .input('group_name', sql.NVarChar(120), groupName)
       .query(`
         IF OBJECT_ID(N'msu_sched.dbo.v_Series_Group') IS NOT NULL
            AND OBJECT_ID(N'msu_sched.dbo.Group', N'U') IS NOT NULL
         BEGIN
-          INSERT INTO msu_sched.dbo.v_Series_Group (series_id, group_id)
-          SELECT @series_id, g.id
-          FROM msu_sched.dbo.[Group] g
-          WHERE g.Name = @group_name
-            AND NOT EXISTS (
-              SELECT 1
-              FROM msu_sched.dbo.v_Series_Group x
-              WHERE x.series_id = @series_id
-                AND x.group_id = g.id
-            );
+          IF @group_id IS NOT NULL
+          BEGIN
+            INSERT INTO msu_sched.dbo.v_Series_Group (series_id, group_id)
+            SELECT @series_id, g.id
+            FROM msu_sched.dbo.[Group] g
+            WHERE g.id = @group_id
+              AND NOT EXISTS (
+                SELECT 1
+                FROM msu_sched.dbo.v_Series_Group x
+                WHERE x.series_id = @series_id
+                  AND x.group_id = g.id
+              );
+          END
+          ELSE
+          BEGIN
+            INSERT INTO msu_sched.dbo.v_Series_Group (series_id, group_id)
+            SELECT @series_id, g.id
+            FROM msu_sched.dbo.[Group] g
+            WHERE g.Name = @group_name
+              AND NOT EXISTS (
+                SELECT 1
+                FROM msu_sched.dbo.v_Series_Group x
+                WHERE x.series_id = @series_id
+                  AND x.group_id = g.id
+              );
+          END
         END
       `)
   }

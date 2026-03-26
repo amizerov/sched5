@@ -34,6 +34,7 @@ interface ScheduleFormData {
   semester: string
   weeks: number // Количество недель в семестре
   groups: string[]
+  groupIds: Array<number | null>
   auditoriya: string
   prepods: string[]
   prepodIds: Array<number | null> // Храним ID по тем же индексам, что и имена преподавателей
@@ -195,6 +196,7 @@ function ScheduleContent() {
     semester: 'Осенний',
     weeks: 18, // По умолчанию 18 недель
     groups: [],
+    groupIds: [],
     auditoriya: '',
     prepods: [],
     prepodIds: [],
@@ -300,7 +302,8 @@ function ScheduleContent() {
           weeks: loadedWeeks,
           prepods: data.series.prepods || prev.prepods,
           prepodIds: data.series.prepodIds || prev.prepodIds,
-          groups: data.series.groups?.length ? data.series.groups : prev.groups
+          groups: data.series.groups?.length ? data.series.groups : prev.groups,
+          groupIds: data.series.groupIds?.length ? data.series.groupIds : prev.groupIds
         }))
 
         setSelectedBellSchedule(nextBellScheduleId)
@@ -487,11 +490,14 @@ function ScheduleContent() {
 
   const removeGroup = (group: string) => {
     setFormData(prev => {
+      const groupIndex = prev.groups.indexOf(group)
       const nextGroups = prev.groups.filter(g => g !== group)
+      const nextGroupIds = groupIndex >= 0 ? prev.groupIds.filter((_, index) => index !== groupIndex) : prev.groupIds
       setLessonRecords(current => current.map((lesson) => ({ ...lesson, groups: [...nextGroups] })))
       return {
         ...prev,
-        groups: nextGroups
+        groups: nextGroups,
+        groupIds: nextGroupIds
       }
     })
   }
@@ -756,6 +762,7 @@ function ScheduleContent() {
       semester: formData.semester,
       weeks: formData.weeks,
       groups: formData.groups,
+      groupIds: formData.groupIds,
       auditoriya: formData.auditoriya,
       prepods: formData.prepods,
       prepodIds: formData.prepodIds,
@@ -784,7 +791,8 @@ function ScheduleContent() {
       endDate: termDates?.success ? termDates.endDate : null,
       bellScheduleId: selectedBellSchedule,
       slots,
-      groups: [...formData.groups]
+      groups: [...formData.groups],
+      groupIds: [...formData.groupIds]
     }
   }
 
@@ -819,6 +827,7 @@ function ScheduleContent() {
               semestr: formData.semester === 'Осенний' ? 1 : formData.semester === 'Весенний' ? 2 : null,
               subjectId: formData.subjectId ?? null,
               groups: [...formData.groups],
+              groupIds: [...formData.groupIds],
               weeksCount: formData.weeks,
               startDate: templatePayload.startDate,
               endDate: templatePayload.endDate,
@@ -1253,15 +1262,17 @@ function ScheduleContent() {
             const courseNumber = parseInt(formData.course.replace(/\D/g, '')); // "1-ый" -> 1
             return currentYear - courseNumber + 1;
           })()}
-          onSelect={(group) => {
+          onSelect={(group, groupData) => {
             // Добавляем сразу в список, если еще нет
             if (!formData.groups.includes(group)) {
               setFormData(prev => {
                 const nextGroups = [...prev.groups, group]
+                const nextGroupIds = [...prev.groupIds, groupData?.Group_ID ?? null]
                 setLessonRecords(current => current.map((lesson) => ({ ...lesson, groups: [...nextGroups] })))
                 return {
                   ...prev,
-                  groups: nextGroups
+                  groups: nextGroups,
+                  groupIds: nextGroupIds
                 }
               });
             }

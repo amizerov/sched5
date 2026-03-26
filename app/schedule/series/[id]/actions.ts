@@ -33,6 +33,7 @@ export interface SeriesEditorData {
     prepods?: string[]
     prepodIds?: Array<number | null>
     groups?: string[]
+    groupIds?: Array<number | null>
     weeksCount?: number | null
     startDate?: string | null
     endDate?: string | null
@@ -409,7 +410,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         IF OBJECT_ID(N'${MSU_SCHED}.v_Series_Group') IS NOT NULL
            AND OBJECT_ID(N'${MSU_SCHED}.Group', N'U') IS NOT NULL
         BEGIN
-          SELECT g.Name AS group_name
+          SELECT g.id AS group_id, g.Name AS group_name
           FROM ${MSU_SCHED}.v_Series_Group sg
           JOIN ${MSU_SCHED}.[Group] g ON g.id = sg.group_id
           WHERE sg.series_id = @series_id
@@ -417,7 +418,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         END
         ELSE
         BEGIN
-          SELECT CAST(NULL AS NVARCHAR(120)) AS group_name WHERE 1 = 0
+          SELECT CAST(NULL AS INT) AS group_id, CAST(NULL AS NVARCHAR(120)) AS group_name WHERE 1 = 0
         END
         `
       )
@@ -519,6 +520,9 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
           .filter(Boolean)
       )
     )
+    const seriesGroupIds = (seriesGroupRes.recordset || [])
+      .map((groupRow: any) => groupRow?.group_id == null ? null : Number(groupRow.group_id))
+      .filter((groupId: number | null): groupId is number => Number.isFinite(groupId ?? NaN) && (groupId ?? 0) > 0)
 
     const lessons: LessonRecord[] = (lessonsRes.recordset || []).map((r: any) => ({
       id: String(r.id),
@@ -556,6 +560,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         prepods: seriesPrepods.map((teacher) => teacher.name),
         prepodIds: seriesPrepods.map((teacher) => teacher.id),
         groups: seriesGroups,
+        groupIds: seriesGroupIds,
         weeksCount: metaRow?.weeks_count == null ? null : Number(metaRow.weeks_count),
         startDate: metaRow?.start_date ? toIsoDate(metaRow.start_date) : null,
         endDate: metaRow?.end_date ? toIsoDate(metaRow.end_date) : null,
@@ -590,6 +595,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         prepods: [],
         prepodIds: [],
         groups: [],
+        groupIds: [],
         weeksCount: null,
         startDate: null,
         endDate: null,
@@ -698,7 +704,8 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
             endDate: data.series.endDate ?? null,
             bellScheduleId: data.series.bellScheduleId ?? null,
             slots: data.templateSlots ?? [],
-            groups: data.series.groups ?? []
+            groups: data.series.groups ?? [],
+            groupIds: data.series.groupIds ?? []
           }
         : null
     })
