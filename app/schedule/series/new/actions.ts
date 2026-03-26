@@ -152,6 +152,8 @@ export interface SeriesTemplateData {
   slots: SeriesTemplateSlot[]
   groups: string[]
   groupIds?: Array<number | null>
+  facultetId?: number | null
+  kursNumber?: number | null
 }
 
 /**
@@ -216,6 +218,99 @@ function parseGroupId(value: unknown): number | null {
   }
 
   return null
+}
+
+async function resolveSchedFacultetIdByNFirm(transaction: sql.Transaction, nFirm: number | null | undefined): Promise<number | null> {
+  const normalized = Number(nFirm)
+  if (!Number.isFinite(normalized) || normalized <= 0) return null
+
+  const res = await transaction
+    .request()
+    .input('nFirm', sql.Int, normalized)
+    .query(`
+      SELECT TOP 1 id
+      FROM msu_sched.dbo.Facultet
+      WHERE NFirm = @nFirm
+    `)
+
+  const id = Number(res.recordset?.[0]?.id)
+  return Number.isFinite(id) && id > 0 ? id : null
+}
+
+async function ensureSeriesGroupRef(
+  transaction: sql.Transaction,
+  args: {
+    sourceGroupId: number
+    groupName: string
+    nFirm?: number | null
+    kursNumber?: number | null
+  }
+): Promise<number> {
+  const schedFacultetId = await resolveSchedFacultetIdByNFirm(transaction, args.nFirm ?? null)
+  const normalizedKurs = Number.isFinite(Number(args.kursNumber)) && Number(args.kursNumber) > 0
+    ? Math.trunc(Number(args.kursNumber))
+    : null
+
+  const result = await transaction
+    .request()
+    .input('gid', sql.Int, args.sourceGroupId)
+    .input('Name', sql.NVarChar(120), args.groupName)
+    .input('facultet_id', sql.Int, schedFacultetId)
+    .input('kurs', sql.Int, normalizedKurs)
+    .query(`
+      IF COL_LENGTH(N'msu_sched.dbo.[Group]', N'gid') IS NULL
+      BEGIN
+        THROW 50000, 'Column msu_sched.dbo.[Group].gid is required for group sync', 1;
+      END;
+
+      DECLARE @existing_id INT;
+
+      SELECT TOP 1 @existing_id = id
+      FROM msu_sched.dbo.[Group]
+      WHERE gid = @gid;
+
+      IF @existing_id IS NOT NULL
+      BEGIN
+        UPDATE msu_sched.dbo.[Group]
+        SET [Name] = @Name,
+            facultet_id = COALESCE(@facultet_id, facultet_id),
+            kurs = COALESCE(@kurs, kurs)
+        OUTPUT INSERTED.id AS id
+        WHERE id = @existing_id;
+      END
+      ELSE
+      BEGIN
+        DECLARE @is_identity BIT = CASE
+          WHEN COLUMNPROPERTY(OBJECT_ID(N'msu_sched.dbo.[Group]'), N'id', 'IsIdentity') = 1 THEN 1
+          ELSE 0
+        END;
+
+        IF @is_identity = 1
+        BEGIN
+          INSERT INTO msu_sched.dbo.[Group] ([gid], [Name], [facultet_id], [kurs], [potok], [studsCnt], [type_id])
+          OUTPUT INSERTED.id AS id
+          VALUES (@gid, @Name, @facultet_id, @kurs, 0, 0, 1);
+        END
+        ELSE
+        BEGIN
+          DECLARE @next_id INT;
+
+          SELECT @next_id = ISNULL(MAX(id), 0) + 1
+          FROM msu_sched.dbo.[Group] WITH (UPDLOCK, HOLDLOCK);
+
+          INSERT INTO msu_sched.dbo.[Group] (id, [gid], [Name], [facultet_id], [kurs], [potok], [studsCnt], [type_id])
+          OUTPUT INSERTED.id AS id
+          VALUES (@next_id, @gid, @Name, @facultet_id, @kurs, 0, 0, 1);
+        END
+      END
+    `)
+
+  const schedGroupId = Number(result.recordset?.[0]?.id)
+  if (!Number.isFinite(schedGroupId) || schedGroupId <= 0) {
+    throw new Error(`Не удалось синхронизировать группу "${args.groupName}" (gid=${args.sourceGroupId})`)
+  }
+
+  return schedGroupId
 }
 
 export async function ensureTeacherRefs(
@@ -456,41 +551,30 @@ export async function syncSeriesTemplate(
   for (const [index, groupName] of groups.entries()) {
     const groupId = groupIds[index] ?? null
 
+    if (!groupId) continue
+
+    const schedGroupId = await ensureSeriesGroupRef(transaction, {
+      sourceGroupId: groupId,
+      groupName,
+      nFirm: template.facultetId ?? null,
+      kursNumber: template.kursNumber ?? null
+    })
+
     await transaction
       .request()
       .input('series_id', sql.Int, seriesId)
-      .input('group_id', sql.Int, groupId)
-      .input('group_name', sql.NVarChar(120), groupName)
+      .input('group_id', sql.Int, schedGroupId)
       .query(`
         IF OBJECT_ID(N'msu_sched.dbo.v_Series_Group') IS NOT NULL
-           AND OBJECT_ID(N'msu_sched.dbo.Group', N'U') IS NOT NULL
         BEGIN
-          IF @group_id IS NOT NULL
-          BEGIN
-            INSERT INTO msu_sched.dbo.v_Series_Group (series_id, group_id)
-            SELECT @series_id, g.id
-            FROM msu_sched.dbo.[Group] g
-            WHERE g.id = @group_id
-              AND NOT EXISTS (
-                SELECT 1
-                FROM msu_sched.dbo.v_Series_Group x
-                WHERE x.series_id = @series_id
-                  AND x.group_id = g.id
-              );
-          END
-          ELSE
-          BEGIN
-            INSERT INTO msu_sched.dbo.v_Series_Group (series_id, group_id)
-            SELECT @series_id, g.id
-            FROM msu_sched.dbo.[Group] g
-            WHERE g.Name = @group_name
-              AND NOT EXISTS (
-                SELECT 1
-                FROM msu_sched.dbo.v_Series_Group x
-                WHERE x.series_id = @series_id
-                  AND x.group_id = g.id
-              );
-          END
+          INSERT INTO msu_sched.dbo.v_Series_Group (series_id, group_id)
+          SELECT @series_id, @group_id
+          WHERE NOT EXISTS (
+            SELECT 1
+            FROM msu_sched.dbo.v_Series_Group x
+            WHERE x.series_id = @series_id
+              AND x.group_id = @group_id
+          );
         END
       `)
   }

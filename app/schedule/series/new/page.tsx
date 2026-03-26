@@ -792,7 +792,9 @@ function ScheduleContent() {
       bellScheduleId: selectedBellSchedule,
       slots,
       groups: [...formData.groups],
-      groupIds: [...formData.groupIds]
+      groupIds: [...formData.groupIds],
+      facultetId: formData.facultetId,
+      kursNumber: Number.parseInt(formData.course.replace(/\D/g, ''), 10) || null
     }
   }
 
@@ -821,6 +823,7 @@ function ScheduleContent() {
               hours: formData.hours,
               timetableId: seriesCtx.timetableId ?? null,
               educPlanId: formData.educPlanId ?? null,
+              facultetId: formData.facultetId,
               typeBusinessId: formData.typeBusiness,
               kursNumber: Number.parseInt(formData.course.replace(/\D/g, ''), 10) || null,
               academicYearStart: Number.parseInt(formData.year.split('-')[0], 10) || null,

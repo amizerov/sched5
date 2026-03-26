@@ -25,6 +25,7 @@ export interface SeriesEditorData {
     subPlanId?: number | null
     subPlanName?: string | null
     typeBusinessId?: number | null
+    facultetId?: number | null
     kursNumber?: number | null
     academicYearStart?: number | null
     semestr?: Semestr | null
@@ -255,6 +256,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
           ${metadataColumns.kurs ? 's.kurs          AS kurs_number,' : 'CAST(NULL AS INT) AS kurs_number,'}
           ${metadataColumns.typeBusinessId ? 's.type_business_id AS type_business_id,' : 'CAST(NULL AS INT) AS type_business_id,'}
           ${metadataColumns.educYearStart ? 's.educ_year_start  AS educ_year_start,' : 'CAST(NULL AS INT) AS educ_year_start,'}
+          t.facultet_id  AS facultet_id,
           t.academic_year AS academic_year,
           t.period_name   AS period_name
         FROM ${MSU_SCHED}.Series s
@@ -408,9 +410,9 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
       .query(
         `
         IF OBJECT_ID(N'${MSU_SCHED}.v_Series_Group') IS NOT NULL
-           AND OBJECT_ID(N'${MSU_SCHED}.Group', N'U') IS NOT NULL
+           AND OBJECT_ID(N'${MSU_SCHED}.[Group]', N'U') IS NOT NULL
         BEGIN
-          SELECT g.id AS group_id, g.Name AS group_name
+          SELECT COALESCE(g.gid, g.id) AS group_id, g.Name AS group_name
           FROM ${MSU_SCHED}.v_Series_Group sg
           JOIN ${MSU_SCHED}.[Group] g ON g.id = sg.group_id
           WHERE sg.series_id = @series_id
@@ -552,6 +554,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         subPlanId: Number.isFinite(subPlanId as number) ? (subPlanId as number) : null,
         subPlanName,
         typeBusinessId: Number.isFinite(typeBusinessId as number) ? (typeBusinessId as number) : null,
+        facultetId: row?.facultet_id == null ? null : Number(row.facultet_id),
         kursNumber: Number.isFinite(kursNumber as number) ? (kursNumber as number) : null,
         academicYearStart,
         semestr,
@@ -705,7 +708,9 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
             bellScheduleId: data.series.bellScheduleId ?? null,
             slots: data.templateSlots ?? [],
             groups: data.series.groups ?? [],
-            groupIds: data.series.groupIds ?? []
+            groupIds: data.series.groupIds ?? [],
+            facultetId: data.series.facultetId ?? null,
+            kursNumber: data.series.kursNumber ?? null
           }
         : null
     })
