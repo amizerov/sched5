@@ -280,28 +280,9 @@ async function ensureSeriesGroupRef(
       END
       ELSE
       BEGIN
-        DECLARE @is_identity BIT = CASE
-          WHEN COLUMNPROPERTY(OBJECT_ID(N'msu_sched.dbo.[Group]'), N'id', 'IsIdentity') = 1 THEN 1
-          ELSE 0
-        END;
-
-        IF @is_identity = 1
-        BEGIN
-          INSERT INTO msu_sched.dbo.[Group] ([gid], [Name], [facultet_id], [kurs], [potok], [studsCnt], [type_id])
-          OUTPUT INSERTED.id AS id
-          VALUES (@gid, @Name, @facultet_id, @kurs, 0, 0, 1);
-        END
-        ELSE
-        BEGIN
-          DECLARE @next_id INT;
-
-          SELECT @next_id = ISNULL(MAX(id), 0) + 1
-          FROM msu_sched.dbo.[Group] WITH (UPDLOCK, HOLDLOCK);
-
-          INSERT INTO msu_sched.dbo.[Group] (id, [gid], [Name], [facultet_id], [kurs], [potok], [studsCnt], [type_id])
-          OUTPUT INSERTED.id AS id
-          VALUES (@next_id, @gid, @Name, @facultet_id, @kurs, 0, 0, 1);
-        END
+        INSERT INTO msu_sched.dbo.[Group] ([gid], [Name], [facultet_id], [kurs], [potok], [studsCnt], [type_id])
+        OUTPUT INSERTED.id AS id
+        VALUES (@gid, @Name, @facultet_id, @kurs, 0, 0, 1);
       END
     `)
 
