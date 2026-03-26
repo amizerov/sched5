@@ -22,6 +22,20 @@ export interface GetGroupsParams {
   onlyActive?: boolean;   // только активные студенты
 }
 
+function dedupeGroups(groups: GroupData[]): GroupData[] {
+  const seen = new Set<string>();
+  const result: GroupData[] = [];
+
+  for (const group of groups) {
+    const key = `${group.Group_ID}|${group.Group_Name}|${group.Year_Enter}|${group.Num_Term}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(group);
+  }
+
+  return result;
+}
+
 export async function getGroupsBySubject(params: GetGroupsParams): Promise<{
   success: boolean;
   groups?: GroupData[];
@@ -56,11 +70,26 @@ export async function getGroupsBySubject(params: GetGroupsParams): Promise<{
     console.log('[lib/groups] SQL выполнен, получено записей:', result.recordset.length);
     console.log('[lib/groups] Данные групп:', result.recordset);
 
-    const allGroups = result.recordset as GroupData[];
+    const allGroups = dedupeGroups(result.recordset as GroupData[]);
     const normalizedSubPlanId = Number(params.subPlanId);
-    const groups = Number.isFinite(normalizedSubPlanId) && normalizedSubPlanId > 0
+    let groups = Number.isFinite(normalizedSubPlanId) && normalizedSubPlanId > 0
       ? allGroups.filter((group) => Number(group.Sub_Plan_ID) === normalizedSubPlanId)
       : allGroups;
+
+    if (Number.isFinite(normalizedSubPlanId) && normalizedSubPlanId > 0 && groups.length === 0) {
+      const subPlanMeta = await pool.request()
+        .input('Sub_Plan_ID', sql.Int, normalizedSubPlanId)
+        .query(`
+          SELECT TOP 1 Sub_Plan_Num
+          FROM dbo.Sub_Plan
+          WHERE PrK_Sub_Plan = @Sub_Plan_ID
+        `);
+
+      const subPlanNumber = Number(subPlanMeta.recordset?.[0]?.Sub_Plan_Num);
+      if (subPlanNumber === 0) {
+        groups = allGroups;
+      }
+    }
 
     return {
       success: true,
