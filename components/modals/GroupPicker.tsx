@@ -41,8 +41,8 @@ export default function GroupPicker({
 
   // Загрузка групп из БД при изменении параметров
   useEffect(() => {
-    if (!isOpen || !facultyId || !subjectId) {
-      console.log('GroupPicker: пропуск загрузки', { isOpen, facultyId, subjectId });
+    if (!isOpen || !facultyId || (!subjectId && !planId)) {
+      console.log('GroupPicker: пропуск загрузки', { isOpen, facultyId, subjectId, planId });
       return;
     }
     

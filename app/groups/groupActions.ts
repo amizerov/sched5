@@ -8,7 +8,7 @@ import { getGroupsBySubject, GroupData } from '@/lib/groups';
  */
 export async function fetchGroupsBySubject(
   facultyId: number,
-  subjectId: number,
+  subjectId?: number,
   yearEnter?: number,
   planId?: number,
   subPlanId?: number,

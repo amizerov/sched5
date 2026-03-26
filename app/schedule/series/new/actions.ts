@@ -444,7 +444,7 @@ export async function syncSeriesTemplate(
       .input('group_name', sql.NVarChar(120), groupName)
       .query(`
         IF OBJECT_ID(N'msu_sched.dbo.v_Series_Group') IS NOT NULL
-           AND OBJECT_ID(N'msu_sched.dbo.[Group]') IS NOT NULL
+           AND OBJECT_ID(N'msu_sched.dbo.Group', N'U') IS NOT NULL
         BEGIN
           INSERT INTO msu_sched.dbo.v_Series_Group (series_id, group_id)
           SELECT @series_id, g.id
