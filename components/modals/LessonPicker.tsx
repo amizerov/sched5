@@ -30,6 +30,7 @@ export interface LessonPickerProps {
   studyYear?: string;
   semester?: string;
   typeBusinessId?: number; // Тип бизнеса (1 - бакалавр, 2 - магистр, 3 - специалист)
+  formEducId?: number;
   subPlanId?: number;
 }
 
@@ -58,6 +59,7 @@ export default function LessonPicker({
   studyYear,
   semester,
   typeBusinessId = 1,
+  formEducId,
   subPlanId
 }: LessonPickerProps) {
   const [windowState, setWindowState] = useState<WindowState>(DEFAULT_STATE);
@@ -589,6 +591,7 @@ export default function LessonPicker({
         studyYear={studyYear}
         semester={semester}
         typeBusinessId={typeBusinessId}
+        formEducId={formEducId}
         subPlanId={subPlanId}
       />
 

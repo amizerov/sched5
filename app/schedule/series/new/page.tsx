@@ -925,11 +925,20 @@ function ScheduleContent() {
           <h1 className="text-3xl font-bold text-gray-900">
             {isEditMode ? 'Редактирование шаблона серии' : 'Создание серии занятий'}
           </h1>
-          <p className="text-sm text-gray-600 mt-1">Факультет: {formData.facultet}</p>
+          <p className="text-sm text-gray-600 mt-1">
+            Факультет:{' '}
+            <span className="font-medium text-gray-900">{formData.facultet}</span>
+            {formData.facultetId > 0 ? <span className="text-gray-500"> (ID: {formData.facultetId})</span> : null}
+          </p>
           <p className="text-sm text-gray-600 mt-1">
             Учебный план:{' '}
             <span className="font-medium text-gray-900">{seriesCtx.educPlanName ?? '—'}</span>
             {seriesCtx.educPlanId != null ? <span className="text-gray-500"> (ID: {seriesCtx.educPlanId})</span> : null}
+          </p>
+          <p className="text-sm text-gray-600 mt-1">
+            Подплан:{' '}
+            <span className="font-medium text-gray-900">{seriesCtx.subPlanName ?? '—'}</span>
+            {seriesCtx.subPlanId != null ? <span className="text-gray-500"> (ID: {seriesCtx.subPlanId})</span> : null}
           </p>
         </div>
 
@@ -1198,6 +1207,7 @@ function ScheduleContent() {
           studyYear={formData.year}
           semester={formData.semester}
           typeBusinessId={formData.typeBusiness}
+          formEducId={seriesCtx.formEducId ?? undefined}
           subPlanId={seriesCtx.subPlanId ?? undefined}
         />
 
@@ -1275,6 +1285,7 @@ function ScheduleContent() {
         studyYear={formData.year}
         semester={formData.semester}
         typeBusinessId={formData.typeBusiness}
+        formEducId={seriesCtx.formEducId ?? undefined}
         subPlanId={seriesCtx.subPlanId ?? undefined}
       />
 

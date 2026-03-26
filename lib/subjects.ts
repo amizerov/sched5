@@ -28,6 +28,7 @@ export async function getSubjects(
   yearStudy: number,
   semester: number,
   typeBusinessId: number = 1,
+  formEducId?: number,
   subPlanId?: number
 ): Promise<{ success: boolean; subjects?: Subject[]; error?: string }> {
   try {
@@ -37,6 +38,7 @@ export async function getSubjects(
       yearStudy,
       semester,
       typeBusinessId,
+      formEducId,
       subPlanId
     });
 
@@ -48,48 +50,11 @@ export async function getSubjects(
     request.input('Year_Study', sql.Int, yearStudy);
     request.input('Semester', sql.Int, semester);
     request.input('Fk_Type', sql.Int, typeBusinessId);
+    request.input('Fk_Form_Educ', sql.Int, Number.isFinite(Number(formEducId)) && Number(formEducId) > 0 ? Number(formEducId) : null);
+    request.input('Sub_Plan_ID', sql.Int, Number.isFinite(Number(subPlanId)) && Number(subPlanId) > 0 ? Number(subPlanId) : null);
 
     const result = await request.execute('am_GetSubjLoadsWithGroups');
-    let subjects = (result.recordset || []) as Subject[];
-
-    const normalizedSubPlanId = Number(subPlanId);
-    if (Number.isFinite(normalizedSubPlanId) && normalizedSubPlanId > 0 && subjects.length > 0) {
-      try {
-        const subPlanRes = await pool
-          .request()
-          .input('subPlanId', sql.Int, normalizedSubPlanId)
-          .query(`
-            SELECT TOP 1 Sub_Plan_Name AS subPlanName
-            FROM dbo.Sub_Plan
-            WHERE PrK_Sub_Plan = @subPlanId
-          `);
-
-        const subPlanName = String(subPlanRes.recordset?.[0]?.subPlanName ?? '').trim();
-        if (subPlanName) {
-          subjects = subjects.filter((subject) => {
-            const subjectSubPlanId = Number(subject.Sub_Plan_ID);
-            if (Number.isFinite(subjectSubPlanId) && subjectSubPlanId === normalizedSubPlanId) {
-              return true;
-            }
-
-            const singleName = String(subject.Sub_Plan_Name ?? '').trim();
-            if (singleName && singleName === subPlanName) {
-              return true;
-            }
-
-            const combinedNames = String(subject.Sub_Plan_Names ?? '');
-            if (!combinedNames) return false;
-
-            return combinedNames
-              .split(',')
-              .map((value) => value.trim())
-              .includes(subPlanName);
-          });
-        }
-      } catch (subPlanError) {
-        console.error('Ошибка фильтрации предметов по подплану:', subPlanError);
-      }
-    }
+    const subjects = (result.recordset || []) as Subject[];
     
     return {
       success: true,

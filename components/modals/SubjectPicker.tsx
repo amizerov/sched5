@@ -16,6 +16,7 @@ interface SubjectPickerProps {
   studyYear?: string;
   semester?: string;
   typeBusinessId?: number; // Тип бизнеса (1 - бакалавр, 2 - магистр, 3 - специалист)
+  formEducId?: number;
   subPlanId?: number;
 }
 
@@ -30,6 +31,7 @@ export default function SubjectPicker({
   studyYear,
   semester,
   typeBusinessId = 1,
+  formEducId,
   subPlanId
 }: SubjectPickerProps) {
   const [dbSubjects, setDbSubjects] = useState<Subject[]>([]);
@@ -53,7 +55,7 @@ export default function SubjectPicker({
         // Преобразуем семестр в число (1 или 2)
         const semesterNumber = semester.toLowerCase().includes('осенний') ? 1 : 2;
         
-        const result = await getSubjects(facultyId, yearEnter, currentYear, semesterNumber, typeBusinessId, subPlanId);
+        const result = await getSubjects(facultyId, yearEnter, currentYear, semesterNumber, typeBusinessId, formEducId, subPlanId);
         
         if (result.success && result.subjects) {
           console.log('Загруженные предметы:', result.subjects.length, 'предметов');
@@ -79,7 +81,7 @@ export default function SubjectPicker({
     };
     
     loadSubjects();
-  }, [isOpen, facultyId, course, studyYear, semester, typeBusinessId, subPlanId]);
+  }, [isOpen, facultyId, course, studyYear, semester, typeBusinessId, formEducId, subPlanId]);
 
   // Определяем, какие предметы использовать
   let subjectsToUse: string[] = [];
