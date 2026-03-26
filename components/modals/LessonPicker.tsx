@@ -615,6 +615,7 @@ export default function LessonPicker({
           selectRoom(room);
           setIsRoomPickerOpen(false);
         }}
+        facultyId={facultyId}
       />
 
       {/* GroupPicker */}

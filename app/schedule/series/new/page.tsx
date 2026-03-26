@@ -1298,6 +1298,7 @@ function ScheduleContent() {
         isOpen={isAuditoriumModalOpen}
         onClose={handleAuditoriumModalClose}
         onSelect={handleAuditoriumSelect}
+        facultyId={formData.facultetId}
       />
 
       {/* Компоненты уведомлений */}
