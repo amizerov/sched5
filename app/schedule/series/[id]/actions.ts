@@ -55,6 +55,40 @@ function toDateTime(date: string, time: string): Date {
   return new Date(`${date}T${time}:00`)
 }
 
+function getWeekdayIndex(date: string): number | null {
+  const value = new Date(`${date}T00:00:00`)
+  if (Number.isNaN(value.getTime())) return null
+  return (value.getDay() + 6) % 7
+}
+
+function resolveRoomIdForLesson(lesson: LessonRecord, templateSlots: SeriesTemplateSlot[] | null | undefined): number {
+  const day = getWeekdayIndex(lesson.date)
+  const normalizedAuditoriya = String(lesson.auditoriya ?? '').trim()
+
+  const exactSlot = (templateSlots ?? []).find((slot) => {
+    if (!Number.isFinite(slot.roomId as number) || Number(slot.roomId) <= 0) return false
+    if (day == null || slot.day !== day) return false
+    return slot.startTime === lesson.startTime && slot.endTime === lesson.endTime
+  })
+
+  if (exactSlot?.roomId && Number.isFinite(exactSlot.roomId) && exactSlot.roomId > 0) {
+    return Number(exactSlot.roomId)
+  }
+
+  const auditoriumMatch = normalizedAuditoriya
+    ? (templateSlots ?? []).find((slot) => {
+        if (!Number.isFinite(slot.roomId as number) || Number(slot.roomId) <= 0) return false
+        return String(slot.auditoriya ?? '').trim() === normalizedAuditoriya
+      })
+    : null
+
+  if (auditoriumMatch?.roomId && Number.isFinite(auditoriumMatch.roomId) && auditoriumMatch.roomId > 0) {
+    return Number(auditoriumMatch.roomId)
+  }
+
+  return 1
+}
+
 function toIsoDate(dateValue: any): string {
   const d = dateValue instanceof Date ? dateValue : new Date(dateValue)
   if (Number.isNaN(d.getTime())) return ''
@@ -729,14 +763,13 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           `)
         }
       } else {
-        // Вставка новой записи: минимально обязательные поля
-        // prepod_id/room_id/paraNum пока не вычисляем из UI (нет id)
+        const resolvedRoomId = resolveRoomIdForLesson(lesson, data.templateSlots)
         const insertRes = await tx
           .request()
           .input('series_id', sql.Int, idNum)
           .input('prepod_id', sql.Int, mainLessonTeacherId)
           .input('classType_id', sql.Int, classTypeId)
-          .input('room_id', sql.Int, null)
+          .input('room_id', sql.Int, resolvedRoomId)
           .input('paraNum', sql.Int, null)
           .input('startDt', sql.DateTime, startDt)
           .input('endDt', sql.DateTime, endDt)

@@ -136,7 +136,8 @@ function buildWeekTemplateFromTemplateSlots(templateSlots: SeriesTemplateSlot[])
       day: templateSlot.day,
       slot: templateSlot.slot,
       isSelected: true,
-      auditoriya: templateSlot.auditoriya || undefined
+      auditoriya: templateSlot.auditoriya || undefined,
+      roomId: templateSlot.roomId ?? null
     }
   }
 
@@ -580,10 +581,12 @@ function ScheduleContent() {
         // Если слот уже выбран и аудитория не передана, снимаем выбор
         newTemplate[day][slot].isSelected = false
         newTemplate[day][slot].auditoriya = undefined
+        newTemplate[day][slot].roomId = null
       } else if (auditoriya) {
         // Если передана аудитория, устанавливаем ее
         newTemplate[day][slot].isSelected = true
         newTemplate[day][slot].auditoriya = auditoriya
+        newTemplate[day][slot].roomId = undefined
       }
       return newTemplate
     })
@@ -771,7 +774,8 @@ function ScheduleContent() {
         paraNumId: slot.slot + 1,
         startTime: currentTimeSlots[slot.slot]?.startTime || '',
         endTime: currentTimeSlots[slot.slot]?.endTime || '',
-        auditoriya: slot.auditoriya || ''
+        auditoriya: slot.auditoriya || '',
+        roomId: slot.roomId ?? null
       }))
 
     return {

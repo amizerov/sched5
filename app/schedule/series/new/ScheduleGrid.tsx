@@ -5,6 +5,7 @@ export interface ScheduleSlot {
   slot: number // 0-5 (1-6 пары)
   isSelected: boolean
   auditoriya?: string // Выбранная аудитория для этого слота
+  roomId?: number | null
 }
 
 export interface TimeSlot {
