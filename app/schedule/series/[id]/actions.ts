@@ -888,8 +888,29 @@ export async function deleteSeries(seriesId: string): Promise<{ success: boolean
           FROM ${MSU_SCHED}.v_Schedule_Prepod sp
           INNER JOIN (VALUES ${valuesSql}) AS keep_ids(id) ON keep_ids.id = sp.schedule_id;
         END
+
+        IF OBJECT_ID(N'${MSU_SCHED}.Schedule_Prepod', N'U') IS NOT NULL
+        BEGIN
+          DELETE sp
+          FROM ${MSU_SCHED}.Schedule_Prepod sp
+          INNER JOIN (VALUES ${valuesSql}) AS keep_ids(id) ON keep_ids.id = sp.schedule_id;
+        END
       `)
     }
+
+    await tx.request().input('series_id', sql.Int, idNum).query(`
+      IF OBJECT_ID(N'${MSU_SCHED}.v_Series_Group', N'U') IS NOT NULL
+      BEGIN
+        DELETE FROM ${MSU_SCHED}.v_Series_Group
+        WHERE series_id = @series_id;
+      END
+
+      IF OBJECT_ID(N'${MSU_SCHED}.Series_Group', N'U') IS NOT NULL
+      BEGIN
+        DELETE FROM ${MSU_SCHED}.Series_Group
+        WHERE series_id = @series_id;
+      END
+    `)
 
     await tx.request().input('series_id', sql.Int, idNum).query(`
       DELETE FROM ${MSU_SCHED}.Schedule
@@ -900,6 +921,12 @@ export async function deleteSeries(seriesId: string): Promise<{ success: boolean
       IF OBJECT_ID(N'${MSU_SCHED}.v_Prepod_Series', N'U') IS NOT NULL
       BEGIN
         DELETE FROM ${MSU_SCHED}.v_Prepod_Series
+        WHERE series_id = @series_id;
+      END
+
+      IF OBJECT_ID(N'${MSU_SCHED}.Prepod_Series', N'U') IS NOT NULL
+      BEGIN
+        DELETE FROM ${MSU_SCHED}.Prepod_Series
         WHERE series_id = @series_id;
       END
     `)
