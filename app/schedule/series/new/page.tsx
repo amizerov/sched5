@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useTransition, useEffect } from 'react'
+import { useState, useTransition, useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { saveScheduleTemplate, validateScheduleData, saveSeriesToDatabase, SeriesData, getTermDates, type SeriesTemplateSlot, type TermDatesResult } from './actions'
@@ -57,6 +57,15 @@ interface SeriesLesson {
   prepods: string[]
   weekNumbers: number[]
 }
+
+const LESSON_TYPE_OPTIONS = [
+  'Лекция',
+  'Семинар',
+  'Лабораторная работа',
+  'Практикум',
+  'Зачет',
+  'Экзамен'
+] as const
 
 function formatLocalDate(date: Date): string {
   const year = date.getFullYear()
@@ -208,7 +217,9 @@ function ScheduleContent() {
   const [isSubjectPickerOpen, setIsSubjectPickerOpen] = useState(false)
   const [isPrepodPickerOpen, setIsPrepodPickerOpen] = useState(false)
   const [isGroupPickerOpen, setIsGroupPickerOpen] = useState(false)
+  const [isLessonTypeDropdownOpen, setIsLessonTypeDropdownOpen] = useState(false)
   const [selectedBellSchedule, setSelectedBellSchedule] = useState<number>(1)
+  const lessonTypeDropdownRef = useRef<HTMLDivElement | null>(null)
   
   // Загрузка факультета из localStorage
   useEffect(() => {
@@ -356,6 +367,21 @@ function ScheduleContent() {
       cancelled = true
     }
   }, [editSeriesId, formData.facultetId, isEditSeriesLoaded, setSeriesCtx])
+
+  useEffect(() => {
+    if (!isLessonTypeDropdownOpen) return
+
+    const handlePointerDown = (event: MouseEvent) => {
+      if (lessonTypeDropdownRef.current && !lessonTypeDropdownRef.current.contains(event.target as Node)) {
+        setIsLessonTypeDropdownOpen(false)
+      }
+    }
+
+    document.addEventListener('mousedown', handlePointerDown)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+    }
+  }, [isLessonTypeDropdownOpen])
 
   const yearStudy = seriesCtx.academicYearStart != null ? Number(seriesCtx.academicYearStart) : null
   const term = seriesCtx.kurs != null && seriesCtx.semestr != null ? (Number(seriesCtx.kurs) - 1) * 2 + Number(seriesCtx.semestr) : null
@@ -561,9 +587,15 @@ function ScheduleContent() {
         hours: hours.toString()
       }));
       setLessonRecords(prev => prev.map((lesson) => ({ ...lesson, lessonType: value })))
+      setIsLessonTypeDropdownOpen(false)
     } else {
       handleInputChange(field, value);
     }
+  }
+
+  const getLessonTypeOptionLabel = (lessonType: string): string => {
+    const hours = getHoursForLessonType(lessonType, formData.hoursData)
+    return `${lessonType} • ${hours} часов`
   }
 
   const getCurrentTimeSlots = (): TimeSlot[] => {
@@ -1049,31 +1081,53 @@ function ScheduleContent() {
             </div>
 
             {/* Тип занятия */}
-            <div>
-              <select
-                value={formData.lessonType}
-                onChange={(e) => updateHoursForLessonType('lessonType', e.target.value)}
-                className="w-full px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm cursor-pointer"
+            <div className="relative" ref={lessonTypeDropdownRef}>
+              <button
+                type="button"
+                onClick={() => setIsLessonTypeDropdownOpen((prev) => !prev)}
+                className="flex w-full items-center justify-between rounded-md border border-gray-300 bg-white px-2 py-1.5 text-left text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                aria-haspopup="listbox"
+                aria-expanded={isLessonTypeDropdownOpen}
               >
-                <option value="Лекция">Лекция</option>
-                <option value="Семинар">Семинар</option>
-                <option value="Лабораторная работа">Лабораторная работа</option>
-                <option value="Практикум">Практикум</option>
-                <option value="Зачет">Зачет</option>
-                <option value="Экзамен">Экзамен</option>
-              </select>
+                <span>{formData.lessonType}</span>
+                <span className="text-gray-400">▾</span>
+              </button>
+
+              {isLessonTypeDropdownOpen ? (
+                <div className="absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-md border border-gray-300 bg-white py-1 shadow-lg" role="listbox">
+                  {LESSON_TYPE_OPTIONS.map((lessonType) => {
+                    const isSelected = lessonType === formData.lessonType
+
+                    return (
+                      <button
+                        key={lessonType}
+                        type="button"
+                        onClick={() => updateHoursForLessonType('lessonType', lessonType)}
+                        className={`block w-full px-3 py-2 text-left text-sm cursor-pointer ${isSelected ? 'bg-blue-50 text-blue-700' : 'text-gray-900 hover:bg-gray-50'}`}
+                        role="option"
+                        aria-selected={isSelected}
+                      >
+                        {getLessonTypeOptionLabel(lessonType)}
+                      </button>
+                    )
+                  })}
+                </div>
+              ) : null}
             </div>
 
             {/* Нагрузка в часах */}
             <div>
-              <input
-                type="text"
-                value={formData.hours || '0 ч. по УП'}
-                readOnly
-                className="w-full px-2 py-1.5 border border-gray-300 rounded-md bg-gray-50 text-sm cursor-not-allowed"
-                placeholder="Часов"
-                title="Значение устанавливается автоматически при выборе предмета и типа занятия"
-              />
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={formData.hours || '0'}
+                  readOnly
+                  className="w-full px-2 py-1.5 border border-gray-300 rounded-md bg-gray-50 text-sm cursor-not-allowed"
+                  placeholder="0"
+                  title="Значение устанавливается автоматически при выборе предмета и типа занятия"
+                />
+                <span className="whitespace-nowrap text-sm text-gray-600">часов</span>
+              </div>
             </div>
           </div>
 
