@@ -70,6 +70,44 @@ function filterGroupsForSubPlan(groups: GroupData[], subPlanId?: number, subPlan
   return groups.filter((group) => Number(group.Sub_Plan_ID) === normalizedSubPlanId)
 }
 
+async function loadZeroSubPlanGroups(pool: Awaited<ReturnType<typeof getDbPool>>, params: GetGroupsParams): Promise<GroupData[]> {
+  if (!Number.isFinite(Number(params.planId)) || Number(params.planId) <= 0) return []
+  if (!Number.isFinite(Number(params.yearEnter)) || Number(params.yearEnter) <= 0) return []
+
+  const result = await pool.request()
+    .input('Nfirm', sql.Int, params.facultyId)
+    .input('Plan_ID', sql.Int, Number(params.planId))
+    .input('Year_Enter', sql.Int, Number(params.yearEnter))
+    .query(`
+      SELECT
+        y.FK_Plan AS Plan_ID,
+        ep.Name_Plan AS Plan_Name,
+        g.FK_Sub_Plan AS Sub_Plan_ID,
+        sp.Sub_Plan_Name AS Sub_Plan_Name,
+        g.PrK_Group_Stud AS Group_ID,
+        g.Group_Name,
+        y.Year_Enter,
+        CAST(NULL AS INT) AS Num_Term,
+        CAST(0 AS INT) AS Active_Students
+      FROM dbo.Group_Stud g
+      JOIN dbo.Plan_Year_Enter y
+        ON g.FK_Plan_Year = y.PrK_Plan_Year
+       AND g.Nfirm = y.Nfirm
+      LEFT JOIN dbo.Educ_Plan ep
+        ON ep.PrK_Plan = y.FK_Plan
+       AND ep.Nfirm = y.Nfirm
+      LEFT JOIN dbo.Sub_Plan sp
+        ON sp.PrK_Sub_Plan = g.FK_Sub_Plan
+       AND sp.Nfirm = g.Nfirm
+      WHERE g.Nfirm = @Nfirm
+        AND y.Year_Enter = @Year_Enter
+        AND y.FK_Plan = @Plan_ID
+      ORDER BY g.Group_Name
+    `)
+
+  return dedupeGroups(result.recordset as GroupData[])
+}
+
 async function loadPlanGroupsFallback(pool: Awaited<ReturnType<typeof getDbPool>>, params: GetGroupsParams): Promise<GroupData[]> {
   if (!Number.isFinite(Number(params.planId)) || Number(params.planId) <= 0) return [];
 
@@ -165,6 +203,14 @@ export async function getGroupsBySubject(params: GetGroupsParams): Promise<{
     const pool = await getDbPool();
     console.log('[lib/groups] подключение к БД получено');
     const subPlanNumber = await resolveSubPlanNumber(pool, params.subPlanId)
+
+    if (subPlanNumber === 0) {
+      const zeroSubPlanGroups = await loadZeroSubPlanGroups(pool, params)
+      return {
+        success: true,
+        groups: zeroSubPlanGroups
+      }
+    }
 
     const normalizedSubjectId = Number(params.subjectId);
     if ((!Number.isFinite(normalizedSubjectId) || normalizedSubjectId <= 0) && Number.isFinite(Number(params.planId)) && Number(params.planId) > 0) {
