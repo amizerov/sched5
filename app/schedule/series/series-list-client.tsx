@@ -30,6 +30,34 @@ function formatHours(value: number | null | undefined): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(1)
 }
 
+function getPlanHoursClasses(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) {
+    return 'bg-gray-100 text-gray-500'
+  }
+
+  return 'bg-slate-100 text-slate-700'
+}
+
+function getActualHoursClasses(plan: number | null | undefined, actual: number | null | undefined): string {
+  if (actual == null || !Number.isFinite(actual)) {
+    return 'bg-gray-100 text-gray-500'
+  }
+
+  if (plan == null || !Number.isFinite(plan)) {
+    return 'bg-blue-100 text-blue-700'
+  }
+
+  if (actual === plan) {
+    return 'bg-emerald-100 text-emerald-700'
+  }
+
+  if (actual < plan) {
+    return 'bg-amber-100 text-amber-700'
+  }
+
+  return 'bg-rose-100 text-rose-700'
+}
+
 function classTypeLabel(classTypeId: number | null): string {
   switch (classTypeId) {
     case 1:
@@ -399,8 +427,8 @@ export default function SeriesListClient() {
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Предмет</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Преподаватель</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Тип</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Часы по плану</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Запланировано</th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">По УП</th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">ПЛАН</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Занятий</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Создано</th>
                   </tr>
@@ -425,8 +453,16 @@ export default function SeriesListClient() {
                       <td className="px-6 py-4">
                         <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-blue-100 text-blue-800">{item.lessonType}</span>
                       </td>
-                      <td className="px-6 py-4 text-sm text-gray-900">{formatHours(item.planHours)}</td>
-                      <td className="px-6 py-4 text-sm text-gray-900">{formatHours(item.actualPlannedHours)}</td>
+                      <td className="px-6 py-4 text-sm text-gray-900">
+                        <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${getPlanHoursClasses(item.planHours)}`}>
+                          {formatHours(item.planHours)}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4 text-sm text-gray-900">
+                        <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${getActualHoursClasses(item.planHours, item.actualPlannedHours)}`}>
+                          {formatHours(item.actualPlannedHours)}
+                        </span>
+                      </td>
                       <td className="px-6 py-4 text-sm text-gray-900">{item.lessonsCount}</td>
                       <td className="px-6 py-4 text-sm text-gray-500">
                         <div className="flex items-center justify-between gap-3">
