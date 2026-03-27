@@ -831,6 +831,20 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
     // Удаляем записи, которых больше нет в списке
     for (const existingId of existingIds) {
       if (!incomingExistingIds.has(existingId)) {
+        await tx.request().input('schedule_id', sql.Int, existingId).query(`
+          IF OBJECT_ID(N'${MSU_SCHED}.v_Schedule_Prepod', N'U') IS NOT NULL
+          BEGIN
+            DELETE FROM ${MSU_SCHED}.v_Schedule_Prepod
+            WHERE schedule_id = @schedule_id;
+          END
+
+          IF OBJECT_ID(N'${MSU_SCHED}.Schedule_Prepod', N'U') IS NOT NULL
+          BEGIN
+            DELETE FROM ${MSU_SCHED}.Schedule_Prepod
+            WHERE schedule_id = @schedule_id;
+          END
+        `)
+
         await tx.request().input('id', sql.Int, existingId).query(`DELETE FROM ${MSU_SCHED}.Schedule WHERE id = @id`)
       }
     }
