@@ -36,15 +36,51 @@ function dedupeGroups(groups: GroupData[]): GroupData[] {
   return result;
 }
 
+async function resolveSubPlanNumber(
+  pool: Awaited<ReturnType<typeof getDbPool>>,
+  subPlanId?: number
+): Promise<number | null> {
+  const normalizedSubPlanId = Number(subPlanId)
+  if (!Number.isFinite(normalizedSubPlanId) || normalizedSubPlanId <= 0) {
+    return null
+  }
+
+  const subPlanMeta = await pool.request()
+    .input('Sub_Plan_ID', sql.Int, normalizedSubPlanId)
+    .query(`
+      SELECT TOP 1 Sub_Plan_Num
+      FROM dbo.Sub_Plan
+      WHERE PrK_Sub_Plan = @Sub_Plan_ID
+    `)
+
+  const subPlanNumber = Number(subPlanMeta.recordset?.[0]?.Sub_Plan_Num)
+  return Number.isFinite(subPlanNumber) ? subPlanNumber : null
+}
+
+function filterGroupsForSubPlan(groups: GroupData[], subPlanId?: number, subPlanNumber?: number | null): GroupData[] {
+  const normalizedSubPlanId = Number(subPlanId)
+  if (!Number.isFinite(normalizedSubPlanId) || normalizedSubPlanId <= 0) {
+    return groups
+  }
+
+  if (subPlanNumber === 0) {
+    return groups.filter((group) => group.Sub_Plan_ID == null)
+  }
+
+  return groups.filter((group) => Number(group.Sub_Plan_ID) === normalizedSubPlanId)
+}
+
 async function loadPlanGroupsFallback(pool: Awaited<ReturnType<typeof getDbPool>>, params: GetGroupsParams): Promise<GroupData[]> {
   if (!Number.isFinite(Number(params.planId)) || Number(params.planId) <= 0) return [];
-  if (!Number.isFinite(Number(params.yearEnter)) || Number(params.yearEnter) <= 0) return [];
 
-  const queryPlanGroups = async (onlyActive: boolean): Promise<GroupData[]> => {
+  const normalizedYearEnter = Number(params.yearEnter)
+  const requestedYearEnter = Number.isFinite(normalizedYearEnter) && normalizedYearEnter > 0 ? normalizedYearEnter : null
+
+  const queryPlanGroups = async (onlyActive: boolean, yearEnter: number | null): Promise<GroupData[]> => {
     const result = await pool.request()
       .input('Nfirm', sql.Int, params.facultyId)
       .input('Plan_ID', sql.Int, Number(params.planId))
-      .input('Year_Enter', sql.Int, Number(params.yearEnter))
+      .input('Year_Enter', sql.Int, yearEnter)
       .input('OnlyActive', sql.Bit, onlyActive ? 1 : 0)
       .query(`
       WITH LatestStatus AS (
@@ -88,7 +124,7 @@ async function loadPlanGroupsFallback(pool: Awaited<ReturnType<typeof getDbPool>
        AND ls.rn = 1
       WHERE py.Nfirm = @Nfirm
         AND py.FK_Plan = @Plan_ID
-        AND py.Year_Enter = @Year_Enter
+        AND (@Year_Enter IS NULL OR py.Year_Enter = @Year_Enter)
       GROUP BY
         py.FK_Plan,
         ep.Name_Plan,
@@ -105,12 +141,17 @@ async function loadPlanGroupsFallback(pool: Awaited<ReturnType<typeof getDbPool>
     return dedupeGroups(result.recordset as GroupData[]);
   };
 
-  const strictGroups = await queryPlanGroups(params.onlyActive !== false);
+  const strictGroups = await queryPlanGroups(params.onlyActive !== false, requestedYearEnter);
   if (strictGroups.length > 0 || params.onlyActive === false) {
     return strictGroups;
   }
 
-  return queryPlanGroups(false);
+  const relaxedGroups = await queryPlanGroups(false, requestedYearEnter)
+  if (relaxedGroups.length > 0) {
+    return relaxedGroups
+  }
+
+  return queryPlanGroups(false, null)
 }
 
 export async function getGroupsBySubject(params: GetGroupsParams): Promise<{
@@ -123,13 +164,14 @@ export async function getGroupsBySubject(params: GetGroupsParams): Promise<{
   try {
     const pool = await getDbPool();
     console.log('[lib/groups] подключение к БД получено');
+    const subPlanNumber = await resolveSubPlanNumber(pool, params.subPlanId)
 
     const normalizedSubjectId = Number(params.subjectId);
     if ((!Number.isFinite(normalizedSubjectId) || normalizedSubjectId <= 0) && Number.isFinite(Number(params.planId)) && Number(params.planId) > 0) {
-      const fallbackGroups = await loadPlanGroupsFallback(pool, params);
+      const fallbackGroups = filterGroupsForSubPlan(await loadPlanGroupsFallback(pool, params), params.subPlanId, subPlanNumber)
       return {
         success: true,
-        groups: fallbackGroups
+        groups: fallbackGroups.length > 0 ? fallbackGroups : await loadPlanGroupsFallback(pool, params)
       };
     }
     
@@ -157,26 +199,14 @@ export async function getGroupsBySubject(params: GetGroupsParams): Promise<{
     console.log('[lib/groups] Данные групп:', result.recordset);
 
     const allGroups = dedupeGroups(result.recordset as GroupData[]);
-    const normalizedSubPlanId = Number(params.subPlanId);
-    let groups = Number.isFinite(normalizedSubPlanId) && normalizedSubPlanId > 0
-      ? allGroups.filter((group) => Number(group.Sub_Plan_ID) === normalizedSubPlanId)
-      : allGroups;
+    let groups = filterGroupsForSubPlan(allGroups, params.subPlanId, subPlanNumber)
 
-    if (Number.isFinite(normalizedSubPlanId) && normalizedSubPlanId > 0 && groups.length === 0) {
-      const subPlanMeta = await pool.request()
-        .input('Sub_Plan_ID', sql.Int, normalizedSubPlanId)
-        .query(`
-          SELECT TOP 1 Sub_Plan_Num
-          FROM dbo.Sub_Plan
-          WHERE PrK_Sub_Plan = @Sub_Plan_ID
-        `);
-
-      const subPlanNumber = Number(subPlanMeta.recordset?.[0]?.Sub_Plan_Num);
+    if (Number.isFinite(Number(params.subPlanId)) && Number(params.subPlanId) > 0 && groups.length === 0) {
       if (subPlanNumber === 0) {
-        groups = await loadPlanGroupsFallback(pool, params);
+        groups = filterGroupsForSubPlan(await loadPlanGroupsFallback(pool, params), params.subPlanId, subPlanNumber)
       } else {
         const fallbackGroups = await loadPlanGroupsFallback(pool, params);
-        groups = fallbackGroups.filter((group) => Number(group.Sub_Plan_ID) === normalizedSubPlanId);
+        groups = filterGroupsForSubPlan(fallbackGroups, params.subPlanId, subPlanNumber)
 
         if (groups.length === 0) {
           groups = fallbackGroups;
