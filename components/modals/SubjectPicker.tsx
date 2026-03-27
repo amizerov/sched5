@@ -95,6 +95,11 @@ export default function SubjectPicker({
     subjectsToUse = dbSubjects.map(s => s.Display_Name || s.Subject_Name);
     subjectsData = dbSubjects;
   }
+
+  const normalizedSelectedValue = String(selectedValue || '').trim();
+  if (normalizedSelectedValue && !subjectsToUse.includes(normalizedSelectedValue)) {
+    subjectsToUse = [normalizedSelectedValue, ...subjectsToUse];
+  }
   // Если нет данных - показываем пустой список или сообщение о загрузке
 
   // Конвертируем в PickerItem формат
@@ -115,6 +120,8 @@ export default function SubjectPicker({
       if (hoursText) parts.push(hoursText);
       //if (subjectData.Group_Names) parts.push(`${subjectData.Group_Names}`);
       subtitle = parts.join(' • ');
+    } else if (subject === normalizedSelectedValue) {
+      subtitle = 'Текущий предмет серии';
     }
     
     return {

@@ -1225,6 +1225,7 @@ function ScheduleContent() {
           typeBusinessId={formData.typeBusiness}
           formEducId={seriesCtx.formEducId ?? undefined}
           subPlanId={seriesCtx.subPlanId ?? undefined}
+          selectedValue={formData.subject}
         />
 
         {/* PrepodPicker */}
@@ -1298,6 +1299,9 @@ function ScheduleContent() {
           setEditingLesson(null)
         }}
         editingLesson={editingLesson}
+        fixedSubject={formData.subject}
+        fixedLessonType={formData.lessonType}
+        fixedGroups={formData.groups}
         facultyId={formData.facultetId}
         course={formData.course}
         studyYear={formData.year}
