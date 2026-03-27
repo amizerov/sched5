@@ -38,6 +38,17 @@ export default function SubjectPicker({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>('');
 
+  const findSubjectMatch = (value: string, subjects: Subject[]): Subject | undefined => {
+    const normalized = String(value || '').trim();
+    if (!normalized) return undefined;
+
+    return subjects.find((subject) => {
+      const displayName = String(subject.Display_Name || subject.Subject_Name || '').trim();
+      const subjectName = String(subject.Subject_Name || '').trim();
+      return displayName === normalized || subjectName === normalized;
+    });
+  };
+
   // Загрузка предметов из БД при изменении параметров
   useEffect(() => {
     if (!isOpen || !facultyId || !course || !studyYear || !semester) return;
@@ -97,14 +108,16 @@ export default function SubjectPicker({
   }
 
   const normalizedSelectedValue = String(selectedValue || '').trim();
-  if (normalizedSelectedValue && !subjectsToUse.includes(normalizedSelectedValue)) {
+  const selectedSubjectData = findSubjectMatch(normalizedSelectedValue, subjectsData);
+
+  if (normalizedSelectedValue && !selectedSubjectData && !subjectsToUse.includes(normalizedSelectedValue)) {
     subjectsToUse = [normalizedSelectedValue, ...subjectsToUse];
   }
   // Если нет данных - показываем пустой список или сообщение о загрузке
 
   // Конвертируем в PickerItem формат
   const items: PickerItem[] = subjectsToUse.map((subject, index) => {
-    const subjectData = subjectsData.find(s => (s.Display_Name || s.Subject_Name) === subject);
+    const subjectData = findSubjectMatch(subject, subjectsData);
     
     let subtitle = '';
     if (subjectData) {
@@ -133,7 +146,7 @@ export default function SubjectPicker({
   });
 
   const handleSelect = (item: PickerItem) => {
-    const subjectData = subjectsData.find(s => (s.Display_Name || s.Subject_Name) === item.value);
+    const subjectData = findSubjectMatch(item.value, subjectsData);
     
     console.log('DEBUG SubjectPicker handleSelect:', {
       item,
