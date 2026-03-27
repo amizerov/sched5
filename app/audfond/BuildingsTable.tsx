@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import { useRouter } from 'next/navigation'
 import { 
   useReactTable, 
   getCoreRowModel, 
@@ -18,6 +19,7 @@ import {
 import { getBuildings, Building } from './actions'
 
 export default function BuildingsTable() {
+  const router = useRouter()
   const [buildings, setBuildings] = useState<Building[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string>('')
@@ -107,27 +109,6 @@ export default function BuildingsTable() {
         </span>
       ),
       size: 180
-    },
-    {
-      id: 'has_elevators',
-      accessorKey: 'has_elevators',
-      header: 'Лифт',
-      cell: ({ getValue }) => getValue() ? '✅' : '❌',
-      size: 80
-    },
-    {
-      id: 'has_rampant',
-      accessorKey: 'has_rampant', 
-      header: 'Пандус',
-      cell: ({ getValue }) => getValue() ? '✅' : '❌',
-      size: 80
-    },
-    {
-      id: 'description',
-      accessorKey: 'description',
-      header: 'Описание', 
-      cell: ({ getValue }) => getValue() || '-',
-      size: 200
     }
   ]
 
@@ -285,6 +266,10 @@ export default function BuildingsTable() {
     }
   }
 
+  const openBuildingDetails = (buildingId: number) => {
+    router.push(`/audfond/${buildingId}`)
+  }
+
   if (isLoading) {
     return (
       <div className="text-center py-8">
@@ -369,7 +354,17 @@ export default function BuildingsTable() {
               {table.getRowModel().rows.map((row, index) => (
                 <tr 
                   key={row.id}
-                  className={index % 2 === 0 ? 'bg-white' : 'bg-gray-50'}
+                  className={`${index % 2 === 0 ? 'bg-white' : 'bg-gray-50'} cursor-pointer transition-colors hover:bg-blue-50 focus-within:bg-blue-50`}
+                  onClick={() => openBuildingDetails(row.original.building_id)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault()
+                      openBuildingDetails(row.original.building_id)
+                    }
+                  }}
+                  tabIndex={0}
+                  role="link"
+                  aria-label={`Открыть здание ${row.original.name || row.original.name_short || row.original.building_id}`}
                 >
                   {row.getVisibleCells().map(cell => (
                     <td key={cell.id} className="px-4 py-3 text-sm text-gray-900 border-b border-r border-gray-100">
