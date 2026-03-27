@@ -27,6 +27,7 @@ export interface SeriesListItem {
   subPlanId: number | null
   classTypeId: number | null
   hoursLoad: number | null
+  actualPlannedHours: number | null
   createdAt: string | null
   lessonsCount: number
   courseNumber: number | null
@@ -268,6 +269,11 @@ export async function getSeriesList(params?: {
         p.Name          AS teacherName,
         s.classType_id  AS classTypeId,
         s.hoursLoad     AS hoursLoad,
+        CAST(COALESCE(SUM(CASE
+          WHEN sc.startDt IS NOT NULL AND sc.endDt IS NOT NULL
+            THEN DATEDIFF(MINUTE, sc.startDt, sc.endDt) / 45.0
+          ELSE 0
+        END), 0) AS DECIMAL(10,1)) AS actualPlannedHours,
         s.created_at    AS createdAt,
         s.timetable_id  AS timetableId,
         t.facultet_id   AS facultetId,
@@ -302,6 +308,7 @@ export async function getSeriesList(params?: {
       subPlanId: r.subPlanId == null ? null : Number(r.subPlanId),
       classTypeId: r.classTypeId == null ? null : Number(r.classTypeId),
       hoursLoad: r.hoursLoad == null ? null : Number(r.hoursLoad),
+      actualPlannedHours: r.actualPlannedHours == null ? null : Number(r.actualPlannedHours),
       createdAt: toIsoDateTime(r.createdAt),
       lessonsCount: Number(r.lessonsCount ?? 0),
       courseNumber: r.kursNumber == null ? null : Number(r.kursNumber),

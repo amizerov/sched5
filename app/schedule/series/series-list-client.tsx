@@ -19,8 +19,15 @@ interface SeriesSummary {
   year: string
   semester: string
   lessonType: string
+  planHours: number | null
+  actualPlannedHours: number | null
   createdAt: string
   lessonsCount: number
+}
+
+function formatHours(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return '—'
+  return Number.isInteger(value) ? String(value) : value.toFixed(1)
 }
 
 function classTypeLabel(classTypeId: number | null): string {
@@ -195,6 +202,8 @@ export default function SeriesListClient() {
             year: s.academicYear || '—',
             semester: formatSemester(s.periodName),
             lessonType: classTypeLabel(s.classTypeId),
+            planHours: s.hoursLoad ?? null,
+            actualPlannedHours: s.actualPlannedHours ?? null,
             createdAt: s.createdAt || '',
             lessonsCount: s.lessonsCount || 0
           }))
@@ -390,6 +399,8 @@ export default function SeriesListClient() {
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Предмет</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Преподаватель</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Тип</th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Часы по плану</th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Запланировано</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Занятий</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Создано</th>
                   </tr>
@@ -414,6 +425,8 @@ export default function SeriesListClient() {
                       <td className="px-6 py-4">
                         <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-blue-100 text-blue-800">{item.lessonType}</span>
                       </td>
+                      <td className="px-6 py-4 text-sm text-gray-900">{formatHours(item.planHours)}</td>
+                      <td className="px-6 py-4 text-sm text-gray-900">{formatHours(item.actualPlannedHours)}</td>
                       <td className="px-6 py-4 text-sm text-gray-900">{item.lessonsCount}</td>
                       <td className="px-6 py-4 text-sm text-gray-500">
                         <div className="flex items-center justify-between gap-3">
