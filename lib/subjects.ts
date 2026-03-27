@@ -21,6 +21,30 @@ export interface Subject {
   Display_Name?: string // Для отображения с программой
 }
 
+async function resolveEffectiveSubPlanId(pool: sql.ConnectionPool, subPlanId?: number): Promise<number | null> {
+  const normalizedSubPlanId = Number(subPlanId)
+
+  if (!Number.isFinite(normalizedSubPlanId) || normalizedSubPlanId <= 0) {
+    return null
+  }
+
+  try {
+    const subPlanMeta = await pool.request()
+      .input('Sub_Plan_ID', sql.Int, normalizedSubPlanId)
+      .query(`
+        SELECT TOP 1 Sub_Plan_Num
+        FROM dbo.Sub_Plan
+        WHERE PrK_Sub_Plan = @Sub_Plan_ID
+      `)
+
+    const subPlanNumber = Number(subPlanMeta.recordset?.[0]?.Sub_Plan_Num)
+    return subPlanNumber === 0 ? null : normalizedSubPlanId
+  } catch (error) {
+    console.error('Не удалось определить номер подплана для фильтра предметов:', error)
+    return normalizedSubPlanId
+  }
+}
+
 // Функция для получения предметов из БД через процедуру am_GetSubjLoadsWithGroups
 export async function getSubjects(
   facultyId: number,
@@ -43,6 +67,7 @@ export async function getSubjects(
     });
 
     const pool = await getDbPool();
+    const effectiveSubPlanId = await resolveEffectiveSubPlanId(pool, subPlanId)
 
     const request = pool.request();
     request.input('Nfirm', sql.Int, facultyId);
@@ -51,7 +76,7 @@ export async function getSubjects(
     request.input('Semester', sql.Int, semester);
     request.input('Fk_Type', sql.Int, typeBusinessId);
     request.input('Fk_Form_Educ', sql.Int, Number.isFinite(Number(formEducId)) && Number(formEducId) > 0 ? Number(formEducId) : null);
-    request.input('Sub_Plan_ID', sql.Int, Number.isFinite(Number(subPlanId)) && Number(subPlanId) > 0 ? Number(subPlanId) : null);
+    request.input('Sub_Plan_ID', sql.Int, effectiveSubPlanId);
 
     const result = await request.execute('am_GetSubjLoadsWithGroups');
     const subjects = (result.recordset || []) as Subject[];
