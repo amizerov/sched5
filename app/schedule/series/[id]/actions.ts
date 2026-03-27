@@ -63,29 +63,44 @@ function getWeekdayIndex(date: string): number | null {
   return (value.getDay() + 6) % 7
 }
 
-function resolveRoomIdForLesson(lesson: LessonRecord, templateSlots: SeriesTemplateSlot[] | null | undefined): number {
+function findTemplateSlotForLesson(
+  lesson: LessonRecord,
+  templateSlots: SeriesTemplateSlot[] | null | undefined
+): SeriesTemplateSlot | null {
   const day = getWeekdayIndex(lesson.date)
   const normalizedAuditoriya = String(lesson.auditoriya ?? '').trim()
 
   const exactSlot = (templateSlots ?? []).find((slot) => {
-    if (!Number.isFinite(slot.roomId as number) || Number(slot.roomId) <= 0) return false
     if (day == null || slot.day !== day) return false
     return slot.startTime === lesson.startTime && slot.endTime === lesson.endTime
   })
+
+  if (exactSlot) {
+    return exactSlot
+  }
+
+  if (!normalizedAuditoriya) {
+    return null
+  }
+
+  return (templateSlots ?? []).find((slot) => String(slot.auditoriya ?? '').trim() === normalizedAuditoriya) ?? null
+}
+
+function resolveRoomIdForLesson(lesson: LessonRecord, templateSlots: SeriesTemplateSlot[] | null | undefined): number {
+  const exactSlot = findTemplateSlotForLesson(lesson, templateSlots)
 
   if (exactSlot?.roomId && Number.isFinite(exactSlot.roomId) && exactSlot.roomId > 0) {
     return Number(exactSlot.roomId)
   }
 
-  const auditoriumMatch = normalizedAuditoriya
-    ? (templateSlots ?? []).find((slot) => {
-        if (!Number.isFinite(slot.roomId as number) || Number(slot.roomId) <= 0) return false
-        return String(slot.auditoriya ?? '').trim() === normalizedAuditoriya
-      })
-    : null
+  return 1
+}
 
-  if (auditoriumMatch?.roomId && Number.isFinite(auditoriumMatch.roomId) && auditoriumMatch.roomId > 0) {
-    return Number(auditoriumMatch.roomId)
+function resolveParaNumForLesson(lesson: LessonRecord, templateSlots: SeriesTemplateSlot[] | null | undefined): number {
+  const matchedSlot = findTemplateSlotForLesson(lesson, templateSlots)
+
+  if (matchedSlot && Number.isInteger(matchedSlot.slot) && matchedSlot.slot >= 0) {
+    return matchedSlot.slot + 1
   }
 
   return 1
@@ -731,6 +746,8 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
 
       const startDt = toDateTime(lesson.date, lesson.startTime)
       const endDt = toDateTime(lesson.date, lesson.endTime)
+      const resolvedRoomId = resolveRoomIdForLesson(lesson, data.templateSlots)
+      const resolvedParaNum = resolveParaNumForLesson(lesson, data.templateSlots)
       const lessonTeacherIds = normalizeTeacherIds(
         (lesson.prepods || []).map((teacherName) => teacherIdMap.get(String(teacherName).trim()) ?? NaN)
       )
@@ -744,13 +761,17 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           .input('endDt', sql.DateTime, endDt)
           .input('classType_id', sql.Int, classTypeId)
           .input('prepod_id', sql.Int, mainLessonTeacherId)
+          .input('room_id', sql.Int, resolvedRoomId)
+          .input('paraNum', sql.Int, resolvedParaNum)
           .query(
             `
             UPDATE ${MSU_SCHED}.Schedule
             SET startDt = @startDt,
                 endDt = @endDt,
                 classType_id = COALESCE(@classType_id, classType_id),
-                prepod_id = @prepod_id
+                prepod_id = @prepod_id,
+                room_id = @room_id,
+                paraNum = @paraNum
             WHERE id = @id
             `
           )
@@ -775,14 +796,13 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           `)
         }
       } else {
-        const resolvedRoomId = resolveRoomIdForLesson(lesson, data.templateSlots)
         const insertRes = await tx
           .request()
           .input('series_id', sql.Int, idNum)
           .input('prepod_id', sql.Int, mainLessonTeacherId)
           .input('classType_id', sql.Int, classTypeId)
           .input('room_id', sql.Int, resolvedRoomId)
-          .input('paraNum', sql.Int, null)
+          .input('paraNum', sql.Int, resolvedParaNum)
           .input('startDt', sql.DateTime, startDt)
           .input('endDt', sql.DateTime, endDt)
           .query(
