@@ -1279,6 +1279,7 @@ function ScheduleContent() {
           typeBusinessId={formData.typeBusiness}
           formEducId={seriesCtx.formEducId ?? undefined}
           subPlanId={seriesCtx.subPlanId ?? undefined}
+          planId={formData.educPlanId ?? undefined}
           selectedValue={formData.subject}
         />
 

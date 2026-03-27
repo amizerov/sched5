@@ -21,7 +21,17 @@ export interface Subject {
   Display_Name?: string // Для отображения с программой
 }
 
-async function resolveEffectiveSubPlanId(pool: sql.ConnectionPool, subPlanId?: number): Promise<number | null> {
+async function resolveEffectiveSubPlanId(
+  pool: sql.ConnectionPool,
+  yearEnter: number,
+  yearStudy: number,
+  subPlanId?: number
+): Promise<number | null> {
+  const course = yearStudy - yearEnter + 1
+  if (Number.isFinite(course) && course <= 1) {
+    return null
+  }
+
   const normalizedSubPlanId = Number(subPlanId)
 
   if (!Number.isFinite(normalizedSubPlanId) || normalizedSubPlanId <= 0) {
@@ -53,7 +63,8 @@ export async function getSubjects(
   semester: number,
   typeBusinessId: number = 1,
   formEducId?: number,
-  subPlanId?: number
+  subPlanId?: number,
+  planId?: number
 ): Promise<{ success: boolean; subjects?: Subject[]; error?: string }> {
   try {
     console.log('Вызов getSubjects с параметрами:', {
@@ -63,11 +74,12 @@ export async function getSubjects(
       semester,
       typeBusinessId,
       formEducId,
-      subPlanId
+      subPlanId,
+      planId
     });
 
     const pool = await getDbPool();
-    const effectiveSubPlanId = await resolveEffectiveSubPlanId(pool, subPlanId)
+    const effectiveSubPlanId = await resolveEffectiveSubPlanId(pool, yearEnter, yearStudy, subPlanId)
 
     const request = pool.request();
     request.input('Nfirm', sql.Int, facultyId);
@@ -80,10 +92,14 @@ export async function getSubjects(
 
     const result = await request.execute('am_GetSubjLoadsWithGroups');
     const subjects = (result.recordset || []) as Subject[];
+    const normalizedPlanId = Number(planId)
+    const filteredSubjects = Number.isFinite(normalizedPlanId) && normalizedPlanId > 0
+      ? subjects.filter((subject) => Number(subject.Plan_ID) === normalizedPlanId)
+      : subjects
     
     return {
       success: true,
-      subjects
+      subjects: filteredSubjects
     };
   } catch (error) {
     console.error('Ошибка получения предметов:', error);
