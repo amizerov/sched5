@@ -78,7 +78,20 @@ async function loadZeroSubPlanGroups(pool: Awaited<ReturnType<typeof getDbPool>>
     .input('Nfirm', sql.Int, params.facultyId)
     .input('Plan_ID', sql.Int, Number(params.planId))
     .input('Year_Enter', sql.Int, Number(params.yearEnter))
+    .input('OnlyActive', sql.Bit, params.onlyActive !== false ? 1 : 0)
     .query(`
+      WITH LatestStatus AS (
+        SELECT
+          s.FK_Entrant,
+          s.NFirm,
+          s.FK_Status_Type,
+          ROW_NUMBER() OVER (
+            PARTITION BY s.FK_Entrant
+            ORDER BY s.Status_Date DESC, s.PrK_Status DESC
+          ) AS rn
+        FROM dbo.Status s
+        WHERE s.NFirm = @Nfirm
+      )
       SELECT
         y.FK_Plan AS Plan_ID,
         ep.Name_Plan AS Plan_Name,
@@ -88,7 +101,7 @@ async function loadZeroSubPlanGroups(pool: Awaited<ReturnType<typeof getDbPool>>
         g.Group_Name,
         y.Year_Enter,
         CAST(NULL AS INT) AS Num_Term,
-        CAST(0 AS INT) AS Active_Students
+        Active_Students = SUM(CASE WHEN ls.FK_Status_Type IN (1,2,3,4,5,9) THEN 1 ELSE 0 END)
       FROM dbo.Group_Stud g
       JOIN dbo.Plan_Year_Enter y
         ON g.FK_Plan_Year = y.PrK_Plan_Year
@@ -99,9 +112,27 @@ async function loadZeroSubPlanGroups(pool: Awaited<ReturnType<typeof getDbPool>>
       LEFT JOIN dbo.Sub_Plan sp
         ON sp.PrK_Sub_Plan = g.FK_Sub_Plan
        AND sp.Nfirm = g.Nfirm
+      LEFT JOIN dbo.Entrant en
+        ON en.Nfirm = g.Nfirm
+       AND en.FK_Group_Stud = g.PrK_Group_Stud
+       AND en.Owner_Group = g.Owner
+      LEFT JOIN LatestStatus ls
+        ON ls.FK_Entrant = en.PrK_Entrant
+       AND ls.rn = 1
       WHERE g.Nfirm = @Nfirm
         AND y.Year_Enter = @Year_Enter
         AND y.FK_Plan = @Plan_ID
+        AND g.FK_Sub_Plan IS NULL
+      GROUP BY
+        y.FK_Plan,
+        ep.Name_Plan,
+        g.FK_Sub_Plan,
+        sp.Sub_Plan_Name,
+        g.PrK_Group_Stud,
+        g.Group_Name,
+        y.Year_Enter
+      HAVING (@OnlyActive = 0)
+         OR (SUM(CASE WHEN ls.FK_Status_Type IN (1,2,3,4,5,9) THEN 1 ELSE 0 END) > 0)
       ORDER BY g.Group_Name
     `)
 
