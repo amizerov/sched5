@@ -14,6 +14,7 @@ import InfoCloud, { ValidationErrorCloud, OperationMessageCloud } from '@/compon
 import LessonsTable, { LessonRecord } from './LessonsTable'
 import ScheduleGrid, { ScheduleSlot, TimeSlot } from './ScheduleGrid'
 import BellScheme, { getTimeSlotsByScheduleId } from '@/components/BellScheme'
+import { fetchGroupsBySubject } from '@/app/groups/groupActions'
 import { useSeriesContext } from '../../SeriesContext'
 
 // Экспорт метаданных для Next.js 15
@@ -35,6 +36,7 @@ interface ScheduleFormData {
   weeks: number // Количество недель в семестре
   groups: string[]
   groupIds: Array<number | null>
+  groupStudentCounts: Array<number | null> // Количество студентов в каждой группе
   auditoriya: string
   prepods: string[]
   prepodIds: Array<number | null> // Храним ID по тем же индексам, что и имена преподавателей
@@ -206,6 +208,7 @@ function ScheduleContent() {
     weeks: 18, // По умолчанию 18 недель
     groups: [],
     groupIds: [],
+    groupStudentCounts: [],
     auditoriya: '',
     prepods: [],
     prepodIds: [],
@@ -314,7 +317,8 @@ function ScheduleContent() {
           prepods: data.series.prepods || prev.prepods,
           prepodIds: data.series.prepodIds || prev.prepodIds,
           groups: data.series.groups?.length ? data.series.groups : prev.groups,
-          groupIds: data.series.groupIds?.length ? data.series.groupIds : prev.groupIds
+          groupIds: data.series.groupIds?.length ? data.series.groupIds : prev.groupIds,
+          groupStudentCounts: data.series.groupStudentCounts?.length ? data.series.groupStudentCounts : prev.groupStudentCounts
         }))
 
         setSelectedBellSchedule(nextBellScheduleId)
@@ -386,6 +390,15 @@ function ScheduleContent() {
   const yearStudy = seriesCtx.academicYearStart != null ? Number(seriesCtx.academicYearStart) : null
   const term = seriesCtx.kurs != null && seriesCtx.semestr != null ? (Number(seriesCtx.kurs) - 1) * 2 + Number(seriesCtx.semestr) : null
   const planId = seriesCtx.educPlanId != null ? Number(seriesCtx.educPlanId) : null
+  const yearEnter = (() => {
+    const currentYear = Number.parseInt(formData.year.split('-')[0], 10)
+    const courseNumber = Number.parseInt(formData.course.replace(/\D/g, ''), 10)
+    if (!Number.isFinite(currentYear) || !Number.isFinite(courseNumber) || courseNumber <= 0) return undefined
+    return currentYear - courseNumber + 1
+  })()
+  const totalSelectedStudents = formData.groupStudentCounts.reduce<number>((sum, count) => {
+    return sum + (typeof count === 'number' && count > 0 ? count : 0)
+  }, 0)
 
   const formatAcademicYear = (start: number | null): string => {
     if (!start) return '—'
@@ -439,6 +452,65 @@ function ScheduleContent() {
     if (!Number.isFinite(weeks) || weeks <= 0) return
     setFormData((prev) => (prev.weeks === weeks ? prev : { ...prev, weeks }))
   }, [termDates])
+
+  useEffect(() => {
+    if (!formData.groups.length || !formData.facultetId) return
+    if (!formData.subjectId && !formData.educPlanId) return
+
+    const hasAllCounts = formData.groups.every((_, index) => typeof formData.groupStudentCounts[index] === 'number')
+    if (hasAllCounts) return
+
+    let cancelled = false
+
+    fetchGroupsBySubject(
+      formData.facultetId,
+      formData.subjectId,
+      yearEnter,
+      formData.educPlanId ?? undefined,
+      seriesCtx.subPlanId ?? undefined,
+      term ?? undefined,
+      true
+    )
+      .then((result) => {
+        if (cancelled || !result.success || !result.groups) return
+
+        const countsByGroup = new Map(
+          result.groups.map((group) => [group.Group_Name, group.Active_Students] as const)
+        )
+
+        setFormData((prev) => {
+          const nextCounts = prev.groups.map((groupName, index) => {
+            const currentCount = prev.groupStudentCounts[index]
+            if (typeof currentCount === 'number') return currentCount
+            const fetchedCount = countsByGroup.get(groupName)
+            return typeof fetchedCount === 'number' ? fetchedCount : null
+          })
+
+          const unchanged = nextCounts.length === prev.groupStudentCounts.length
+            && nextCounts.every((count, index) => count === prev.groupStudentCounts[index])
+
+          return unchanged ? prev : { ...prev, groupStudentCounts: nextCounts }
+        })
+      })
+      .catch(() => {
+        // Best-effort enrichment only.
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [
+    formData.course,
+    formData.educPlanId,
+    formData.facultetId,
+    formData.groupStudentCounts,
+    formData.groups,
+    formData.subjectId,
+    formData.year,
+    seriesCtx.subPlanId,
+    term,
+    yearEnter
+  ])
 
   // Шаблонная неделя расписания
   const [weekTemplate, setWeekTemplate] = useState<ScheduleSlot[][]>(() => createEmptyWeekTemplate())
@@ -519,11 +591,13 @@ function ScheduleContent() {
       const groupIndex = prev.groups.indexOf(group)
       const nextGroups = prev.groups.filter(g => g !== group)
       const nextGroupIds = groupIndex >= 0 ? prev.groupIds.filter((_, index) => index !== groupIndex) : prev.groupIds
+      const nextGroupStudentCounts = groupIndex >= 0 ? prev.groupStudentCounts.filter((_, index) => index !== groupIndex) : prev.groupStudentCounts
       setLessonRecords(current => current.map((lesson) => ({ ...lesson, groups: [...nextGroups] })))
       return {
         ...prev,
         groups: nextGroups,
-        groupIds: nextGroupIds
+        groupIds: nextGroupIds,
+        groupStudentCounts: nextGroupStudentCounts
       }
     })
   }
@@ -1176,21 +1250,26 @@ function ScheduleContent() {
             <div>
               <div className="flex gap-1">
                 <div className="flex-1 min-h-[38px] px-2 py-1.5 border border-gray-300 rounded-md focus-within:ring-2 focus-within:ring-blue-500 bg-gray-50 flex flex-wrap items-center gap-1">
-                  {formData.groups.map((group, index) => (
-                    <span
-                      key={index}
-                      className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-gray-100 text-gray-800"
-                    >
-                      {group}
-                      <button
-                        type="button"
-                        onClick={() => removeGroup(group)}
-                        className="ml-2 text-gray-600 hover:text-gray-800 cursor-pointer"
+                  {formData.groups.map((group, index) => {
+                    const studentCount = formData.groupStudentCounts[index]
+                    const countText = studentCount && studentCount > 0 ? ` (${studentCount})` : ''
+                    return (
+                      <span
+                        key={index}
+                        className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-gray-100 text-gray-800"
+                        title={studentCount ? `${studentCount} студентов` : ''}
                       >
-                        ×
-                      </button>
-                    </span>
-                  ))}
+                        {group}{countText}
+                        <button
+                          type="button"
+                          onClick={() => removeGroup(group)}
+                          className="ml-2 text-gray-600 hover:text-gray-800 cursor-pointer"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    )
+                  })}
                   {formData.groups.length === 0 && (
                     <span className="text-sm text-gray-500">Группы (необязательно)</span>
                   )}
@@ -1209,6 +1288,13 @@ function ScheduleContent() {
                   📋
                 </button>
               </div>
+              {/* Общее количество студентов */}
+              {formData.groups.length > 0 && (
+                <div className="text-sm text-gray-700 mt-2">
+                  {formData.groups.length > 1 ? 'Всего студентов в серии' : 'Студентов в группе'}:{' '}
+                  <span className="font-semibold text-blue-600">{totalSelectedStudents}</span>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -1316,10 +1402,7 @@ function ScheduleContent() {
           planId={formData.educPlanId ?? undefined}
           subPlanId={seriesCtx.subPlanId ?? undefined}
           yearEnter={(() => {
-            // Вычисляем год поступления из курса и учебного года
-            const currentYear = parseInt(formData.year.split('-')[0]); // "2025-2026" -> 2025
-            const courseNumber = parseInt(formData.course.replace(/\D/g, '')); // "1-ый" -> 1
-            return currentYear - courseNumber + 1;
+            return yearEnter
           })()}
           onSelect={(group, groupData) => {
             // Добавляем сразу в список, если еще нет
@@ -1327,11 +1410,13 @@ function ScheduleContent() {
               setFormData(prev => {
                 const nextGroups = [...prev.groups, group]
                 const nextGroupIds = [...prev.groupIds, groupData?.Group_ID ?? null]
+                const nextGroupStudentCounts = [...prev.groupStudentCounts, groupData?.Active_Students ?? null]
                 setLessonRecords(current => current.map((lesson) => ({ ...lesson, groups: [...nextGroups] })))
                 return {
                   ...prev,
                   groups: nextGroups,
-                  groupIds: nextGroupIds
+                  groupIds: nextGroupIds,
+                  groupStudentCounts: nextGroupStudentCounts
                 }
               });
             }

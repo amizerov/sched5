@@ -35,6 +35,7 @@ export interface SeriesEditorData {
     prepodIds?: Array<number | null>
     groups?: string[]
     groupIds?: Array<number | null>
+    groupStudentCounts?: Array<number | null>
     weeksCount?: number | null
     startDate?: string | null
     endDate?: string | null
@@ -426,8 +427,39 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         `
         IF OBJECT_ID(N'${MSU_SCHED}.v_Series_Group') IS NOT NULL
            AND OBJECT_ID(N'${MSU_SCHED}.[Group]', N'U') IS NOT NULL
+           AND OBJECT_ID(N'${MSU_SCHED}.Entrant', N'U') IS NOT NULL
+           AND OBJECT_ID(N'${MSU_SCHED}.Status', N'U') IS NOT NULL
         BEGIN
-          SELECT COALESCE(g.gid, g.id) AS group_id, g.Name AS group_name
+          WITH LatestStatus AS (
+            SELECT
+              s.FK_Entrant,
+              s.NFirm,
+              s.FK_Status_Type,
+              ROW_NUMBER() OVER (
+                PARTITION BY s.FK_Entrant
+                ORDER BY s.Status_Date DESC, s.PrK_Status DESC
+              ) AS rn
+            FROM ${MSU_SCHED}.Status s
+          )
+          SELECT 
+            COALESCE(g.gid, g.id) AS group_id, 
+            g.Name AS group_name,
+            COUNT(CASE WHEN ls.FK_Status_Type IN (1,2,3,4,5,9) THEN 1 END) AS active_students
+          FROM ${MSU_SCHED}.v_Series_Group sg
+          JOIN ${MSU_SCHED}.[Group] g ON g.id = sg.group_id
+          LEFT JOIN ${MSU_SCHED}.Entrant en ON en.FK_Group_Stud = g.id
+          LEFT JOIN LatestStatus ls ON ls.FK_Entrant = en.PrK_Entrant AND ls.rn = 1
+          WHERE sg.series_id = @series_id
+          GROUP BY COALESCE(g.gid, g.id), g.Name
+          ORDER BY g.Name
+        END
+        ELSE IF OBJECT_ID(N'${MSU_SCHED}.v_Series_Group') IS NOT NULL
+           AND OBJECT_ID(N'${MSU_SCHED}.[Group]', N'U') IS NOT NULL
+        BEGIN
+          SELECT
+            COALESCE(g.gid, g.id) AS group_id,
+            g.Name AS group_name,
+            CAST(NULL AS INT) AS active_students
           FROM ${MSU_SCHED}.v_Series_Group sg
           JOIN ${MSU_SCHED}.[Group] g ON g.id = sg.group_id
           WHERE sg.series_id = @series_id
@@ -435,7 +467,11 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         END
         ELSE
         BEGIN
-          SELECT CAST(NULL AS INT) AS group_id, CAST(NULL AS NVARCHAR(120)) AS group_name WHERE 1 = 0
+          SELECT 
+            CAST(NULL AS INT) AS group_id, 
+            CAST(NULL AS NVARCHAR(120)) AS group_name,
+            CAST(NULL AS INT) AS active_students
+          WHERE 1 = 0
         END
         `
       )
@@ -540,6 +576,19 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
     const seriesGroupIds = (seriesGroupRes.recordset || [])
       .map((groupRow: any) => groupRow?.group_id == null ? null : Number(groupRow.group_id))
       .filter((groupId: number | null): groupId is number => Number.isFinite(groupId ?? NaN) && (groupId ?? 0) > 0)
+    
+    // Создаем мап от названия группы к количеству студентов
+    const groupStudentCountMap = new Map<string, number>()
+    for (const groupRow of seriesGroupRes.recordset || []) {
+      const groupName = typeof groupRow?.group_name === 'string' ? groupRow.group_name.trim() : ''
+      const activeStudents = groupRow?.active_students == null ? 0 : Number(groupRow.active_students)
+      if (groupName && Number.isFinite(activeStudents)) {
+        groupStudentCountMap.set(groupName, Math.max(0, activeStudents))
+      }
+    }
+    
+    // Составляем массив количества студентов в том же порядке, что и seriesGroups
+    const seriesGroupStudentCounts = seriesGroups.map(groupName => groupStudentCountMap.get(groupName) ?? null)
 
     const lessons: LessonRecord[] = (lessonsRes.recordset || []).map((r: any) => ({
       id: String(r.id),
@@ -579,6 +628,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         prepodIds: seriesPrepods.map((teacher) => teacher.id),
         groups: seriesGroups,
         groupIds: seriesGroupIds,
+        groupStudentCounts: seriesGroupStudentCounts,
         weeksCount: metaRow?.weeks_count == null ? null : Number(metaRow.weeks_count),
         startDate: metaRow?.start_date ? toIsoDate(metaRow.start_date) : null,
         endDate: metaRow?.end_date ? toIsoDate(metaRow.end_date) : null,
