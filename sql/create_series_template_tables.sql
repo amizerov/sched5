@@ -19,6 +19,12 @@ BEGIN
 END
 GO
 
+IF COL_LENGTH(N'dbo.Series', N'week_parity') IS NULL
+BEGIN
+    ALTER TABLE dbo.Series ADD week_parity TINYINT NULL;
+END
+GO
+
 IF COL_LENGTH(N'dbo.Series', N'kurs') IS NULL
 BEGIN
     ALTER TABLE dbo.Series ADD kurs INT NULL;
@@ -69,6 +75,38 @@ GO
 IF COL_LENGTH(N'dbo.Series', N'updated_at') IS NULL
 BEGIN
     ALTER TABLE dbo.Series ADD updated_at DATETIME2(0) NULL;
+END
+GO
+
+UPDATE dbo.Series
+SET week_parity = ISNULL(week_parity, 0)
+WHERE COL_LENGTH(N'dbo.Series', N'week_parity') IS NOT NULL
+  AND week_parity IS NULL;
+GO
+
+IF COL_LENGTH(N'dbo.Series', N'week_parity') IS NOT NULL
+   AND NOT EXISTS (
+       SELECT 1
+       FROM sys.default_constraints dc
+       JOIN sys.columns c ON c.object_id = dc.parent_object_id AND c.column_id = dc.parent_column_id
+       JOIN sys.tables t ON t.object_id = c.object_id
+       WHERE t.name = N'Series'
+         AND c.name = N'week_parity'
+   )
+BEGIN
+    ALTER TABLE dbo.Series ADD CONSTRAINT DF_Series_week_parity DEFAULT (0) FOR week_parity;
+END
+GO
+
+IF COL_LENGTH(N'dbo.Series', N'week_parity') IS NOT NULL
+   AND NOT EXISTS (
+       SELECT 1
+       FROM sys.check_constraints
+       WHERE name = N'CK_Series_week_parity'
+   )
+BEGIN
+    ALTER TABLE dbo.Series WITH CHECK
+    ADD CONSTRAINT CK_Series_week_parity CHECK (week_parity IN (0, 1, 2));
 END
 GO
 

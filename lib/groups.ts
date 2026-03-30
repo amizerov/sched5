@@ -14,7 +14,7 @@ export interface GroupData {
 
 export interface GetGroupsParams {
   facultyId: number;      // NFirm
-  subjectId: number;      // PrK_Subject_Name
+  subjectId?: number;     // PrK_Subject_Name
   yearEnter?: number;     // год набора
   planId?: number;        // PrK_Plan
   subPlanId?: number;     // FK_Sub_Plan

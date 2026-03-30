@@ -3,7 +3,7 @@
 import { useState, useTransition, useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { saveScheduleTemplate, validateScheduleData, saveSeriesToDatabase, SeriesData, getTermDates, type SeriesTemplateSlot, type TermDatesResult } from './actions'
+import { saveScheduleTemplate, validateScheduleData, saveSeriesToDatabase, SeriesData, getTermDates, type SeriesTemplateSlot, type SeriesWeekParity, type TermDatesResult } from './actions'
 import { deleteSeries, loadSeriesForEdit, saveSeriesEdits } from '../[id]/actions'
 import RoomPicker from '@/components/modals/RoomPicker'
 import SubjectPicker from '@/components/modals/SubjectPicker'
@@ -34,6 +34,7 @@ interface ScheduleFormData {
   year: string
   semester: string
   weeks: number // Количество недель в семестре
+  weekParity: SeriesWeekParity
   groups: string[]
   groupIds: Array<number | null>
   groupStudentCounts: Array<number | null> // Количество студентов в каждой группе
@@ -69,6 +70,12 @@ const LESSON_TYPE_OPTIONS = [
   'Экзамен'
 ] as const
 
+const WEEK_PARITY_OPTIONS: Array<{ value: SeriesWeekParity; label: string }> = [
+  { value: 'all', label: 'Все недели' },
+  { value: 'odd', label: 'Только нечетные недели' },
+  { value: 'even', label: 'Только четные недели' }
+]
+
 function formatLocalDate(date: Date): string {
   const year = date.getFullYear()
   const month = `${date.getMonth() + 1}`.padStart(2, '0')
@@ -80,6 +87,16 @@ function addDays(date: Date, days: number): Date {
   const next = new Date(date)
   next.setDate(next.getDate() + days)
   return next
+}
+
+function getWeekdayIndex(date: string): number | null {
+  const value = new Date(`${date}T00:00:00`)
+  if (Number.isNaN(value.getTime())) return null
+  return (value.getDay() + 6) % 7
+}
+
+function normalizeGroupName(value: unknown): string {
+  return String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
 }
 
 function normalizeLoadedLessons(lessons: LessonRecord[]): LessonRecord[] {
@@ -171,6 +188,62 @@ function deriveWeeksFromLessons(lessons: LessonRecord[]): number {
   return Math.max(1, Math.ceil(lessons.length / slotCount))
 }
 
+function inferWeekParityFromLessons(
+  lessons: LessonRecord[],
+  weeksCount: number,
+  periodStartDate: string | null | undefined,
+  fallbackYear: string,
+  fallbackSemester: string
+): SeriesWeekParity | null {
+  if (lessons.length < 2 || weeksCount < 2) return null
+
+  const baseDate = periodStartDate
+    ? new Date(`${periodStartDate}T00:00:00`)
+    : new Date(
+        Number.parseInt(fallbackYear.split('-')[0], 10) || new Date().getFullYear(),
+        fallbackSemester === 'Весенний' ? 1 : 8,
+        1
+      )
+
+  if (Number.isNaN(baseDate.getTime())) return null
+
+  const firstMonday = new Date(baseDate)
+  while (firstMonday.getDay() !== 1) {
+    firstMonday.setDate(firstMonday.getDate() + 1)
+  }
+
+  const uniqueWeekNumbers = Array.from(
+    new Set(
+      lessons
+        .map((lesson) => {
+          const lessonDate = new Date(`${lesson.date}T00:00:00`)
+          if (Number.isNaN(lessonDate.getTime())) return null
+
+          const diffDays = Math.floor((lessonDate.getTime() - firstMonday.getTime()) / (24 * 60 * 60 * 1000))
+          if (diffDays < 0) return null
+
+          const weekNumber = Math.floor(diffDays / 7) + 1
+          return weekNumber >= 1 && weekNumber <= weeksCount ? weekNumber : null
+        })
+        .filter((weekNumber): weekNumber is number => weekNumber != null)
+    )
+  ).sort((left, right) => left - right)
+
+  if (uniqueWeekNumbers.length < 2) return null
+
+  const allOdd = uniqueWeekNumbers.every((weekNumber) => weekNumber % 2 === 1)
+  const allEven = uniqueWeekNumbers.every((weekNumber) => weekNumber % 2 === 0)
+  const hasEveryOtherWeekPattern = uniqueWeekNumbers.every((weekNumber, index, values) => {
+    if (index === 0) return true
+    return weekNumber - values[index - 1] === 2
+  })
+
+  if (!hasEveryOtherWeekPattern) return null
+  if (allOdd) return 'odd'
+  if (allEven) return 'even'
+  return null
+}
+
 function ScheduleContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -206,6 +279,7 @@ function ScheduleContent() {
     year: '2025-2026',
     semester: 'Осенний',
     weeks: 18, // По умолчанию 18 недель
+    weekParity: 'all',
     groups: [],
     groupIds: [],
     groupStudentCounts: [],
@@ -303,6 +377,13 @@ function ScheduleContent() {
         const loadedLessons = normalizeLoadedLessons(data.lessons || [])
         const loadedWeeks = data.series.weeksCount ?? deriveWeeksFromLessons(loadedLessons)
         const nextBellScheduleId = data.series.bellScheduleId || 1
+        const inferredWeekParity = inferWeekParityFromLessons(
+          loadedLessons,
+          loadedWeeks,
+          data.series.startDate,
+          data.series.year || formData.year,
+          data.series.semester || formData.semester
+        )
 
         setFormData((prev) => ({
           ...prev,
@@ -314,6 +395,7 @@ function ScheduleContent() {
           year: data.series.year || prev.year,
           semester: data.series.semester || prev.semester,
           weeks: loadedWeeks,
+          weekParity: data.series.weekParity ?? inferredWeekParity ?? prev.weekParity,
           prepods: data.series.prepods || prev.prepods,
           prepodIds: data.series.prepodIds || prev.prepodIds,
           groups: data.series.groups?.length ? data.series.groups : prev.groups,
@@ -457,8 +539,11 @@ function ScheduleContent() {
     if (!formData.groups.length || !formData.facultetId) return
     if (!formData.subjectId && !formData.educPlanId) return
 
-    const hasAllCounts = formData.groups.every((_, index) => typeof formData.groupStudentCounts[index] === 'number')
-    if (hasAllCounts) return
+    const hasMeaningfulCounts = formData.groups.every((_, index) => {
+      const count = formData.groupStudentCounts[index]
+      return typeof count === 'number' && count > 0
+    })
+    if (hasMeaningfulCounts) return
 
     let cancelled = false
 
@@ -475,15 +560,23 @@ function ScheduleContent() {
         if (cancelled || !result.success || !result.groups) return
 
         const countsByGroup = new Map(
-          result.groups.map((group) => [group.Group_Name, group.Active_Students] as const)
+          result.groups.map((group) => [normalizeGroupName(group.Group_Name), group.Active_Students] as const)
         )
 
         setFormData((prev) => {
           const nextCounts = prev.groups.map((groupName, index) => {
             const currentCount = prev.groupStudentCounts[index]
-            if (typeof currentCount === 'number') return currentCount
-            const fetchedCount = countsByGroup.get(groupName)
-            return typeof fetchedCount === 'number' ? fetchedCount : null
+            const fetchedCount = countsByGroup.get(normalizeGroupName(groupName))
+
+            if (typeof currentCount === 'number' && currentCount > 0) {
+              return currentCount
+            }
+
+            if (typeof fetchedCount === 'number') {
+              return Math.max(0, fetchedCount)
+            }
+
+            return typeof currentCount === 'number' ? currentCount : null
           })
 
           const unchanged = nextCounts.length === prev.groupStudentCounts.length
@@ -535,9 +628,19 @@ function ScheduleContent() {
     setIsAuditoriumModalOpen(true);
   };
 
+  const shouldIncludeWeek = (weekNumber: number, weekParity: SeriesWeekParity): boolean => {
+    if (weekParity === 'odd') return weekNumber % 2 === 1
+    if (weekParity === 'even') return weekNumber % 2 === 0
+    return true
+  }
+
   // Функция для расчета дат занятий
-  const calculateLessonDates = (dayOfWeek: number, weeksCount: number): Date[] => {
-    const dates: Date[] = []
+  const calculateLessonDates = (
+    dayOfWeek: number,
+    weeksCount: number,
+    weekParity: SeriesWeekParity
+  ): Array<{ date: Date; weekNumber: number }> => {
+    const dates: Array<{ date: Date; weekNumber: number }> = []
     const fallbackYear = Number.parseInt(formData.year.split('-')[0], 10) || new Date().getFullYear()
     const fallbackMonth = formData.semester === 'Весенний' ? 1 : 8
     const startDate = termDates?.success
@@ -552,18 +655,27 @@ function ScheduleContent() {
     
     // Генерируем даты для каждой недели
     for (let week = 0; week < weeksCount; week++) {
+      const weekNumber = week + 1
+      if (!shouldIncludeWeek(weekNumber, weekParity)) continue
+
       const lessonDate = new Date(firstMonday)
       lessonDate.setDate(firstMonday.getDate() + (week * 7) + dayOfWeek)
-      dates.push(lessonDate)
+      dates.push({ date: lessonDate, weekNumber })
     }
     
     return dates
   }
 
   // Обработчик выбора аудитории
-  const handleAuditoriumSelect = (auditorium: { value: string }) => {
+  const handleAuditoriumSelect = (auditorium: { id?: string | number; value: string }) => {
     if (modalContext) {
-      toggleSlot(modalContext.day, modalContext.slot, auditorium.value);
+      const parsedRoomId = auditorium.id == null ? NaN : Number(auditorium.id)
+      toggleSlot(
+        modalContext.day,
+        modalContext.slot,
+        auditorium.value,
+        Number.isFinite(parsedRoomId) && parsedRoomId > 0 ? parsedRoomId : null
+      )
       setIsAuditoriumModalOpen(false);
       setModalContext(null);
     }
@@ -676,17 +788,35 @@ function ScheduleContent() {
     return getTimeSlotsByScheduleId(selectedBellSchedule)
   }
 
+  const resolveTemplateAuditoriyaForRecord = (record: LessonRecord): string => {
+    const dayIndex = getWeekdayIndex(record.date)
+    if (dayIndex == null) return record.auditoriya
+
+    const currentTimeSlots = getCurrentTimeSlots()
+    const slotIndex = currentTimeSlots.findIndex(
+      (slot) => slot.startTime === record.startTime && slot.endTime === record.endTime
+    )
+
+    if (slotIndex < 0) return record.auditoriya
+
+    const templateSlot = weekTemplate[dayIndex]?.[slotIndex]
+    if (!templateSlot?.isSelected || !templateSlot.auditoriya) return record.auditoriya
+
+    return templateSlot.auditoriya
+  }
+
   const applyTemplateFieldsToRecords = (records: LessonRecord[]): LessonRecord[] => {
     return records.map((record) => ({
       ...record,
       subject: formData.subject,
       lessonType: formData.lessonType,
       prepods: [...formData.prepods],
-      groups: [...formData.groups]
+      groups: [...formData.groups],
+      auditoriya: resolveTemplateAuditoriyaForRecord(record)
     }))
   }
 
-  const toggleSlot = (day: number, slot: number, auditoriya?: string) => {
+  const toggleSlot = (day: number, slot: number, auditoriya?: string, roomId?: number | null) => {
     setWeekTemplate(prev => {
       const newTemplate = [...prev]
       if (newTemplate[day][slot].isSelected && !auditoriya) {
@@ -698,7 +828,7 @@ function ScheduleContent() {
         // Если передана аудитория, устанавливаем ее
         newTemplate[day][slot].isSelected = true
         newTemplate[day][slot].auditoriya = auditoriya
-        newTemplate[day][slot].roomId = undefined
+        newTemplate[day][slot].roomId = roomId ?? null
       }
       return newTemplate
     })
@@ -725,8 +855,8 @@ function ScheduleContent() {
       // Создаем отдельное занятие для каждой даты
       const newSeries: SeriesLesson[] = []
       selectedSlots.forEach(slot => {
-        const dates = calculateLessonDates(slot.day, formData.weeks)
-        dates.forEach((date, weekIndex) => {
+        const dates = calculateLessonDates(slot.day, formData.weeks, formData.weekParity)
+        dates.forEach(({ date, weekNumber }) => {
           newSeries.push({
             day: slot.day,
             slot: slot.slot,
@@ -735,7 +865,7 @@ function ScheduleContent() {
             endTime: currentTimeSlots[slot.slot].endTime,
             auditoriya: slot.auditoriya || '',
             prepods: [...formData.prepods],
-            weekNumbers: [weekIndex + 1]
+            weekNumbers: [weekNumber]
           })
         })
       })
@@ -896,6 +1026,7 @@ function ScheduleContent() {
       startDate: termDates?.success ? termDates.startDate : null,
       endDate: termDates?.success ? termDates.endDate : null,
       bellScheduleId: selectedBellSchedule,
+      weekParity: formData.weekParity,
       slots,
       groups: [...formData.groups],
       groupIds: [...formData.groupIds],
@@ -941,6 +1072,7 @@ function ScheduleContent() {
               startDate: templatePayload.startDate,
               endDate: templatePayload.endDate,
               bellScheduleId: selectedBellSchedule,
+              weekParity: templatePayload.weekParity,
               prepods: [...formData.prepods],
               prepodIds: [...formData.prepodIds]
             },
@@ -1075,7 +1207,7 @@ function ScheduleContent() {
               <span className="px-2 py-1 rounded-md bg-gray-50">Форма: {formatFormEduc()}</span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 text-gray-700">
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-1 text-right text-gray-700">
               <span className="text-gray-500">Даты серии:</span>
               {isTermDatesLoading ? (
                 <span className="text-gray-500">загрузка…</span>
@@ -1090,8 +1222,6 @@ function ScheduleContent() {
               ) : (
                 <span className="text-gray-500">—</span>
               )}
-
-              <span className="mx-2 text-gray-300">|</span>
               <span className="px-2 py-1 rounded-md bg-gray-50 border">{formData.weeks} недель</span>
             </div>
           </div>
@@ -1248,7 +1378,7 @@ function ScheduleContent() {
 
             {/* Группы */}
             <div>
-              <div className="flex gap-1">
+              <div className="flex items-center gap-3">
                 <div className="flex-1 min-h-[38px] px-2 py-1.5 border border-gray-300 rounded-md focus-within:ring-2 focus-within:ring-blue-500 bg-gray-50 flex flex-wrap items-center gap-1">
                   {formData.groups.map((group, index) => {
                     const studentCount = formData.groupStudentCounts[index]
@@ -1287,14 +1417,12 @@ function ScheduleContent() {
                 >
                   📋
                 </button>
+                {formData.groups.length > 0 ? (
+                  <div className="whitespace-nowrap text-sm font-semibold text-blue-600">
+                    {totalSelectedStudents} чел.
+                  </div>
+                ) : null}
               </div>
-              {/* Общее количество студентов */}
-              {formData.groups.length > 0 && (
-                <div className="text-sm text-gray-700 mt-2">
-                  {formData.groups.length > 1 ? 'Всего студентов в серии' : 'Студентов в группе'}:{' '}
-                  <span className="font-semibold text-blue-600">{totalSelectedStudents}</span>
-                </div>
-              )}
             </div>
           </div>
         </div>
@@ -1309,6 +1437,18 @@ function ScheduleContent() {
                   selectedSchedule={selectedBellSchedule}
                   onScheduleChange={setSelectedBellSchedule}
                 />
+                <select
+                  value={formData.weekParity}
+                  onChange={(e) => handleInputChange('weekParity', e.target.value as SeriesWeekParity)}
+                  className="px-3 py-2 rounded-md border border-gray-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                  aria-label="Распределение по неделям"
+                >
+                  {WEEK_PARITY_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div className="flex gap-2">
                 <button
@@ -1340,6 +1480,8 @@ function ScheduleContent() {
           // Список занятий для редактирования
           <LessonsTable
             lessons={lessonRecords}
+            selectedGroups={formData.groups}
+            groupStudentCounts={formData.groupStudentCounts}
             onEdit={(lesson) => {
               setEditingLesson(lesson)
               setIsAddLessonPickerOpen(true)

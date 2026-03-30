@@ -195,7 +195,7 @@ export default function LessonPicker({
     setIsPrepodPickerOpen(false);
   };
 
-  const selectRoom = (room: { value: string }) => {
+  const selectRoom = (room: { id?: string | number; value: string }) => {
     setFormData(prev => ({
       ...prev,
       auditoriya: room.value

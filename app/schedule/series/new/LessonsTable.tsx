@@ -17,6 +17,8 @@ export interface LessonRecord {
 
 interface LessonsTableProps {
   lessons: LessonRecord[]
+  selectedGroups?: string[]
+  groupStudentCounts?: Array<number | null>
   onEdit: (lesson: LessonRecord) => void
   onDelete: (id: string) => void
   onAdd: () => void
@@ -26,12 +28,18 @@ interface LessonsTableProps {
 
 export default function LessonsTable({
   lessons,
+  selectedGroups = [],
+  groupStudentCounts = [],
   onEdit,
   onDelete,
   onAdd,
   onBackToTemplate,
   onSaveSeries
 }: LessonsTableProps) {
+  const groupCountMap = new Map(
+    selectedGroups.map((groupName, index) => [groupName, groupStudentCounts[index] ?? null] as const)
+  )
+
   const [deleteAlert, setDeleteAlert] = useState<{
     isOpen: boolean;
     lessonId: string | null;
@@ -137,7 +145,14 @@ export default function LessonsTable({
                     {lesson.prepods.join(', ')}
                   </td>
                   <td className="px-4 py-4 text-sm text-gray-500">
-                    {lesson.groups.join(', ')}
+                    {lesson.groups
+                      .map((groupName) => {
+                        const studentCount = groupCountMap.get(groupName)
+                        return typeof studentCount === 'number' && studentCount > 0
+                          ? `${groupName} (${studentCount})`
+                          : groupName
+                      })
+                      .join(', ')}
                   </td>
                   <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500 relative">
                     <div className="flex items-center justify-between">

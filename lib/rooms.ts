@@ -17,6 +17,10 @@ export interface RoomOption {
   subtitle?: string
 }
 
+function normalizeRoomLabel(value: string): string {
+  return value.trim().replace(/\s+/g, ' ')
+}
+
 function formatRoomLabel(row: RoomRow): string {
   const roomToken = row.room_number?.trim() || row.room_name?.trim() || `#${row.room_id}`
   const buildingToken = row.building_short?.trim() || row.building_name?.trim()
@@ -81,4 +85,17 @@ export async function getRoomOptions(facultyId?: number): Promise<RoomOption[]> 
     value: formatRoomLabel(row),
     subtitle: formatRoomSubtitle(row)
   }))
+}
+
+export async function resolveRoomIdByLabel(roomLabel: string, facultyId?: number): Promise<number | null> {
+  const normalizedLabel = normalizeRoomLabel(String(roomLabel ?? ''))
+  if (!normalizedLabel) return null
+
+  const roomOptions = await getRoomOptions(facultyId)
+  const matchedRoom = roomOptions.find((room) => normalizeRoomLabel(room.value) === normalizedLabel)
+
+  if (!matchedRoom) return null
+
+  const roomId = Number(matchedRoom.id)
+  return Number.isFinite(roomId) && roomId > 0 ? roomId : null
 }

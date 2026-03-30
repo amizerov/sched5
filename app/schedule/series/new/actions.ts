@@ -2,6 +2,7 @@
 
 import { getDbPool } from '@/lib/db';
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata';
+import { resolveRoomIdByLabel } from '@/lib/rooms';
 import sql from 'mssql';
 
 export type TermDatesResult =
@@ -134,6 +135,8 @@ export interface LessonRecord {
   groups: string[]
 }
 
+export type SeriesWeekParity = 'all' | 'odd' | 'even'
+
 export interface SeriesTemplateSlot {
   day: number
   slot: number
@@ -149,6 +152,7 @@ export interface SeriesTemplateData {
   startDate?: string | null
   endDate?: string | null
   bellScheduleId?: number | null
+  weekParity?: SeriesWeekParity | null
   slots: SeriesTemplateSlot[]
   groups: string[]
   groupIds?: Array<number | null>
@@ -192,6 +196,56 @@ function parseKursValue(value: unknown): number {
 
 function normalizeTeacherName(value: unknown): string {
   return String(value ?? '').trim().replace(/\s+/g, ' ')
+}
+
+function getWeekdayIndex(date: string): number | null {
+  const value = new Date(`${date}T00:00:00`)
+  if (Number.isNaN(value.getTime())) return null
+  return (value.getDay() + 6) % 7
+}
+
+function findTemplateSlotForLesson(
+  lesson: LessonRecord,
+  templateSlots: SeriesTemplateSlot[] | null | undefined
+): SeriesTemplateSlot | null {
+  const day = getWeekdayIndex(lesson.date)
+  const normalizedAuditoriya = String(lesson.auditoriya ?? '').trim()
+
+  const exactSlot = (templateSlots ?? []).find((slot) => {
+    if (day == null || slot.day !== day) return false
+    return slot.startTime === lesson.startTime && slot.endTime === lesson.endTime
+  })
+
+  if (exactSlot) {
+    return exactSlot
+  }
+
+  if (!normalizedAuditoriya) {
+    return null
+  }
+
+  return (templateSlots ?? []).find((slot) => String(slot.auditoriya ?? '').trim() === normalizedAuditoriya) ?? null
+}
+
+function resolveRoomIdForLesson(lesson: LessonRecord, templateSlots: SeriesTemplateSlot[] | null | undefined): number {
+  const exactSlot = findTemplateSlotForLesson(lesson, templateSlots)
+  const normalizedRoomId = exactSlot?.roomId == null ? NaN : Number(exactSlot.roomId)
+
+  if (Number.isFinite(normalizedRoomId) && normalizedRoomId > 0) {
+    return Math.trunc(normalizedRoomId)
+  }
+
+  return 1
+}
+
+function resolveParaNumForLesson(lesson: LessonRecord, templateSlots: SeriesTemplateSlot[] | null | undefined): number {
+  const matchedSlot = findTemplateSlotForLesson(lesson, templateSlots)
+
+  if (matchedSlot && Number.isInteger(matchedSlot.slot) && matchedSlot.slot >= 0) {
+    return matchedSlot.slot + 1
+  }
+
+  return 1
 }
 
 function parseTeacherId(value: unknown): number | null {
@@ -391,6 +445,26 @@ function toDateOnly(value: string | null | undefined): Date | null {
   return Number.isNaN(date.getTime()) ? null : date
 }
 
+function normalizeWeekParity(value: unknown): SeriesWeekParity {
+  if (value === 'odd' || value === 'even' || value === 'all') return value
+
+  const numeric = Number(value)
+  if (numeric === 1) return 'odd'
+  if (numeric === 2) return 'even'
+  return 'all'
+}
+
+function toWeekParityDbValue(value: SeriesWeekParity): number {
+  switch (value) {
+    case 'odd':
+      return 1
+    case 'even':
+      return 2
+    default:
+      return 0
+  }
+}
+
 function normalizeTemplateSlots(slots: SeriesTemplateSlot[] | null | undefined): SeriesTemplateSlot[] {
   const seen = new Set<string>()
 
@@ -416,6 +490,31 @@ function normalizeTemplateSlots(slots: SeriesTemplateSlot[] | null | undefined):
     })
 }
 
+export async function enrichTemplateSlotsWithResolvedRooms(
+  slots: SeriesTemplateSlot[] | null | undefined,
+  facultetId?: number | null
+): Promise<SeriesTemplateSlot[]> {
+  const normalizedSlots = normalizeTemplateSlots(slots)
+
+  return Promise.all(
+    normalizedSlots.map(async (slot) => {
+      const normalizedRoomId = slot.roomId == null ? NaN : Number(slot.roomId)
+      if (Number.isFinite(normalizedRoomId) && normalizedRoomId > 0) {
+        return {
+          ...slot,
+          roomId: Math.trunc(normalizedRoomId)
+        }
+      }
+
+      const resolvedRoomId = await resolveRoomIdByLabel(slot.auditoriya, facultetId ?? undefined)
+      return {
+        ...slot,
+        roomId: resolvedRoomId
+      }
+    })
+  )
+}
+
 export async function syncSeriesTemplate(
   transaction: sql.Transaction,
   args: {
@@ -433,7 +532,8 @@ export async function syncSeriesTemplate(
   const bellScheduleId = Number.isFinite(Number(template.bellScheduleId)) && Number(template.bellScheduleId) > 0
     ? Math.trunc(Number(template.bellScheduleId))
     : 1
-  const slots = normalizeTemplateSlots(template.slots)
+  const weekParity = normalizeWeekParity(template.weekParity)
+  const slots = await enrichTemplateSlotsWithResolvedRooms(template.slots, template.facultetId ?? null)
   const groups = Array.from(
     new Set(
       (template.groups ?? [])
@@ -450,16 +550,31 @@ export async function syncSeriesTemplate(
     .input('start_date', sql.Date, startDate)
     .input('end_date', sql.Date, endDate)
     .input('bellSchema_id', sql.Int, bellScheduleId)
+    .input('week_parity', sql.TinyInt, toWeekParityDbValue(weekParity))
     .query(`
       IF COL_LENGTH(N'msu_sched.dbo.Series', N'weeks_count') IS NOT NULL
       BEGIN
-        UPDATE msu_sched.dbo.Series
-        SET weeks_count = @weeks_count,
-            start_date = @start_date,
-            end_date = @end_date,
-            bellSchema_id = @bellSchema_id,
-            updated_at = SYSUTCDATETIME()
-        WHERE id = @series_id;
+        IF COL_LENGTH(N'msu_sched.dbo.Series', N'week_parity') IS NOT NULL
+        BEGIN
+          UPDATE msu_sched.dbo.Series
+          SET weeks_count = @weeks_count,
+              start_date = @start_date,
+              end_date = @end_date,
+              bellSchema_id = @bellSchema_id,
+              week_parity = @week_parity,
+              updated_at = SYSUTCDATETIME()
+          WHERE id = @series_id;
+        END
+        ELSE
+        BEGIN
+          UPDATE msu_sched.dbo.Series
+          SET weeks_count = @weeks_count,
+              start_date = @start_date,
+              end_date = @end_date,
+              bellSchema_id = @bellSchema_id,
+              updated_at = SYSUTCDATETIME()
+          WHERE id = @series_id;
+        END
       END
     `)
 
@@ -607,6 +722,12 @@ export async function saveSeriesToDatabase(
       )
 
       const templatePrepodIds = resolvedTeachers.teacherIds.filter((id) => Number.isFinite(id) && id > 0)
+      const templateWithResolvedRooms = template
+        ? {
+            ...template,
+            slots: await enrichTemplateSlotsWithResolvedRooms(template.slots, template.facultetId ?? seriesData.facultetId ?? null)
+          }
+        : undefined
       
       seriesRequest.input('Name', sql.NVarChar(200), `${seriesData.subject} - ${seriesData.lessonType}`);
       // dbo.Type_Business: 1-основное, 2-магистратура, 3-специальное, 6-подготовительное, 7-стажировка
@@ -689,7 +810,7 @@ export async function saveSeriesToDatabase(
 
       await syncSeriesTemplate(transaction, {
         seriesId,
-        template
+        template: templateWithResolvedRooms
       })
 
       // 2. Сохраняем занятия в таблицу Schedule (связанную с Series через series_id)
@@ -705,12 +826,15 @@ export async function saveSeriesToDatabase(
           }
         }
         
+        const resolvedRoomId = resolveRoomIdForLesson(lesson, templateWithResolvedRooms?.slots)
+        const resolvedParaNum = resolveParaNumForLesson(lesson, templateWithResolvedRooms?.slots)
+
         const scheduleReq = transaction.request();
         scheduleReq.input('series_id', sql.Int, seriesId);
         scheduleReq.input('prepod_id', sql.Int, lessonPrepodId);
         scheduleReq.input('classType_id', sql.Int, classTypeId); // Используем тот же тип занятия
-        scheduleReq.input('room_id', sql.Int, 1); // TODO: Получить ID аудитории по названию
-        scheduleReq.input('paraNum', sql.Int, i + 1); // Номер пары
+        scheduleReq.input('room_id', sql.Int, resolvedRoomId);
+        scheduleReq.input('paraNum', sql.Int, resolvedParaNum);
         scheduleReq.input('startDt', sql.DateTime, new Date(`${lesson.date}T${lesson.startTime}`));
         scheduleReq.input('endDt', sql.DateTime, new Date(`${lesson.date}T${lesson.endTime}`));
 

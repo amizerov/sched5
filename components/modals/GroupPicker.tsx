@@ -115,9 +115,6 @@ export default function GroupPicker({
   const items: PickerItem[] = groupsToUse.map((group, index) => {
     // Ищем данные группы из БД
     const groupData = groupsData.find(g => g.Group_Name === group);
-    const studentCount = typeof groupData?.Active_Students === 'number' && groupData.Active_Students > 0
-      ? groupData.Active_Students
-      : null
     
     let subtitle = 'Группа';
     
@@ -135,7 +132,7 @@ export default function GroupPicker({
     // Процедура может возвращать одну группу несколько раз для разных планов/семестров
     return {
       id: `group_${index}`,
-      label: studentCount ? `${group} (${studentCount})` : group,
+      label: group,
       value: group,
       subtitle: subtitle
     };

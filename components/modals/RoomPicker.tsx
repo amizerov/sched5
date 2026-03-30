@@ -7,7 +7,7 @@ import PickerBase, { PickerItem } from './PickerBase';
 interface RoomPickerProps {
   isOpen: boolean;
   onClose: () => void;
-  onSelect: (room: { value: string }) => void;
+  onSelect: (room: { id?: string | number; value: string }) => void;
   facultyId?: number;
 }
 
@@ -54,7 +54,7 @@ const RoomPicker: React.FC<RoomPickerProps> = ({ isOpen, onClose, onSelect, facu
   }, [facultyId, isOpen]);
 
   const handleSelect = (room: PickerItem) => {
-    onSelect({ value: room.value });
+    onSelect({ id: room.id, value: String(room.value) });
   };
 
   const handleCustomInput = (value: string) => {

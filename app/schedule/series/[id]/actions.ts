@@ -1,9 +1,10 @@
 'use server'
 
 import { getDbPool } from '@/lib/db'
+import { getGroupsBySubject } from '@/lib/groups'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata'
 import type { LessonRecord } from '../new/LessonsTable'
-import { ensureTeacherRefs, syncSeriesTemplate, type SeriesTemplateSlot } from '../new/actions'
+import { ensureTeacherRefs, enrichTemplateSlotsWithResolvedRooms, syncSeriesTemplate, type SeriesTemplateSlot, type SeriesWeekParity } from '../new/actions'
 import sql from 'mssql'
 
 type Semestr = 1 | 2
@@ -40,6 +41,7 @@ export interface SeriesEditorData {
     startDate?: string | null
     endDate?: string | null
     bellScheduleId?: number | null
+    weekParity?: SeriesWeekParity | null
   }
   lessons: LessonRecord[]
   templateSlots?: SeriesTemplateSlot[]
@@ -89,9 +91,10 @@ function findTemplateSlotForLesson(
 
 function resolveRoomIdForLesson(lesson: LessonRecord, templateSlots: SeriesTemplateSlot[] | null | undefined): number {
   const exactSlot = findTemplateSlotForLesson(lesson, templateSlots)
+  const normalizedRoomId = exactSlot?.roomId == null ? NaN : Number(exactSlot.roomId)
 
-  if (exactSlot?.roomId && Number.isFinite(exactSlot.roomId) && exactSlot.roomId > 0) {
-    return Number(exactSlot.roomId)
+  if (Number.isFinite(normalizedRoomId) && normalizedRoomId > 0) {
+    return Math.trunc(normalizedRoomId)
   }
 
   return 1
@@ -172,6 +175,18 @@ function courseLabelFromNumber(kursNumber: number | null): string {
   if (!Number.isFinite(k) || k <= 0) return ''
   const map: Record<number, string> = { 1: '1-ый', 2: '2-ой', 3: '3-ий', 4: '4-ый', 5: '5-ый', 6: '6-ой' }
   return map[k] ?? `${k}-ый`
+}
+
+function normalizeGroupName(value: unknown): string {
+  return String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+function parseWeekParity(value: unknown): SeriesWeekParity | null {
+  if (value == null || value === '') return null
+  const numeric = Number(value)
+  if (numeric === 1) return 'odd'
+  if (numeric === 2) return 'even'
+  return 'all'
 }
 
 function getClassTypeId(lessonType: string): number | null {
@@ -288,13 +303,28 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         `
         IF COL_LENGTH(N'${MSU_SCHED}.Series', N'weeks_count') IS NOT NULL
         BEGIN
-          SELECT TOP 1
-            weeks_count,
-            start_date,
-            end_date,
-            bellSchema_id
-          FROM ${MSU_SCHED}.Series
-          WHERE id = @series_id
+          IF COL_LENGTH(N'${MSU_SCHED}.Series', N'week_parity') IS NOT NULL
+          BEGIN
+            SELECT TOP 1
+              weeks_count,
+              start_date,
+              end_date,
+              bellSchema_id,
+              week_parity
+            FROM ${MSU_SCHED}.Series
+            WHERE id = @series_id
+          END
+          ELSE
+          BEGIN
+            SELECT TOP 1
+              weeks_count,
+              start_date,
+              end_date,
+              bellSchema_id,
+              CAST(NULL AS TINYINT) AS week_parity
+            FROM ${MSU_SCHED}.Series
+            WHERE id = @series_id
+          END
         END
         ELSE
         BEGIN
@@ -302,7 +332,8 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
             CAST(NULL AS INT) AS weeks_count,
             CAST(NULL AS DATE) AS start_date,
             CAST(NULL AS DATE) AS end_date,
-            CAST(NULL AS INT) AS bellSchema_id
+            CAST(NULL AS INT) AS bellSchema_id,
+            CAST(NULL AS TINYINT) AS week_parity
         END
         `
       )
@@ -587,20 +618,85 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
       }
     }
     
+    const facultyId = row?.facultet_id == null ? null : Number(row.facultet_id)
+    const normalizedPlanId = Number.isFinite(educPlanId as number) ? (educPlanId as number) : null
+    const normalizedCourseNumber = Number.isFinite(kursNumber as number) ? (kursNumber as number) : null
+    const normalizedSemestr = semestr ?? null
+    const sourceYearEnter = academicYearStart != null && normalizedCourseNumber != null
+      ? academicYearStart - normalizedCourseNumber + 1
+      : null
+
+    if (facultyId != null && facultyId > 0 && seriesGroups.length > 0 && (subjectId != null || normalizedPlanId != null)) {
+      try {
+        const sourceGroups = await getGroupsBySubject({
+          facultyId,
+          subjectId: subjectId ?? undefined,
+          yearEnter: sourceYearEnter ?? undefined,
+          planId: normalizedPlanId ?? undefined,
+          subPlanId: subPlanId ?? undefined,
+          numTerm: normalizedSemestr ?? undefined,
+          onlyActive: true
+        })
+
+        if (sourceGroups.success && sourceGroups.groups?.length) {
+          const countByGroupId = new Map<number, number>()
+          const countByGroupName = new Map<string, number>()
+
+          for (const sourceGroup of sourceGroups.groups) {
+            const activeStudents = Number(sourceGroup.Active_Students)
+            if (!Number.isFinite(activeStudents)) continue
+
+            const normalizedCount = Math.max(0, activeStudents)
+            const sourceGroupId = Number(sourceGroup.Group_ID)
+            if (Number.isFinite(sourceGroupId) && sourceGroupId > 0) {
+              countByGroupId.set(sourceGroupId, normalizedCount)
+            }
+
+            const normalizedName = normalizeGroupName(sourceGroup.Group_Name)
+            if (normalizedName) {
+              countByGroupName.set(normalizedName, normalizedCount)
+            }
+          }
+
+          seriesGroups.forEach((groupName, index) => {
+            const sourceGroupId = seriesGroupIds[index] ?? null
+            const countFromId = sourceGroupId != null ? countByGroupId.get(sourceGroupId) : undefined
+            const countFromName = countByGroupName.get(normalizeGroupName(groupName))
+            const resolvedCount = countFromId ?? countFromName
+
+            if (typeof resolvedCount === 'number') {
+              groupStudentCountMap.set(groupName, resolvedCount)
+            }
+          })
+        }
+      } catch (groupLoadError) {
+        console.error('Failed to enrich series group student counts', groupLoadError)
+      }
+    }
+
     // Составляем массив количества студентов в том же порядке, что и seriesGroups
     const seriesGroupStudentCounts = seriesGroups.map(groupName => groupStudentCountMap.get(groupName) ?? null)
 
-    const lessons: LessonRecord[] = (lessonsRes.recordset || []).map((r: any) => ({
-      id: String(r.id),
-      date: toIsoDate(r.startDt),
-      startTime: toHHmm(r.startDt),
-      endTime: toHHmm(r.endDt),
-      subject: subjectName,
-      lessonType: classTypeLabel(r.classType_id == null ? classTypeId : Number(r.classType_id)),
-      prepods: prepodsBySchedule.get(String(r.id)) ?? [],
-      auditoriya: r.room_id == null ? '' : `Ауд. #${r.room_id}`,
-      groups: []
-    }))
+    const lessons: LessonRecord[] = (lessonsRes.recordset || []).map((r: any) => {
+      const lesson: LessonRecord = {
+        id: String(r.id),
+        date: toIsoDate(r.startDt),
+        startTime: toHHmm(r.startDt),
+        endTime: toHHmm(r.endDt),
+        subject: subjectName,
+        lessonType: classTypeLabel(r.classType_id == null ? classTypeId : Number(r.classType_id)),
+        prepods: prepodsBySchedule.get(String(r.id)) ?? [],
+        auditoriya: r.room_id == null ? '' : `Ауд. #${r.room_id}`,
+        groups: []
+      }
+
+      const templateSlot = findTemplateSlotForLesson(lesson, templateSlots)
+      if (templateSlot?.auditoriya) {
+        lesson.auditoriya = templateSlot.auditoriya
+      }
+
+      return lesson
+    })
 
     return {
       series: {
@@ -618,7 +714,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         subPlanId: Number.isFinite(subPlanId as number) ? (subPlanId as number) : null,
         subPlanName,
         typeBusinessId: Number.isFinite(typeBusinessId as number) ? (typeBusinessId as number) : null,
-        facultetId: row?.facultet_id == null ? null : Number(row.facultet_id),
+        facultetId: facultyId,
         kursNumber: Number.isFinite(kursNumber as number) ? (kursNumber as number) : null,
         academicYearStart,
         semestr,
@@ -632,7 +728,8 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         weeksCount: metaRow?.weeks_count == null ? null : Number(metaRow.weeks_count),
         startDate: metaRow?.start_date ? toIsoDate(metaRow.start_date) : null,
         endDate: metaRow?.end_date ? toIsoDate(metaRow.end_date) : null,
-        bellScheduleId: metaRow?.bellSchema_id == null ? null : Number(metaRow.bellSchema_id)
+        bellScheduleId: metaRow?.bellSchema_id == null ? null : Number(metaRow.bellSchema_id),
+        weekParity: parseWeekParity(metaRow?.week_parity)
       },
       lessons,
       templateSlots,
@@ -667,7 +764,8 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         weeksCount: null,
         startDate: null,
         endDate: null,
-        bellScheduleId: null
+        bellScheduleId: null,
+        weekParity: null
       },
       lessons: [],
       templateSlots: [],
@@ -763,6 +861,11 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       `)
     }
 
+    const resolvedTemplateSlots = await enrichTemplateSlotsWithResolvedRooms(
+      data.templateSlots ?? [],
+      data.series.facultetId ?? null
+    )
+
     await syncSeriesTemplate(tx, {
       seriesId: idNum,
       template: data.templateSlots || data.series.groups || data.series.weeksCount || data.series.startDate || data.series.endDate || data.series.bellScheduleId
@@ -771,7 +874,8 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
             startDate: data.series.startDate ?? null,
             endDate: data.series.endDate ?? null,
             bellScheduleId: data.series.bellScheduleId ?? null,
-            slots: data.templateSlots ?? [],
+            weekParity: data.series.weekParity ?? 'all',
+            slots: resolvedTemplateSlots,
             groups: data.series.groups ?? [],
             groupIds: data.series.groupIds ?? [],
             facultetId: data.series.facultetId ?? null,
@@ -796,8 +900,8 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
 
       const startDt = toDateTime(lesson.date, lesson.startTime)
       const endDt = toDateTime(lesson.date, lesson.endTime)
-      const resolvedRoomId = resolveRoomIdForLesson(lesson, data.templateSlots)
-      const resolvedParaNum = resolveParaNumForLesson(lesson, data.templateSlots)
+      const resolvedRoomId = resolveRoomIdForLesson(lesson, resolvedTemplateSlots)
+      const resolvedParaNum = resolveParaNumForLesson(lesson, resolvedTemplateSlots)
       const lessonTeacherIds = normalizeTeacherIds(
         (lesson.prepods || []).map((teacherName) => teacherIdMap.get(String(teacherName).trim()) ?? NaN)
       )
