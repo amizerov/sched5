@@ -237,7 +237,7 @@ export async function getSeriesList(params?: {
     const whereClauses = [
       filterByTimetable ? 's.timetable_id = @timetable_id' : null,
       filterByEducPlan ? 's.educplan_id = @educplan_id' : null,
-      filterBySubPlan ? 's.subplan_id = @subplan_id' : null,
+      filterBySubPlan ? '(s.subplan_id = @subplan_id OR s.subplan_id IS NULL)' : null,
       filterByKurs ? 's.kurs = @kurs' : null,
       filterByTypeBusiness ? 's.type_business_id = @type_business_id' : null,
       filterByAcademicYearStart ? 's.educ_year_start = @educ_year_start' : null

@@ -425,8 +425,8 @@ export default function SeriesListClient() {
                 <thead className="bg-gray-50 border-b border-gray-200">
                   <tr>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Предмет</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Преподаватель</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Тип</th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Преподаватель</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">По УП</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">ПЛАН</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Занятий</th>
@@ -449,10 +449,10 @@ export default function SeriesListClient() {
                           </span>
                         </div>
                       </td>
-                      <td className="px-6 py-4 text-sm text-gray-700">{item.teacherName}</td>
                       <td className="px-6 py-4">
                         <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-blue-100 text-blue-800">{item.lessonType}</span>
                       </td>
+                      <td className="px-6 py-4 text-sm text-gray-700">{item.teacherName}</td>
                       <td className="px-6 py-4 text-sm text-gray-900">
                         <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${getPlanHoursClasses(item.planHours)}`}>
                           {formatHours(item.planHours)}

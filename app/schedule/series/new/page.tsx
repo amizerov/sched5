@@ -3,7 +3,7 @@
 import { useState, useTransition, useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { saveScheduleTemplate, validateScheduleData, saveSeriesToDatabase, SeriesData, getTermDates, type SeriesTemplateSlot, type SeriesWeekParity, type TermDatesResult } from './actions'
+import { saveScheduleTemplate, validateScheduleData, saveSeriesToDatabase, SeriesData, getSubjectHours, getTermDates, type SeriesTemplateSlot, type SeriesWeekParity, type SubjectHoursData, type TermDatesResult } from './actions'
 import { deleteSeries, loadSeriesForEdit, saveSeriesEdits } from '../[id]/actions'
 import RoomPicker from '@/components/modals/RoomPicker'
 import SubjectPicker from '@/components/modals/SubjectPicker'
@@ -76,6 +76,13 @@ const WEEK_PARITY_OPTIONS: Array<{ value: SeriesWeekParity; label: string }> = [
   { value: 'even', label: 'Только четные недели' }
 ]
 
+const EMPTY_HOURS_DATA: SubjectHoursData = {
+  lect: 0,
+  sem: 0,
+  lab: 0,
+  pract: 0
+}
+
 function formatLocalDate(date: Date): string {
   const year = date.getFullYear()
   const month = `${date.getMonth() + 1}`.padStart(2, '0')
@@ -97,6 +104,11 @@ function getWeekdayIndex(date: string): number | null {
 
 function normalizeGroupName(value: unknown): string {
   return String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+function hasAnySubjectHours(hoursData?: SubjectHoursData | null): boolean {
+  if (!hoursData) return false
+  return [hoursData.lect, hoursData.sem, hoursData.lab, hoursData.pract].some((value) => Number(value) > 0)
 }
 
 function normalizeLoadedLessons(lessons: LessonRecord[]): LessonRecord[] {
@@ -286,7 +298,7 @@ function ScheduleContent() {
     auditoriya: '',
     prepods: [],
     prepodIds: [],
-    hoursData: { lect: 0, sem: 0, lab: 0, pract: 0 }
+    hoursData: { ...EMPTY_HOURS_DATA }
   })
 
   const [isNotificationVisible, setIsNotificationVisible] = useState(false)
@@ -453,6 +465,61 @@ function ScheduleContent() {
       cancelled = true
     }
   }, [editSeriesId, formData.facultetId, isEditSeriesLoaded, setSeriesCtx])
+
+  useEffect(() => {
+    if (!formData.facultetId || !formData.subject) return
+    if (hasAnySubjectHours(formData.hoursData)) return
+
+    let cancelled = false
+    const requestedSubject = formData.subject
+
+    getSubjectHours({
+      facultyId: formData.facultetId,
+      subjectId: formData.subjectId ?? null,
+      subjectName: formData.subject,
+      course: formData.course,
+      year: formData.year,
+      semester: formData.semester,
+      typeBusinessId: formData.typeBusiness,
+      formEducId: seriesCtx.formEducId ?? null,
+      subPlanId: seriesCtx.subPlanId ?? null,
+      planId: formData.educPlanId ?? null
+    })
+      .then((result) => {
+        if (cancelled || !result.success || !hasAnySubjectHours(result.hours)) return
+
+        setFormData((prev) => {
+          if (prev.subject !== requestedSubject) return prev
+
+          const nextHours = getHoursForLessonType(prev.lessonType, result.hours)
+          return {
+            ...prev,
+            subjectId: result.subjectId ?? prev.subjectId,
+            hoursData: result.hours,
+            hours: nextHours > 0 ? String(nextHours) : prev.hours
+          }
+        })
+      })
+      .catch((error) => {
+        console.error('Не удалось автоматически загрузить часы предмета:', error)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [
+    formData.course,
+    formData.educPlanId,
+    formData.facultetId,
+    formData.hoursData,
+    formData.semester,
+    formData.subject,
+    formData.subjectId,
+    formData.typeBusiness,
+    formData.year,
+    seriesCtx.formEducId,
+    seriesCtx.subPlanId
+  ])
 
   useEffect(() => {
     if (!isLessonTypeDropdownOpen) return
@@ -754,7 +821,7 @@ function ScheduleContent() {
       ...prev,
       subject: subject,
       subjectId: subjectId,
-      hoursData: hours || { lect: 0, sem: 0, lab: 0, pract: 0 },
+      hoursData: hours || { ...EMPTY_HOURS_DATA },
       hours: currentHours.toString()
     }))
     setLessonRecords(prev => prev.map((lesson) => ({ ...lesson, subject })))
@@ -834,6 +901,60 @@ function ScheduleContent() {
     })
   }
 
+  const buildLessonsFromTemplate = (existingRecords: LessonRecord[] = []): { series: SeriesLesson[]; records: LessonRecord[] } => {
+    const selectedSlots = weekTemplate.flat().filter((slot) => slot.isSelected)
+    const currentTimeSlots = getCurrentTimeSlots()
+    const generatedSeries: SeriesLesson[] = []
+
+    selectedSlots.forEach((slot) => {
+      const slotTimes = currentTimeSlots[slot.slot]
+      if (!slotTimes) return
+
+      const dates = calculateLessonDates(slot.day, formData.weeks, formData.weekParity)
+      dates.forEach(({ date, weekNumber }) => {
+        generatedSeries.push({
+          day: slot.day,
+          slot: slot.slot,
+          date,
+          startTime: slotTimes.startTime,
+          endTime: slotTimes.endTime,
+          auditoriya: slot.auditoriya || '',
+          prepods: [...formData.prepods],
+          weekNumbers: [weekNumber]
+        })
+      })
+    })
+
+    generatedSeries.sort((left, right) => left.date.getTime() - right.date.getTime())
+
+    const existingRecordMap = new Map<string, LessonRecord>(
+      existingRecords.map((record) => [`${record.date}|${record.startTime}|${record.endTime}`, record])
+    )
+
+    const generatedRecords: LessonRecord[] = generatedSeries.map((lesson, index) => {
+      const date = formatLocalDate(lesson.date)
+      const key = `${date}|${lesson.startTime}|${lesson.endTime}`
+      const existingRecord = existingRecordMap.get(key)
+
+      return {
+        id: existingRecord?.id ?? `${lesson.day}-${lesson.slot}-${index}`,
+        date,
+        startTime: lesson.startTime,
+        endTime: lesson.endTime,
+        subject: formData.subject,
+        lessonType: formData.lessonType,
+        prepods: [...formData.prepods],
+        auditoriya: lesson.auditoriya,
+        groups: [...formData.groups]
+      }
+    })
+
+    return {
+      series: generatedSeries,
+      records: generatedRecords
+    }
+  }
+
   const generateSchedule = async () => {
     startTransition(async () => {
       // Валидация на сервере
@@ -847,44 +968,8 @@ function ScheduleContent() {
       }
       
       setValidationState(null)
-      
-      // Генерируем серии занятий на весь семестр с датами
-      const selectedSlots = weekTemplate.flat().filter(slot => slot.isSelected)
-      const currentTimeSlots = getCurrentTimeSlots()
-      
-      // Создаем отдельное занятие для каждой даты
-      const newSeries: SeriesLesson[] = []
-      selectedSlots.forEach(slot => {
-        const dates = calculateLessonDates(slot.day, formData.weeks, formData.weekParity)
-        dates.forEach(({ date, weekNumber }) => {
-          newSeries.push({
-            day: slot.day,
-            slot: slot.slot,
-            date: date,
-            startTime: currentTimeSlots[slot.slot].startTime,
-            endTime: currentTimeSlots[slot.slot].endTime,
-            auditoriya: slot.auditoriya || '',
-            prepods: [...formData.prepods],
-            weekNumbers: [weekNumber]
-          })
-        })
-      })
-
-      // Сортируем по дате
-      newSeries.sort((a, b) => a.date.getTime() - b.date.getTime())
-
-      // Конвертируем серии в редактируемые записи
-      const records: LessonRecord[] = newSeries.map((lesson, index) => ({
-        id: `${lesson.day}-${lesson.slot}-${index}`,
-        date: formatLocalDate(lesson.date),
-        startTime: lesson.startTime,
-        endTime: lesson.endTime,
-        subject: formData.subject,
-        lessonType: formData.lessonType,
-        prepods: lesson.prepods,
-        auditoriya: lesson.auditoriya,
-        groups: formData.groups
-      }))
+      const selectedSlots = weekTemplate.flat().filter((slot) => slot.isSelected)
+      const { series: newSeries, records } = buildLessonsFromTemplate(lessonRecords)
 
       if (isEditMode) {
         setSeriesLessons(newSeries)
@@ -915,23 +1000,9 @@ function ScheduleContent() {
   }
 
   const goToLessonsList = () => {
-    // Если есть серии, конвертируем их в записи для списка
-    if (seriesLessons.length > 0) {
-      const records: LessonRecord[] = seriesLessons.map((lesson, index) => ({
-        id: `${lesson.day}-${lesson.slot}-${index}`,
-        date: formatLocalDate(lesson.date),
-        startTime: lesson.startTime,
-        endTime: lesson.endTime,
-        subject: formData.subject,
-        lessonType: formData.lessonType,
-        prepods: lesson.prepods,
-        auditoriya: lesson.auditoriya,
-        groups: formData.groups
-      }))
-      setLessonRecords(records)
-    } else {
-      setLessonRecords(prev => applyTemplateFieldsToRecords(prev))
-    }
+    const { series, records } = buildLessonsFromTemplate(lessonRecords)
+    setSeriesLessons(series)
+    setLessonRecords(records)
     setCurrentStep('list')
     setOperationMessage('')
     setValidationState(null)

@@ -23,6 +23,27 @@ export default function PrepodPicker({
 }: PrepodPickerProps) {
   const [teachers, setTeachers] = useState<TeacherDisplay[]>([]);
   const [loading, setLoading] = useState(false);
+  const modalTitle = subjectName ? `Преподаватели по ${subjectName}` : 'Выберите преподавателя'
+
+  const formatYearsLabel = (years: number): string => {
+    if (years === 1) return '1 год'
+    if (years >= 2 && years <= 4) return `${years} года`
+    return `${years} лет`
+  }
+
+  const formatTeachingPeriod = (teacher: TeacherDisplay): string | null => {
+    const firstYear = teacher.firstYear
+    const lastYear = teacher.lastYear
+
+    if (firstYear && lastYear) {
+      if (firstYear === lastYear) return `в ${firstYear}`
+      if (firstYear < lastYear) return `${firstYear}-${lastYear}`
+      return `последний год: ${lastYear}`
+    }
+
+    if (lastYear) return `последний год: ${lastYear}`
+    return null
+  }
 
   // Загружаем преподавателей при открытии модала или изменении параметров
   useEffect(() => {
@@ -48,7 +69,12 @@ export default function PrepodPicker({
     id: teacher.id, // Используем реальный ID преподавателя
     label: teacher.initials,
     value: teacher.initials,
-    subtitle: `ID: ${teacher.id} • ${teacher.years} ${teacher.years === 1 ? 'год' : teacher.years <= 4 ? 'года' : 'лет'} работы`
+    subtitle: [
+      `ID: ${teacher.id}`,
+      teacher.postName,
+      `${formatYearsLabel(teacher.years)} работы`,
+      formatTeachingPeriod(teacher)
+    ].filter(Boolean).join(' • ')
   }));
 
   const handleSelect = (item: PickerItem) => {
@@ -78,7 +104,7 @@ export default function PrepodPicker({
     <PickerBase
       isOpen={isOpen}
       onClose={onClose}
-      title="Выберите преподавателя"
+      title={modalTitle}
       items={items}
       onSelect={handleSelect}
       selectedValue={selectedValue}

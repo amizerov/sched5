@@ -2,6 +2,7 @@
 
 import { getDbPool } from '@/lib/db';
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata';
+import { getSubjects } from '@/lib/subjects';
 import { resolveRoomIdByLabel } from '@/lib/rooms';
 import sql from 'mssql';
 
@@ -136,6 +137,158 @@ export interface LessonRecord {
 }
 
 export type SeriesWeekParity = 'all' | 'odd' | 'even'
+
+export interface SubjectHoursData {
+  lect: number
+  sem: number
+  lab: number
+  pract: number
+}
+
+const EMPTY_SUBJECT_HOURS: SubjectHoursData = {
+  lect: 0,
+  sem: 0,
+  lab: 0,
+  pract: 0
+}
+
+function normalizeCourseLabel(value: string | number | null | undefined): number | null {
+  const raw = String(value ?? '').trim()
+  if (!raw) return null
+  const numeric = Number.parseInt(raw.replace(/\D/g, ''), 10)
+  return Number.isFinite(numeric) && numeric > 0 ? numeric : null
+}
+
+function normalizeAcademicYearStart(value: string | number | null | undefined): number | null {
+  const raw = String(value ?? '').trim()
+  if (!raw) return null
+  const rangeMatch = raw.match(/^(\d{4})\s*-/)
+  if (rangeMatch) {
+    const year = Number(rangeMatch[1])
+    return Number.isFinite(year) ? year : null
+  }
+  const numeric = Number.parseInt(raw, 10)
+  return Number.isFinite(numeric) && numeric > 1900 ? numeric : null
+}
+
+function normalizeSemesterLabel(value: string | number | null | undefined): number | null {
+  const raw = String(value ?? '').trim().toLowerCase()
+  if (!raw) return null
+  if (raw === '1' || raw.includes('осен')) return 1
+  if (raw === '2' || raw.includes('весен')) return 2
+  return null
+}
+
+function buildSubjectHours(subject: {
+  Lect_Hours?: number | null
+  Sem_Hours?: number | null
+  Lab_Hours?: number | null
+  Pract_Hours?: number | null
+} | null | undefined): SubjectHoursData {
+  if (!subject) return { ...EMPTY_SUBJECT_HOURS }
+
+  const normalize = (value: unknown): number => {
+    const numeric = Number(value)
+    return Number.isFinite(numeric) && numeric > 0 ? numeric : 0
+  }
+
+  return {
+    lect: normalize(subject.Lect_Hours),
+    sem: normalize(subject.Sem_Hours),
+    lab: normalize(subject.Lab_Hours),
+    pract: normalize(subject.Pract_Hours)
+  }
+}
+
+export async function getSubjectHours(args: {
+  facultyId: number
+  subjectId?: number | null
+  subjectName?: string | null
+  course?: string | number | null
+  year?: string | number | null
+  semester?: string | number | null
+  typeBusinessId?: number | null
+  formEducId?: number | null
+  subPlanId?: number | null
+  planId?: number | null
+}): Promise<{ success: boolean; hours: SubjectHoursData; subjectId: number | null; message?: string }> {
+  try {
+    const facultyId = Number(args.facultyId)
+    const courseNumber = normalizeCourseLabel(args.course)
+    const yearStudy = normalizeAcademicYearStart(args.year)
+    const semester = normalizeSemesterLabel(args.semester)
+    const normalizedSubjectId = Number(args.subjectId)
+    const subjectName = String(args.subjectName ?? '').trim()
+    const typeBusinessId = Number(args.typeBusinessId)
+
+    if (!Number.isFinite(facultyId) || facultyId <= 0) {
+      return { success: false, hours: { ...EMPTY_SUBJECT_HOURS }, subjectId: null, message: 'Некорректный факультет' }
+    }
+    if (!courseNumber || !yearStudy || !semester) {
+      return { success: false, hours: { ...EMPTY_SUBJECT_HOURS }, subjectId: Number.isFinite(normalizedSubjectId) ? normalizedSubjectId : null, message: 'Недостаточно параметров для загрузки часов' }
+    }
+
+    const yearEnter = yearStudy - courseNumber + 1
+    const subjectsResult = await getSubjects(
+      facultyId,
+      yearEnter,
+      yearStudy,
+      semester,
+      Number.isFinite(typeBusinessId) && typeBusinessId > 0 ? typeBusinessId : 1,
+      args.formEducId ?? undefined,
+      args.subPlanId ?? undefined,
+      args.planId ?? undefined
+    )
+
+    if (!subjectsResult.success || !subjectsResult.subjects?.length) {
+      return {
+        success: false,
+        hours: { ...EMPTY_SUBJECT_HOURS },
+        subjectId: Number.isFinite(normalizedSubjectId) ? normalizedSubjectId : null,
+        message: subjectsResult.error || 'Предметы не найдены'
+      }
+    }
+
+    const normalizedSubjectName = subjectName.toLowerCase()
+    const matchedSubject = subjectsResult.subjects.find((subject) => {
+      const subjectId = Number(subject.Subject_ID)
+      if (Number.isFinite(normalizedSubjectId) && normalizedSubjectId > 0 && subjectId === normalizedSubjectId) {
+        return true
+      }
+
+      if (!normalizedSubjectName) return false
+
+      const subjectNames = [subject.Subject_Name, subject.Display_Name]
+        .map((value) => String(value ?? '').trim().toLowerCase())
+        .filter(Boolean)
+
+      return subjectNames.includes(normalizedSubjectName)
+    })
+
+    if (!matchedSubject) {
+      return {
+        success: false,
+        hours: { ...EMPTY_SUBJECT_HOURS },
+        subjectId: Number.isFinite(normalizedSubjectId) ? normalizedSubjectId : null,
+        message: 'Не удалось найти часы для выбранного предмета'
+      }
+    }
+
+    return {
+      success: true,
+      hours: buildSubjectHours(matchedSubject),
+      subjectId: Number(matchedSubject.Subject_ID) || (Number.isFinite(normalizedSubjectId) ? normalizedSubjectId : null)
+    }
+  } catch (error) {
+    console.error('[getSubjectHours] error:', error)
+    return {
+      success: false,
+      hours: { ...EMPTY_SUBJECT_HOURS },
+      subjectId: Number.isFinite(Number(args.subjectId)) ? Number(args.subjectId) : null,
+      message: error instanceof Error ? error.message : 'Неизвестная ошибка'
+    }
+  }
+}
 
 export interface SeriesTemplateSlot {
   day: number
