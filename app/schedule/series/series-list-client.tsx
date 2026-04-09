@@ -7,6 +7,7 @@ import { loadFacultyFromSession, SelectedFaculty } from '@/lib/facultySession'
 import { useSeriesContext } from '../SeriesContext'
 import {
   getEducPlanSummary,
+  getSelectedSubPlanSummary,
   getSeriesList,
   getTimetablesByFaculty,
   type TimetableListItem
@@ -145,6 +146,7 @@ export default function SeriesListClient() {
 
   const [educPlanName, setEducPlanName] = useState<string | null>(null)
   const [isEducPlanLoading, setIsEducPlanLoading] = useState(false)
+  const [subPlanStudentCount, setSubPlanStudentCount] = useState<number | null>(null)
 
   useEffect(() => {
     const faculty = loadFacultyFromSession()
@@ -204,6 +206,51 @@ export default function SeriesListClient() {
       })
       .finally(() => setIsEducPlanLoading(false))
   }, [seriesCtx.educPlanId, seriesCtx.educPlanName, setSeriesCtx])
+
+  useEffect(() => {
+    const facultyId = selectedFaculty?.id
+    if (!facultyId || !seriesCtx.educPlanId || !seriesCtx.subPlanId || !seriesCtx.academicYearStart || !seriesCtx.kurs || !seriesCtx.semestr) {
+      setSubPlanStudentCount(null)
+      return
+    }
+
+    let isCancelled = false
+
+    getSelectedSubPlanSummary({
+      facultyId,
+      educPlanId: seriesCtx.educPlanId,
+      subPlanId: seriesCtx.subPlanId,
+      academicYearStart: seriesCtx.academicYearStart,
+      kurs: seriesCtx.kurs,
+      semestr: seriesCtx.semestr,
+      formEducId: seriesCtx.formEducId,
+      typeBusinessId: seriesCtx.typeBusinessId
+    })
+      .then((summary) => {
+        if (!isCancelled) {
+          setSubPlanStudentCount(summary?.studentCount ?? null)
+        }
+      })
+      .catch((error) => {
+        console.error('Failed to load subplan student count', error)
+        if (!isCancelled) {
+          setSubPlanStudentCount(null)
+        }
+      })
+
+    return () => {
+      isCancelled = true
+    }
+  }, [
+    selectedFaculty?.id,
+    seriesCtx.educPlanId,
+    seriesCtx.subPlanId,
+    seriesCtx.academicYearStart,
+    seriesCtx.kurs,
+    seriesCtx.semestr,
+    seriesCtx.formEducId,
+    seriesCtx.typeBusinessId
+  ])
 
   useEffect(() => {
     if (!selectedFaculty) return
@@ -292,6 +339,7 @@ export default function SeriesListClient() {
   const staticTypeBusiness = formatOptionalName(seriesCtx.typeBusinessName)
   const staticFormEduc = formatOptionalName(seriesCtx.formEducName)
   const staticSubPlan = formatOptionalName(seriesCtx.subPlanName)
+  const staticSubPlanLabel = subPlanStudentCount != null ? `${staticSubPlan} (${subPlanStudentCount})` : staticSubPlan
 
   const staticPlan = (() => {
     if (!seriesCtx.educPlanId) return '—'
@@ -349,7 +397,7 @@ export default function SeriesListClient() {
           {seriesCtx.subPlanId ? (
             <div className="px-6 py-3 border-b border-gray-100 flex flex-wrap items-center gap-x-2 gap-y-1 bg-gray-50/60">
               <div className="text-xs uppercase tracking-wider text-gray-500">Подплан:</div>
-              <div className="text-sm font-medium text-gray-900">{staticSubPlan}</div>
+              <div className="text-sm font-medium text-gray-900">{staticSubPlanLabel}</div>
               <div className="text-xs text-gray-500">ID: {seriesCtx.subPlanId}</div>
             </div>
           ) : null}

@@ -4,6 +4,8 @@ import { useState, useTransition, useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { saveScheduleTemplate, validateScheduleData, saveSeriesToDatabase, SeriesData, getSubjectHours, getTermDates, type SeriesTemplateSlot, type SeriesWeekParity, type SubjectHoursData, type TermDatesResult } from './actions'
+import { getSelectedSubPlanSummary } from '../actions'
+import { fetchSubplans, type SubPlanRow } from '@/app/educplans/actions'
 import { deleteSeries, loadSeriesForEdit, saveSeriesEdits } from '../[id]/actions'
 import RoomPicker from '@/components/modals/RoomPicker'
 import SubjectPicker from '@/components/modals/SubjectPicker'
@@ -273,6 +275,9 @@ function ScheduleContent() {
 
   const [termDates, setTermDates] = useState<TermDatesResult | null>(null)
   const [isTermDatesLoading, setIsTermDatesLoading] = useState(false)
+  const [subPlanStudentCount, setSubPlanStudentCount] = useState<number | null>(null)
+  const [subPlanNumber, setSubPlanNumber] = useState<string | null>(null)
+  const [availableSubPlans, setAvailableSubPlans] = useState<SubPlanRow[]>([])
   
   // Состояние модального окна выбора аудитории
   const [isAuditoriumModalOpen, setIsAuditoriumModalOpen] = useState(false)
@@ -375,6 +380,75 @@ function ScheduleContent() {
     setFormData((prev) => ({ ...prev, ...patch }))
     setIsContextApplied(true)
   }, [isContextApplied, seriesCtx])
+
+  useEffect(() => {
+    if (
+      !formData.facultetId ||
+      !seriesCtx.educPlanId ||
+      !seriesCtx.subPlanId ||
+      !seriesCtx.academicYearStart ||
+      !seriesCtx.kurs ||
+      !seriesCtx.semestr
+    ) {
+      setSubPlanStudentCount(null)
+      setSubPlanNumber(null)
+      return
+    }
+
+    let cancelled = false
+
+    getSelectedSubPlanSummary({
+      facultyId: formData.facultetId,
+      educPlanId: seriesCtx.educPlanId,
+      subPlanId: seriesCtx.subPlanId,
+      academicYearStart: seriesCtx.academicYearStart,
+      kurs: seriesCtx.kurs,
+      semestr: seriesCtx.semestr,
+      formEducId: seriesCtx.formEducId,
+      typeBusinessId: seriesCtx.typeBusinessId
+    })
+      .then((summary) => {
+        if (!cancelled) {
+          setSubPlanStudentCount(summary?.studentCount ?? null)
+          setSubPlanNumber(summary?.subPlanNumber ?? null)
+        }
+      })
+      .catch((error) => {
+        console.error('Failed to load subplan student count', error)
+        if (!cancelled) {
+          setSubPlanStudentCount(null)
+          setSubPlanNumber(null)
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [
+    formData.facultetId,
+    seriesCtx.educPlanId,
+    seriesCtx.subPlanId,
+    seriesCtx.academicYearStart,
+    seriesCtx.kurs,
+    seriesCtx.semestr,
+    seriesCtx.formEducId,
+    seriesCtx.typeBusinessId
+  ])
+
+  // Загружаем список подпланов при смене учебного плана / курса
+  useEffect(() => {
+    if (!seriesCtx.educPlanId || !seriesCtx.academicYearStart || !seriesCtx.kurs) {
+      setAvailableSubPlans([])
+      return
+    }
+    let cancelled = false
+    fetchSubplans(seriesCtx.educPlanId, seriesCtx.academicYearStart, seriesCtx.kurs).then((rows) => {
+      if (!cancelled) setAvailableSubPlans(rows)
+    }).catch(() => {
+      if (!cancelled) setAvailableSubPlans([])
+    })
+    return () => { cancelled = true }
+  }, [seriesCtx.educPlanId, seriesCtx.academicYearStart, seriesCtx.kurs])
 
   useEffect(() => {
     if (!editSeriesId || isEditSeriesLoaded || !formData.facultetId) return
@@ -816,16 +890,55 @@ function ScheduleContent() {
   const selectSubject = (subject: string, hours?: { lect: number; sem: number; lab: number; pract: number }, subjectId?: number) => {
     console.log('selectSubject вызван:', { subject, hours, subjectId });
     const currentHours = hours ? getHoursForLessonType(formData.lessonType, hours) : 0;
-    
+    const subjectChanged = subject !== formData.subject
+
     setFormData(prev => ({
       ...prev,
-      subject: subject,
-      subjectId: subjectId,
+      subject,
+      subjectId,
       hoursData: hours || { ...EMPTY_HOURS_DATA },
-      hours: currentHours.toString()
+      hours: currentHours.toString(),
+      // Очищаем преподавателей, аудиторию и группы при смене предмета
+      ...(subjectChanged ? {
+        prepods: [],
+        prepodIds: [],
+        groups: [],
+        groupIds: [],
+        groupStudentCounts: [],
+        auditoriya: '',
+      } : {})
     }))
-    setLessonRecords(prev => prev.map((lesson) => ({ ...lesson, subject })))
+    setLessonRecords(prev => prev.map((lesson) => ({
+      ...lesson,
+      subject,
+      ...(subjectChanged ? { prepods: [], auditoriya: '' } : {})
+    })))
     setIsSubjectPickerOpen(false)
+    setValidationState(null)
+    setOperationMessage('')
+  }
+
+  // Смена подплана — сбрасываем все поля формы
+  const changeSubPlan = (row: SubPlanRow) => {
+    if (row.subPlanId === seriesCtx.subPlanId) return
+    setSeriesCtx({ subPlanId: row.subPlanId, subPlanName: row.subPlanName })
+    setSubPlanStudentCount(null)
+    setSubPlanNumber(null)
+    // Сбрасываем все поля ниже
+    setFormData(prev => ({
+      ...prev,
+      subject: '',
+      subjectId: undefined,
+      hoursData: { ...EMPTY_HOURS_DATA },
+      hours: '0',
+      prepods: [],
+      prepodIds: [],
+      groups: [],
+      groupIds: [],
+      groupStudentCounts: [],
+      auditoriya: '',
+    }))
+    setLessonRecords([])
     setValidationState(null)
     setOperationMessage('')
   }
@@ -1260,14 +1373,41 @@ function ScheduleContent() {
             <span className="font-medium text-gray-900">{seriesCtx.educPlanName ?? '—'}</span>
             {seriesCtx.educPlanId != null ? <span className="text-gray-500"> (ID: {seriesCtx.educPlanId})</span> : null}
           </p>
-          <p className="text-sm text-gray-600 mt-1">
-            Подплан:{' '}
-            <span className="font-medium text-gray-900">{seriesCtx.subPlanName ?? '—'}</span>
-            {seriesCtx.subPlanId != null ? <span className="text-gray-500"> (ID: {seriesCtx.subPlanId})</span> : null}
-          </p>
+
         </div>
 
-        {/* Информационная строка (как на макете) */}
+        {/* Строка выбора подплана */}
+        <div className="bg-white rounded-lg shadow-md px-4 py-2 mb-3">
+          <div className="flex items-center gap-2 text-sm text-gray-700">
+            <span className="font-medium text-gray-600">Подплан:</span>
+            {availableSubPlans.length > 1 ? (
+              <select
+                value={seriesCtx.subPlanId ?? ''}
+                onChange={(e) => {
+                  const id = Number(e.target.value)
+                  const row = availableSubPlans.find((sp) => sp.subPlanId === id)
+                  if (row) changeSubPlan(row)
+                }}
+                className="px-2 py-1 rounded-md bg-gray-50 border border-gray-200 text-sm text-gray-800 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-400"
+              >
+                {availableSubPlans.map((sp) => (
+                  <option key={sp.subPlanId} value={sp.subPlanId}>
+                    {sp.subPlanName}{sp.activeStudents > 0 ? ` (${sp.activeStudents})` : ''}{sp.subPlanNumber != null ? ` №${sp.subPlanNumber}` : ''} (ID: {sp.subPlanId})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="font-medium text-gray-900">
+                {seriesCtx.subPlanName ?? '—'}
+                {subPlanStudentCount != null && subPlanStudentCount > 0 ? ` (${subPlanStudentCount})` : ''}
+                {subPlanNumber != null ? <span className="text-gray-500"> №{subPlanNumber}</span> : null}
+                {seriesCtx.subPlanId != null ? <span className="text-gray-500"> (ID: {seriesCtx.subPlanId})</span> : null}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Информационная строка */}
         <div className="bg-white rounded-lg shadow-md px-4 py-2 mb-3">
           <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
             <div className="flex flex-wrap items-center gap-1 text-gray-700">
@@ -1351,7 +1491,7 @@ function ScheduleContent() {
                 onClick={() => setIsSubjectPickerOpen(true)}
                 className="w-full px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-left bg-white hover:bg-gray-50 text-sm cursor-pointer"
               >
-                {formData.subject || 'Выберите предмет'}
+                {formData.subject || <span className="text-gray-400">Выберите предмет</span>}
               </button>
             </div>
 
@@ -1359,10 +1499,16 @@ function ScheduleContent() {
             <div className="relative" ref={lessonTypeDropdownRef}>
               <button
                 type="button"
-                onClick={() => setIsLessonTypeDropdownOpen((prev) => !prev)}
-                className="flex w-full items-center justify-between rounded-md border border-gray-300 bg-white px-2 py-1.5 text-left text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                onClick={() => !formData.subject || setIsLessonTypeDropdownOpen((prev) => !prev)}
+                disabled={!formData.subject}
+                className={`flex w-full items-center justify-between rounded-md border px-2 py-1.5 text-left text-sm focus:outline-none ${
+                  !formData.subject
+                    ? 'border-gray-200 bg-gray-50 text-gray-400 cursor-not-allowed'
+                    : 'border-gray-300 bg-white focus:ring-2 focus:ring-blue-500 cursor-pointer'
+                }`}
                 aria-haspopup="listbox"
                 aria-expanded={isLessonTypeDropdownOpen}
+                title={!formData.subject ? 'Сначала выберите предмет' : undefined}
               >
                 <span>{formData.lessonType}</span>
                 <span className="text-gray-400">▾</span>
@@ -1438,9 +1584,14 @@ function ScheduleContent() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setIsPrepodPickerOpen(true)}
-                  className="px-3 py-1.5 bg-gray-500 text-white rounded-md hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-gray-500 text-sm cursor-pointer"
-                  title="Выбрать из списка"
+                  onClick={() => !formData.subject || setIsPrepodPickerOpen(true)}
+                  disabled={!formData.subject}
+                  className={`px-3 py-1.5 rounded-md text-sm ${
+                    !formData.subject
+                      ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                      : 'bg-gray-500 text-white hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-gray-500 cursor-pointer'
+                  }`}
+                  title={!formData.subject ? 'Сначала выберите предмет' : 'Выбрать из списка'}
                 >
                   📋
                 </button>
@@ -1482,9 +1633,14 @@ function ScheduleContent() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setIsGroupPickerOpen(true)}
-                  className="px-3 py-1.5 bg-gray-500 text-white rounded-md hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-gray-500 text-sm cursor-pointer"
-                  title="Выбрать из списка"
+                  onClick={() => !formData.subject || setIsGroupPickerOpen(true)}
+                  disabled={!formData.subject}
+                  className={`px-3 py-1.5 rounded-md text-sm ${
+                    !formData.subject
+                      ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                      : 'bg-gray-500 text-white hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-gray-500 cursor-pointer'
+                  }`}
+                  title={!formData.subject ? 'Сначала выберите предмет' : 'Выбрать из списка'}
                 >
                   📋
                 </button>
@@ -1614,6 +1770,7 @@ function ScheduleContent() {
           subjectId={formData.subjectId}
           planId={formData.educPlanId ?? undefined}
           subPlanId={seriesCtx.subPlanId ?? undefined}
+          numTerm={term ?? undefined}
           yearEnter={(() => {
             return yearEnter
           })()}

@@ -1,5 +1,6 @@
 'use server'
 
+import { fetchActivePlans, fetchSubplans } from '@/app/educplans/actions'
 import { getDbPool } from '@/lib/db'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata'
 import sql from 'mssql'
@@ -45,6 +46,12 @@ export interface EducPlanSummary {
   name: string
 }
 
+export interface SelectedSubPlanSummary {
+  studentCount: number | null
+  isZeroSubPlan: boolean
+  subPlanNumber: string | null
+}
+
 function toIsoDateTime(value: any): string | null {
   if (!value) return null
   const d = value instanceof Date ? value : new Date(value)
@@ -57,6 +64,16 @@ function toIsoDate(value: any): string | null {
   const d = value instanceof Date ? value : new Date(value)
   if (Number.isNaN(d.getTime())) return null
   return d.toISOString().slice(0, 10)
+}
+
+function computeNumTerm(kurs: number, semestr: number): number | null {
+  const normalizedKurs = Number(kurs)
+  const normalizedSemestr = Number(semestr)
+
+  if (!Number.isFinite(normalizedKurs) || normalizedKurs < 1) return null
+  if (!Number.isFinite(normalizedSemestr) || (normalizedSemestr !== 1 && normalizedSemestr !== 2)) return null
+
+  return (normalizedKurs - 1) * 2 + normalizedSemestr
 }
 
 async function resolveMsuFacultetIdByNFirm(nFirm: number): Promise<number | null> {
@@ -350,6 +367,66 @@ export async function getEducPlanSummary(educPlanId: number): Promise<EducPlanSu
     return { id, name }
   } catch (error) {
     console.error('getEducPlanSummary DB error:', error)
+    return null
+  }
+}
+
+export async function getSelectedSubPlanSummary(params: {
+  facultyId?: number | null
+  educPlanId?: number | null
+  subPlanId?: number | null
+  academicYearStart?: number | null
+  kurs?: number | null
+  semestr?: number | null
+  formEducId?: number | null
+  typeBusinessId?: number | null
+}): Promise<SelectedSubPlanSummary | null> {
+  try {
+    const facultyId = Number(params.facultyId)
+    const educPlanId = Number(params.educPlanId)
+    const subPlanId = Number(params.subPlanId)
+    const academicYearStart = Number(params.academicYearStart)
+    const kurs = Number(params.kurs)
+    const semestr = Number(params.semestr)
+
+    if (!Number.isFinite(facultyId) || facultyId <= 0) return null
+    if (!Number.isFinite(educPlanId) || educPlanId <= 0) return null
+    if (!Number.isFinite(subPlanId) || subPlanId <= 0) return null
+    if (!Number.isFinite(academicYearStart) || academicYearStart < 1950) return null
+    if (!Number.isFinite(kurs) || kurs <= 0) return null
+
+    const numTerm = computeNumTerm(kurs, semestr)
+    if (!numTerm) return null
+
+    const [plans, subPlans] = await Promise.all([
+      fetchActivePlans({
+        nFirm: facultyId,
+        yearStart: academicYearStart,
+        numTerm,
+        fkFormEduc: params.formEducId ?? 0,
+        fkType: params.typeBusinessId ?? 0
+      }),
+      fetchSubplans(educPlanId, academicYearStart, kurs)
+    ])
+
+    const selectedSubPlan = subPlans.find((item) => item.subPlanId === subPlanId)
+    if (!selectedSubPlan) {
+      return null
+    }
+
+    const isZeroSubPlan = String(selectedSubPlan.subPlanNumber ?? '').trim() === '0'
+    const selectedPlan = plans.find((item) => item.planId === educPlanId)
+    const studentCount = isZeroSubPlan
+      ? selectedPlan?.activeStudentsCnt ?? selectedSubPlan.activeStudents
+      : selectedSubPlan.activeStudents
+
+    return {
+      studentCount: Number.isFinite(studentCount) ? Math.max(0, studentCount) : null,
+      isZeroSubPlan,
+      subPlanNumber: selectedSubPlan.subPlanNumber ?? null
+    }
+  } catch (error) {
+    console.error('getSelectedSubPlanSummary error', error)
     return null
   }
 }

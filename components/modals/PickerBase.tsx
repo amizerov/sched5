@@ -32,6 +32,7 @@ export interface PickerBaseProps {
   onCustomInput?: (value: string) => void;
   loading?: boolean;
   error?: string;
+  emptyText?: string;
   renderItem?: (item: PickerItem, isSelected: boolean) => ReactNode;
 }
 
@@ -57,6 +58,7 @@ export default function PickerBase({
   onCustomInput,
   loading = false,
   error = '',
+  emptyText = 'Ничего не найдено',
   renderItem
 }: PickerBaseProps) {
   const [windowState, setWindowState] = useState<WindowState>({
@@ -291,7 +293,7 @@ export default function PickerBase({
               })}
               {filteredItems.length === 0 && !loading && (
                 <div className="text-center text-gray-500 py-4">
-                  Ничего не найдено
+                  {emptyText}
                 </div>
               )}
             </div>

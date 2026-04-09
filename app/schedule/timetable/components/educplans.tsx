@@ -437,6 +437,9 @@ export function EducPlansTable(props: {
 										<tbody className="divide-y divide-gray-200">
 											{subplans.map((subplan) => {
 												const isSelectedSubPlan = seriesContext.subPlanId != null && subplan.subPlanId === seriesContext.subPlanId
+												const activeStudents = String(subplan.subPlanNumber ?? '').trim() === '0'
+													? activePlan.activeStudentsCnt ?? 0
+													: subplan.activeStudents
 												return (
 													<tr
 														key={subplan.subPlanId}
@@ -446,7 +449,7 @@ export function EducPlansTable(props: {
 													>
 														<td className="px-4 py-2 text-sm text-gray-700">{subplan.subPlanNumber || '—'}</td>
 														<td className="px-4 py-2 text-sm font-medium text-gray-900">{subplan.subPlanName}</td>
-														<td className="px-4 py-2 text-sm text-gray-700">{subplan.activeStudents}</td>
+														<td className="px-4 py-2 text-sm text-gray-700">{activeStudents}</td>
 													</tr>
 												)
 											})}

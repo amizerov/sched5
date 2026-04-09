@@ -27,11 +27,6 @@ async function resolveEffectiveSubPlanId(
   yearStudy: number,
   subPlanId?: number
 ): Promise<number | null> {
-  const course = yearStudy - yearEnter + 1
-  if (Number.isFinite(course) && course <= 1) {
-    return null
-  }
-
   const normalizedSubPlanId = Number(subPlanId)
 
   if (!Number.isFinite(normalizedSubPlanId) || normalizedSubPlanId <= 0) {

@@ -39,6 +39,10 @@ export default function GroupPicker({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>('');
 
+  const emptyText = searchQueryDependsOnContext(planId, subPlanId, subjectId)
+    ? 'По выбранному плану или подплану группы не найдены. Это отдельный источник данных: число студентов в подплане не гарантирует наличие записей Group_Stud.'
+    : 'Ничего не найдено';
+
   // Загрузка групп из БД при изменении параметров
   useEffect(() => {
     if (!isOpen || !facultyId || (!subjectId && !planId)) {
@@ -166,6 +170,11 @@ export default function GroupPicker({
       onCustomInput={handleCustomInput}
       loading={loading}
       error={error}
+      emptyText={emptyText}
     />
   );
+}
+
+function searchQueryDependsOnContext(planId?: number, subPlanId?: number, subjectId?: number): boolean {
+  return Boolean(planId || subPlanId || subjectId)
 }
