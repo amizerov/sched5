@@ -4,14 +4,14 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { loadFacultyFromSession, SelectedFaculty } from '@/lib/facultySession'
-import { useSeriesContext } from '../SeriesContext'
+import { useSeriesContext } from '../../SeriesContext'
 import {
   getEducPlanSummary,
   getSelectedSubPlanSummary,
   getSeriesList,
   getTimetablesByFaculty,
   type TimetableListItem
-} from './actions'
+} from '../actions'
 
 interface SeriesSummary {
   id: string
@@ -131,7 +131,7 @@ function getKursStorageKey(timetableId: number): string {
   return `sched5.timetable.${timetableId}.kurs.v1`
 }
 
-export default function SeriesListClient() {
+export default function SeriesList() {
   const router = useRouter()
   const { state: seriesCtx, setState: setSeriesCtx } = useSeriesContext()
   const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
@@ -380,12 +380,20 @@ export default function SeriesListClient() {
             </div>
           </div>
 
-          <Link
-            href={newSeriesHref}
-            className="px-6 py-3 bg-blue-600 text-white font-medium rounded-md hover:bg-blue-700 transition-colors"
-          >
-            Создать серию
-          </Link>
+          <div className="flex items-center gap-3">
+            <Link
+              href="/schedule/audiences"
+              className="px-6 py-3 bg-white text-gray-700 font-medium rounded-md border border-gray-300 hover:bg-gray-50 transition-colors"
+            >
+              Составы Audience
+            </Link>
+            <Link
+              href={newSeriesHref}
+              className="px-6 py-3 bg-blue-600 text-white font-medium rounded-md hover:bg-blue-700 transition-colors"
+            >
+              Создать серию
+            </Link>
+          </div>
         </div>
 
         <div className="mb-6 rounded-lg border border-gray-200 bg-white shadow-sm">
@@ -486,7 +494,7 @@ export default function SeriesListClient() {
                     <tr
                       key={item.id}
                       className="group cursor-pointer border-l-4 border-l-transparent transition-colors hover:bg-blue-50 hover:border-l-blue-500 focus-within:bg-blue-50"
-                      onClick={() => router.push(`/schedule/series/new?seriesId=${item.id}`)}
+                      onClick={() => router.push(`/schedule/series/${item.id}`)}
                       title="Открыть редактор серии"
                     >
                       <td className="px-6 py-4">

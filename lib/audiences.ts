@@ -1,0 +1,1226 @@
+'use server'
+
+import { getDbPool, sql } from './db'
+import { getGroupsBySubject } from './groups'
+import type {
+  AudienceCheckSummary,
+  AudienceGroupSeed,
+  AudienceDetail,
+  AudienceGroupBinding,
+  AudiencePlanSuggestion,
+  AudienceMemberSummary,
+  AudienceOption,
+  AudiencePartSummary,
+  AudienceSeverity,
+  AudienceSourceSummary,
+  AudienceSummary,
+  AudienceType,
+  AudienceUpsertInput,
+  CreateAudienceFromGroupInput,
+  CreateAudienceFromGroupsInput,
+  CreateAudienceManualInput,
+  SourceGroupSummary,
+  SourceStudentSummary
+} from './audienceTypes'
+
+const MSU_SCHED = 'msu_sched.dbo'
+const SERIES_AUDIENCE_TABLE = `${MSU_SCHED}.x_Series_Audience`
+const SERIES_AUDIENCE_CHECK_TABLE = `${MSU_SCHED}.SeriesAudienceCheck`
+const AUDIENCE_TYPES: AudienceType[] = ['group', 'subgroup', 'stream', 'virtual']
+
+type Pool = Awaited<ReturnType<typeof getDbPool>>
+type DbExecutor = Pool | sql.Transaction
+
+type FallbackGroup = {
+  facultyId: number
+  groupId: number
+  groupName: string
+}
+
+type SyncSeriesAudienceArgs = {
+  seriesId: number
+  audienceIds?: number[]
+  fallbackGroups?: FallbackGroup[]
+}
+
+function requestOf(executor: DbExecutor) {
+  return executor.request()
+}
+
+function isAudienceType(value: unknown): value is AudienceType {
+  return AUDIENCE_TYPES.includes(String(value ?? '').trim() as AudienceType)
+}
+
+function normalizeAudienceType(value: unknown): AudienceType {
+  const normalized = String(value ?? '').trim() as AudienceType
+  return isAudienceType(normalized) ? normalized : 'virtual'
+}
+
+function toIsoDateTime(value: unknown): string | null {
+  if (!value) return null
+  const date = value instanceof Date ? value : new Date(String(value))
+  return Number.isNaN(date.getTime()) ? null : date.toISOString()
+}
+
+function toSqlDateTime(value: string | null | undefined): Date | null {
+  if (!value) return null
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+function parseNumericArray(values: Array<number | string | null | undefined> | null | undefined): number[] {
+  return Array.from(
+    new Set(
+      (values ?? [])
+        .map((value) => Number.parseInt(String(value), 10))
+        .filter((value) => Number.isFinite(value) && value > 0)
+    )
+  )
+}
+
+async function hasAudienceTables(): Promise<boolean> {
+  const pool = await getDbPool()
+  const result = await pool.request().query(`
+    SELECT
+      audience = OBJECT_ID(N'${MSU_SCHED}.Audience', N'U'),
+      audience_member = OBJECT_ID(N'${MSU_SCHED}.AudienceMember', N'U'),
+      audience_part = OBJECT_ID(N'${MSU_SCHED}.AudiencePart', N'U'),
+      audience_source = OBJECT_ID(N'${MSU_SCHED}.AudienceSource', N'U'),
+      series_audience = OBJECT_ID(N'${SERIES_AUDIENCE_TABLE}', N'U'),
+      series_audience_check = OBJECT_ID(N'${SERIES_AUDIENCE_CHECK_TABLE}', N'U')
+  `)
+
+  const row = result.recordset?.[0]
+  return Boolean(
+    row?.audience &&
+    row?.audience_member &&
+    row?.audience_part &&
+    row?.audience_source &&
+    row?.series_audience &&
+    row?.series_audience_check
+  )
+}
+
+async function getAudienceSources(executor: DbExecutor, audienceId: number): Promise<AudienceSourceSummary[]> {
+  const result = await requestOf(executor)
+    .input('audience_id', sql.Int, audienceId)
+    .query(`
+      SELECT
+        src.id,
+        src.audience_id,
+        src.source_system,
+        src.source_entity,
+        src.source_key,
+        src.last_sync_at,
+        src.sync_hash
+      FROM ${MSU_SCHED}.AudienceSource src
+      WHERE src.audience_id = @audience_id
+      ORDER BY src.id
+    `)
+
+  return (result.recordset || []).map((row: any) => ({
+    id: Number(row.id),
+    audienceId: Number(row.audience_id),
+    sourceSystem: String(row.source_system ?? '').trim(),
+    sourceEntity: String(row.source_entity ?? '').trim(),
+    sourceKey: String(row.source_key ?? '').trim(),
+    lastSyncAt: toIsoDateTime(row.last_sync_at),
+    syncHash: typeof row.sync_hash === 'string' && row.sync_hash.trim() ? row.sync_hash.trim() : null
+  }))
+}
+
+async function getAudienceMemberCount(executor: DbExecutor, audienceId: number): Promise<number> {
+  const result = await requestOf(executor)
+    .input('audience_id', sql.Int, audienceId)
+    .query(`
+      WITH direct_members AS (
+        SELECT am.student_id
+        FROM ${MSU_SCHED}.AudienceMember am
+        WHERE am.audience_id = @audience_id
+      ),
+      child_members AS (
+        SELECT am.student_id
+        FROM ${MSU_SCHED}.AudiencePart ap
+        JOIN ${MSU_SCHED}.AudienceMember am ON am.audience_id = ap.child_audience_id
+        WHERE ap.parent_audience_id = @audience_id
+      )
+      SELECT COUNT(DISTINCT student_id) AS member_count
+      FROM (
+        SELECT student_id FROM direct_members
+        UNION ALL
+        SELECT student_id FROM child_members
+      ) src
+    `)
+
+  const value = Number(result.recordset?.[0]?.member_count)
+  return Number.isFinite(value) ? value : 0
+}
+
+async function getAudienceGroupBindings(executor: DbExecutor, audienceId: number): Promise<AudienceGroupBinding[]> {
+  const result = await requestOf(executor)
+    .input('audience_id', sql.Int, audienceId)
+    .query(`
+      WITH direct_groups AS (
+        SELECT
+          a.base_group_id AS group_id,
+          COALESCE(gs.Group_Name, CAST(a.base_group_id AS NVARCHAR(30))) AS group_name,
+          a.faculty_id AS faculty_id
+        FROM ${MSU_SCHED}.Audience a
+        LEFT JOIN dbo.Group_Stud gs ON gs.PrK_Group_Stud = a.base_group_id AND gs.Nfirm = a.faculty_id
+        WHERE a.id = @audience_id
+          AND a.base_group_id IS NOT NULL
+      ),
+      child_groups AS (
+        SELECT
+          child.base_group_id AS group_id,
+          COALESCE(gs.Group_Name, CAST(child.base_group_id AS NVARCHAR(30))) AS group_name,
+          child.faculty_id AS faculty_id
+        FROM ${MSU_SCHED}.AudiencePart ap
+        JOIN ${MSU_SCHED}.Audience child ON child.id = ap.child_audience_id
+        LEFT JOIN dbo.Group_Stud gs ON gs.PrK_Group_Stud = child.base_group_id AND gs.Nfirm = child.faculty_id
+        WHERE ap.parent_audience_id = @audience_id
+          AND child.base_group_id IS NOT NULL
+      ),
+      all_groups AS (
+        SELECT * FROM direct_groups
+        UNION ALL
+        SELECT * FROM child_groups
+      ),
+      latest_status AS (
+        SELECT
+          s.FK_Entrant,
+          s.NFirm,
+          s.FK_Status_Type,
+          ROW_NUMBER() OVER (
+            PARTITION BY s.FK_Entrant
+            ORDER BY s.Status_Date DESC, s.PrK_Status DESC
+          ) AS rn
+        FROM dbo.Status s
+      )
+      SELECT
+        ag.group_id,
+        ag.group_name,
+        COUNT(CASE WHEN ls.FK_Status_Type IN (1,2,3,4,5,9) THEN 1 END) AS student_count
+      FROM all_groups ag
+      LEFT JOIN dbo.Entrant en
+        ON en.FK_Group_Stud = ag.group_id
+       AND en.NFirm = ag.faculty_id
+      LEFT JOIN latest_status ls
+        ON ls.FK_Entrant = en.PrK_Entrant
+       AND ls.NFirm = en.NFirm
+       AND ls.rn = 1
+      GROUP BY ag.group_id, ag.group_name
+      ORDER BY ag.group_name
+    `)
+
+  return (result.recordset || [])
+    .map((row: any) => ({
+      groupId: Number(row.group_id),
+      groupName: String(row.group_name ?? '').trim(),
+      studentCount: row.student_count == null ? null : Number(row.student_count)
+    }))
+    .filter((group) => Number.isFinite(group.groupId) && group.groupId > 0 && group.groupName)
+}
+
+async function mapAudienceSummary(executor: DbExecutor, row: any): Promise<AudienceSummary> {
+  const id = Number(row.id)
+  const groups = await getAudienceGroupBindings(executor, id)
+  const sources = await getAudienceSources(executor, id)
+  const memberCount = await getAudienceMemberCount(executor, id)
+  const sourceGroup = groups[0] ?? null
+  const sourceSystem = typeof row.source_system === 'string' && row.source_system.trim() ? row.source_system.trim() : null
+  const comment = typeof row.comment === 'string' && row.comment.trim() ? row.comment.trim() : null
+
+  return {
+    id,
+    name: String(row.name ?? '').trim(),
+    shortName: typeof row.short_name === 'string' && row.short_name.trim() ? row.short_name.trim() : null,
+    code: typeof row.code === 'string' && row.code.trim() ? row.code.trim() : null,
+    type: normalizeAudienceType(row.audience_type),
+    facultyId: row.faculty_id == null ? null : Number(row.faculty_id),
+    courseNo: row.course_no == null ? null : Number(row.course_no),
+    educationFormId: row.education_form_id == null ? null : Number(row.education_form_id),
+    educationLevelId: row.education_level_id == null ? null : Number(row.education_level_id),
+    sourceSystem,
+    externalId: typeof row.external_id === 'string' && row.external_id.trim() ? row.external_id.trim() : null,
+    isActive: row.is_active == null ? true : Boolean(row.is_active),
+    validFrom: toIsoDateTime(row.valid_from),
+    validTo: toIsoDateTime(row.valid_to),
+    comment,
+    createdAt: toIsoDateTime(row.created_at),
+    updatedAt: toIsoDateTime(row.updated_at),
+    sourceGroupId: sourceGroup?.groupId ?? (row.base_group_id == null ? null : Number(row.base_group_id)),
+    sourceGroupName: sourceGroup?.groupName ?? null,
+    baseGroupId: row.base_group_id == null ? null : Number(row.base_group_id),
+    memberCount,
+    groups,
+    sources,
+    note: comment,
+    isSystem: sourceSystem != null && sourceSystem !== 'manual'
+  }
+}
+
+async function getAudienceSummaryRows(executor: DbExecutor, filtersSql: string, bind: (request: ReturnType<DbExecutor['request']>) => void): Promise<AudienceSummary[]> {
+  const request = requestOf(executor)
+  bind(request)
+
+  const result = await request.query(`
+    SELECT
+      a.id,
+      a.[Name] AS name,
+      a.[ShortName] AS short_name,
+      a.[Code] AS code,
+      a.[AudienceType] AS audience_type,
+      a.faculty_id,
+      a.course_no,
+      a.education_form_id,
+      a.education_level_id,
+      a.base_group_id,
+      a.source_system,
+      a.external_id,
+      a.is_active,
+      a.valid_from,
+      a.valid_to,
+      a.[Comment] AS comment,
+      a.created_at,
+      a.updated_at
+    FROM ${MSU_SCHED}.Audience a
+    ${filtersSql}
+    ORDER BY a.[Name]
+  `)
+
+  const items: AudienceSummary[] = []
+  for (const row of result.recordset || []) {
+    items.push(await mapAudienceSummary(executor, row))
+  }
+  return items
+}
+
+async function validateAudienceParts(executor: DbExecutor, audienceId: number | null, partAudienceIds: number[]): Promise<void> {
+  if (!partAudienceIds.length) return
+
+  if (audienceId != null && partAudienceIds.includes(audienceId)) {
+    throw new Error('Состав не может содержать сам себя')
+  }
+
+  const nested = await requestOf(executor)
+    .input('ids', sql.NVarChar(sql.MAX), partAudienceIds.join(','))
+    .query(`
+      SELECT TOP 1 ap.parent_audience_id
+      FROM ${MSU_SCHED}.AudiencePart ap
+      WHERE ap.parent_audience_id IN (
+        SELECT TRY_CAST([value] AS INT)
+        FROM STRING_SPLIT(@ids, ',')
+      )
+    `)
+
+  if (nested.recordset?.length) {
+    throw new Error('Поддерживается только один уровень вложенности audience')
+  }
+}
+
+async function replaceAudienceMembers(
+  executor: DbExecutor,
+  audienceId: number,
+  memberIds: number[],
+  membershipType: string
+): Promise<void> {
+  await requestOf(executor)
+    .input('audience_id', sql.Int, audienceId)
+    .query(`DELETE FROM ${MSU_SCHED}.AudienceMember WHERE audience_id = @audience_id`)
+
+  for (const studentId of memberIds) {
+    await requestOf(executor)
+      .input('audience_id', sql.Int, audienceId)
+      .input('student_id', sql.Int, studentId)
+      .input('membership_type', sql.NVarChar(30), membershipType)
+      .query(`
+        INSERT INTO ${MSU_SCHED}.AudienceMember (audience_id, student_id, membership_type)
+        VALUES (@audience_id, @student_id, @membership_type)
+      `)
+  }
+}
+
+async function replaceAudienceParts(executor: DbExecutor, audienceId: number, partAudienceIds: number[]): Promise<void> {
+  await requestOf(executor)
+    .input('audience_id', sql.Int, audienceId)
+    .query(`DELETE FROM ${MSU_SCHED}.AudiencePart WHERE parent_audience_id = @audience_id`)
+
+  for (let index = 0; index < partAudienceIds.length; index += 1) {
+    await requestOf(executor)
+      .input('parent_audience_id', sql.Int, audienceId)
+      .input('child_audience_id', sql.Int, partAudienceIds[index])
+      .input('part_role', sql.NVarChar(30), 'member')
+      .input('sort_order', sql.Int, index)
+      .query(`
+        INSERT INTO ${MSU_SCHED}.AudiencePart (parent_audience_id, child_audience_id, part_role, sort_order)
+        VALUES (@parent_audience_id, @child_audience_id, @part_role, @sort_order)
+      `)
+  }
+}
+
+async function replaceAudienceSources(
+  executor: DbExecutor,
+  audienceId: number,
+  input: AudienceUpsertInput,
+  resolvedSourceSystem: string | null,
+  resolvedExternalId: string | null
+): Promise<void> {
+  await requestOf(executor)
+    .input('audience_id', sql.Int, audienceId)
+    .query(`DELETE FROM ${MSU_SCHED}.AudienceSource WHERE audience_id = @audience_id`)
+
+  const sourceGroupId = Number(input.sourceGroupId ?? input.baseGroupId)
+  if (Number.isFinite(sourceGroupId) && sourceGroupId > 0) {
+    await requestOf(executor)
+      .input('audience_id', sql.Int, audienceId)
+      .input('source_system', sql.NVarChar(40), resolvedSourceSystem ?? 'newstud')
+      .input('source_entity', sql.NVarChar(40), 'group')
+      .input('source_key', sql.NVarChar(120), String(sourceGroupId))
+      .query(`
+        INSERT INTO ${MSU_SCHED}.AudienceSource (audience_id, source_system, source_entity, source_key, last_sync_at)
+        VALUES (@audience_id, @source_system, @source_entity, @source_key, SYSUTCDATETIME())
+      `)
+    return
+  }
+
+  if (resolvedSourceSystem && resolvedExternalId) {
+    await requestOf(executor)
+      .input('audience_id', sql.Int, audienceId)
+      .input('source_system', sql.NVarChar(40), resolvedSourceSystem)
+      .input('source_entity', sql.NVarChar(40), 'audience')
+      .input('source_key', sql.NVarChar(120), resolvedExternalId)
+      .query(`
+        INSERT INTO ${MSU_SCHED}.AudienceSource (audience_id, source_system, source_entity, source_key, last_sync_at)
+        VALUES (@audience_id, @source_system, @source_entity, @source_key, SYSUTCDATETIME())
+      `)
+  }
+}
+
+async function listAudiencesFromExecutor(
+  executor: DbExecutor,
+  args?: {
+    facultyId?: number | null
+    type?: AudienceType | 'all' | null
+    query?: string | null
+  }
+): Promise<AudienceSummary[]> {
+  const filters: string[] = []
+  const facultyId = Number(args?.facultyId)
+  const type = args?.type
+  const query = String(args?.query ?? '').trim()
+
+  const items = await getAudienceSummaryRows(
+    executor,
+    (() => {
+      if (Number.isFinite(facultyId) && facultyId > 0) filters.push('(a.faculty_id = @faculty_id OR a.faculty_id IS NULL)')
+      if (type && type !== 'all' && isAudienceType(type)) filters.push('a.[AudienceType] = @audience_type')
+      if (query) {
+        filters.push(`(
+          a.[Name] LIKE N'%' + @query + N'%'
+          OR a.[ShortName] LIKE N'%' + @query + N'%'
+          OR a.[Code] LIKE N'%' + @query + N'%'
+          OR EXISTS (
+            SELECT 1
+            FROM ${MSU_SCHED}.AudienceSource src
+            WHERE src.audience_id = a.id
+              AND src.source_key LIKE N'%' + @query + N'%'
+          )
+        )`)
+      }
+      return filters.length ? `WHERE ${filters.join(' AND ')}` : ''
+    })(),
+    (request) => {
+      if (Number.isFinite(facultyId) && facultyId > 0) request.input('faculty_id', sql.Int, facultyId)
+      if (type && type !== 'all' && isAudienceType(type)) request.input('audience_type', sql.NVarChar(20), type)
+      if (query) request.input('query', sql.NVarChar(200), query)
+    }
+  )
+
+  return items
+}
+
+async function getAudienceByIdFromExecutor(executor: DbExecutor, audienceId: number): Promise<AudienceDetail | null> {
+  const result = await requestOf(executor)
+    .input('audience_id', sql.Int, audienceId)
+    .query(`
+      SELECT TOP 1
+        a.id,
+        a.[Name] AS name,
+        a.[ShortName] AS short_name,
+        a.[Code] AS code,
+        a.[AudienceType] AS audience_type,
+        a.faculty_id,
+        a.course_no,
+        a.education_form_id,
+        a.education_level_id,
+        a.base_group_id,
+        a.source_system,
+        a.external_id,
+        a.is_active,
+        a.valid_from,
+        a.valid_to,
+        a.[Comment] AS comment,
+        a.created_at,
+        a.updated_at
+      FROM ${MSU_SCHED}.Audience a
+      WHERE a.id = @audience_id
+    `)
+
+  const row = result.recordset?.[0]
+  if (!row) return null
+
+  const summary = await mapAudienceSummary(executor, row)
+
+  const membersResult = await requestOf(executor)
+    .input('audience_id', sql.Int, audienceId)
+    .query(`
+      SELECT
+        am.id,
+        am.audience_id,
+        am.student_id,
+        am.membership_type,
+        am.valid_from,
+        am.valid_to,
+        am.created_at,
+        am.updated_at,
+        gs.PrK_Group_Stud AS group_id,
+        gs.Group_Name AS group_name
+      FROM ${MSU_SCHED}.AudienceMember am
+      LEFT JOIN dbo.Entrant en ON en.PrK_Entrant = am.student_id
+      LEFT JOIN dbo.Group_Stud gs ON gs.PrK_Group_Stud = en.FK_Group_Stud AND gs.Owner = en.Owner_Group AND gs.Nfirm = en.NFirm
+      WHERE am.audience_id = @audience_id
+      ORDER BY am.id
+    `)
+
+  const partsResult = await requestOf(executor)
+    .input('audience_id', sql.Int, audienceId)
+    .query(`
+      SELECT
+        ap.id,
+        ap.parent_audience_id,
+        ap.child_audience_id,
+        ap.part_role,
+        ap.sort_order,
+        ap.created_at,
+        child.[Name] AS child_name,
+        child.[AudienceType] AS child_type
+      FROM ${MSU_SCHED}.AudiencePart ap
+      JOIN ${MSU_SCHED}.Audience child ON child.id = ap.child_audience_id
+      WHERE ap.parent_audience_id = @audience_id
+      ORDER BY COALESCE(ap.sort_order, 2147483647), ap.id
+    `)
+
+  const members: AudienceMemberSummary[] = (membersResult.recordset || []).map((row: any) => ({
+    id: Number(row.id),
+    audienceId: Number(row.audience_id),
+    studentId: Number(row.student_id),
+    entrantId: Number(row.student_id),
+    label: `Студент #${row.student_id}`,
+    membershipType: typeof row.membership_type === 'string' && row.membership_type.trim() ? row.membership_type.trim() : null,
+    validFrom: toIsoDateTime(row.valid_from),
+    validTo: toIsoDateTime(row.valid_to),
+    createdAt: toIsoDateTime(row.created_at),
+    updatedAt: toIsoDateTime(row.updated_at),
+    sourceGroupId: row.group_id == null ? null : Number(row.group_id),
+    sourceGroupName: typeof row.group_name === 'string' && row.group_name.trim() ? row.group_name.trim() : null,
+    isManual: String(row.membership_type ?? '').trim().toLowerCase() !== 'source_group'
+  }))
+
+  const parts: AudiencePartSummary[] = (partsResult.recordset || []).map((row: any) => ({
+    id: Number(row.id),
+    parentAudienceId: Number(row.parent_audience_id),
+    childAudienceId: Number(row.child_audience_id),
+    childAudienceName: String(row.child_name ?? '').trim(),
+    childAudienceType: normalizeAudienceType(row.child_type),
+    partRole: typeof row.part_role === 'string' && row.part_role.trim() ? row.part_role.trim() : null,
+    sortOrder: row.sort_order == null ? null : Number(row.sort_order),
+    createdAt: toIsoDateTime(row.created_at)
+  }))
+
+  return {
+    ...summary,
+    members,
+    parts
+  }
+}
+
+function buildPassiveChecks(audience: AudienceSummary): Omit<AudienceCheckSummary, 'id' | 'createdAt' | 'seriesId' | 'audienceId'>[] {
+  const checks: Omit<AudienceCheckSummary, 'id' | 'createdAt' | 'seriesId' | 'audienceId'>[] = []
+
+  if (!audience.isActive) {
+    checks.push({
+      checkType: 'audience_inactive',
+      severity: 'warning',
+      message: 'Audience помечен как неактивный',
+      detailsJson: null
+    })
+  }
+
+  if ((audience.memberCount ?? 0) <= 0) {
+    checks.push({
+      checkType: 'audience_empty',
+      severity: 'error',
+      message: 'Audience не содержит студентов',
+      detailsJson: null
+    })
+  }
+
+  if ((audience.type === 'stream' || audience.type === 'virtual') && !audience.groups.length) {
+    checks.push({
+      checkType: 'audience_without_parts',
+      severity: 'warning',
+      message: 'Состав не связан ни с одной базовой группой',
+      detailsJson: null
+    })
+  }
+
+  return checks
+}
+
+export async function searchSourceGroups(args: {
+  facultyId: number
+  query?: string | null
+  limit?: number
+}): Promise<SourceGroupSummary[]> {
+  const facultyId = Number(args.facultyId)
+  if (!Number.isFinite(facultyId) || facultyId <= 0) return []
+
+  const limit = Number.isFinite(Number(args.limit)) && Number(args.limit) > 0 ? Math.min(100, Number(args.limit)) : 50
+  const query = String(args.query ?? '').trim()
+  const pool = await getDbPool()
+  const result = await pool.request()
+    .input('Nfirm', sql.Int, facultyId)
+    .input('Limit', sql.Int, limit)
+    .input('Query', sql.NVarChar(120), query || null)
+    .query(`
+      WITH latest_status AS (
+        SELECT
+          s.FK_Entrant,
+          s.NFirm,
+          s.FK_Status_Type,
+          ROW_NUMBER() OVER (
+            PARTITION BY s.FK_Entrant
+            ORDER BY s.Status_Date DESC, s.PrK_Status DESC
+          ) AS rn
+        FROM dbo.Status s
+        WHERE s.NFirm = @Nfirm
+      )
+      SELECT TOP (@Limit)
+        gs.PrK_Group_Stud AS group_id,
+        gs.Group_Name AS group_name,
+        py.Year_Enter AS year_enter,
+        py.FK_Plan AS plan_id,
+        ep.Name_Plan AS plan_name,
+        gs.FK_Sub_Plan AS sub_plan_id,
+        sp.Sub_Plan_Name AS sub_plan_name,
+        COUNT(CASE WHEN ls.FK_Status_Type IN (1,2,3,4,5,9) THEN 1 END) AS student_count
+      FROM dbo.Group_Stud gs
+      LEFT JOIN dbo.Plan_Year_Enter py ON py.PrK_Plan_Year = gs.FK_Plan_Year AND py.Nfirm = gs.Nfirm
+      LEFT JOIN dbo.Educ_Plan ep ON ep.PrK_Plan = py.FK_Plan AND ep.Nfirm = py.Nfirm
+      LEFT JOIN dbo.Sub_Plan sp ON sp.PrK_Sub_Plan = gs.FK_Sub_Plan AND sp.Nfirm = gs.Nfirm
+      LEFT JOIN dbo.Entrant en ON en.FK_Group_Stud = gs.PrK_Group_Stud AND en.Owner_Group = gs.Owner AND en.NFirm = gs.Nfirm
+      LEFT JOIN latest_status ls ON ls.FK_Entrant = en.PrK_Entrant AND ls.rn = 1
+      WHERE gs.Nfirm = @Nfirm
+        AND (
+          @Query IS NULL
+          OR gs.Group_Name LIKE N'%' + @Query + N'%'
+          OR sp.Sub_Plan_Name LIKE N'%' + @Query + N'%'
+          OR ep.Name_Plan LIKE N'%' + @Query + N'%'
+        )
+      GROUP BY gs.PrK_Group_Stud, gs.Group_Name, py.Year_Enter, py.FK_Plan, ep.Name_Plan, gs.FK_Sub_Plan, sp.Sub_Plan_Name
+      ORDER BY gs.Group_Name
+    `)
+
+  return (result.recordset || []).map((row: any) => ({
+    groupId: Number(row.group_id),
+    groupName: String(row.group_name ?? '').trim(),
+    facultyId,
+    yearEnter: row.year_enter == null ? null : Number(row.year_enter),
+    planId: row.plan_id == null ? null : Number(row.plan_id),
+    planName: typeof row.plan_name === 'string' && row.plan_name.trim() ? row.plan_name.trim() : null,
+    subPlanId: row.sub_plan_id == null ? null : Number(row.sub_plan_id),
+    subPlanName: typeof row.sub_plan_name === 'string' && row.sub_plan_name.trim() ? row.sub_plan_name.trim() : null,
+    studentCount: row.student_count == null ? null : Number(row.student_count)
+  }))
+}
+
+export async function getSourceGroupStudents(args: {
+  facultyId: number
+  groupId: number
+}): Promise<SourceStudentSummary[]> {
+  const facultyId = Number(args.facultyId)
+  const groupId = Number(args.groupId)
+  if (!Number.isFinite(facultyId) || facultyId <= 0 || !Number.isFinite(groupId) || groupId <= 0) return []
+
+  const pool = await getDbPool()
+  const result = await pool.request()
+    .input('Nfirm', sql.Int, facultyId)
+    .input('Group_ID', sql.Int, groupId)
+    .query(`
+      WITH latest_status AS (
+        SELECT
+          s.FK_Entrant,
+          s.NFirm,
+          s.FK_Status_Type,
+          ROW_NUMBER() OVER (
+            PARTITION BY s.FK_Entrant
+            ORDER BY s.Status_Date DESC, s.PrK_Status DESC
+          ) AS rn
+        FROM dbo.Status s
+        WHERE s.NFirm = @Nfirm
+      )
+      SELECT
+        en.PrK_Entrant AS student_id,
+        gs.PrK_Group_Stud AS group_id,
+        gs.Group_Name AS group_name
+      FROM dbo.Entrant en
+      JOIN dbo.Group_Stud gs ON gs.PrK_Group_Stud = en.FK_Group_Stud AND gs.Owner = en.Owner_Group AND gs.Nfirm = en.NFirm
+      LEFT JOIN latest_status ls ON ls.FK_Entrant = en.PrK_Entrant AND ls.rn = 1
+      WHERE en.NFirm = @Nfirm
+        AND gs.PrK_Group_Stud = @Group_ID
+        AND (ls.FK_Status_Type IN (1,2,3,4,5,9) OR ls.FK_Status_Type IS NULL)
+      ORDER BY en.PrK_Entrant
+    `)
+
+  return (result.recordset || []).map((row: any) => ({
+    studentId: Number(row.student_id),
+    entrantId: Number(row.student_id),
+    label: `Студент #${row.student_id}`,
+    groupId: Number(row.group_id),
+    groupName: String(row.group_name ?? '').trim()
+  }))
+}
+
+export async function listAudiences(args?: {
+  facultyId?: number | null
+  type?: AudienceType | 'all' | null
+  query?: string | null
+}): Promise<AudienceSummary[]> {
+  if (!(await hasAudienceTables())) return []
+  const pool = await getDbPool()
+  return listAudiencesFromExecutor(pool, args)
+}
+
+export async function getAudienceById(audienceId: number): Promise<AudienceDetail | null> {
+  if (!(await hasAudienceTables())) return null
+  const normalizedId = Number(audienceId)
+  if (!Number.isFinite(normalizedId) || normalizedId <= 0) return null
+  const pool = await getDbPool()
+  return getAudienceByIdFromExecutor(pool, normalizedId)
+}
+
+export async function saveAudience(input: AudienceUpsertInput): Promise<AudienceDetail> {
+  if (!(await hasAudienceTables())) {
+    throw new Error('Audience schema не создана. Сначала выполните sql/create_audience_tables.sql')
+  }
+
+  const name = String(input.name ?? '').trim()
+  if (!name) throw new Error('Название состава обязательно')
+
+  const type = normalizeAudienceType(input.type)
+  const facultyId = Number(input.facultyId)
+  const normalizedFacultyId = Number.isFinite(facultyId) && facultyId > 0 ? facultyId : null
+  const audienceId = Number(input.id)
+  const normalizedAudienceId = Number.isFinite(audienceId) && audienceId > 0 ? audienceId : null
+  const baseGroupId = Number(input.baseGroupId ?? input.sourceGroupId)
+  const normalizedBaseGroupId = Number.isFinite(baseGroupId) && baseGroupId > 0 ? baseGroupId : null
+  const partAudienceIds = parseNumericArray(input.partAudienceIds)
+  let memberIds = parseNumericArray(input.memberIds)
+
+  if (type === 'group' && normalizedBaseGroupId == null) {
+    throw new Error('Для audience типа group нужно выбрать базовую группу')
+  }
+
+  const pool = await getDbPool()
+  const transaction = new sql.Transaction(pool)
+  await transaction.begin()
+
+  try {
+    await validateAudienceParts(transaction, normalizedAudienceId, partAudienceIds)
+
+    if (type === 'group' && normalizedFacultyId != null && normalizedBaseGroupId != null && memberIds.length === 0) {
+      const groupStudents = await getSourceGroupStudents({ facultyId: normalizedFacultyId, groupId: normalizedBaseGroupId })
+      memberIds = groupStudents.map((student) => student.studentId)
+    }
+
+    const comment = String(input.comment ?? input.note ?? '').trim() || null
+    const shortName = String(input.shortName ?? '').trim() || name
+    const code = String(input.code ?? '').trim() || (type === 'group' && normalizedBaseGroupId != null ? `group:${normalizedBaseGroupId}` : null)
+    const sourceSystem = String(input.sourceSystem ?? '').trim() || (normalizedBaseGroupId != null ? 'newstud' : 'manual')
+    const externalId = String(input.externalId ?? '').trim() || (normalizedBaseGroupId != null ? String(normalizedBaseGroupId) : null)
+    const isActive = input.isActive ?? true
+
+    let persistedId = normalizedAudienceId
+
+    if (persistedId == null) {
+      const insertResult = await requestOf(transaction)
+        .input('name', sql.NVarChar(200), name)
+        .input('short_name', sql.NVarChar(120), shortName)
+        .input('code', sql.NVarChar(80), code)
+        .input('audience_type', sql.NVarChar(20), type)
+        .input('faculty_id', sql.Int, normalizedFacultyId)
+        .input('course_no', sql.Int, Number.isFinite(Number(input.courseNo)) ? Number(input.courseNo) : null)
+        .input('education_form_id', sql.Int, Number.isFinite(Number(input.educationFormId)) ? Number(input.educationFormId) : null)
+        .input('education_level_id', sql.Int, Number.isFinite(Number(input.educationLevelId)) ? Number(input.educationLevelId) : null)
+        .input('base_group_id', sql.Int, normalizedBaseGroupId)
+        .input('source_system', sql.NVarChar(40), sourceSystem)
+        .input('external_id', sql.NVarChar(120), externalId)
+        .input('is_active', sql.Bit, isActive ? 1 : 0)
+        .input('valid_from', sql.DateTime2, toSqlDateTime(input.validFrom))
+        .input('valid_to', sql.DateTime2, toSqlDateTime(input.validTo))
+        .input('comment', sql.NVarChar(500), comment)
+        .query(`
+          INSERT INTO ${MSU_SCHED}.Audience (
+            [Name], [ShortName], [Code], [AudienceType], faculty_id, course_no,
+            education_form_id, education_level_id, base_group_id, source_system,
+            external_id, is_active, valid_from, valid_to, [Comment]
+          )
+          OUTPUT INSERTED.id
+          VALUES (
+            @name, @short_name, @code, @audience_type, @faculty_id, @course_no,
+            @education_form_id, @education_level_id, @base_group_id, @source_system,
+            @external_id, @is_active, @valid_from, @valid_to, @comment
+          )
+        `)
+      persistedId = Number(insertResult.recordset?.[0]?.id)
+    } else {
+      await requestOf(transaction)
+        .input('id', sql.Int, persistedId)
+        .input('name', sql.NVarChar(200), name)
+        .input('short_name', sql.NVarChar(120), shortName)
+        .input('code', sql.NVarChar(80), code)
+        .input('audience_type', sql.NVarChar(20), type)
+        .input('faculty_id', sql.Int, normalizedFacultyId)
+        .input('course_no', sql.Int, Number.isFinite(Number(input.courseNo)) ? Number(input.courseNo) : null)
+        .input('education_form_id', sql.Int, Number.isFinite(Number(input.educationFormId)) ? Number(input.educationFormId) : null)
+        .input('education_level_id', sql.Int, Number.isFinite(Number(input.educationLevelId)) ? Number(input.educationLevelId) : null)
+        .input('base_group_id', sql.Int, normalizedBaseGroupId)
+        .input('source_system', sql.NVarChar(40), sourceSystem)
+        .input('external_id', sql.NVarChar(120), externalId)
+        .input('is_active', sql.Bit, isActive ? 1 : 0)
+        .input('valid_from', sql.DateTime2, toSqlDateTime(input.validFrom))
+        .input('valid_to', sql.DateTime2, toSqlDateTime(input.validTo))
+        .input('comment', sql.NVarChar(500), comment)
+        .query(`
+          UPDATE ${MSU_SCHED}.Audience
+          SET [Name] = @name,
+              [ShortName] = @short_name,
+              [Code] = @code,
+              [AudienceType] = @audience_type,
+              faculty_id = @faculty_id,
+              course_no = @course_no,
+              education_form_id = @education_form_id,
+              education_level_id = @education_level_id,
+              base_group_id = @base_group_id,
+              source_system = @source_system,
+              external_id = @external_id,
+              is_active = @is_active,
+              valid_from = @valid_from,
+              valid_to = @valid_to,
+              [Comment] = @comment,
+              updated_at = SYSUTCDATETIME()
+          WHERE id = @id
+        `)
+    }
+
+    if (!persistedId) {
+      throw new Error('Не удалось сохранить audience')
+    }
+
+    await replaceAudienceMembers(
+      transaction,
+      persistedId,
+      type === 'stream' || type === 'virtual' ? memberIds : memberIds,
+      type === 'group' ? 'source_group' : 'manual'
+    )
+    await replaceAudienceParts(transaction, persistedId, partAudienceIds)
+    await replaceAudienceSources(transaction, persistedId, input, sourceSystem, externalId)
+
+    await transaction.commit()
+
+    const detail = await getAudienceById(persistedId)
+    if (!detail) throw new Error('Не удалось загрузить сохраненный audience')
+    return detail
+  } catch (error) {
+    await transaction.rollback()
+    throw error
+  }
+}
+
+export async function deleteAudience(audienceId: number): Promise<void> {
+  if (!(await hasAudienceTables())) return
+  const normalizedId = Number(audienceId)
+  if (!Number.isFinite(normalizedId) || normalizedId <= 0) return
+
+  const pool = await getDbPool()
+  await pool.request()
+    .input('audience_id', sql.Int, normalizedId)
+    .query(`DELETE FROM ${MSU_SCHED}.Audience WHERE id = @audience_id`)
+}
+
+export async function ensureGroupAudience(args: {
+  facultyId: number
+  groupId: number
+  groupName: string
+  studentCount?: number | null
+}): Promise<AudienceSummary> {
+  const facultyId = Number(args.facultyId)
+  const groupId = Number(args.groupId)
+  const groupName = String(args.groupName ?? '').trim()
+  if (!Number.isFinite(facultyId) || facultyId <= 0 || !Number.isFinite(groupId) || groupId <= 0 || !groupName) {
+    throw new Error('Некорректные параметры группы для создания audience')
+  }
+
+  const existing = (await listAudiences({ facultyId, type: 'group', query: groupName }))
+    .find((item) => item.baseGroupId === groupId)
+  if (existing) return existing
+
+  const detail = await saveAudience({
+    name: groupName,
+    shortName: groupName,
+    code: `group:${groupId}`,
+    type: 'group',
+    facultyId,
+    courseNo: null,
+    sourceSystem: 'newstud',
+    externalId: String(groupId),
+    sourceGroupId: groupId,
+    sourceGroupName: groupName,
+    baseGroupId: groupId,
+    note: 'Создан автоматически из исходной группы'
+  })
+
+  return detail
+}
+
+function normalizeCreateGroupSeed(group: AudienceGroupSeed | CreateAudienceFromGroupInput): CreateAudienceFromGroupInput | null {
+  const facultyId = Number((group as CreateAudienceFromGroupInput).facultyId)
+  const groupId = Number(group.groupId)
+  const groupName = String(group.groupName ?? '').trim()
+
+  if (!Number.isFinite(groupId) || groupId <= 0 || !groupName) return null
+
+  return {
+    facultyId: Number.isFinite(facultyId) && facultyId > 0 ? facultyId : 0,
+    groupId,
+    groupName,
+    studentCount: group.studentCount ?? null
+  }
+}
+
+function buildPlanSuggestionOrigin(group: {
+  planName?: string | null
+  subPlanName?: string | null
+  yearEnter?: number | null
+  numTerm?: number | null
+}): string {
+  return [
+    group.subPlanName ? `подплан: ${group.subPlanName}` : null,
+    group.planName ? `план: ${group.planName}` : null,
+    group.yearEnter != null ? `набор ${group.yearEnter}` : null,
+    group.numTerm != null ? `семестр ${group.numTerm}` : null
+  ]
+    .filter(Boolean)
+    .join(', ')
+}
+
+export async function suggestAudiencesFromPlan(args: {
+  facultyId: number
+  subjectId?: number | null
+  planId?: number | null
+  subPlanId?: number | null
+  yearEnter?: number | null
+  numTerm?: number | null
+}): Promise<AudiencePlanSuggestion[]> {
+  const facultyId = Number(args.facultyId)
+  if (!Number.isFinite(facultyId) || facultyId <= 0) return []
+
+  const stored = await listAudiences({ facultyId, type: 'group', query: null })
+  const existingGroupIds = new Set(
+    stored
+      .map((item) => item.baseGroupId)
+      .filter((value): value is number => Number.isFinite(Number(value)) && Number(value) > 0)
+  )
+
+  const groupsResult = await getGroupsBySubject({
+    facultyId,
+    subjectId: args.subjectId ?? undefined,
+    yearEnter: args.yearEnter ?? undefined,
+    planId: args.planId ?? undefined,
+    subPlanId: args.subPlanId ?? undefined,
+    numTerm: args.numTerm ?? undefined,
+    onlyActive: true
+  })
+
+  if (!groupsResult.success || !Array.isArray(groupsResult.groups)) return []
+
+  return groupsResult.groups
+    .filter((group) => !existingGroupIds.has(group.Group_ID))
+    .map((group) => ({
+      groupId: group.Group_ID,
+      groupName: group.Group_Name,
+      facultyId,
+      memberCount: group.Active_Students ?? null,
+      planId: group.Plan_ID ?? null,
+      planName: group.Plan_Name ?? null,
+      subPlanId: group.Sub_Plan_ID ?? null,
+      subPlanName: group.Sub_Plan_Name ?? null,
+      yearEnter: group.Year_Enter ?? null,
+      numTerm: group.Num_Term ?? (args.numTerm ?? null)
+    }))
+    .sort((left, right) => {
+      const sizeDelta = (right.memberCount ?? 0) - (left.memberCount ?? 0)
+      if (sizeDelta !== 0) return sizeDelta
+      return left.groupName.localeCompare(right.groupName, 'ru')
+    })
+}
+
+export async function createAudienceFromGroup(input: CreateAudienceFromGroupInput): Promise<AudienceSummary> {
+  const normalized = normalizeCreateGroupSeed(input)
+  const facultyId = Number(input.facultyId)
+
+  if (!normalized || !Number.isFinite(facultyId) || facultyId <= 0) {
+    throw new Error('Некорректные параметры для создания состава из группы')
+  }
+
+  return ensureGroupAudience({
+    facultyId,
+    groupId: normalized.groupId,
+    groupName: normalized.groupName,
+    studentCount: normalized.studentCount ?? null
+  })
+}
+
+export async function createAudienceFromGroups(input: CreateAudienceFromGroupsInput): Promise<AudienceSummary> {
+  const facultyId = Number(input.facultyId)
+  if (!Number.isFinite(facultyId) || facultyId <= 0) {
+    throw new Error('Некорректный факультет для создания потока')
+  }
+
+  const normalizedGroups = input.groups
+    .map((group) => normalizeCreateGroupSeed({ ...group, facultyId }))
+    .filter((group): group is CreateAudienceFromGroupInput => group != null)
+
+  if (normalizedGroups.length < 2) {
+    throw new Error('Для создания потока нужно выбрать минимум две группы')
+  }
+
+  const ensuredGroups: AudienceSummary[] = []
+  for (const group of normalizedGroups) {
+    ensuredGroups.push(await createAudienceFromGroup(group))
+  }
+
+  const uniqueChildren = Array.from(new Set(ensuredGroups.map((group) => group.id)))
+  const resolvedName = String(input.name ?? '').trim() || normalizedGroups.map((group) => group.groupName).join(' + ')
+  const aggregatedCount = ensuredGroups.reduce((sum, group) => sum + (group.memberCount ?? 0), 0)
+  const noteParts = [
+    String(input.note ?? '').trim() || null,
+    `Собран из групп: ${normalizedGroups.map((group) => group.groupName).join(', ')}`,
+    aggregatedCount > 0 ? `Ожидаемая численность: ${aggregatedCount}` : null
+  ].filter(Boolean)
+
+  const detail = await saveAudience({
+    name: resolvedName,
+    shortName: resolvedName,
+    type: 'stream',
+    facultyId,
+    note: noteParts.join('. '),
+    sourceSystem: 'manual',
+    memberIds: [],
+    partAudienceIds: uniqueChildren
+  })
+
+  return detail
+}
+
+export async function createAudienceManual(input: CreateAudienceManualInput): Promise<AudienceSummary> {
+  const facultyId = Number(input.facultyId)
+  const name = String(input.name ?? '').trim()
+  const type = input.type === 'stream' ? 'stream' : 'virtual'
+
+  if (!Number.isFinite(facultyId) || facultyId <= 0 || !name) {
+    throw new Error('Некорректные параметры для ручного создания состава')
+  }
+
+  const expectedCount = Number(input.expectedCount)
+  const noteParts = [
+    String(input.note ?? '').trim() || null,
+    Number.isFinite(expectedCount) && expectedCount > 0 ? `Ожидаемая численность: ${Math.trunc(expectedCount)}` : null
+  ].filter(Boolean)
+
+  const detail = await saveAudience({
+    name,
+    shortName: name,
+    type,
+    facultyId,
+    note: noteParts.join('. ') || null,
+    sourceSystem: 'manual',
+    memberIds: [],
+    partAudienceIds: []
+  })
+
+  return detail
+}
+
+export async function searchAudienceOptions(args: {
+  facultyId: number
+  query?: string | null
+  type?: 'all' | 'group' | 'subgroup' | 'stream' | 'virtual' | null
+  subjectId?: number | null
+  planId?: number | null
+  subPlanId?: number | null
+  yearEnter?: number | null
+  numTerm?: number | null
+}): Promise<AudienceOption[]> {
+  const facultyId = Number(args.facultyId)
+  if (!Number.isFinite(facultyId) || facultyId <= 0) return []
+
+  const stored = await listAudiences({ facultyId, type: args.type ?? 'all', query: args.query ?? null })
+  const options: AudienceOption[] = stored.map((item) => ({ ...item, isSyntheticGroupCandidate: false }))
+  if (!args.type || args.type === 'all' || args.type === 'group') {
+    const suggestions = await suggestAudiencesFromPlan({
+      facultyId,
+      subjectId: args.subjectId ?? undefined,
+      yearEnter: args.yearEnter ?? undefined,
+      planId: args.planId ?? undefined,
+      subPlanId: args.subPlanId ?? undefined,
+      numTerm: args.numTerm ?? undefined
+    })
+
+    for (const suggestion of suggestions) {
+      options.push({
+        id: -suggestion.groupId,
+        name: suggestion.groupName,
+        shortName: suggestion.groupName,
+        code: `group:${suggestion.groupId}`,
+        type: 'group',
+        facultyId,
+        courseNo: null,
+        educationFormId: null,
+        educationLevelId: null,
+        sourceSystem: 'newstud',
+        externalId: String(suggestion.groupId),
+        isActive: true,
+        validFrom: null,
+        validTo: null,
+        comment: buildPlanSuggestionOrigin(suggestion) || 'Рекомендация из плана',
+        createdAt: null,
+        updatedAt: null,
+        sourceGroupId: suggestion.groupId,
+        sourceGroupName: suggestion.groupName,
+        baseGroupId: suggestion.groupId,
+        memberCount: suggestion.memberCount,
+        groups: [{ groupId: suggestion.groupId, groupName: suggestion.groupName, studentCount: suggestion.memberCount }],
+        sources: [],
+        note: 'Рекомендация из плана',
+        isSystem: true,
+        isSyntheticGroupCandidate: true
+      })
+    }
+  }
+
+  return options.sort((left, right) => left.name.localeCompare(right.name, 'ru'))
+}
+
+export async function getSeriesAudiences(seriesId: number): Promise<AudienceSummary[]> {
+  if (!(await hasAudienceTables())) return []
+  const normalizedSeriesId = Number(seriesId)
+  if (!Number.isFinite(normalizedSeriesId) || normalizedSeriesId <= 0) return []
+
+  const pool = await getDbPool()
+  const result = await pool.request()
+    .input('series_id', sql.Int, normalizedSeriesId)
+    .query(`
+      SELECT
+        a.id,
+        a.[Name] AS name,
+        a.[ShortName] AS short_name,
+        a.[Code] AS code,
+        a.[AudienceType] AS audience_type,
+        a.faculty_id,
+        a.course_no,
+        a.education_form_id,
+        a.education_level_id,
+        a.base_group_id,
+        a.source_system,
+        a.external_id,
+        a.is_active,
+        a.valid_from,
+        a.valid_to,
+        a.[Comment] AS comment,
+        a.created_at,
+        a.updated_at,
+        sa.role_type
+      FROM ${SERIES_AUDIENCE_TABLE} sa
+      JOIN ${MSU_SCHED}.Audience a ON a.id = sa.audience_id
+      WHERE sa.series_id = @series_id
+      ORDER BY CASE WHEN sa.role_type = N'primary' THEN 0 ELSE 1 END, a.[Name]
+    `)
+
+  const items: AudienceSummary[] = []
+  for (const row of result.recordset || []) {
+    items.push(await mapAudienceSummary(pool, row))
+  }
+  return items
+}
+
+export async function syncSeriesAudiences(executor: DbExecutor, args: SyncSeriesAudienceArgs): Promise<void> {
+  if (!(await hasAudienceTables())) return
+
+  const seriesId = Number(args.seriesId)
+  if (!Number.isFinite(seriesId) || seriesId <= 0) return
+
+  const audienceIds = parseNumericArray(args.audienceIds)
+  const fallbackGroups = (args.fallbackGroups ?? []).filter((group) => {
+    const groupId = Number(group.groupId)
+    const facultyId = Number(group.facultyId)
+    return Number.isFinite(groupId) && groupId > 0 && Number.isFinite(facultyId) && facultyId > 0 && String(group.groupName ?? '').trim()
+  })
+
+  const resolvedAudienceIds = [...audienceIds]
+  for (const fallbackGroup of fallbackGroups) {
+    const ensured = await ensureGroupAudience(fallbackGroup)
+    if (!resolvedAudienceIds.includes(ensured.id)) {
+      resolvedAudienceIds.push(ensured.id)
+    }
+  }
+
+  await requestOf(executor)
+    .input('series_id', sql.Int, seriesId)
+    .query(`
+      DELETE FROM ${SERIES_AUDIENCE_CHECK_TABLE} WHERE series_id = @series_id;
+      DELETE FROM ${SERIES_AUDIENCE_TABLE} WHERE series_id = @series_id;
+    `)
+
+  for (let index = 0; index < resolvedAudienceIds.length; index += 1) {
+    await requestOf(executor)
+      .input('series_id', sql.Int, seriesId)
+      .input('audience_id', sql.Int, resolvedAudienceIds[index])
+      .input('role_type', sql.NVarChar(30), index === 0 ? 'primary' : 'secondary')
+      .query(`
+        INSERT INTO ${SERIES_AUDIENCE_TABLE} (series_id, audience_id, role_type)
+        VALUES (@series_id, @audience_id, @role_type)
+      `)
+  }
+
+  for (const audienceId of resolvedAudienceIds) {
+    const audience = await getAudienceById(audienceId)
+    if (!audience) continue
+
+    const checks = buildPassiveChecks(audience)
+    for (const check of checks) {
+      await requestOf(executor)
+        .input('series_id', sql.Int, seriesId)
+        .input('audience_id', sql.Int, audienceId)
+        .input('check_type', sql.NVarChar(80), check.checkType)
+        .input('severity', sql.NVarChar(20), check.severity as AudienceSeverity)
+        .input('CheckMessage', sql.NVarChar(500), check.message)
+        .input('details_json', sql.NVarChar(sql.MAX), check.detailsJson)
+        .query(`
+          INSERT INTO ${SERIES_AUDIENCE_CHECK_TABLE} (series_id, audience_id, check_type, severity, CheckMessage, details_json)
+          VALUES (@series_id, @audience_id, @check_type, @severity, @CheckMessage, @details_json)
+        `)
+    }
+  }
+}

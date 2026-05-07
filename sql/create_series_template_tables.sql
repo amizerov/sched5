@@ -25,6 +25,18 @@ BEGIN
 END
 GO
 
+IF COL_LENGTH(N'dbo.Series', N'start_week') IS NULL
+BEGIN
+    ALTER TABLE dbo.Series ADD start_week INT NULL;
+END
+GO
+
+IF COL_LENGTH(N'dbo.Series', N'skip_weeks') IS NULL
+BEGIN
+    ALTER TABLE dbo.Series ADD skip_weeks TINYINT NULL;
+END
+GO
+
 IF COL_LENGTH(N'dbo.Series', N'kurs') IS NULL
 BEGIN
     ALTER TABLE dbo.Series ADD kurs INT NULL;
@@ -84,6 +96,21 @@ WHERE COL_LENGTH(N'dbo.Series', N'week_parity') IS NOT NULL
   AND week_parity IS NULL;
 GO
 
+UPDATE dbo.Series
+SET start_week = CASE ISNULL(week_parity, 0)
+        WHEN 2 THEN 2
+        ELSE 1
+END
+WHERE COL_LENGTH(N'dbo.Series', N'start_week') IS NOT NULL
+    AND start_week IS NULL;
+GO
+
+UPDATE dbo.Series
+SET skip_weeks = CASE WHEN ISNULL(week_parity, 0) IN (1, 2) THEN 1 ELSE 0 END
+WHERE COL_LENGTH(N'dbo.Series', N'skip_weeks') IS NOT NULL
+    AND skip_weeks IS NULL;
+GO
+
 IF COL_LENGTH(N'dbo.Series', N'week_parity') IS NOT NULL
    AND NOT EXISTS (
        SELECT 1
@@ -98,6 +125,34 @@ BEGIN
 END
 GO
 
+IF COL_LENGTH(N'dbo.Series', N'start_week') IS NOT NULL
+   AND NOT EXISTS (
+       SELECT 1
+       FROM sys.default_constraints dc
+       JOIN sys.columns c ON c.object_id = dc.parent_object_id AND c.column_id = dc.parent_column_id
+       JOIN sys.tables t ON t.object_id = c.object_id
+       WHERE t.name = N'Series'
+         AND c.name = N'start_week'
+   )
+BEGIN
+    ALTER TABLE dbo.Series ADD CONSTRAINT DF_Series_start_week DEFAULT (1) FOR start_week;
+END
+GO
+
+IF COL_LENGTH(N'dbo.Series', N'skip_weeks') IS NOT NULL
+   AND NOT EXISTS (
+       SELECT 1
+       FROM sys.default_constraints dc
+       JOIN sys.columns c ON c.object_id = dc.parent_object_id AND c.column_id = dc.parent_column_id
+       JOIN sys.tables t ON t.object_id = c.object_id
+       WHERE t.name = N'Series'
+         AND c.name = N'skip_weeks'
+   )
+BEGIN
+    ALTER TABLE dbo.Series ADD CONSTRAINT DF_Series_skip_weeks DEFAULT (0) FOR skip_weeks;
+END
+GO
+
 IF COL_LENGTH(N'dbo.Series', N'week_parity') IS NOT NULL
    AND NOT EXISTS (
        SELECT 1
@@ -107,6 +162,30 @@ IF COL_LENGTH(N'dbo.Series', N'week_parity') IS NOT NULL
 BEGIN
     ALTER TABLE dbo.Series WITH CHECK
     ADD CONSTRAINT CK_Series_week_parity CHECK (week_parity IN (0, 1, 2));
+END
+GO
+
+IF COL_LENGTH(N'dbo.Series', N'start_week') IS NOT NULL
+   AND NOT EXISTS (
+       SELECT 1
+       FROM sys.check_constraints
+       WHERE name = N'CK_Series_start_week'
+   )
+BEGIN
+    ALTER TABLE dbo.Series WITH CHECK
+    ADD CONSTRAINT CK_Series_start_week CHECK (start_week >= 1);
+END
+GO
+
+IF COL_LENGTH(N'dbo.Series', N'skip_weeks') IS NOT NULL
+   AND NOT EXISTS (
+       SELECT 1
+       FROM sys.check_constraints
+       WHERE name = N'CK_Series_skip_weeks'
+   )
+BEGIN
+    ALTER TABLE dbo.Series WITH CHECK
+    ADD CONSTRAINT CK_Series_skip_weeks CHECK (skip_weeks BETWEEN 0 AND 4);
 END
 GO
 
@@ -168,18 +247,18 @@ GO
 
 IF EXISTS (SELECT 1 FROM dbo.BellSchema WHERE id = 1)
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM dbo.v_BellSchema_ParaNum WHERE bellSchema_id = 1 AND paraNum_id = 1)
-        INSERT INTO dbo.v_BellSchema_ParaNum (paraNum_id, bellSchema_id, startTime, endTime) VALUES (1, 1, '19000101 08:30:00', '19000101 10:00:00');
-    IF NOT EXISTS (SELECT 1 FROM dbo.v_BellSchema_ParaNum WHERE bellSchema_id = 1 AND paraNum_id = 2)
-        INSERT INTO dbo.v_BellSchema_ParaNum (paraNum_id, bellSchema_id, startTime, endTime) VALUES (2, 1, '19000101 10:15:00', '19000101 11:45:00');
-    IF NOT EXISTS (SELECT 1 FROM dbo.v_BellSchema_ParaNum WHERE bellSchema_id = 1 AND paraNum_id = 3)
-        INSERT INTO dbo.v_BellSchema_ParaNum (paraNum_id, bellSchema_id, startTime, endTime) VALUES (3, 1, '19000101 12:00:00', '19000101 13:30:00');
-    IF NOT EXISTS (SELECT 1 FROM dbo.v_BellSchema_ParaNum WHERE bellSchema_id = 1 AND paraNum_id = 4)
-        INSERT INTO dbo.v_BellSchema_ParaNum (paraNum_id, bellSchema_id, startTime, endTime) VALUES (4, 1, '19000101 14:15:00', '19000101 15:45:00');
-    IF NOT EXISTS (SELECT 1 FROM dbo.v_BellSchema_ParaNum WHERE bellSchema_id = 1 AND paraNum_id = 5)
-        INSERT INTO dbo.v_BellSchema_ParaNum (paraNum_id, bellSchema_id, startTime, endTime) VALUES (5, 1, '19000101 16:00:00', '19000101 17:30:00');
-    IF NOT EXISTS (SELECT 1 FROM dbo.v_BellSchema_ParaNum WHERE bellSchema_id = 1 AND paraNum_id = 6)
-        INSERT INTO dbo.v_BellSchema_ParaNum (paraNum_id, bellSchema_id, startTime, endTime) VALUES (6, 1, '19000101 17:45:00', '19000101 19:15:00');
+    IF NOT EXISTS (SELECT 1 FROM dbo.x_BellSchema_ParaNum WHERE bellSchema_id = 1 AND paraNum_id = 1)
+        INSERT INTO dbo.x_BellSchema_ParaNum (paraNum_id, bellSchema_id, startTime, endTime) VALUES (1, 1, '19000101 08:30:00', '19000101 10:00:00');
+    IF NOT EXISTS (SELECT 1 FROM dbo.x_BellSchema_ParaNum WHERE bellSchema_id = 1 AND paraNum_id = 2)
+        INSERT INTO dbo.x_BellSchema_ParaNum (paraNum_id, bellSchema_id, startTime, endTime) VALUES (2, 1, '19000101 10:15:00', '19000101 11:45:00');
+    IF NOT EXISTS (SELECT 1 FROM dbo.x_BellSchema_ParaNum WHERE bellSchema_id = 1 AND paraNum_id = 3)
+        INSERT INTO dbo.x_BellSchema_ParaNum (paraNum_id, bellSchema_id, startTime, endTime) VALUES (3, 1, '19000101 12:00:00', '19000101 13:30:00');
+    IF NOT EXISTS (SELECT 1 FROM dbo.x_BellSchema_ParaNum WHERE bellSchema_id = 1 AND paraNum_id = 4)
+        INSERT INTO dbo.x_BellSchema_ParaNum (paraNum_id, bellSchema_id, startTime, endTime) VALUES (4, 1, '19000101 14:15:00', '19000101 15:45:00');
+    IF NOT EXISTS (SELECT 1 FROM dbo.x_BellSchema_ParaNum WHERE bellSchema_id = 1 AND paraNum_id = 5)
+        INSERT INTO dbo.x_BellSchema_ParaNum (paraNum_id, bellSchema_id, startTime, endTime) VALUES (5, 1, '19000101 16:00:00', '19000101 17:30:00');
+    IF NOT EXISTS (SELECT 1 FROM dbo.x_BellSchema_ParaNum WHERE bellSchema_id = 1 AND paraNum_id = 6)
+        INSERT INTO dbo.x_BellSchema_ParaNum (paraNum_id, bellSchema_id, startTime, endTime) VALUES (6, 1, '19000101 17:45:00', '19000101 19:15:00');
 END
 GO
 

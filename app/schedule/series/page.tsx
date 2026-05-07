@@ -1,5 +1,5 @@
 import { Suspense } from 'react'
-import SeriesListClient from './series-list-client'
+import SeriesList from './components/SeriesList'
 
 function SeriesListFallback() {
   return (
@@ -15,7 +15,7 @@ function SeriesListFallback() {
 export default function SeriesListPage() {
   return (
     <Suspense fallback={<SeriesListFallback />}>
-      <SeriesListClient />
+      <SeriesList />
     </Suspense>
   )
 }

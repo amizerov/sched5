@@ -1,0 +1,121 @@
+'use server'
+
+import {
+  createAudienceFromGroup,
+  createAudienceFromGroups,
+  createAudienceManual,
+  deleteAudience,
+  ensureGroupAudience,
+  getAudienceById,
+  getSeriesAudiences,
+  getSourceGroupStudents,
+  listAudiences,
+  saveAudience,
+  searchAudienceOptions,
+  suggestAudiencesFromPlan,
+  searchSourceGroups
+} from '@/lib/audiences'
+import type {
+  AudienceDetail,
+  AudienceOption,
+  AudiencePlanSuggestion,
+  AudienceSummary,
+  AudienceUpsertInput,
+  CreateAudienceFromGroupInput,
+  CreateAudienceFromGroupsInput,
+  CreateAudienceManualInput,
+  SourceGroupSummary,
+  SourceStudentSummary
+} from '@/lib/audienceTypes'
+
+export async function listAudienceSummariesAction(args?: {
+  facultyId?: number | null
+  type?: 'all' | 'group' | 'subgroup' | 'stream' | 'virtual' | null
+  query?: string | null
+}): Promise<AudienceSummary[]> {
+  return listAudiences(args)
+}
+
+export async function getAudienceDetailAction(audienceId: number): Promise<AudienceDetail | null> {
+  return getAudienceById(audienceId)
+}
+
+export async function saveAudienceAction(input: AudienceUpsertInput): Promise<AudienceDetail> {
+  return saveAudience(input)
+}
+
+export async function deleteAudienceAction(audienceId: number): Promise<void> {
+  return deleteAudience(audienceId)
+}
+
+export async function searchAudienceOptionsAction(args: {
+  facultyId: number
+  query?: string | null
+  type?: 'all' | 'group' | 'subgroup' | 'stream' | 'virtual' | null
+  subjectId?: number | null
+  planId?: number | null
+  subPlanId?: number | null
+  yearEnter?: number | null
+  numTerm?: number | null
+}): Promise<AudienceOption[]> {
+  return searchAudienceOptions(args)
+}
+
+export async function listAudiencesAction(args?: {
+  facultyId?: number | null
+  type?: 'all' | 'group' | 'subgroup' | 'stream' | 'virtual' | null
+  query?: string | null
+}): Promise<AudienceSummary[]> {
+  return listAudiences(args)
+}
+
+export async function suggestAudiencesFromPlanAction(args: {
+  facultyId: number
+  subjectId?: number | null
+  planId?: number | null
+  subPlanId?: number | null
+  yearEnter?: number | null
+  numTerm?: number | null
+}): Promise<AudiencePlanSuggestion[]> {
+  return suggestAudiencesFromPlan(args)
+}
+
+export async function createAudienceFromGroupAction(input: CreateAudienceFromGroupInput): Promise<AudienceSummary> {
+  return createAudienceFromGroup(input)
+}
+
+export async function createAudienceFromGroupsAction(input: CreateAudienceFromGroupsInput): Promise<AudienceSummary> {
+  return createAudienceFromGroups(input)
+}
+
+export async function createAudienceManualAction(input: CreateAudienceManualInput): Promise<AudienceSummary> {
+  return createAudienceManual(input)
+}
+
+export async function ensureGroupAudienceAction(args: {
+  facultyId: number
+  groupId: number
+  groupName: string
+  studentCount?: number | null
+}): Promise<AudienceSummary> {
+  return ensureGroupAudience(args)
+}
+
+export async function searchAudienceSourceGroupsAction(args: {
+  facultyId: number
+  query?: string | null
+  limit?: number
+}): Promise<SourceGroupSummary[]> {
+  return searchSourceGroups(args)
+}
+
+export async function getAudienceSourceGroupStudentsAction(args: {
+  facultyId: number
+  groupId: number
+}): Promise<SourceStudentSummary[]> {
+  return getSourceGroupStudents(args)
+}
+
+export async function getSeriesAudiencesAction(seriesId: number): Promise<AudienceSummary[]> {
+  return getSeriesAudiences(seriesId)
+}

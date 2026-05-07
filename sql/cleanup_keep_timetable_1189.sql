@@ -8,7 +8,7 @@ GO
     - dbo.Timetable.id = 1189
     - all dbo.Series rows linked to timetable 1189
     - all dbo.Schedule rows linked to those series
-    - related rows in dbo.SeriesSlot, dbo.v_Prepod_Series, dbo.v_Schedule_Prepod
+    - related rows in dbo.SeriesSlot, dbo.x_Prepod_Series, dbo.x_Schedule_Prepod
 
   Deletes:
     - all other timetables
@@ -67,10 +67,10 @@ BEGIN TRY
     UNION ALL
     SELECT N'Schedule', COUNT(*) FROM @KeepSchedules;
 
-    IF OBJECT_ID(N'dbo.v_Schedule_Prepod', N'U') IS NOT NULL
+    IF OBJECT_ID(N'dbo.x_Schedule_Prepod', N'U') IS NOT NULL
     BEGIN
         DELETE sp
-        FROM dbo.v_Schedule_Prepod sp
+        FROM dbo.x_Schedule_Prepod sp
         WHERE NOT EXISTS (
             SELECT 1
             FROM @KeepSchedules ks
@@ -86,10 +86,10 @@ BEGIN TRY
         WHERE ks.id = sc.id
     );
 
-    IF OBJECT_ID(N'dbo.v_Prepod_Series', N'U') IS NOT NULL
+    IF OBJECT_ID(N'dbo.x_Prepod_Series', N'U') IS NOT NULL
     BEGIN
         DELETE ps
-        FROM dbo.v_Prepod_Series ps
+        FROM dbo.x_Prepod_Series ps
         WHERE NOT EXISTS (
             SELECT 1
             FROM @KeepSeries ks
@@ -140,16 +140,16 @@ BEGIN TRY
         SELECT N'SeriesSlot', COUNT(*) FROM dbo.SeriesSlot;
     END
 
-    IF OBJECT_ID(N'dbo.v_Prepod_Series', N'U') IS NOT NULL
+    IF OBJECT_ID(N'dbo.x_Prepod_Series', N'U') IS NOT NULL
     BEGIN
         INSERT INTO #Summary (entity, cnt)
-        SELECT N'v_Prepod_Series', COUNT(*) FROM dbo.v_Prepod_Series;
+        SELECT N'x_Prepod_Series', COUNT(*) FROM dbo.x_Prepod_Series;
     END
 
-    IF OBJECT_ID(N'dbo.v_Schedule_Prepod', N'U') IS NOT NULL
+    IF OBJECT_ID(N'dbo.x_Schedule_Prepod', N'U') IS NOT NULL
     BEGIN
         INSERT INTO #Summary (entity, cnt)
-        SELECT N'v_Schedule_Prepod', COUNT(*) FROM dbo.v_Schedule_Prepod;
+        SELECT N'x_Schedule_Prepod', COUNT(*) FROM dbo.x_Schedule_Prepod;
     END
 
     PRINT N'Остаток после очистки:';

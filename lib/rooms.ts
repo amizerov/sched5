@@ -1,3 +1,4 @@
+import { getDbPool, sql } from '@/lib/db'
 import mysql from '@/lib/mysql'
 
 interface RoomRow {
@@ -10,6 +11,11 @@ interface RoomRow {
   capacity_types: string | null
 }
 
+interface SeriesSlotRoomRow {
+  room_id: number | null
+  room_name: string | null
+}
+
 export interface RoomOption {
   id: number
   label: string
@@ -19,6 +25,26 @@ export interface RoomOption {
 
 function normalizeRoomLabel(value: string): string {
   return value.trim().replace(/\s+/g, ' ')
+}
+
+function isRoomCatalogConnectionError(error: unknown): boolean {
+  const code = typeof error === 'object' && error != null && 'code' in error
+    ? String((error as { code?: unknown }).code ?? '')
+    : ''
+
+  return ['ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT'].includes(code)
+}
+
+function toRoomCatalogErrorMessage(error: unknown): string {
+  if (isRoomCatalogConnectionError(error)) {
+    return 'Каталог аудиторий недоступен: не удалось подключиться к БД аудиторного фонда'
+  }
+
+  if (error instanceof Error && error.message.trim()) {
+    return error.message.trim()
+  }
+
+  return 'Не удалось загрузить список аудиторий'
 }
 
 function formatRoomLabel(row: RoomRow): string {
@@ -38,7 +64,18 @@ function formatRoomSubtitle(row: RoomRow): string | undefined {
   return parts.length > 0 ? parts.join(' • ') : undefined
 }
 
-export async function getRoomOptions(facultyId?: number): Promise<RoomOption[]> {
+function dedupeRoomOptions(options: RoomOption[]): RoomOption[] {
+  const seen = new Set<string>()
+
+  return options.filter((option) => {
+    const key = `${Number(option.id) || 0}|${normalizeRoomLabel(option.value)}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+async function getMysqlRoomOptions(facultyId?: number): Promise<RoomOption[]> {
   const params: Array<number> = []
   const facultyFilter = Number.isFinite(Number(facultyId)) && Number(facultyId) > 0
     ? ' AND r.msu_faculty_id = ?'
@@ -85,6 +122,57 @@ export async function getRoomOptions(facultyId?: number): Promise<RoomOption[]> 
     value: formatRoomLabel(row),
     subtitle: formatRoomSubtitle(row)
   }))
+}
+
+async function getSeriesSlotRoomOptions(facultyId?: number): Promise<RoomOption[]> {
+  const pool = await getDbPool()
+  const request = pool.request()
+  const hasFacultyFilter = Number.isFinite(Number(facultyId)) && Number(facultyId) > 0
+
+  if (hasFacultyFilter) {
+    request.input('faculty_id', sql.Int, Number(facultyId))
+  }
+
+  const result = await request.query(`
+    SELECT DISTINCT
+      ss.room_id,
+      ss.room_name
+    FROM msu_sched.dbo.SeriesSlot ss
+    INNER JOIN msu_sched.dbo.Series s ON s.id = ss.series_id
+    LEFT JOIN msu_sched.dbo.Timetable t ON t.id = s.timetable_id
+    WHERE ss.room_id IS NOT NULL
+      AND ss.room_name IS NOT NULL
+      AND LTRIM(RTRIM(ss.room_name)) <> N''
+      ${hasFacultyFilter ? 'AND t.facultet_id = @faculty_id' : ''}
+    ORDER BY ss.room_name
+  `)
+
+  return dedupeRoomOptions(
+    (result.recordset as SeriesSlotRoomRow[]).map((row) => ({
+      id: Number(row.room_id),
+      label: String(row.room_name ?? '').trim(),
+      value: String(row.room_name ?? '').trim(),
+      subtitle: 'Источник: сохраненные шаблоны'
+    }))
+    .filter((room) => Number.isFinite(Number(room.id)) && Number(room.id) > 0 && room.value)
+  )
+}
+
+export async function getRoomOptions(facultyId?: number): Promise<RoomOption[]> {
+  try {
+    return dedupeRoomOptions(await getMysqlRoomOptions(facultyId))
+  } catch (error) {
+    try {
+      const fallbackRooms = await getSeriesSlotRoomOptions(facultyId)
+      if (fallbackRooms.length > 0) {
+        return fallbackRooms
+      }
+    } catch (fallbackError) {
+      throw new Error(toRoomCatalogErrorMessage(fallbackError))
+    }
+
+    throw new Error(toRoomCatalogErrorMessage(error))
+  }
 }
 
 export async function resolveRoomIdByLabel(roomLabel: string, facultyId?: number): Promise<number | null> {

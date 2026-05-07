@@ -1,0 +1,179 @@
+export type AudienceType = 'group' | 'subgroup' | 'stream' | 'virtual'
+
+export type AudienceSeverity = 'info' | 'warning' | 'error'
+
+export interface AudienceSourceSummary {
+  id: number
+  audienceId: number
+  sourceSystem: string
+  sourceEntity: string
+  sourceKey: string
+  lastSyncAt: string | null
+  syncHash: string | null
+}
+
+export interface AudienceGroupBinding {
+  groupId: number
+  groupName: string
+  studentCount: number | null
+}
+
+export interface AudienceMemberSummary {
+  id: number
+  audienceId: number
+  studentId: number
+  entrantId: number
+  label: string
+  membershipType: string | null
+  validFrom: string | null
+  validTo: string | null
+  createdAt: string | null
+  updatedAt: string | null
+  sourceGroupId: number | null
+  sourceGroupName: string | null
+  isManual: boolean
+}
+
+export interface AudiencePartSummary {
+  id: number
+  parentAudienceId: number
+  childAudienceId: number
+  childAudienceName: string
+  childAudienceType: AudienceType
+  partRole: string | null
+  sortOrder: number | null
+  createdAt: string | null
+}
+
+export interface AudienceCheckSummary {
+  id: number
+  seriesId: number
+  audienceId: number
+  checkType: string
+  severity: AudienceSeverity
+  message: string
+  detailsJson: string | null
+  createdAt: string | null
+}
+
+export interface AudienceSummary {
+  id: number
+  name: string
+  shortName: string | null
+  code: string | null
+  type: AudienceType
+  facultyId: number | null
+  courseNo: number | null
+  educationFormId: number | null
+  educationLevelId: number | null
+  sourceSystem: string | null
+  externalId: string | null
+  isActive: boolean
+  validFrom: string | null
+  validTo: string | null
+  comment: string | null
+  createdAt: string | null
+  updatedAt: string | null
+  sourceGroupId: number | null
+  sourceGroupName: string | null
+  baseGroupId: number | null
+  memberCount: number | null
+  groups: AudienceGroupBinding[]
+  sources: AudienceSourceSummary[]
+  note: string | null
+  isSystem: boolean
+}
+
+export interface AudienceDetail extends AudienceSummary {
+  members: AudienceMemberSummary[]
+  parts: AudiencePartSummary[]
+}
+
+export interface AudienceOption extends AudienceSummary {
+  isSyntheticGroupCandidate: boolean
+}
+
+export interface AudiencePlanSuggestion {
+  groupId: number
+  groupName: string
+  facultyId: number
+  memberCount: number | null
+  planId: number | null
+  planName: string | null
+  subPlanId: number | null
+  subPlanName: string | null
+  yearEnter: number | null
+  numTerm: number | null
+}
+
+export interface AudienceGroupSeed {
+  groupId: number
+  groupName: string
+  studentCount?: number | null
+}
+
+export interface CreateAudienceFromGroupInput {
+  facultyId: number
+  groupId: number
+  groupName: string
+  studentCount?: number | null
+}
+
+export interface CreateAudienceFromGroupsInput {
+  facultyId: number
+  name?: string | null
+  note?: string | null
+  groups: AudienceGroupSeed[]
+}
+
+export interface CreateAudienceManualInput {
+  facultyId: number
+  name: string
+  note?: string | null
+  expectedCount?: number | null
+  type?: 'stream' | 'virtual'
+}
+
+export interface SourceGroupSummary {
+  groupId: number
+  groupName: string
+  facultyId: number
+  yearEnter: number | null
+  planId: number | null
+  planName: string | null
+  subPlanId: number | null
+  subPlanName: string | null
+  studentCount: number | null
+}
+
+export interface SourceStudentSummary {
+  studentId: number
+  entrantId: number
+  label: string
+  groupId: number
+  groupName: string
+}
+
+export interface AudienceUpsertInput {
+  id?: number | null
+  name: string
+  shortName?: string | null
+  code?: string | null
+  type: AudienceType
+  facultyId?: number | null
+  courseNo?: number | null
+  educationFormId?: number | null
+  educationLevelId?: number | null
+  sourceSystem?: string | null
+  externalId?: string | null
+  isActive?: boolean
+  validFrom?: string | null
+  validTo?: string | null
+  comment?: string | null
+  note?: string | null
+  sourceGroupId?: number | null
+  sourceGroupName?: string | null
+  baseGroupId?: number | null
+  memberIds?: number[]
+  partAudienceIds?: number[]
+}

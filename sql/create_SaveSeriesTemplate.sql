@@ -184,14 +184,14 @@ BEGIN
     DECLARE @series_id INT;
     SELECT TOP (1) @series_id = series_id FROM @Inserted;
 
-    IF @series_id IS NOT NULL AND OBJECT_ID(N'dbo.v_Prepod_Series', N'U') IS NOT NULL
+    IF @series_id IS NOT NULL AND OBJECT_ID(N'dbo.x_Prepod_Series', N'U') IS NOT NULL
     BEGIN
-        INSERT INTO dbo.v_Prepod_Series (series_id, prepod_id)
+        INSERT INTO dbo.x_Prepod_Series (series_id, prepod_id)
         SELECT @series_id, p.prepod_id
         FROM @Prepods p
         WHERE NOT EXISTS (
             SELECT 1
-            FROM dbo.v_Prepod_Series x
+            FROM dbo.x_Prepod_Series x
             WHERE x.series_id = @series_id
               AND x.prepod_id = p.prepod_id
         );

@@ -65,7 +65,7 @@ export default function SchedulePage() {
         </div>
       </div>        {/* Модули системы */}
         {selectedFaculty && (
-          <div className="grid grid-cols-1 gap-6 max-w-3xl mx-auto">
+          <div className="grid grid-cols-1 gap-6 max-w-3xl mx-auto md:grid-cols-2">
             {/* Расписание */}
             <div className="bg-white rounded-lg shadow-md p-6 hover:shadow-lg transition-shadow">
               <div className="text-center">
@@ -79,6 +79,22 @@ export default function SchedulePage() {
                   className="inline-block px-6 py-2 bg-green-600 text-white font-medium rounded-md hover:bg-green-700 transition-colors"
                 >
                   Управление расписаниями
+                </Link>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-lg shadow-md p-6 hover:shadow-lg transition-shadow">
+              <div className="text-center">
+                <div className="w-16 h-16 bg-indigo-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                  <span className="text-2xl">👥</span>
+                </div>
+                <h3 className="text-xl font-semibold text-gray-900 mb-2">Составы Audience</h3>
+                <p className="text-gray-600 mb-4">Потоки, подгруппы, виртуальные составы и группы как источник для серий</p>
+                <Link
+                  href="/schedule/audiences"
+                  className="inline-block px-6 py-2 bg-indigo-600 text-white font-medium rounded-md hover:bg-indigo-700 transition-colors"
+                >
+                  Управление составами
                 </Link>
               </div>
             </div>

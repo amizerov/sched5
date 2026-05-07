@@ -37,8 +37,8 @@
 - `Timetable` — расписания (семестры)
 - `Series` — серии/шаблоны занятий
 - `Schedule` — конкретные занятия
-- `v_Prepod_Series` — связь преподавателей с сериями (многие-ко-многим)
-- `v_Schedule_Prepod` — связь преподавателей с занятиями (многие-ко-многим)
+- `x_Prepod_Series` — связь преподавателей с сериями (многие-ко-многим)
+- `x_Schedule_Prepod` — связь преподавателей с занятиями (многие-ко-многим)
 
 ## Workflow создания расписания
 
@@ -152,7 +152,7 @@ ORDER BY s.id DESC
 4. **Выбор преподавателей** (PrepodPicker):
    - Modal с поиском, множественный выбор
    - Первый преподаватель = главный (series.prepod_id)
-   - Все преподаватели сохраняются в `v_Prepod_Series`
+  - Все преподаватели сохраняются в `x_Prepod_Series`
 
 5. **Выбор аудитории** (RoomPicker):
    - Modal с поиском аудиторий
@@ -231,7 +231,7 @@ FOR EACH lesson:
   VALUES (...)
   
   // 5. Привязка всех преподавателей к занятию
-  INSERT INTO msu_sched.dbo.v_Schedule_Prepod 
+  INSERT INTO msu_sched.dbo.x_Schedule_Prepod 
     (schedule_id, prepod_id)
   SELECT @schedule_id, prepod_id
   FROM (VALUES (id1), (id2), ...) AS v(prepod_id)
@@ -245,7 +245,7 @@ FOR EACH lesson:
 - Обновление `Subject.facultet_id`
 - Парсинг JSON массива преподавателей (OPENJSON/ISJSON)
 - Вставка главного преподавателя в `Series.prepod_id`
-- Вставка всех преподавателей в `v_Prepod_Series`
+- Вставка всех преподавателей в `x_Prepod_Series`
 
 **Технологии:**
 - SQL Transactions (BEGIN TRANSACTION ... COMMIT / ROLLBACK)
@@ -351,7 +351,7 @@ FOR EACH lesson:
     r.Name AS room
   FROM dbo.Prepod p
   CROSS APPLY OPENJSON(@prepod_ids) WITH (prepod_id INT '$') AS jp
-  JOIN msu_sched.dbo.v_Schedule_Prepod vsp ON vsp.prepod_id = jp.prepod_id
+  JOIN msu_sched.dbo.x_Schedule_Prepod vsp ON vsp.prepod_id = jp.prepod_id
   JOIN msu_sched.dbo.Schedule sc ON sc.id = vsp.schedule_id
   JOIN dbo.Subject subj ON sc.subject_id = subj.PrK_Subject
   JOIN dbo.Room r ON sc.room_id = r.id
@@ -573,11 +573,15 @@ npm start
 ### Environment Variables
 ```env
 DB_SERVER=your-sql-server
-DB_DATABASE=NewStud
+DB_NAME=NewStud
 DB_USER=your-username
-DB_PASSWORD=your-password
+DB_PASS=your-password
 DB_ENCRYPT=true
 DB_TRUST_SERVER_CERTIFICATE=true
+MYSQL_HOST=your-mysql-host
+MYSQL_USER=your-mysql-user
+MYSQL_PASSWORD=your-mysql-password
+MYSQL_DATABASE=lk
 ```
 
 ### Database Setup

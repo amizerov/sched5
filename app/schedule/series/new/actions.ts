@@ -1,6 +1,7 @@
 'use server'
 
 import { getDbPool } from '@/lib/db';
+import { syncSeriesAudiences } from '@/lib/audiences'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata';
 import { getSubjects } from '@/lib/subjects';
 import { resolveRoomIdByLabel } from '@/lib/rooms';
@@ -98,6 +99,7 @@ export interface SeriesData {
   timetableId?: number | null
   educPlanId?: number | null
   subPlanId?: number | null
+  audienceIds?: number[]
   subject: string
   subjectId?: number  // Добавляем ID предмета
   lessonType: string
@@ -137,6 +139,11 @@ export interface LessonRecord {
 }
 
 export type SeriesWeekParity = 'all' | 'odd' | 'even'
+
+export interface SeriesWeekPattern {
+  startWeek: number
+  skipWeeks: number
+}
 
 export interface SubjectHoursData {
   lect: number
@@ -305,6 +312,8 @@ export interface SeriesTemplateData {
   startDate?: string | null
   endDate?: string | null
   bellScheduleId?: number | null
+  startWeek?: number | null
+  skipWeeks?: number | null
   weekParity?: SeriesWeekParity | null
   slots: SeriesTemplateSlot[]
   groups: string[]
@@ -607,6 +616,25 @@ function normalizeWeekParity(value: unknown): SeriesWeekParity {
   return 'all'
 }
 
+function normalizeStartWeek(value: unknown): number {
+  const numeric = Number(value)
+  if (!Number.isFinite(numeric) || numeric < 1) return 1
+  return Math.trunc(numeric)
+}
+
+function normalizeSkipWeeks(value: unknown): number {
+  const numeric = Number(value)
+  if (!Number.isFinite(numeric) || numeric < 0) return 0
+  return Math.max(0, Math.min(4, Math.trunc(numeric)))
+}
+
+function deriveLegacyWeekParityFromPattern(pattern: SeriesWeekPattern, fallbackValue: unknown): SeriesWeekParity {
+  if (pattern.skipWeeks === 0) return 'all'
+  if (pattern.skipWeeks === 1 && pattern.startWeek === 1) return 'odd'
+  if (pattern.skipWeeks === 1 && pattern.startWeek === 2) return 'even'
+  return normalizeWeekParity(fallbackValue)
+}
+
 function toWeekParityDbValue(value: SeriesWeekParity): number {
   switch (value) {
     case 'odd':
@@ -660,6 +688,10 @@ export async function enrichTemplateSlotsWithResolvedRooms(
       }
 
       const resolvedRoomId = await resolveRoomIdByLabel(slot.auditoriya, facultetId ?? undefined)
+      if (!resolvedRoomId && slot.auditoriya) {
+        throw new Error(`Не удалось определить room_id для аудитории "${slot.auditoriya}"`)
+      }
+
       return {
         ...slot,
         roomId: resolvedRoomId
@@ -685,7 +717,11 @@ export async function syncSeriesTemplate(
   const bellScheduleId = Number.isFinite(Number(template.bellScheduleId)) && Number(template.bellScheduleId) > 0
     ? Math.trunc(Number(template.bellScheduleId))
     : 1
-  const weekParity = normalizeWeekParity(template.weekParity)
+  const weekPattern: SeriesWeekPattern = {
+    startWeek: normalizeStartWeek(template.startWeek),
+    skipWeeks: normalizeSkipWeeks(template.skipWeeks)
+  }
+  const weekParity = deriveLegacyWeekParityFromPattern(weekPattern, template.weekParity)
   const slots = await enrichTemplateSlotsWithResolvedRooms(template.slots, template.facultetId ?? null)
   const groups = Array.from(
     new Set(
@@ -703,31 +739,48 @@ export async function syncSeriesTemplate(
     .input('start_date', sql.Date, startDate)
     .input('end_date', sql.Date, endDate)
     .input('bellSchema_id', sql.Int, bellScheduleId)
+    .input('start_week', sql.Int, weekPattern.startWeek)
+    .input('skip_weeks', sql.TinyInt, weekPattern.skipWeeks)
     .input('week_parity', sql.TinyInt, toWeekParityDbValue(weekParity))
     .query(`
       IF COL_LENGTH(N'msu_sched.dbo.Series', N'weeks_count') IS NOT NULL
       BEGIN
+        DECLARE @sql NVARCHAR(MAX) = N'
+          UPDATE msu_sched.dbo.Series
+          SET weeks_count = @weeks_count,
+              start_date = @start_date,
+              end_date = @end_date,
+              bellSchema_id = @bellSchema_id,
+              updated_at = SYSUTCDATETIME()'
+
+        IF COL_LENGTH(N'msu_sched.dbo.Series', N'start_week') IS NOT NULL
+        BEGIN
+          SET @sql += N', start_week = @start_week'
+        END
+
+        IF COL_LENGTH(N'msu_sched.dbo.Series', N'skip_weeks') IS NOT NULL
+        BEGIN
+          SET @sql += N', skip_weeks = @skip_weeks'
+        END
+
         IF COL_LENGTH(N'msu_sched.dbo.Series', N'week_parity') IS NOT NULL
         BEGIN
-          UPDATE msu_sched.dbo.Series
-          SET weeks_count = @weeks_count,
-              start_date = @start_date,
-              end_date = @end_date,
-              bellSchema_id = @bellSchema_id,
-              week_parity = @week_parity,
-              updated_at = SYSUTCDATETIME()
-          WHERE id = @series_id;
+          SET @sql += N', week_parity = @week_parity'
         END
-        ELSE
-        BEGIN
-          UPDATE msu_sched.dbo.Series
-          SET weeks_count = @weeks_count,
-              start_date = @start_date,
-              end_date = @end_date,
-              bellSchema_id = @bellSchema_id,
-              updated_at = SYSUTCDATETIME()
-          WHERE id = @series_id;
-        END
+
+        SET @sql += N' WHERE id = @series_id;'
+
+        EXEC sp_executesql
+          @sql,
+          N'@series_id INT, @weeks_count INT, @start_date DATE, @end_date DATE, @bellSchema_id INT, @start_week INT, @skip_weeks TINYINT, @week_parity TINYINT',
+          @series_id = @series_id,
+          @weeks_count = @weeks_count,
+          @start_date = @start_date,
+          @end_date = @end_date,
+          @bellSchema_id = @bellSchema_id,
+          @start_week = @start_week,
+          @skip_weeks = @skip_weeks,
+          @week_parity = @week_parity;
       END
     `)
 
@@ -738,9 +791,9 @@ export async function syncSeriesTemplate(
       WHERE series_id = @series_id;
     END
 
-    IF OBJECT_ID(N'msu_sched.dbo.v_Series_Group') IS NOT NULL
+    IF OBJECT_ID(N'msu_sched.dbo.x_Series_Group') IS NOT NULL
     BEGIN
-      DELETE FROM msu_sched.dbo.v_Series_Group
+      DELETE FROM msu_sched.dbo.x_Series_Group
       WHERE series_id = @series_id;
     END
   `)
@@ -814,13 +867,13 @@ export async function syncSeriesTemplate(
       .input('series_id', sql.Int, seriesId)
       .input('group_id', sql.Int, schedGroupId)
       .query(`
-        IF OBJECT_ID(N'msu_sched.dbo.v_Series_Group') IS NOT NULL
+        IF OBJECT_ID(N'msu_sched.dbo.x_Series_Group') IS NOT NULL
         BEGIN
-          INSERT INTO msu_sched.dbo.v_Series_Group (series_id, group_id)
+          INSERT INTO msu_sched.dbo.x_Series_Group (series_id, group_id)
           SELECT @series_id, @group_id
           WHERE NOT EXISTS (
             SELECT 1
-            FROM msu_sched.dbo.v_Series_Group x
+            FROM msu_sched.dbo.x_Series_Group x
             WHERE x.series_id = @series_id
               AND x.group_id = @group_id
           );
@@ -966,6 +1019,16 @@ export async function saveSeriesToDatabase(
         template: templateWithResolvedRooms
       })
 
+      await syncSeriesAudiences(transaction, {
+        seriesId,
+        audienceIds: seriesData.audienceIds ?? [],
+        fallbackGroups: (seriesData.groups ?? []).map((groupName, index) => ({
+          facultyId: seriesData.facultetId,
+          groupId: Number(seriesData.groupIds?.[index] ?? 0),
+          groupName
+        })).filter((group) => Number.isFinite(group.groupId) && group.groupId > 0 && group.groupName)
+      })
+
       // 2. Сохраняем занятия в таблицу Schedule (связанную с Series через series_id)
       for (let i = 0; i < lessons.length; i++) {
         const lesson = lessons[i];
@@ -1006,14 +1069,14 @@ export async function saveSeriesToDatabase(
           linkPrepodsReq.input('schedule_id', sql.Int, scheduleId)
 
           await linkPrepodsReq.query(`
-            IF OBJECT_ID(N'msu_sched.dbo.v_Schedule_Prepod', N'U') IS NOT NULL
+            IF OBJECT_ID(N'msu_sched.dbo.x_Schedule_Prepod', N'U') IS NOT NULL
             BEGIN
-              INSERT INTO msu_sched.dbo.v_Schedule_Prepod (schedule_id, prepod_id)
+              INSERT INTO msu_sched.dbo.x_Schedule_Prepod (schedule_id, prepod_id)
               SELECT @schedule_id, v.prepod_id
               FROM (VALUES ${valuesSql}) AS v(prepod_id)
               WHERE NOT EXISTS (
                 SELECT 1
-                FROM msu_sched.dbo.v_Schedule_Prepod x
+                FROM msu_sched.dbo.x_Schedule_Prepod x
                 WHERE x.schedule_id = @schedule_id
                   AND x.prepod_id = v.prepod_id
               );

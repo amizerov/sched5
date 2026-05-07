@@ -1,0 +1,2025 @@
+'use client'
+
+import { useState, useTransition, useEffect, useRef } from 'react'
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
+import { saveScheduleTemplate, validateScheduleData, saveSeriesToDatabase, SeriesData, getSubjectHours, getTermDates, type SeriesTemplateSlot, type SubjectHoursData, type TermDatesResult } from '../new/actions'
+import { getSelectedSubPlanSummary } from '../actions'
+import { fetchActivePlans, fetchSubplans, type SubPlanRow } from '@/app/educplans/actions'
+import { deleteSeries, loadSeriesForEdit, saveSeriesEdits } from '../[id]/actions'
+import RoomPicker from '@/components/modals/RoomPicker'
+import SubjectPicker from '@/components/modals/SubjectPicker'
+import PrepodPicker from '@/components/modals/PrepodPicker'
+import AudiencePicker from '@/components/modals/AudiencePicker'
+import LessonPicker, { LessonData } from '@/components/modals/LessonPicker'
+import InfoCloud, { ValidationErrorCloud, OperationMessageCloud } from '@/components/InfoCloud'
+import LessonsTable, { LessonRecord } from './LessonsTable'
+import ScheduleGrid, { ScheduleSlot, TimeSlot } from './ScheduleGrid'
+import BellScheme, { getTimeSlotsByScheduleId } from '@/components/BellScheme'
+import { fetchGroupsBySubject } from '@/app/groups/groupActions'
+import type { AudienceSummary } from '../../../../lib/audienceTypes'
+import { useSeriesContext } from '../../SeriesContext'
+
+// Типы данных на основе структуры БД
+interface ScheduleFormData {
+  facultet: string
+  facultetId: number  // Добавляем ID факультета
+  educPlanId?: number | null
+  typeBusiness: number // Тип обучения (dbo.Type_Business)
+  audiences: AudienceSummary[]
+  subject: string
+  subjectId?: number // Добавляем ID предмета
+  lessonType: string
+  hours: string
+  course: string
+  year: string
+  semester: string
+  weeks: number // Количество недель в семестре
+  startWeek: number
+  skipWeeks: number
+  groups: string[]
+  groupIds: Array<number | null>
+  groupStudentCounts: Array<number | null> // Количество студентов в каждой группе
+  auditoriya: string
+  prepods: string[]
+  prepodIds: Array<number | null> // Храним ID по тем же индексам, что и имена преподавателей
+  hoursData?: { // Информация о часах по всем типам
+    lect: number;
+    sem: number;
+    lab: number;
+    pract: number;
+  };
+}
+
+interface SeriesLesson {
+  id?: string // Добавляем ID для редактирования
+  day: number
+  slot: number
+  date: Date // Дата конкретного занятия
+  startTime: string
+  endTime: string
+  auditoriya: string
+  prepods: string[]
+  weekNumbers: number[]
+}
+
+const LESSON_TYPE_OPTIONS = [
+  'Лекция',
+  'Семинар',
+  'Лабораторная работа',
+  'Практикум',
+  'Зачет',
+  'Экзамен'
+] as const
+
+const SKIP_WEEKS_OPTIONS: Array<{ value: number; label: string }> = [
+  { value: 0, label: 'Без пропуска' },
+  { value: 1, label: 'Пропуск 1 недели' },
+  { value: 2, label: 'Пропуск 2 недель' },
+  { value: 3, label: 'Пропуск 3 недель' },
+  { value: 4, label: 'Пропуск 4 недель' }
+]
+
+const EMPTY_HOURS_DATA: SubjectHoursData = {
+  lect: 0,
+  sem: 0,
+  lab: 0,
+  pract: 0
+}
+
+function formatLocalDate(date: Date): string {
+  const year = date.getFullYear()
+  const month = `${date.getMonth() + 1}`.padStart(2, '0')
+  const day = `${date.getDate()}`.padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+function addDays(date: Date, days: number): Date {
+  const next = new Date(date)
+  next.setDate(next.getDate() + days)
+  return next
+}
+
+function getWeekdayIndex(date: string): number | null {
+  const value = new Date(`${date}T00:00:00`)
+  if (Number.isNaN(value.getTime())) return null
+  return (value.getDay() + 6) % 7
+}
+
+function normalizeGroupName(value: unknown): string {
+  return String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+function hasAnySubjectHours(hoursData?: SubjectHoursData | null): boolean {
+  if (!hoursData) return false
+  return [hoursData.lect, hoursData.sem, hoursData.lab, hoursData.pract].some((value) => Number(value) > 0)
+}
+
+function deriveLegacyGroupsFromAudiences(audiences: AudienceSummary[]): Pick<ScheduleFormData, 'groups' | 'groupIds' | 'groupStudentCounts'> {
+  const seen = new Set<string>()
+  const groups: string[] = []
+  const groupIds: Array<number | null> = []
+  const groupStudentCounts: Array<number | null> = []
+
+  for (const audience of audiences) {
+    for (const group of audience.groups ?? []) {
+      const key = `${group.groupId}|${group.groupName}`
+      if (seen.has(key)) continue
+      seen.add(key)
+
+      groups.push(group.groupName)
+      groupIds.push(group.groupId)
+      groupStudentCounts.push(group.studentCount ?? null)
+    }
+  }
+
+  return { groups, groupIds, groupStudentCounts }
+}
+
+function normalizeLoadedLessons(lessons: LessonRecord[]): LessonRecord[] {
+  const hasSunday = lessons.some((lesson) => {
+    const date = new Date(lesson.date)
+    return !Number.isNaN(date.getTime()) && date.getDay() === 0
+  })
+
+  if (!hasSunday) return lessons
+
+  return lessons.map((lesson) => {
+    const date = new Date(lesson.date)
+    if (Number.isNaN(date.getTime())) return lesson
+
+    return {
+      ...lesson,
+      date: formatLocalDate(addDays(date, 1))
+    }
+  })
+}
+
+function createEmptyWeekTemplate(): ScheduleSlot[][] {
+  return Array.from({ length: 6 }, (_, day) =>
+    Array.from({ length: 6 }, (_, slot) => ({
+      day,
+      slot,
+      isSelected: false
+    }))
+  )
+}
+
+function buildWeekTemplateFromLessons(lessons: LessonRecord[], timeSlots: TimeSlot[]): ScheduleSlot[][] {
+  const template = createEmptyWeekTemplate()
+
+  for (const lesson of lessons) {
+    const date = new Date(lesson.date)
+    if (Number.isNaN(date.getTime())) continue
+
+    const dayIndex = (date.getDay() + 6) % 7
+    if (dayIndex < 0 || dayIndex > 5) continue
+
+    const slotIndex = timeSlots.findIndex(
+      (slot) => slot.startTime === lesson.startTime && slot.endTime === lesson.endTime
+    )
+    if (slotIndex < 0 || slotIndex > 5) continue
+
+    template[dayIndex][slotIndex] = {
+      day: dayIndex,
+      slot: slotIndex,
+      isSelected: true,
+      auditoriya: lesson.auditoriya || undefined
+    }
+  }
+
+  return template
+}
+
+function buildWeekTemplateFromTemplateSlots(templateSlots: SeriesTemplateSlot[]): ScheduleSlot[][] {
+  const template = createEmptyWeekTemplate()
+
+  for (const templateSlot of templateSlots) {
+    if (!Number.isInteger(templateSlot.day) || templateSlot.day < 0 || templateSlot.day > 5) continue
+    if (!Number.isInteger(templateSlot.slot) || templateSlot.slot < 0 || templateSlot.slot > 5) continue
+
+    template[templateSlot.day][templateSlot.slot] = {
+      day: templateSlot.day,
+      slot: templateSlot.slot,
+      isSelected: true,
+      auditoriya: templateSlot.auditoriya || undefined,
+      roomId: templateSlot.roomId ?? null
+    }
+  }
+
+  return template
+}
+
+function deriveWeeksFromLessons(lessons: LessonRecord[]): number {
+  if (!lessons.length) return 18
+
+  const uniqueSlots = new Set(
+    lessons.map((lesson) => {
+      const date = new Date(lesson.date)
+      const dayIndex = Number.isNaN(date.getTime()) ? -1 : (date.getDay() + 6) % 7
+      return `${dayIndex}|${lesson.startTime}|${lesson.endTime}`
+    })
+  )
+
+  const slotCount = uniqueSlots.size || 1
+  return Math.max(1, Math.ceil(lessons.length / slotCount))
+}
+
+function normalizeStartWeek(value: unknown, weeksCount: number): number {
+  const numeric = Number(value)
+  const normalizedWeeks = Number.isFinite(weeksCount) && weeksCount > 0 ? Math.trunc(weeksCount) : 1
+  if (!Number.isFinite(numeric) || numeric < 1) return 1
+  return Math.max(1, Math.min(normalizedWeeks, Math.trunc(numeric)))
+}
+
+function normalizeSkipWeeks(value: unknown): number {
+  const numeric = Number(value)
+  if (!Number.isFinite(numeric) || numeric < 0) return 0
+  return Math.max(0, Math.min(4, Math.trunc(numeric)))
+}
+
+function buildWeekPatternFromLegacyParity(weekParity: 'all' | 'odd' | 'even' | null | undefined): { startWeek: number; skipWeeks: number } | null {
+  if (weekParity === 'odd') return { startWeek: 1, skipWeeks: 1 }
+  if (weekParity === 'even') return { startWeek: 2, skipWeeks: 1 }
+  if (weekParity === 'all') return { startWeek: 1, skipWeeks: 0 }
+  return null
+}
+
+function shouldIncludeWeek(weekNumber: number, startWeek: number, skipWeeks: number): boolean {
+  if (weekNumber < startWeek) return false
+  return (weekNumber - startWeek) % (skipWeeks + 1) === 0
+}
+
+function getActiveWeekNumbers(weeksCount: number, startWeek: number, skipWeeks: number): number[] {
+  const normalizedWeeks = Number.isFinite(weeksCount) && weeksCount > 0 ? Math.trunc(weeksCount) : 0
+  const normalizedStartWeek = normalizeStartWeek(startWeek, Math.max(normalizedWeeks, 1))
+  const normalizedSkipWeeks = normalizeSkipWeeks(skipWeeks)
+  const weekNumbers: number[] = []
+
+  for (let weekNumber = 1; weekNumber <= normalizedWeeks; weekNumber++) {
+    if (shouldIncludeWeek(weekNumber, normalizedStartWeek, normalizedSkipWeeks)) {
+      weekNumbers.push(weekNumber)
+    }
+  }
+
+  return weekNumbers
+}
+
+function inferWeekPatternFromLessons(
+  lessons: LessonRecord[],
+  weeksCount: number,
+  periodStartDate: string | null | undefined,
+  fallbackYear: string,
+  fallbackSemester: string
+): { startWeek: number; skipWeeks: number } | null {
+  if (!lessons.length || weeksCount < 1) return null
+
+  const baseDate = periodStartDate
+    ? new Date(`${periodStartDate}T00:00:00`)
+    : new Date(
+        Number.parseInt(fallbackYear.split('-')[0], 10) || new Date().getFullYear(),
+        fallbackSemester === 'Весенний' ? 1 : 8,
+        1
+      )
+
+  if (Number.isNaN(baseDate.getTime())) return null
+
+  const firstMonday = new Date(baseDate)
+  while (firstMonday.getDay() !== 1) {
+    firstMonday.setDate(firstMonday.getDate() + 1)
+  }
+
+  const uniqueWeekNumbers = Array.from(
+    new Set(
+      lessons
+        .map((lesson) => {
+          const lessonDate = new Date(`${lesson.date}T00:00:00`)
+          if (Number.isNaN(lessonDate.getTime())) return null
+
+          const diffDays = Math.floor((lessonDate.getTime() - firstMonday.getTime()) / (24 * 60 * 60 * 1000))
+          if (diffDays < 0) return null
+
+          const weekNumber = Math.floor(diffDays / 7) + 1
+          return weekNumber >= 1 && weekNumber <= weeksCount ? weekNumber : null
+        })
+        .filter((weekNumber): weekNumber is number => weekNumber != null)
+    )
+  ).sort((left, right) => left - right)
+
+  if (!uniqueWeekNumbers.length) return null
+  if (uniqueWeekNumbers.length === 1) {
+    return {
+      startWeek: normalizeStartWeek(uniqueWeekNumbers[0], weeksCount),
+      skipWeeks: 0
+    }
+  }
+
+  const interval = uniqueWeekNumbers[1] - uniqueWeekNumbers[0]
+  if (!Number.isFinite(interval) || interval < 1 || interval > 5) return null
+
+  const hasConsistentPattern = uniqueWeekNumbers.every((weekNumber, index, values) => {
+    if (index === 0) return true
+    return weekNumber - values[index - 1] === interval
+  })
+
+  if (!hasConsistentPattern) return null
+
+  return {
+    startWeek: normalizeStartWeek(uniqueWeekNumbers[0], weeksCount),
+    skipWeeks: normalizeSkipWeeks(interval - 1)
+  }
+}
+
+type SeriesEditorProps = {
+  mode: 'create' | 'edit'
+  seriesId?: string | null
+}
+
+export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProps) {
+  const router = useRouter()
+  const editSeriesId = mode === 'edit' ? seriesId : null
+  const isEditMode = Boolean(editSeriesId)
+  const { state: seriesCtx, setState: setSeriesCtx } = useSeriesContext()
+  const [isPending, startTransition] = useTransition()
+  const [isDeletePending, startDeleteTransition] = useTransition()
+  const [validationState, setValidationState] = useState<{ isValid: boolean; errors: string[] } | null>(null)
+  const [operationMessage, setOperationMessage] = useState<string>('')
+  const [currentStep, setCurrentStep] = useState<'template' | 'list'>('template')
+  const [isLoading, setIsLoading] = useState(true)
+  const [isContextApplied, setIsContextApplied] = useState(false)
+  const [isEditSeriesLoaded, setIsEditSeriesLoaded] = useState(false)
+
+  const [termDates, setTermDates] = useState<TermDatesResult | null>(null)
+  const [isTermDatesLoading, setIsTermDatesLoading] = useState(false)
+  const [subPlanStudentCount, setSubPlanStudentCount] = useState<number | null>(null)
+  const [subPlanNumber, setSubPlanNumber] = useState<string | null>(null)
+  const [availableSubPlans, setAvailableSubPlans] = useState<SubPlanRow[]>([])
+  
+  // Состояние модального окна выбора аудитории
+  const [isAuditoriumModalOpen, setIsAuditoriumModalOpen] = useState(false)
+  const [modalContext, setModalContext] = useState<{ day: number; slot: number } | null>(null)
+  
+  const [formData, setFormData] = useState<ScheduleFormData>({
+    facultet: '',
+    facultetId: 0,
+    educPlanId: null,
+    typeBusiness: 1, // По умолчанию: основное отделение
+    audiences: [],
+    subject: '',
+    subjectId: undefined,
+    lessonType: 'Лекция',
+    hours: '',
+    course: '1-ый',
+    year: '2025-2026',
+    semester: 'Осенний',
+    weeks: 18, // По умолчанию 18 недель
+    startWeek: 1,
+    skipWeeks: 0,
+    groups: [],
+    groupIds: [],
+    groupStudentCounts: [],
+    auditoriya: '',
+    prepods: [],
+    prepodIds: [],
+    hoursData: { ...EMPTY_HOURS_DATA }
+  })
+
+  const [isNotificationVisible, setIsNotificationVisible] = useState(false)
+  const [notificationMessage, setNotificationMessage] = useState('')
+  const [isSubjectPickerOpen, setIsSubjectPickerOpen] = useState(false)
+  const [isPrepodPickerOpen, setIsPrepodPickerOpen] = useState(false)
+  const [isAudiencePickerOpen, setIsAudiencePickerOpen] = useState(false)
+  const [isLessonTypeDropdownOpen, setIsLessonTypeDropdownOpen] = useState(false)
+  const [selectedBellSchedule, setSelectedBellSchedule] = useState<number>(1)
+  const lessonTypeDropdownRef = useRef<HTMLDivElement | null>(null)
+  
+  // Загрузка факультета из localStorage
+  useEffect(() => {
+    const savedFaculty = localStorage.getItem('selectedFaculty')
+    const savedFacultyId = localStorage.getItem('selectedFacultyId')
+    
+    if (savedFaculty && savedFacultyId) {
+      setFormData(prev => ({
+        ...prev,
+        facultet: savedFaculty,
+        facultetId: parseInt(savedFacultyId)
+      }))
+      setIsLoading(false)
+    } else {
+      // Если факультет не выбран, перенаправляем на главную страницу
+      window.location.href = '/schedule'
+    }
+  }, [])
+
+  // Однократно применяем параметры из глобального контекста серии (если они есть)
+  useEffect(() => {
+    if (isContextApplied) return
+
+    const patch: Partial<ScheduleFormData> = {}
+
+    if (seriesCtx.educPlanId != null) patch.educPlanId = seriesCtx.educPlanId
+
+    if (seriesCtx.academicYearStart != null) {
+      const y = Number(seriesCtx.academicYearStart)
+      if (Number.isFinite(y) && y > 1900) patch.year = `${y}-${y + 1}`
+    }
+
+    if (seriesCtx.semestr != null) {
+      patch.semester = seriesCtx.semestr === 1 ? 'Осенний' : 'Весенний'
+    }
+
+    if (seriesCtx.kurs != null) {
+      const k = Math.max(1, Math.min(6, Number(seriesCtx.kurs)))
+      const kursLabelMap: Record<number, string> = {
+        1: '1-ый',
+        2: '2-ой',
+        3: '3-ий',
+        4: '4-ый',
+        5: '5-ый',
+        6: '6-ой'
+      }
+      patch.course = kursLabelMap[k] ?? `${k}-ый`
+    }
+
+    if (seriesCtx.typeBusinessId != null) {
+      const tb = Number(seriesCtx.typeBusinessId)
+      if (Number.isFinite(tb) && tb > 0) patch.typeBusiness = tb
+    }
+
+    if (seriesCtx.subjectId != null) {
+      patch.subjectId = seriesCtx.subjectId
+      if (seriesCtx.subjectName) patch.subject = seriesCtx.subjectName
+    }
+
+    if (seriesCtx.lessonTypeName) {
+      patch.lessonType = seriesCtx.lessonTypeName
+    }
+
+    setFormData((prev) => ({ ...prev, ...patch }))
+    setIsContextApplied(true)
+  }, [isContextApplied, seriesCtx])
+
+  useEffect(() => {
+    if (
+      !formData.facultetId ||
+      !seriesCtx.educPlanId ||
+      !seriesCtx.subPlanId ||
+      !seriesCtx.academicYearStart ||
+      !seriesCtx.kurs ||
+      !seriesCtx.semestr
+    ) {
+      setSubPlanStudentCount(null)
+      setSubPlanNumber(null)
+      return
+    }
+
+    let cancelled = false
+
+    getSelectedSubPlanSummary({
+      facultyId: formData.facultetId,
+      educPlanId: seriesCtx.educPlanId,
+      subPlanId: seriesCtx.subPlanId,
+      academicYearStart: seriesCtx.academicYearStart,
+      kurs: seriesCtx.kurs,
+      semestr: seriesCtx.semestr,
+      formEducId: seriesCtx.formEducId,
+      typeBusinessId: seriesCtx.typeBusinessId
+    })
+      .then((summary) => {
+        if (!cancelled) {
+          setSubPlanStudentCount(summary?.studentCount ?? null)
+          setSubPlanNumber(summary?.subPlanNumber ?? null)
+        }
+      })
+      .catch((error) => {
+        console.error('Failed to load subplan student count', error)
+        if (!cancelled) {
+          setSubPlanStudentCount(null)
+          setSubPlanNumber(null)
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [
+    formData.facultetId,
+    seriesCtx.educPlanId,
+    seriesCtx.subPlanId,
+    seriesCtx.academicYearStart,
+    seriesCtx.kurs,
+    seriesCtx.semestr,
+    seriesCtx.formEducId,
+    seriesCtx.typeBusinessId
+  ])
+
+  // Загружаем список подпланов при смене учебного плана / курса
+  useEffect(() => {
+    if (!seriesCtx.educPlanId || !seriesCtx.academicYearStart || !seriesCtx.kurs) {
+      setAvailableSubPlans([])
+      return
+    }
+    let cancelled = false
+    fetchSubplans(seriesCtx.educPlanId, seriesCtx.academicYearStart, seriesCtx.kurs).then((rows) => {
+      if (!cancelled) setAvailableSubPlans(rows)
+    }).catch(() => {
+      if (!cancelled) setAvailableSubPlans([])
+    })
+    return () => { cancelled = true }
+  }, [seriesCtx.educPlanId, seriesCtx.academicYearStart, seriesCtx.kurs])
+
+  useEffect(() => {
+    if (!editSeriesId || isEditSeriesLoaded || !formData.facultetId) return
+
+    let cancelled = false
+    setIsLoading(true)
+
+    loadSeriesForEdit(editSeriesId)
+      .then((data) => {
+        if (cancelled) return
+
+        const loadedLessons = normalizeLoadedLessons(data.lessons || [])
+        const loadedWeeks = data.series.weeksCount ?? deriveWeeksFromLessons(loadedLessons)
+        const nextBellScheduleId = data.series.bellScheduleId || 1
+        const inferredWeekPattern = inferWeekPatternFromLessons(
+          loadedLessons,
+          loadedWeeks,
+          data.series.startDate,
+          data.series.year || formData.year,
+          data.series.semester || formData.semester
+        )
+        const legacyWeekPattern = buildWeekPatternFromLegacyParity(data.series.weekParity)
+
+        setFormData((prev) => ({
+          ...prev,
+          educPlanId: data.series.educPlanId ?? prev.educPlanId ?? null,
+          audiences: data.series.audiences?.length ? data.series.audiences : prev.audiences,
+          subject: data.series.subject || prev.subject,
+          subjectId: data.series.subjectId ?? prev.subjectId,
+          lessonType: data.series.lessonType || prev.lessonType,
+          hours: data.series.hours || prev.hours,
+          year: data.series.year || prev.year,
+          semester: data.series.semester || prev.semester,
+          weeks: loadedWeeks,
+          startWeek: normalizeStartWeek(
+            data.series.startWeek ?? inferredWeekPattern?.startWeek ?? legacyWeekPattern?.startWeek ?? prev.startWeek,
+            loadedWeeks
+          ),
+          skipWeeks: normalizeSkipWeeks(
+            data.series.skipWeeks ?? inferredWeekPattern?.skipWeeks ?? legacyWeekPattern?.skipWeeks ?? prev.skipWeeks
+          ),
+          prepods: data.series.prepods || prev.prepods,
+          prepodIds: data.series.prepodIds || prev.prepodIds,
+          ...(data.series.audiences?.length
+            ? deriveLegacyGroupsFromAudiences(data.series.audiences)
+            : {
+                groups: data.series.groups?.length ? data.series.groups : prev.groups,
+                groupIds: data.series.groupIds?.length ? data.series.groupIds : prev.groupIds,
+                groupStudentCounts: data.series.groupStudentCounts?.length ? data.series.groupStudentCounts : prev.groupStudentCounts
+              })
+        }))
+
+        setSelectedBellSchedule(nextBellScheduleId)
+        setLessonRecords(loadedLessons)
+        setWeekTemplate(
+          data.templateSlots?.length
+            ? buildWeekTemplateFromTemplateSlots(data.templateSlots)
+            : buildWeekTemplateFromLessons(loadedLessons, getTimeSlotsByScheduleId(nextBellScheduleId))
+        )
+        setCurrentStep('template')
+
+        setSeriesCtx((prev) => ({
+          faculty: prev.faculty,
+          timetableId: data.series.timetableId ?? prev.timetableId ?? null,
+          educPlanId: data.series.educPlanId ?? prev.educPlanId ?? null,
+          educPlanName: prev.educPlanName ?? null,
+          subPlanId: data.series.subPlanId ?? prev.subPlanId ?? null,
+          subPlanName: data.series.subPlanName ?? prev.subPlanName ?? null,
+          typeBusinessId: prev.typeBusinessId ?? null,
+          typeBusinessName: prev.typeBusinessName ?? null,
+          formEducId: prev.formEducId ?? null,
+          formEducName: prev.formEducName ?? null,
+          kurs: data.series.kursNumber ?? prev.kurs ?? null,
+          academicYearStart: data.series.academicYearStart ?? prev.academicYearStart ?? null,
+          semestr: data.series.semestr ?? prev.semestr ?? null,
+          subjectId: data.series.subjectId ?? prev.subjectId ?? null,
+          subjectName: data.series.subject || prev.subjectName || null,
+          lessonTypeId: data.series.classTypeId ?? prev.lessonTypeId ?? null,
+          lessonTypeName: data.series.lessonType || prev.lessonTypeName || null
+        }))
+
+        if (data.loadError) {
+          setOperationMessage(`Часть данных серии не удалось загрузить: ${data.loadError}`)
+        }
+
+        setIsEditSeriesLoaded(true)
+      })
+      .catch((error) => {
+        if (cancelled) return
+        setOperationMessage(
+          `Ошибка загрузки шаблона серии: ${error instanceof Error ? error.message : 'Неизвестная ошибка'}`
+        )
+        setIsEditSeriesLoaded(true)
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [editSeriesId, formData.facultetId, isEditSeriesLoaded, setSeriesCtx])
+
+  useEffect(() => {
+    if (!formData.facultetId || !formData.subject) return
+    if (hasAnySubjectHours(formData.hoursData)) return
+
+    let cancelled = false
+    const requestedSubject = formData.subject
+
+    getSubjectHours({
+      facultyId: formData.facultetId,
+      subjectId: formData.subjectId ?? null,
+      subjectName: formData.subject,
+      course: formData.course,
+      year: formData.year,
+      semester: formData.semester,
+      typeBusinessId: formData.typeBusiness,
+      formEducId: seriesCtx.formEducId ?? null,
+      subPlanId: seriesCtx.subPlanId ?? null,
+      planId: formData.educPlanId ?? null
+    })
+      .then((result) => {
+        if (cancelled || !result.success || !hasAnySubjectHours(result.hours)) return
+
+        setFormData((prev) => {
+          if (prev.subject !== requestedSubject) return prev
+
+          const nextHours = getHoursForLessonType(prev.lessonType, result.hours)
+          return {
+            ...prev,
+            subjectId: result.subjectId ?? prev.subjectId,
+            hoursData: result.hours,
+            hours: nextHours > 0 ? String(nextHours) : prev.hours
+          }
+        })
+      })
+      .catch((error) => {
+        console.error('Не удалось автоматически загрузить часы предмета:', error)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [
+    formData.course,
+    formData.educPlanId,
+    formData.facultetId,
+    formData.hoursData,
+    formData.semester,
+    formData.subject,
+    formData.subjectId,
+    formData.typeBusiness,
+    formData.year,
+    seriesCtx.formEducId,
+    seriesCtx.subPlanId
+  ])
+
+  useEffect(() => {
+    if (!isLessonTypeDropdownOpen) return
+
+    const handlePointerDown = (event: MouseEvent) => {
+      if (lessonTypeDropdownRef.current && !lessonTypeDropdownRef.current.contains(event.target as Node)) {
+        setIsLessonTypeDropdownOpen(false)
+      }
+    }
+
+    document.addEventListener('mousedown', handlePointerDown)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+    }
+  }, [isLessonTypeDropdownOpen])
+
+  useEffect(() => {
+    if (seriesCtx.typeBusinessName && seriesCtx.formEducName) return
+    if (!formData.facultetId || !seriesCtx.educPlanId || !seriesCtx.academicYearStart || !seriesCtx.semestr || !seriesCtx.kurs) return
+
+    let cancelled = false
+    const numTerm = (Number(seriesCtx.kurs) - 1) * 2 + Number(seriesCtx.semestr)
+    if (!Number.isFinite(numTerm) || numTerm <= 0) return
+
+    fetchActivePlans({
+      nFirm: formData.facultetId,
+      yearStart: seriesCtx.academicYearStart,
+      numTerm
+    })
+      .then((plans) => {
+        if (cancelled) return
+
+        const activePlan = plans.find((plan) => plan.planId === seriesCtx.educPlanId)
+        if (!activePlan) return
+
+        setSeriesCtx((prev) => ({
+          typeBusinessId: prev.typeBusinessId ?? activePlan.typeId ?? null,
+          typeBusinessName: prev.typeBusinessName ?? activePlan.typeName ?? activePlan.typeShortName ?? null,
+          formEducId: prev.formEducId ?? activePlan.formId ?? null,
+          formEducName: prev.formEducName ?? activePlan.formName ?? activePlan.formShortName ?? null
+        }))
+      })
+      .catch((error) => {
+        console.error('Failed to hydrate series context plan metadata', error)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [
+    formData.facultetId,
+    seriesCtx.academicYearStart,
+    seriesCtx.educPlanId,
+    seriesCtx.formEducName,
+    seriesCtx.kurs,
+    seriesCtx.semestr,
+    seriesCtx.typeBusinessName,
+    setSeriesCtx
+  ])
+
+  const yearStudy = seriesCtx.academicYearStart != null ? Number(seriesCtx.academicYearStart) : null
+  const term = seriesCtx.kurs != null && seriesCtx.semestr != null ? (Number(seriesCtx.kurs) - 1) * 2 + Number(seriesCtx.semestr) : null
+  const planId = seriesCtx.educPlanId != null ? Number(seriesCtx.educPlanId) : null
+  const yearEnter = (() => {
+    const currentYear = Number.parseInt(formData.year.split('-')[0], 10)
+    const courseNumber = Number.parseInt(formData.course.replace(/\D/g, ''), 10)
+    if (!Number.isFinite(currentYear) || !Number.isFinite(courseNumber) || courseNumber <= 0) return undefined
+    return currentYear - courseNumber + 1
+  })()
+  const totalSelectedStudents = formData.groupStudentCounts.reduce<number>((sum, count) => {
+    return sum + (typeof count === 'number' && count > 0 ? count : 0)
+  }, 0)
+
+  const formatAcademicYear = (start: number | null): string => {
+    if (!start) return '—'
+    return `${start}-${start + 1}`
+  }
+
+  const formatSemestr = (s: number | null): string => {
+    if (s === 1) return 'Осенний'
+    if (s === 2) return 'Весенний'
+    return '—'
+  }
+
+  const formatTypeBusiness = (): string => {
+    const s = (seriesCtx as any)?.typeBusinessName
+    return typeof s === 'string' && s.trim() ? s.trim() : '—'
+  }
+
+  const formatFormEduc = (): string => {
+    const s = (seriesCtx as any)?.formEducName
+    return typeof s === 'string' && s.trim() ? s.trim() : '—'
+  }
+
+  // Подтягиваем даты начала/окончания серии (терма) строго из SeriesContextState
+  useEffect(() => {
+    if (!planId || !yearStudy || !term) {
+      setTermDates(null)
+      return
+    }
+
+    let cancelled = false
+    setIsTermDatesLoading(true)
+    getTermDates({ planId, yearStudy, term })
+      .then((res) => {
+        if (!cancelled) setTermDates(res)
+      })
+      .finally(() => {
+        if (!cancelled) setIsTermDatesLoading(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [planId, yearStudy, term])
+
+  // Количество недель берём из am_GetTermDates.DurationWeeks
+  useEffect(() => {
+    if (!termDates?.success) return
+    const w = termDates.durationWeeks
+    if (w == null) return
+    const weeks = Number(w)
+    if (!Number.isFinite(weeks) || weeks <= 0) return
+    setFormData((prev) => {
+      const nextStartWeek = normalizeStartWeek(prev.startWeek, weeks)
+      if (prev.weeks === weeks && prev.startWeek === nextStartWeek) return prev
+      return { ...prev, weeks, startWeek: nextStartWeek }
+    })
+  }, [termDates])
+
+  useEffect(() => {
+    if (!formData.groups.length || !formData.facultetId) return
+    if (!formData.subjectId && !formData.educPlanId) return
+
+    const hasMeaningfulCounts = formData.groups.every((_, index) => {
+      const count = formData.groupStudentCounts[index]
+      return typeof count === 'number' && count > 0
+    })
+    if (hasMeaningfulCounts) return
+
+    let cancelled = false
+
+    fetchGroupsBySubject(
+      formData.facultetId,
+      formData.subjectId,
+      yearEnter,
+      formData.educPlanId ?? undefined,
+      seriesCtx.subPlanId ?? undefined,
+      term ?? undefined,
+      true
+    )
+      .then((result) => {
+        if (cancelled || !result.success || !result.groups) return
+
+        const countsByGroup = new Map(
+          result.groups.map((group) => [normalizeGroupName(group.Group_Name), group.Active_Students] as const)
+        )
+
+        setFormData((prev) => {
+          const nextCounts = prev.groups.map((groupName, index) => {
+            const currentCount = prev.groupStudentCounts[index]
+            const fetchedCount = countsByGroup.get(normalizeGroupName(groupName))
+
+            if (typeof currentCount === 'number' && currentCount > 0) {
+              return currentCount
+            }
+
+            if (typeof fetchedCount === 'number') {
+              return Math.max(0, fetchedCount)
+            }
+
+            return typeof currentCount === 'number' ? currentCount : null
+          })
+
+          const unchanged = nextCounts.length === prev.groupStudentCounts.length
+            && nextCounts.every((count, index) => count === prev.groupStudentCounts[index])
+
+          return unchanged ? prev : { ...prev, groupStudentCounts: nextCounts }
+        })
+      })
+      .catch(() => {
+        // Best-effort enrichment only.
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [
+    formData.course,
+    formData.educPlanId,
+    formData.facultetId,
+    formData.groupStudentCounts,
+    formData.groups,
+    formData.subjectId,
+    formData.year,
+    seriesCtx.subPlanId,
+    term,
+    yearEnter
+  ])
+
+  // Шаблонная неделя расписания
+  const [weekTemplate, setWeekTemplate] = useState<ScheduleSlot[][]>(() => createEmptyWeekTemplate())
+
+  // Серии занятий для формирования в таблицу Timetable
+  const [seriesLessons, setSeriesLessons] = useState<SeriesLesson[]>([])
+  
+  // Список занятий для ручного редактирования
+  const [lessonRecords, setLessonRecords] = useState<LessonRecord[]>([])
+  const [editingLesson, setEditingLesson] = useState<LessonRecord | null>(null)
+  const [isAddLessonPickerOpen, setIsAddLessonPickerOpen] = useState(false)
+
+  // Функция для показа уведомления
+  const showNotification = (message: string) => {
+    setNotificationMessage(message)
+    setIsNotificationVisible(true)
+  }
+
+  // Функция для открытия модального окна выбора аудитории
+  const openAuditoriumModal = (day: number, slot: number) => {
+    setModalContext({ day, slot });
+    setIsAuditoriumModalOpen(true);
+  };
+
+  // Функция для расчета дат занятий
+  const calculateLessonDates = (
+    dayOfWeek: number,
+    weeksCount: number,
+    startWeek: number,
+    skipWeeks: number
+  ): Array<{ date: Date; weekNumber: number }> => {
+    const dates: Array<{ date: Date; weekNumber: number }> = []
+    const fallbackYear = Number.parseInt(formData.year.split('-')[0], 10) || new Date().getFullYear()
+    const fallbackMonth = formData.semester === 'Весенний' ? 1 : 8
+    const startDate = termDates?.success
+      ? new Date(`${termDates.startDate}T00:00:00`)
+      : new Date(fallbackYear, fallbackMonth, 1)
+    
+    // Находим первый понедельник периода
+    const firstMonday = new Date(startDate)
+    while (firstMonday.getDay() !== 1) {
+      firstMonday.setDate(firstMonday.getDate() + 1)
+    }
+    
+    // Генерируем даты для каждой недели
+    const activeWeekNumbers = getActiveWeekNumbers(weeksCount, startWeek, skipWeeks)
+
+    for (const weekNumber of activeWeekNumbers) {
+      const week = weekNumber - 1
+
+      const lessonDate = new Date(firstMonday)
+      lessonDate.setDate(firstMonday.getDate() + (week * 7) + dayOfWeek)
+      dates.push({ date: lessonDate, weekNumber })
+    }
+    
+    return dates
+  }
+
+  // Обработчик выбора аудитории
+  const handleAuditoriumSelect = (auditorium: { id?: string | number; value: string }) => {
+    if (modalContext) {
+      const parsedRoomId = auditorium.id == null ? NaN : Number(auditorium.id)
+      toggleSlot(
+        modalContext.day,
+        modalContext.slot,
+        auditorium.value,
+        Number.isFinite(parsedRoomId) && parsedRoomId > 0 ? parsedRoomId : null
+      )
+      setIsAuditoriumModalOpen(false);
+      setModalContext(null);
+    }
+  };
+
+  // Обработчик закрытия модального окна
+  const handleAuditoriumModalClose = () => {
+    setIsAuditoriumModalOpen(false);
+    setModalContext(null);
+  }
+
+  const handleInputChange = (field: keyof ScheduleFormData, value: string | number) => {
+    setFormData(prev => ({
+      ...prev,
+      [field]: value
+    }))
+    
+    // Очищаем сообщения об ошибках при изменении формы
+    setValidationState(null)
+    setOperationMessage('')
+  }
+
+  const handleStartWeekChange = (value: string) => {
+    setFormData((prev) => ({
+      ...prev,
+      startWeek: normalizeStartWeek(value, prev.weeks)
+    }))
+    setValidationState(null)
+    setOperationMessage('')
+  }
+
+  const handleSkipWeeksChange = (value: string) => {
+    setFormData((prev) => ({
+      ...prev,
+      skipWeeks: normalizeSkipWeeks(value)
+    }))
+    setValidationState(null)
+    setOperationMessage('')
+  }
+
+  const applyAudienceSelection = (updater: (current: AudienceSummary[]) => AudienceSummary[]) => {
+    setFormData((prev) => {
+      const nextAudiences = updater(prev.audiences)
+      const nextLegacyGroups = deriveLegacyGroupsFromAudiences(nextAudiences)
+      setLessonRecords((current) => current.map((lesson) => ({ ...lesson, groups: [...nextLegacyGroups.groups] })))
+
+      return {
+        ...prev,
+        audiences: nextAudiences,
+        ...nextLegacyGroups
+      }
+    })
+  }
+
+  const removeAudience = (audienceId: number) => {
+    applyAudienceSelection((current) => current.filter((audience) => audience.id !== audienceId))
+  }
+
+  const removePrepod = (prepod: string) => {
+    setFormData(prev => {
+      const prepodIndex = prev.prepods.indexOf(prepod);
+      const nextPrepods = prev.prepods.filter(p => p !== prepod)
+      const nextPrepodIds = prepodIndex >= 0 ? prev.prepodIds.filter((_, index) => index !== prepodIndex) : prev.prepodIds
+      setLessonRecords(current => current.map((lesson) => ({ ...lesson, prepods: [...nextPrepods] })))
+      return {
+        ...prev,
+        prepods: nextPrepods,
+        prepodIds: nextPrepodIds
+      };
+    });
+  }
+
+  // Функция для получения часов по типу занятия
+  const getHoursForLessonType = (lessonType: string, hoursData?: { lect: number; sem: number; lab: number; pract: number }): number => {
+    if (!hoursData) return 0;
+    
+    switch (lessonType) {
+      case 'Лекция':
+        return hoursData.lect;
+      case 'Семинар':
+        return hoursData.sem;
+      case 'Лабораторная работа':
+        return hoursData.lab;
+      case 'Практикум':
+        return hoursData.pract;
+      default:
+        return 0;
+    }
+  };
+
+  const selectSubject = (subject: string, hours?: { lect: number; sem: number; lab: number; pract: number }, subjectId?: number) => {
+    console.log('selectSubject вызван:', { subject, hours, subjectId });
+    const currentHours = hours ? getHoursForLessonType(formData.lessonType, hours) : 0;
+    const subjectChanged = subject !== formData.subject
+
+    setFormData(prev => ({
+      ...prev,
+      subject,
+      subjectId,
+      hoursData: hours || { ...EMPTY_HOURS_DATA },
+      hours: currentHours.toString(),
+      // Очищаем преподавателей, аудиторию и группы при смене предмета
+      ...(subjectChanged ? {
+        prepods: [],
+        prepodIds: [],
+        audiences: [],
+        groups: [],
+        groupIds: [],
+        groupStudentCounts: [],
+        auditoriya: '',
+      } : {})
+    }))
+    setLessonRecords(prev => prev.map((lesson) => ({
+      ...lesson,
+      subject,
+      ...(subjectChanged ? { prepods: [], auditoriya: '' } : {})
+    })))
+    setIsSubjectPickerOpen(false)
+    setValidationState(null)
+    setOperationMessage('')
+  }
+
+  // Смена подплана — сбрасываем все поля формы
+  const changeSubPlan = (row: SubPlanRow) => {
+    if (row.subPlanId === seriesCtx.subPlanId) return
+    setSeriesCtx({ subPlanId: row.subPlanId, subPlanName: row.subPlanName })
+    setSubPlanStudentCount(null)
+    setSubPlanNumber(null)
+    // Сбрасываем все поля ниже
+    setFormData(prev => ({
+      ...prev,
+      subject: '',
+      subjectId: undefined,
+      hoursData: { ...EMPTY_HOURS_DATA },
+      hours: '0',
+      prepods: [],
+      prepodIds: [],
+      audiences: [],
+      groups: [],
+      groupIds: [],
+      groupStudentCounts: [],
+      auditoriya: '',
+    }))
+    setLessonRecords([])
+    setValidationState(null)
+    setOperationMessage('')
+  }
+
+  // Обновление часов при изменении типа занятия
+  const updateHoursForLessonType = (field: keyof ScheduleFormData, value: any) => {
+    if (field === 'lessonType') {
+      const hours = getHoursForLessonType(value, formData.hoursData);
+      setFormData(prev => ({
+        ...prev,
+        [field]: value,
+        hours: hours.toString()
+      }));
+      setLessonRecords(prev => prev.map((lesson) => ({ ...lesson, lessonType: value })))
+      setIsLessonTypeDropdownOpen(false)
+    } else {
+      handleInputChange(field, value);
+    }
+  }
+
+  const getLessonTypeOptionLabel = (lessonType: string): string => {
+    const hours = getHoursForLessonType(lessonType, formData.hoursData)
+    return `${lessonType} • ${hours} часов`
+  }
+
+  const getCurrentTimeSlots = (): TimeSlot[] => {
+    return getTimeSlotsByScheduleId(selectedBellSchedule)
+  }
+
+  const resolveTemplateAuditoriyaForRecord = (record: LessonRecord): string => {
+    const dayIndex = getWeekdayIndex(record.date)
+    if (dayIndex == null) return record.auditoriya
+
+    const currentTimeSlots = getCurrentTimeSlots()
+    const slotIndex = currentTimeSlots.findIndex(
+      (slot) => slot.startTime === record.startTime && slot.endTime === record.endTime
+    )
+
+    if (slotIndex < 0) return record.auditoriya
+
+    const templateSlot = weekTemplate[dayIndex]?.[slotIndex]
+    if (!templateSlot?.isSelected || !templateSlot.auditoriya) return record.auditoriya
+
+    return templateSlot.auditoriya
+  }
+
+  const applyTemplateFieldsToRecords = (records: LessonRecord[]): LessonRecord[] => {
+    return records.map((record) => ({
+      ...record,
+      subject: formData.subject,
+      lessonType: formData.lessonType,
+      prepods: [...formData.prepods],
+      groups: [...formData.groups],
+      auditoriya: resolveTemplateAuditoriyaForRecord(record)
+    }))
+  }
+
+  const toggleSlot = (day: number, slot: number, auditoriya?: string, roomId?: number | null) => {
+    setWeekTemplate(prev => {
+      const newTemplate = [...prev]
+      if (newTemplate[day][slot].isSelected && !auditoriya) {
+        // Если слот уже выбран и аудитория не передана, снимаем выбор
+        newTemplate[day][slot].isSelected = false
+        newTemplate[day][slot].auditoriya = undefined
+        newTemplate[day][slot].roomId = null
+      } else if (auditoriya) {
+        // Если передана аудитория, устанавливаем ее
+        newTemplate[day][slot].isSelected = true
+        newTemplate[day][slot].auditoriya = auditoriya
+        newTemplate[day][slot].roomId = roomId ?? null
+      }
+      return newTemplate
+    })
+  }
+
+  const buildLessonsFromTemplate = (existingRecords: LessonRecord[] = []): { series: SeriesLesson[]; records: LessonRecord[] } => {
+    const selectedSlots = weekTemplate.flat().filter((slot) => slot.isSelected)
+    const currentTimeSlots = getCurrentTimeSlots()
+    const generatedSeries: SeriesLesson[] = []
+
+    selectedSlots.forEach((slot) => {
+      const slotTimes = currentTimeSlots[slot.slot]
+      if (!slotTimes) return
+
+      const dates = calculateLessonDates(slot.day, formData.weeks, formData.startWeek, formData.skipWeeks)
+      dates.forEach(({ date, weekNumber }) => {
+        generatedSeries.push({
+          day: slot.day,
+          slot: slot.slot,
+          date,
+          startTime: slotTimes.startTime,
+          endTime: slotTimes.endTime,
+          auditoriya: slot.auditoriya || '',
+          prepods: [...formData.prepods],
+          weekNumbers: [weekNumber]
+        })
+      })
+    })
+
+    generatedSeries.sort((left, right) => left.date.getTime() - right.date.getTime())
+
+    const existingRecordMap = new Map<string, LessonRecord>(
+      existingRecords.map((record) => [`${record.date}|${record.startTime}|${record.endTime}`, record])
+    )
+
+    const generatedRecords: LessonRecord[] = generatedSeries.map((lesson, index) => {
+      const date = formatLocalDate(lesson.date)
+      const key = `${date}|${lesson.startTime}|${lesson.endTime}`
+      const existingRecord = existingRecordMap.get(key)
+
+      return {
+        id: existingRecord?.id ?? `${lesson.day}-${lesson.slot}-${index}`,
+        date,
+        startTime: lesson.startTime,
+        endTime: lesson.endTime,
+        subject: formData.subject,
+        lessonType: formData.lessonType,
+        prepods: [...formData.prepods],
+        auditoriya: lesson.auditoriya,
+        groups: [...formData.groups]
+      }
+    })
+
+    return {
+      series: generatedSeries,
+      records: generatedRecords
+    }
+  }
+
+  const generateSchedule = async () => {
+    startTransition(async () => {
+      const activeWeekNumbers = getActiveWeekNumbers(formData.weeks, formData.startWeek, formData.skipWeeks)
+      if (!activeWeekNumbers.length) {
+        setValidationState({ isValid: false, errors: ['Выбранный шаблон недель не даёт ни одного занятия'] })
+        setOperationMessage('Проверьте стартовую неделю и интервал пропуска')
+        return
+      }
+
+      // Валидация на сервере
+      const seriesData = convertToSeriesData(formData);
+      const validation = await validateScheduleData(seriesData)
+      
+      if (!validation.isValid) {
+        setValidationState(validation)
+        setOperationMessage('Пожалуйста, исправьте ошибки в форме')
+        return
+      }
+      
+      setValidationState(null)
+      const selectedSlots = weekTemplate.flat().filter((slot) => slot.isSelected)
+      const { series: newSeries, records } = buildLessonsFromTemplate(lessonRecords)
+
+      if (isEditMode) {
+        setSeriesLessons(newSeries)
+        setLessonRecords(records)
+        setCurrentStep('list')
+        setOperationMessage(`Шаблон серии обновлен на ${formData.weeks} недель. Подготовлено ${newSeries.length} занятий для сохранения.`)
+        return
+      }
+
+      // Сохранение шаблона и переход к редактируемому списку
+      const result = await saveScheduleTemplate(seriesData, selectedSlots)
+      
+      if (result.success) {
+        setSeriesLessons(newSeries)
+        setLessonRecords(records)
+        setCurrentStep('list')
+        setOperationMessage(`Создан шаблон расписания на ${formData.weeks} недель семестра. Показано ${newSeries.length} занятий для редактирования.`)
+      } else {
+        setOperationMessage(result.message)
+      }
+    })
+  }
+
+  const backToTemplate = () => {
+    setCurrentStep('template')
+    setOperationMessage('')
+    setValidationState(null)
+  }
+
+  const goToLessonsList = () => {
+    const activeWeekNumbers = getActiveWeekNumbers(formData.weeks, formData.startWeek, formData.skipWeeks)
+    if (!activeWeekNumbers.length) {
+      setValidationState({ isValid: false, errors: ['Выбранный шаблон недель не даёт ни одного занятия'] })
+      setOperationMessage('Проверьте стартовую неделю и интервал пропуска')
+      return
+    }
+
+    const { series, records } = buildLessonsFromTemplate(lessonRecords)
+    setSeriesLessons(series)
+    setLessonRecords(records)
+    setCurrentStep('list')
+    setOperationMessage('')
+    setValidationState(null)
+  }
+
+  const addLessonRecord = (record: Omit<LessonRecord, 'id'>) => {
+    const newRecord: LessonRecord = {
+      ...record,
+      id: Date.now().toString()
+    }
+    setLessonRecords(prev => [...prev, newRecord])
+    showNotification('Занятие добавлено')
+  }
+
+  const handleAddLessonSubmit = (lessonData: LessonData) => {
+    const record: Omit<LessonRecord, 'id'> = {
+      date: lessonData.date,
+      startTime: lessonData.startTime,
+      endTime: lessonData.endTime,
+      subject: lessonData.subject,
+      lessonType: lessonData.lessonType,
+      prepods: lessonData.prepods,
+      auditoriya: lessonData.auditoriya,
+      groups: lessonData.groups
+    }
+    
+    if (editingLesson) {
+      updateLessonRecord(editingLesson.id, record)
+      setEditingLesson(null)
+    } else {
+      addLessonRecord(record)
+    }
+    
+    setIsAddLessonPickerOpen(false)
+  }
+
+  const updateLessonRecord = (id: string, record: Omit<LessonRecord, 'id'>) => {
+    setLessonRecords(prev => prev.map(item => 
+      item.id === id ? { ...record, id } : item
+    ))
+    setEditingLesson(null)
+    showNotification('Занятие обновлено')
+  }
+
+  const deleteLessonRecord = (id: string) => {
+    setLessonRecords(prev => prev.filter(item => item.id !== id))
+    showNotification('Занятие удалено')
+  }
+
+  // Функция преобразования ScheduleFormData в SeriesData
+  const convertToSeriesData = (formData: ScheduleFormData): SeriesData => {
+    return {
+      facultet: formData.facultet,
+      facultetId: formData.facultetId,
+      timetableId: seriesCtx.timetableId ?? null,
+      educPlanId: formData.educPlanId ?? null,
+      subPlanId: seriesCtx.subPlanId ?? null,
+      audienceIds: formData.audiences.map((audience) => audience.id),
+      subject: formData.subject,
+      subjectId: formData.subjectId,
+      lessonType: formData.lessonType,
+      hours: formData.hours,
+      course: formData.course,
+      year: formData.year,
+      semester: formData.semester,
+      weeks: formData.weeks,
+      groups: formData.groups,
+      groupIds: formData.groupIds,
+      auditoriya: formData.auditoriya,
+      prepods: formData.prepods,
+      prepodIds: formData.prepodIds,
+      typeBusiness: formData.typeBusiness
+    };
+  };
+
+  const buildTemplatePayload = () => {
+    const currentTimeSlots = getCurrentTimeSlots()
+    const slots: SeriesTemplateSlot[] = weekTemplate
+      .flat()
+      .filter((slot) => slot.isSelected)
+      .map((slot) => ({
+        day: slot.day,
+        slot: slot.slot,
+        paraNumId: slot.slot + 1,
+        startTime: currentTimeSlots[slot.slot]?.startTime || '',
+        endTime: currentTimeSlots[slot.slot]?.endTime || '',
+        auditoriya: slot.auditoriya || '',
+        roomId: slot.roomId ?? null
+      }))
+
+    return {
+      weeksCount: formData.weeks,
+      startDate: termDates?.success ? termDates.startDate : null,
+      endDate: termDates?.success ? termDates.endDate : null,
+      bellScheduleId: selectedBellSchedule,
+      startWeek: formData.startWeek,
+      skipWeeks: formData.skipWeeks,
+      slots,
+      groups: [...formData.groups],
+      groupIds: [...formData.groupIds],
+      facultetId: formData.facultetId,
+      kursNumber: Number.parseInt(formData.course.replace(/\D/g, ''), 10) || null
+    }
+  }
+
+  const handleSaveSeries = async () => {
+    const normalizedLessonRecords = applyTemplateFieldsToRecords(lessonRecords)
+    const templatePayload = buildTemplatePayload()
+
+    if (normalizedLessonRecords.length === 0) {
+      setOperationMessage('Нет занятий для сохранения')
+      return
+    }
+
+    startTransition(async () => {
+      try {
+        const seriesData = convertToSeriesData(formData);
+        if (isEditMode && editSeriesId) {
+          const result = await saveSeriesEdits(editSeriesId, {
+            series: {
+              id: editSeriesId,
+              name: `${formData.subject} - ${formData.lessonType}`,
+              subject: formData.subject,
+              course: formData.course,
+              year: formData.year,
+              semester: formData.semester,
+              lessonType: formData.lessonType,
+              hours: formData.hours,
+              timetableId: seriesCtx.timetableId ?? null,
+              educPlanId: formData.educPlanId ?? null,
+              facultetId: formData.facultetId,
+              typeBusinessId: formData.typeBusiness,
+              kursNumber: Number.parseInt(formData.course.replace(/\D/g, ''), 10) || null,
+              academicYearStart: Number.parseInt(formData.year.split('-')[0], 10) || null,
+              semestr: formData.semester === 'Осенний' ? 1 : formData.semester === 'Весенний' ? 2 : null,
+              subjectId: formData.subjectId ?? null,
+              audiences: [...formData.audiences],
+              groups: [...formData.groups],
+              groupIds: [...formData.groupIds],
+              weeksCount: formData.weeks,
+              startDate: templatePayload.startDate,
+              endDate: templatePayload.endDate,
+              bellScheduleId: selectedBellSchedule,
+              startWeek: templatePayload.startWeek,
+              skipWeeks: templatePayload.skipWeeks,
+              prepods: [...formData.prepods],
+              prepodIds: [...formData.prepodIds]
+            },
+            lessons: normalizedLessonRecords,
+            templateSlots: templatePayload.slots
+          })
+
+          if (result.success) {
+            setLessonRecords(normalizedLessonRecords)
+            setOperationMessage(result.message)
+            showNotification('Изменения серии сохранены')
+            setTimeout(() => {
+              router.replace(`/schedule/series/${editSeriesId}`)
+            }, 1200)
+          } else {
+            setOperationMessage('Ошибка сохранения: ' + result.message)
+          }
+          return
+        }
+
+        const result = await saveSeriesToDatabase(seriesData, normalizedLessonRecords, templatePayload)
+        
+        if (result.success) {
+          setOperationMessage(result.message)
+          showNotification('Серия успешно сохранена в базу данных!')
+          
+          // Через 3 секунды перенаправляем на список серий
+          setTimeout(() => {
+            window.location.href = '/schedule/series'
+          }, 3000)
+          
+        } else {
+          setOperationMessage('Ошибка сохранения: ' + result.message)
+        }
+        
+      } catch (error) {
+        setOperationMessage('Ошибка при сохранении серии: ' + (error instanceof Error ? error.message : 'Неизвестная ошибка'))
+      }
+    })
+  }
+
+  const handleDeleteSeries = () => {
+    if (!editSeriesId) return
+    if (!window.confirm('Удалить серию занятий? Это действие нельзя отменить.')) return
+
+    startDeleteTransition(async () => {
+      const result = await deleteSeries(editSeriesId)
+      if (!result.success) {
+        setOperationMessage('Ошибка удаления: ' + result.message)
+        return
+      }
+
+      showNotification('Серия удалена')
+      setTimeout(() => {
+        router.push('/schedule/series')
+      }, 600)
+    })
+  }
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+        <div className="text-center">
+          <div className="text-6xl mb-4">⏳</div>
+          <p className="text-gray-600">Загрузка...</p>
+        </div>
+      </div>
+    )
+  }
+
+  const showFallbackSelectors =
+    seriesCtx.academicYearStart == null ||
+    seriesCtx.semestr == null ||
+    seriesCtx.kurs == null
+
+  return (
+    <div className="min-h-screen bg-gray-50 p-2">
+      <div className="max-w-7xl mx-auto">
+        {/* Навигация */}
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <Link
+            href="/schedule/series"
+            className="text-gray-600 hover:text-gray-900 flex items-center mb-2"
+          >
+            ← Вернуться к списку серий
+          </Link>
+
+          {isEditMode ? (
+            <button
+              type="button"
+              onClick={handleDeleteSeries}
+              disabled={isDeletePending}
+              className="px-4 py-2 bg-red-600 text-white font-medium rounded-md hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {isDeletePending ? 'Удаление...' : 'Удалить серию'}
+            </button>
+          ) : null}
+        </div>
+
+        {/* Главный заголовок */}
+        <div className="text-center mb-4">
+          <h1 className="text-3xl font-bold text-gray-900">
+            {isEditMode ? 'Редактирование шаблона серии' : 'Создание серии занятий'}
+          </h1>
+          <p className="text-sm text-gray-600 mt-1">
+            Факультет:{' '}
+            <span className="font-medium text-gray-900">{formData.facultet}</span>
+            {formData.facultetId > 0 ? <span className="text-gray-500"> (ID: {formData.facultetId})</span> : null}
+          </p>
+          <p className="text-sm text-gray-600 mt-1">
+            Учебный план:{' '}
+            <span className="font-medium text-gray-900">{seriesCtx.educPlanName ?? '—'}</span>
+            {seriesCtx.educPlanId != null ? <span className="text-gray-500"> (ID: {seriesCtx.educPlanId})</span> : null}
+          </p>
+
+        </div>
+
+        {/* Строка выбора подплана */}
+        <div className="bg-white rounded-lg shadow-md px-4 py-2 mb-3">
+          <div className="flex items-center gap-2 text-sm text-gray-700">
+            <span className="font-medium text-gray-600">Подплан:</span>
+            {availableSubPlans.length > 1 ? (
+              <select
+                value={seriesCtx.subPlanId ?? ''}
+                onChange={(e) => {
+                  const id = Number(e.target.value)
+                  const row = availableSubPlans.find((sp) => sp.subPlanId === id)
+                  if (row) changeSubPlan(row)
+                }}
+                className="px-2 py-1 rounded-md bg-gray-50 border border-gray-200 text-sm text-gray-800 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-400"
+              >
+                {availableSubPlans.map((sp) => (
+                  <option key={sp.subPlanId} value={sp.subPlanId}>
+                    {sp.subPlanName}{sp.activeStudents > 0 ? ` (${sp.activeStudents})` : ''}{sp.subPlanNumber != null ? ` №${sp.subPlanNumber}` : ''} (ID: {sp.subPlanId})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="font-medium text-gray-900">
+                {seriesCtx.subPlanName ?? '—'}
+                {subPlanStudentCount != null && subPlanStudentCount > 0 ? ` (${subPlanStudentCount})` : ''}
+                {subPlanNumber != null ? <span className="text-gray-500"> №{subPlanNumber}</span> : null}
+                {seriesCtx.subPlanId != null ? <span className="text-gray-500"> (ID: {seriesCtx.subPlanId})</span> : null}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Информационная строка */}
+        <div className="bg-white rounded-lg shadow-md px-4 py-2 mb-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+            <div className="flex flex-wrap items-center gap-1 text-gray-700">
+              <span className="px-2 py-1 rounded-md bg-gray-50">Год обучения: {formatAcademicYear(yearStudy)}</span>
+              <span className="px-2 py-1 rounded-md bg-gray-50">Семестр: {formatSemestr(seriesCtx.semestr)}</span>
+              <span className="px-2 py-1 rounded-md bg-gray-50">Курс: {formData.course}</span>
+              <span className="px-2 py-1 rounded-md bg-gray-50">Тип: {formatTypeBusiness()}</span>
+              <span className="px-2 py-1 rounded-md bg-gray-50">Форма: {formatFormEduc()}</span>
+            </div>
+
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-1 text-right text-gray-700">
+              <span className="text-gray-500">Даты серии:</span>
+              {isTermDatesLoading ? (
+                <span className="text-gray-500">загрузка…</span>
+              ) : termDates?.success ? (
+                <>
+                  <span className="font-medium">{termDates.startDate}</span>
+                  <span className="text-gray-500">—</span>
+                  <span className="font-medium">{termDates.endDate}</span>
+                </>
+              ) : termDates && !termDates.success ? (
+                <span className="text-red-600">{termDates.message}</span>
+              ) : (
+                <span className="text-gray-500">—</span>
+              )}
+              <span className="px-2 py-1 rounded-md bg-gray-50 border">{formData.weeks} недель</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Фолбэк: если контекст не заполнен — даём возможность выбрать параметры вручную */}
+        {showFallbackSelectors ? (
+          <div className="bg-white rounded-lg shadow-md p-3 mb-3">
+            <div className="text-sm text-gray-600 mb-2">Контекст серии заполнен не полностью — можно указать параметры вручную.</div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={formData.year}
+                onChange={(e) => handleInputChange('year', e.target.value)}
+                className="px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm cursor-pointer"
+              >
+                <option value="2022-2023">2022-2023</option>
+                <option value="2023-2024">2023-2024</option>
+                <option value="2024-2025">2024-2025</option>
+                <option value="2025-2026">2025-2026</option>
+                <option value="2026-2027">2026-2027</option>
+              </select>
+
+              <select
+                value={formData.semester}
+                onChange={(e) => handleInputChange('semester', e.target.value)}
+                className="px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm cursor-pointer"
+              >
+                <option value="Осенний">Осенний семестр</option>
+                <option value="Весенний">Весенний семестр</option>
+              </select>
+
+              <select
+                value={formData.course}
+                onChange={(e) => handleInputChange('course', e.target.value)}
+                className="px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm cursor-pointer"
+              >
+                <option value="1-ый">1-ый курс</option>
+                <option value="2-ой">2-ой курс</option>
+                <option value="3-ий">3-ий курс</option>
+                <option value="4-ый">4-ый курс</option>
+                <option value="5-ый">5-ый курс</option>
+                <option value="6-ой">6-ой курс</option>
+              </select>
+            </div>
+          </div>
+        ) : null}
+
+        {/* Предмет, тип занятия, преподаватели и группы */}
+        <div className="bg-white rounded-lg shadow-md p-3 mb-3">
+          {/* Первая строка: Предмет, тип занятия и нагрузка */}
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-3">
+            {/* Название предмета */}
+            <div className="md:col-span-2">
+              <button
+                type="button"
+                onClick={() => setIsSubjectPickerOpen(true)}
+                className="w-full px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-left bg-white hover:bg-gray-50 text-sm cursor-pointer"
+              >
+                {formData.subject || <span className="text-gray-400">Выберите предмет</span>}
+              </button>
+            </div>
+
+            {/* Тип занятия */}
+            <div className="relative" ref={lessonTypeDropdownRef}>
+              <button
+                type="button"
+                onClick={() => !formData.subject || setIsLessonTypeDropdownOpen((prev) => !prev)}
+                disabled={!formData.subject}
+                className={`flex w-full items-center justify-between rounded-md border px-2 py-1.5 text-left text-sm focus:outline-none ${
+                  !formData.subject
+                    ? 'border-gray-200 bg-gray-50 text-gray-400 cursor-not-allowed'
+                    : 'border-gray-300 bg-white focus:ring-2 focus:ring-blue-500 cursor-pointer'
+                }`}
+                aria-haspopup="listbox"
+                aria-expanded={isLessonTypeDropdownOpen}
+                title={!formData.subject ? 'Сначала выберите предмет' : undefined}
+              >
+                <span>{formData.lessonType}</span>
+                <span className="text-gray-400">▾</span>
+              </button>
+
+              {isLessonTypeDropdownOpen ? (
+                <div className="absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-md border border-gray-300 bg-white py-1 shadow-lg" role="listbox">
+                  {LESSON_TYPE_OPTIONS.map((lessonType) => {
+                    const isSelected = lessonType === formData.lessonType
+
+                    return (
+                      <button
+                        key={lessonType}
+                        type="button"
+                        onClick={() => updateHoursForLessonType('lessonType', lessonType)}
+                        className={`block w-full px-3 py-2 text-left text-sm cursor-pointer ${isSelected ? 'bg-blue-50 text-blue-700' : 'text-gray-900 hover:bg-gray-50'}`}
+                        role="option"
+                        aria-selected={isSelected}
+                      >
+                        {getLessonTypeOptionLabel(lessonType)}
+                      </button>
+                    )
+                  })}
+                </div>
+              ) : null}
+            </div>
+
+            {/* Нагрузка в часах */}
+            <div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={formData.hours || '0'}
+                  readOnly
+                  className="w-full px-2 py-1.5 border border-gray-300 rounded-md bg-gray-50 text-sm cursor-not-allowed"
+                  placeholder="0"
+                  title="Значение устанавливается автоматически при выборе предмета и типа занятия"
+                />
+                <span className="whitespace-nowrap text-sm text-gray-600">часов</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Вторая строка: Преподаватели и группы */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {/* Преподаватели */}
+            <div>
+              <div className="flex gap-1">
+                <div className="flex-1 min-h-[38px] px-2 py-1.5 border border-gray-300 rounded-md focus-within:ring-2 focus-within:ring-blue-500 bg-gray-50 flex flex-wrap items-center gap-1">
+                  {formData.prepods.map((prepod, index) => (
+                    <span
+                      key={index}
+                      className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-gray-100 text-gray-800"
+                    >
+                      {prepod}
+                      <button
+                        type="button"
+                        onClick={() => removePrepod(prepod)}
+                        className="ml-2 text-gray-600 hover:text-gray-800 cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                  {formData.prepods.length === 0 && (
+                    <span className="text-sm text-gray-500">Выберите преподавателя</span>
+                  )}
+                  <input
+                    type="text"
+                    className="flex-1 min-w-[120px] bg-transparent border-none outline-none text-sm"
+                    readOnly
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => !formData.subject || setIsPrepodPickerOpen(true)}
+                  disabled={!formData.subject}
+                  className={`px-3 py-1.5 rounded-md text-sm ${
+                    !formData.subject
+                      ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                      : 'bg-gray-500 text-white hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-gray-500 cursor-pointer'
+                  }`}
+                  title={!formData.subject ? 'Сначала выберите предмет' : 'Выбрать из списка'}
+                >
+                  📋
+                </button>
+              </div>
+            </div>
+
+            {/* Составы */}
+            <div>
+              <div className="flex items-center gap-3">
+                <div className="flex-1 min-h-[38px] px-2 py-1.5 border border-gray-300 rounded-md focus-within:ring-2 focus-within:ring-blue-500 bg-gray-50 flex flex-wrap items-center gap-1">
+                  {formData.audiences.map((audience) => {
+                    const countText = audience.memberCount && audience.memberCount > 0 ? ` (${audience.memberCount})` : ''
+                    return (
+                      <span
+                        key={audience.id}
+                        className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-gray-100 text-gray-800"
+                        title={audience.type}
+                      >
+                        {audience.name}{countText}
+                        <button
+                          type="button"
+                          onClick={() => removeAudience(audience.id)}
+                          className="ml-2 text-gray-600 hover:text-gray-800 cursor-pointer"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    )
+                  })}
+                  {formData.audiences.length === 0 && (
+                    <span className="text-sm text-gray-500">Составы (необязательно)</span>
+                  )}
+                  <input
+                    type="text"
+                    className="flex-1 min-w-[120px] bg-transparent border-none outline-none text-sm"
+                    readOnly
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => !formData.facultetId || setIsAudiencePickerOpen(true)}
+                  disabled={!formData.facultetId}
+                  className={`px-3 py-1.5 rounded-md text-sm ${
+                    !formData.facultetId
+                      ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                      : 'bg-gray-500 text-white hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-gray-500 cursor-pointer'
+                  }`}
+                  title={!formData.facultetId ? 'Сначала выберите факультет' : 'Выбрать состав'}
+                >
+                  📋
+                </button>
+                {formData.audiences.length > 0 ? (
+                  <div className="whitespace-nowrap text-sm font-semibold text-blue-600">
+                    {totalSelectedStudents} чел.
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Сетка расписания или серии занятий или список */}
+        {currentStep === 'template' ? (
+          <div className="bg-white rounded-lg shadow-md p-3">
+            {/* Схема звонков и кнопка Далее в одной строке */}
+            <div className="flex justify-between items-center mb-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <BellScheme
+                  selectedSchedule={selectedBellSchedule}
+                  onScheduleChange={setSelectedBellSchedule}
+                />
+                <label className="flex items-center gap-2 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700">
+                  <span>Стартовая неделя</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={Math.max(1, formData.weeks)}
+                    value={formData.startWeek}
+                    onChange={(e) => handleStartWeekChange(e.target.value)}
+                    className="w-20 rounded-md border border-gray-200 px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    aria-label="Стартовая неделя"
+                  />
+                </label>
+                <label className="flex items-center gap-2 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700">
+                  <span>Пропуск</span>
+                  <select
+                    value={formData.skipWeeks}
+                    onChange={(e) => handleSkipWeeksChange(e.target.value)}
+                    className="rounded-md border border-gray-200 px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                    aria-label="Количество пропускаемых недель"
+                  >
+                    {SKIP_WEEKS_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={goToLessonsList}
+                  className="px-4 py-2 bg-gray-600 text-white font-medium rounded-md hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-500 cursor-pointer"
+                >
+                  Перейти к списку
+                </button>
+                <button
+                  type="button"
+                  onClick={generateSchedule}
+                  disabled={isPending}
+                  className="px-4 py-2 bg-indigo-600 text-white font-medium rounded-md hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {isPending ? (isEditMode ? 'Обновление...' : 'Создание...') : (isEditMode ? 'Применить шаблон' : 'Создать серию')}
+                </button>
+              </div>
+            </div>
+            
+            <ScheduleGrid
+              weekTemplate={weekTemplate}
+              timeSlots={getCurrentTimeSlots()}
+              onToggleSlot={toggleSlot}
+              onOpenAuditoriumModal={openAuditoriumModal}
+            />
+          </div>
+        ) : currentStep === 'list' ? (
+          // Список занятий для редактирования
+          <LessonsTable
+            lessons={lessonRecords}
+            selectedGroups={formData.groups}
+            groupStudentCounts={formData.groupStudentCounts}
+            onEdit={(lesson) => {
+              setEditingLesson(lesson)
+              setIsAddLessonPickerOpen(true)
+            }}
+            onDelete={deleteLessonRecord}
+            onAdd={() => setIsAddLessonPickerOpen(true)}
+            onBackToTemplate={() => setCurrentStep('template')}
+            onSaveSeries={handleSaveSeries}
+          />
+        ) : null}
+
+        {/* SubjectPicker */}
+        <SubjectPicker
+          isOpen={isSubjectPickerOpen}
+          onClose={() => setIsSubjectPickerOpen(false)}
+          onSelect={(subject, hours, subjectId) => {
+            selectSubject(subject, hours, subjectId);
+          }}
+          facultyId={formData.facultetId}
+          course={formData.course}
+          studyYear={formData.year}
+          semester={formData.semester}
+          typeBusinessId={formData.typeBusiness}
+          formEducId={seriesCtx.formEducId ?? undefined}
+          subPlanId={seriesCtx.subPlanId ?? undefined}
+          planId={formData.educPlanId ?? undefined}
+          selectedValue={formData.subject}
+        />
+
+        {/* PrepodPicker */}
+        <PrepodPicker
+          isOpen={isPrepodPickerOpen}
+          onClose={() => setIsPrepodPickerOpen(false)}
+          onSelect={(prepod, prepodId) => {
+            // Добавляем сразу в список, если еще нет
+            if (!formData.prepods.includes(prepod)) {
+              setFormData(prev => {
+                const nextPrepods = [...prev.prepods, prepod]
+                const nextPrepodIds = [...prev.prepodIds, prepodId ?? null]
+                setLessonRecords(current => current.map((lesson) => ({ ...lesson, prepods: [...nextPrepods] })))
+                return {
+                  ...prev,
+                  prepods: nextPrepods,
+                  prepodIds: nextPrepodIds
+                }
+              });
+            }
+            setIsPrepodPickerOpen(false);
+          }}
+          facultyId={formData.facultetId}
+          subjectName={formData.subject}
+        />
+
+        <AudiencePicker
+          isOpen={isAudiencePickerOpen}
+          onClose={() => setIsAudiencePickerOpen(false)}
+          facultyId={formData.facultetId}
+          subjectId={formData.subjectId}
+          lessonType={formData.lessonType}
+          planId={formData.educPlanId ?? undefined}
+          subPlanId={seriesCtx.subPlanId ?? undefined}
+          numTerm={term ?? undefined}
+          yearEnter={yearEnter}
+          onSelect={(audience) => {
+            applyAudienceSelection((current) => {
+              if (current.some((item) => item.id === audience.id)) return current
+              return [...current, audience]
+            })
+            setIsAudiencePickerOpen(false)
+          }}
+        />
+      </div>
+
+      {/* Модальное окно добавления/редактирования занятия */}
+      <LessonPicker
+        isOpen={isAddLessonPickerOpen}
+        onClose={() => {
+          setIsAddLessonPickerOpen(false)
+          setEditingLesson(null)
+        }}
+        onSubmit={handleAddLessonSubmit}
+        onDelete={(lessonId: string) => {
+          deleteLessonRecord(lessonId)
+          setIsAddLessonPickerOpen(false)
+          setEditingLesson(null)
+        }}
+        editingLesson={editingLesson}
+        fixedSubject={formData.subject}
+        fixedLessonType={formData.lessonType}
+        fixedGroups={formData.groups}
+        facultyId={formData.facultetId}
+        course={formData.course}
+        studyYear={formData.year}
+        semester={formData.semester}
+        typeBusinessId={formData.typeBusiness}
+        formEducId={seriesCtx.formEducId ?? undefined}
+        subPlanId={seriesCtx.subPlanId ?? undefined}
+      />
+
+      {/* Модальное окно выбора аудитории */}
+      <RoomPicker
+        isOpen={isAuditoriumModalOpen}
+        onClose={handleAuditoriumModalClose}
+        onSelect={handleAuditoriumSelect}
+        facultyId={formData.facultetId}
+      />
+
+      {/* Компоненты уведомлений */}
+      <InfoCloud
+        isVisible={isNotificationVisible}
+        message={notificationMessage}
+        type="success"
+        onClose={() => setIsNotificationVisible(false)}
+      />
+
+      <ValidationErrorCloud
+        isVisible={validationState !== null && !validationState.isValid}
+        errors={validationState?.errors || []}
+      />
+
+      <OperationMessageCloud
+        isVisible={!!operationMessage}
+        message={operationMessage}
+        onClose={() => setOperationMessage('')}
+      />
+    </div>
+  )
+}

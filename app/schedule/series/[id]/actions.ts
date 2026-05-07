@@ -1,9 +1,11 @@
 'use server'
 
 import { getDbPool } from '@/lib/db'
+import { getSeriesAudiences, syncSeriesAudiences } from '@/lib/audiences'
 import { getGroupsBySubject } from '@/lib/groups'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata'
-import type { LessonRecord } from '../new/LessonsTable'
+import type { AudienceSummary } from '@/lib/audienceTypes'
+import type { LessonRecord } from '../components/LessonsTable'
 import { ensureTeacherRefs, enrichTemplateSlotsWithResolvedRooms, syncSeriesTemplate, type SeriesTemplateSlot, type SeriesWeekParity } from '../new/actions'
 import sql from 'mssql'
 
@@ -34,6 +36,7 @@ export interface SeriesEditorData {
     classTypeId?: number | null
     prepods?: string[]
     prepodIds?: Array<number | null>
+    audiences?: AudienceSummary[]
     groups?: string[]
     groupIds?: Array<number | null>
     groupStudentCounts?: Array<number | null>
@@ -41,6 +44,8 @@ export interface SeriesEditorData {
     startDate?: string | null
     endDate?: string | null
     bellScheduleId?: number | null
+    startWeek?: number | null
+    skipWeeks?: number | null
     weekParity?: SeriesWeekParity | null
   }
   lessons: LessonRecord[]
@@ -189,6 +194,25 @@ function parseWeekParity(value: unknown): SeriesWeekParity | null {
   return 'all'
 }
 
+function parseStartWeek(value: unknown): number | null {
+  const numeric = Number(value)
+  if (!Number.isFinite(numeric) || numeric < 1) return null
+  return Math.trunc(numeric)
+}
+
+function parseSkipWeeks(value: unknown): number | null {
+  const numeric = Number(value)
+  if (!Number.isFinite(numeric) || numeric < 0) return null
+  return Math.max(0, Math.min(4, Math.trunc(numeric)))
+}
+
+function deriveWeekPatternFromLegacyWeekParity(weekParity: SeriesWeekParity | null): { startWeek: number; skipWeeks: number } | null {
+  if (weekParity === 'odd') return { startWeek: 1, skipWeeks: 1 }
+  if (weekParity === 'even') return { startWeek: 2, skipWeeks: 1 }
+  if (weekParity === 'all') return { startWeek: 1, skipWeeks: 0 }
+  return null
+}
+
 function getClassTypeId(lessonType: string): number | null {
   const raw = String(lessonType ?? '').trim()
   const n = Number.parseInt(raw, 10)
@@ -303,28 +327,28 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         `
         IF COL_LENGTH(N'${MSU_SCHED}.Series', N'weeks_count') IS NOT NULL
         BEGIN
-          IF COL_LENGTH(N'${MSU_SCHED}.Series', N'week_parity') IS NOT NULL
-          BEGIN
+          DECLARE @sql NVARCHAR(MAX) = N'
             SELECT TOP 1
               weeks_count,
               start_date,
               end_date,
               bellSchema_id,
-              week_parity
+              ' + CASE
+                    WHEN COL_LENGTH(N'${MSU_SCHED}.Series', N'start_week') IS NOT NULL THEN N'start_week'
+                    ELSE N'CAST(NULL AS INT) AS start_week'
+                  END + N',
+              ' + CASE
+                    WHEN COL_LENGTH(N'${MSU_SCHED}.Series', N'skip_weeks') IS NOT NULL THEN N'skip_weeks'
+                    ELSE N'CAST(NULL AS TINYINT) AS skip_weeks'
+                  END + N',
+              ' + CASE
+                    WHEN COL_LENGTH(N'${MSU_SCHED}.Series', N'week_parity') IS NOT NULL THEN N'week_parity'
+                    ELSE N'CAST(NULL AS TINYINT) AS week_parity'
+                  END + N'
             FROM ${MSU_SCHED}.Series
-            WHERE id = @series_id
-          END
-          ELSE
-          BEGIN
-            SELECT TOP 1
-              weeks_count,
-              start_date,
-              end_date,
-              bellSchema_id,
-              CAST(NULL AS TINYINT) AS week_parity
-            FROM ${MSU_SCHED}.Series
-            WHERE id = @series_id
-          END
+            WHERE id = @series_id'
+
+          EXEC sp_executesql @sql, N'@series_id INT', @series_id = @series_id
         END
         ELSE
         BEGIN
@@ -333,6 +357,8 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
             CAST(NULL AS DATE) AS start_date,
             CAST(NULL AS DATE) AS end_date,
             CAST(NULL AS INT) AS bellSchema_id,
+            CAST(NULL AS INT) AS start_week,
+            CAST(NULL AS TINYINT) AS skip_weeks,
             CAST(NULL AS TINYINT) AS week_parity
         END
         `
@@ -356,6 +382,11 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
 
     const row: any = seriesRes.recordset[0]
     const metaRow: any = templateMetaRes.recordset?.[0] ?? {}
+    const parsedWeekParity = parseWeekParity(metaRow?.week_parity)
+    const legacyWeekPattern = deriveWeekPatternFromLegacyWeekParity(parsedWeekParity)
+    const parsedStartWeek = parseStartWeek(metaRow?.start_week)
+    const parsedSkipWeeks = parseSkipWeeks(metaRow?.skip_weeks)
+    const hasExplicitWeekPattern = parsedStartWeek != null || parsedSkipWeeks != null
 
     const classTypeId = row.classType_id == null ? null : Number(row.classType_id)
     const subjectId = row.subject_id == null ? null : Number(row.subject_id)
@@ -427,7 +458,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
             ss.bellSchema_id
           FROM ${MSU_SCHED}.SeriesSlot ss
           LEFT JOIN ${MSU_SCHED}.ParaNum pn ON pn.id = ss.paraNum_id
-          LEFT JOIN ${MSU_SCHED}.v_BellSchema_ParaNum bp
+          LEFT JOIN ${MSU_SCHED}.x_BellSchema_ParaNum bp
             ON bp.bellSchema_id = ss.bellSchema_id
            AND bp.paraNum_id = ss.paraNum_id
           WHERE series_id = @series_id
@@ -456,7 +487,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
       .input('series_id', sql.Int, idNum)
       .query(
         `
-        IF OBJECT_ID(N'${MSU_SCHED}.v_Series_Group') IS NOT NULL
+        IF OBJECT_ID(N'${MSU_SCHED}.x_Series_Group') IS NOT NULL
            AND OBJECT_ID(N'${MSU_SCHED}.[Group]', N'U') IS NOT NULL
            AND OBJECT_ID(N'${MSU_SCHED}.Entrant', N'U') IS NOT NULL
            AND OBJECT_ID(N'${MSU_SCHED}.Status', N'U') IS NOT NULL
@@ -476,7 +507,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
             COALESCE(g.gid, g.id) AS group_id, 
             g.Name AS group_name,
             COUNT(CASE WHEN ls.FK_Status_Type IN (1,2,3,4,5,9) THEN 1 END) AS active_students
-          FROM ${MSU_SCHED}.v_Series_Group sg
+          FROM ${MSU_SCHED}.x_Series_Group sg
           JOIN ${MSU_SCHED}.[Group] g ON g.id = sg.group_id
           LEFT JOIN ${MSU_SCHED}.Entrant en ON en.FK_Group_Stud = g.id
           LEFT JOIN LatestStatus ls ON ls.FK_Entrant = en.PrK_Entrant AND ls.rn = 1
@@ -484,14 +515,14 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
           GROUP BY COALESCE(g.gid, g.id), g.Name
           ORDER BY g.Name
         END
-        ELSE IF OBJECT_ID(N'${MSU_SCHED}.v_Series_Group') IS NOT NULL
+          ELSE IF OBJECT_ID(N'${MSU_SCHED}.x_Series_Group') IS NOT NULL
            AND OBJECT_ID(N'${MSU_SCHED}.[Group]', N'U') IS NOT NULL
         BEGIN
           SELECT
             COALESCE(g.gid, g.id) AS group_id,
             g.Name AS group_name,
             CAST(NULL AS INT) AS active_students
-          FROM ${MSU_SCHED}.v_Series_Group sg
+          FROM ${MSU_SCHED}.x_Series_Group sg
           JOIN ${MSU_SCHED}.[Group] g ON g.id = sg.group_id
           WHERE sg.series_id = @series_id
           ORDER BY g.Name
@@ -512,14 +543,14 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
       .input('series_id', sql.Int, idNum)
       .query(
         `
-        IF OBJECT_ID(N'${MSU_SCHED}.v_Schedule_Prepod', N'U') IS NOT NULL
+          IF OBJECT_ID(N'${MSU_SCHED}.x_Schedule_Prepod', N'U') IS NOT NULL
            AND OBJECT_ID(N'${MSU_SCHED}.Prepod', N'U') IS NOT NULL
         BEGIN
           SELECT
             sp.schedule_id AS schedule_id,
             p.id           AS prepod_id,
             p.Name         AS prepod_name
-          FROM ${MSU_SCHED}.v_Schedule_Prepod sp
+          FROM ${MSU_SCHED}.x_Schedule_Prepod sp
           JOIN ${MSU_SCHED}.Prepod p ON p.id = sp.prepod_id
           WHERE sp.schedule_id IN (
             SELECT sc.id
@@ -543,13 +574,13 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
       .input('series_id', sql.Int, idNum)
       .query(
         `
-        IF OBJECT_ID(N'${MSU_SCHED}.v_Prepod_Series', N'U') IS NOT NULL
+          IF OBJECT_ID(N'${MSU_SCHED}.x_Prepod_Series', N'U') IS NOT NULL
            AND OBJECT_ID(N'${MSU_SCHED}.Prepod', N'U') IS NOT NULL
         BEGIN
           SELECT
             ps.prepod_id AS prepod_id,
             p.Name       AS prepod_name
-          FROM ${MSU_SCHED}.v_Prepod_Series ps
+          FROM ${MSU_SCHED}.x_Prepod_Series ps
           JOIN ${MSU_SCHED}.Prepod p ON p.id = ps.prepod_id
           WHERE ps.series_id = @series_id
           ORDER BY p.Name
@@ -676,6 +707,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
 
     // Составляем массив количества студентов в том же порядке, что и seriesGroups
     const seriesGroupStudentCounts = seriesGroups.map(groupName => groupStudentCountMap.get(groupName) ?? null)
+    const linkedAudiences = await getSeriesAudiences(idNum)
 
     const lessons: LessonRecord[] = (lessonsRes.recordset || []).map((r: any) => {
       const lesson: LessonRecord = {
@@ -722,6 +754,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         classTypeId: Number.isFinite(classTypeId as number) ? (classTypeId as number) : null,
         prepods: seriesPrepods.map((teacher) => teacher.name),
         prepodIds: seriesPrepods.map((teacher) => teacher.id),
+        audiences: linkedAudiences,
         groups: seriesGroups,
         groupIds: seriesGroupIds,
         groupStudentCounts: seriesGroupStudentCounts,
@@ -729,7 +762,9 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         startDate: metaRow?.start_date ? toIsoDate(metaRow.start_date) : null,
         endDate: metaRow?.end_date ? toIsoDate(metaRow.end_date) : null,
         bellScheduleId: metaRow?.bellSchema_id == null ? null : Number(metaRow.bellSchema_id),
-        weekParity: parseWeekParity(metaRow?.week_parity)
+        startWeek: parsedStartWeek ?? (hasExplicitWeekPattern ? 1 : legacyWeekPattern?.startWeek ?? null),
+        skipWeeks: parsedSkipWeeks ?? (hasExplicitWeekPattern ? 0 : legacyWeekPattern?.skipWeeks ?? null),
+        weekParity: parsedWeekParity
       },
       lessons,
       templateSlots,
@@ -765,6 +800,8 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         startDate: null,
         endDate: null,
         bellScheduleId: null,
+        startWeek: null,
+        skipWeeks: null,
         weekParity: null
       },
       lessons: [],
@@ -842,9 +879,9 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
     )
 
     await tx.request().input('series_id', sql.Int, idNum).query(`
-      IF OBJECT_ID(N'${MSU_SCHED}.v_Prepod_Series', N'U') IS NOT NULL
+      IF OBJECT_ID(N'${MSU_SCHED}.x_Prepod_Series', N'U') IS NOT NULL
       BEGIN
-        DELETE FROM ${MSU_SCHED}.v_Prepod_Series
+        DELETE FROM ${MSU_SCHED}.x_Prepod_Series
         WHERE series_id = @series_id;
       END
     `)
@@ -852,9 +889,9 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
     if (normalizedSeriesTeacherIds.length) {
       const seriesTeacherValuesSql = normalizedSeriesTeacherIds.map((id) => `(${id})`).join(',')
       await tx.request().input('series_id', sql.Int, idNum).query(`
-        IF OBJECT_ID(N'${MSU_SCHED}.v_Prepod_Series', N'U') IS NOT NULL
+        IF OBJECT_ID(N'${MSU_SCHED}.x_Prepod_Series', N'U') IS NOT NULL
         BEGIN
-          INSERT INTO ${MSU_SCHED}.v_Prepod_Series (series_id, prepod_id)
+          INSERT INTO ${MSU_SCHED}.x_Prepod_Series (series_id, prepod_id)
           SELECT @series_id, v.prepod_id
           FROM (VALUES ${seriesTeacherValuesSql}) AS v(prepod_id);
         END
@@ -868,12 +905,14 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
 
     await syncSeriesTemplate(tx, {
       seriesId: idNum,
-      template: data.templateSlots || data.series.groups || data.series.weeksCount || data.series.startDate || data.series.endDate || data.series.bellScheduleId
+      template: data.templateSlots || data.series.groups || data.series.weeksCount || data.series.startDate || data.series.endDate || data.series.bellScheduleId || data.series.startWeek != null || data.series.skipWeeks != null
         ? {
             weeksCount: data.series.weeksCount ?? data.lessons.length,
             startDate: data.series.startDate ?? null,
             endDate: data.series.endDate ?? null,
             bellScheduleId: data.series.bellScheduleId ?? null,
+            startWeek: data.series.startWeek ?? 1,
+            skipWeeks: data.series.skipWeeks ?? 0,
             weekParity: data.series.weekParity ?? 'all',
             slots: resolvedTemplateSlots,
             groups: data.series.groups ?? [],
@@ -882,6 +921,16 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
             kursNumber: data.series.kursNumber ?? null
           }
         : null
+    })
+
+    await syncSeriesAudiences(tx, {
+      seriesId: idNum,
+      audienceIds: data.series.audiences?.map((audience) => audience.id) ?? [],
+      fallbackGroups: (data.series.groups ?? []).map((groupName, index) => ({
+        facultyId: data.series.facultetId ?? 0,
+        groupId: Number(data.series.groupIds?.[index] ?? 0),
+        groupName
+      })).filter((group) => Number.isFinite(group.groupId) && group.groupId > 0 && group.groupName)
     })
 
     // 2) Синхронизируем Schedule: delete missing, update existing, insert new
@@ -931,9 +980,9 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           )
 
         await tx.request().input('schedule_id', sql.Int, lessonIdNum).query(`
-          IF OBJECT_ID(N'${MSU_SCHED}.v_Schedule_Prepod', N'U') IS NOT NULL
+          IF OBJECT_ID(N'${MSU_SCHED}.x_Schedule_Prepod', N'U') IS NOT NULL
           BEGIN
-            DELETE FROM ${MSU_SCHED}.v_Schedule_Prepod
+            DELETE FROM ${MSU_SCHED}.x_Schedule_Prepod
             WHERE schedule_id = @schedule_id;
           END
         `)
@@ -941,9 +990,9 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         if (lessonTeacherIds.length) {
           const lessonTeacherValuesSql = lessonTeacherIds.map((id) => `(${id})`).join(',')
           await tx.request().input('schedule_id', sql.Int, lessonIdNum).query(`
-            IF OBJECT_ID(N'${MSU_SCHED}.v_Schedule_Prepod', N'U') IS NOT NULL
+            IF OBJECT_ID(N'${MSU_SCHED}.x_Schedule_Prepod', N'U') IS NOT NULL
             BEGIN
-              INSERT INTO ${MSU_SCHED}.v_Schedule_Prepod (schedule_id, prepod_id)
+              INSERT INTO ${MSU_SCHED}.x_Schedule_Prepod (schedule_id, prepod_id)
               SELECT @schedule_id, v.prepod_id
               FROM (VALUES ${lessonTeacherValuesSql}) AS v(prepod_id);
             END
@@ -971,9 +1020,9 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         if (Number.isFinite(insertedScheduleId) && lessonTeacherIds.length) {
           const lessonTeacherValuesSql = lessonTeacherIds.map((id) => `(${id})`).join(',')
           await tx.request().input('schedule_id', sql.Int, insertedScheduleId).query(`
-            IF OBJECT_ID(N'${MSU_SCHED}.v_Schedule_Prepod', N'U') IS NOT NULL
+            IF OBJECT_ID(N'${MSU_SCHED}.x_Schedule_Prepod', N'U') IS NOT NULL
             BEGIN
-              INSERT INTO ${MSU_SCHED}.v_Schedule_Prepod (schedule_id, prepod_id)
+              INSERT INTO ${MSU_SCHED}.x_Schedule_Prepod (schedule_id, prepod_id)
               SELECT @schedule_id, v.prepod_id
               FROM (VALUES ${lessonTeacherValuesSql}) AS v(prepod_id);
             END
@@ -986,9 +1035,9 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
     for (const existingId of existingIds) {
       if (!incomingExistingIds.has(existingId)) {
         await tx.request().input('schedule_id', sql.Int, existingId).query(`
-          IF OBJECT_ID(N'${MSU_SCHED}.v_Schedule_Prepod', N'U') IS NOT NULL
+          IF OBJECT_ID(N'${MSU_SCHED}.x_Schedule_Prepod', N'U') IS NOT NULL
           BEGIN
-            DELETE FROM ${MSU_SCHED}.v_Schedule_Prepod
+            DELETE FROM ${MSU_SCHED}.x_Schedule_Prepod
             WHERE schedule_id = @schedule_id;
           END
 
@@ -1036,10 +1085,10 @@ export async function deleteSeries(seriesId: string): Promise<{ success: boolean
       const valuesSql = scheduleIds.map((id) => `(${id})`).join(',')
 
       await tx.request().query(`
-        IF OBJECT_ID(N'${MSU_SCHED}.v_Schedule_Prepod', N'U') IS NOT NULL
+        IF OBJECT_ID(N'${MSU_SCHED}.x_Schedule_Prepod', N'U') IS NOT NULL
         BEGIN
           DELETE sp
-          FROM ${MSU_SCHED}.v_Schedule_Prepod sp
+          FROM ${MSU_SCHED}.x_Schedule_Prepod sp
           INNER JOIN (VALUES ${valuesSql}) AS keep_ids(id) ON keep_ids.id = sp.schedule_id;
         END
 
@@ -1053,9 +1102,9 @@ export async function deleteSeries(seriesId: string): Promise<{ success: boolean
     }
 
     await tx.request().input('series_id', sql.Int, idNum).query(`
-      IF OBJECT_ID(N'${MSU_SCHED}.v_Series_Group', N'U') IS NOT NULL
+      IF OBJECT_ID(N'${MSU_SCHED}.x_Series_Group', N'U') IS NOT NULL
       BEGIN
-        DELETE FROM ${MSU_SCHED}.v_Series_Group
+        DELETE FROM ${MSU_SCHED}.x_Series_Group
         WHERE series_id = @series_id;
       END
 
@@ -1072,9 +1121,9 @@ export async function deleteSeries(seriesId: string): Promise<{ success: boolean
     `)
 
     await tx.request().input('series_id', sql.Int, idNum).query(`
-      IF OBJECT_ID(N'${MSU_SCHED}.v_Prepod_Series', N'U') IS NOT NULL
+      IF OBJECT_ID(N'${MSU_SCHED}.x_Prepod_Series', N'U') IS NOT NULL
       BEGIN
-        DELETE FROM ${MSU_SCHED}.v_Prepod_Series
+        DELETE FROM ${MSU_SCHED}.x_Prepod_Series
         WHERE series_id = @series_id;
       END
 

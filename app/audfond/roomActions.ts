@@ -11,10 +11,11 @@ export async function fetchRoomOptions(facultyId?: number): Promise<{
     const rooms = await getRoomOptions(facultyId);
     return { success: true, rooms };
   } catch (error) {
-    console.error('[roomActions] failed to load rooms:', error);
+    const message = error instanceof Error ? error.message : 'Не удалось загрузить список аудиторий';
+    console.warn('[roomActions] failed to load rooms:', message);
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Не удалось загрузить список аудиторий'
+      error: message
     };
   }
 }
