@@ -51,6 +51,12 @@ const SEMESTR_OPTIONS: Array<{ value: Semestr; label: string }> = [
 	{ value: 2, label: 'Второй (весенний)' }
 ]
 
+const fieldClassName = 'h-10 w-full rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-sm text-[#020817] shadow-sm transition-colors focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25 disabled:cursor-not-allowed disabled:bg-gray-100'
+const textareaClassName = 'w-full rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-sm text-[#020817] shadow-sm transition-colors focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25'
+const primaryButtonClassName = 'inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-[#7fb0d4] disabled:opacity-70'
+const secondaryButtonClassName = 'inline-flex h-10 cursor-pointer items-center justify-center rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#020817] shadow-sm transition-colors hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50'
+const labelClassName = 'mb-1 block text-xs font-semibold text-[#475569]'
+
 export function TimetableDetailsForm(props: {
 	timetable: TimetableDetails
 	form: TimetableFormState
@@ -103,38 +109,15 @@ export function TimetableDetailsForm(props: {
 		<>
 			<div className="flex items-start justify-between gap-4">
 				<div>
-					<h1 className="text-2xl font-bold text-gray-900">Редактор расписания ID: {props.timetable.id}</h1>
-					<div className="mt-1 text-base font-semibold text-gray-800">{props.timetable.facultyName ?? '—'} ID: {props.timetable.facultetId ?? '—'}</div>
-					<div className="mt-1 text-xs text-gray-500">
-						Создано:{' '}
-						{props.timetable.createdAt ? new Date(props.timetable.createdAt).toLocaleString('ru-RU') : '—'}
-						{' • '}Обновлено:{' '}
-						{props.timetable.updatedAt ? new Date(props.timetable.updatedAt).toLocaleString('ru-RU') : '—'}
-					</div>
+					<h1 className="text-2xl font-bold leading-8 text-black">Редактор расписания ID: {props.timetable.id}</h1>
+					<div className="mt-1 text-base font-semibold text-[#020817]">{props.timetable.facultyName ?? '—'} ID: {props.timetable.facultetId ?? '—'}</div>
 				</div>
 
-				<div className="flex flex-col items-end gap-3">
-					<div className="flex gap-2">
-						<button
-							onClick={props.onDelete}
-							disabled={props.isPending}
-							className="px-4 py-2 bg-gray-100 text-gray-800 font-medium rounded-md hover:bg-gray-200 transition-colors disabled:opacity-50"
-						>
-							Удалить
-						</button>
-						<button
-							onClick={props.onSave}
-							disabled={props.isPending || !props.isDirty}
-							className="px-4 py-2 bg-blue-600 text-white font-medium rounded-md hover:bg-blue-700 transition-colors disabled:opacity-50"
-						>
-							{props.isPending ? 'Сохранение…' : 'Сохранить'}
-						</button>
-					</div>
-
+				<div className="flex flex-wrap items-center justify-end gap-2">
 					<div className="flex items-center gap-3">
-						<label className="block text-xs font-medium text-gray-600">Статус</label>
+						<label className="block text-xs font-semibold text-[#475569]">Статус</label>
 						<select
-							className="px-3 py-2 border rounded-md bg-white min-w-[160px]"
+							className={`${fieldClassName} min-w-[160px]`}
 							value={props.form.status}
 							onChange={(e) => props.setForm((s) => ({ ...s, status: e.target.value as TimetableStatus }))}
 						>
@@ -142,6 +125,23 @@ export function TimetableDetailsForm(props: {
 							<option value="active">{statusLabel('active')}</option>
 							<option value="archived">{statusLabel('archived')}</option>
 						</select>
+					</div>
+
+					<div className="flex gap-2">
+						<button
+							onClick={props.onDelete}
+							disabled={props.isPending}
+							className={secondaryButtonClassName}
+						>
+							Удалить
+						</button>
+						<button
+							onClick={props.onSave}
+							disabled={props.isPending || !props.isDirty}
+							className={primaryButtonClassName}
+						>
+							{props.isPending ? 'Сохранение…' : 'Сохранить'}
+						</button>
 					</div>
 				</div>
 			</div>
@@ -156,9 +156,9 @@ export function TimetableDetailsForm(props: {
 
 			<div className="mt-6 grid grid-cols-1 md:grid-cols-4 gap-3">
 				<div className="md:col-span-3">
-					<label className="block text-xs font-medium text-gray-600 mb-1">Название</label>
+					<label className={labelClassName}>Название</label>
 					<input
-						className="w-full px-3 py-2 border rounded-md"
+						className={fieldClassName}
 						value={props.form.name}
 						onChange={(e) => props.setForm((s) => ({ ...s, name: e.target.value }))}
 					/>
@@ -168,16 +168,16 @@ export function TimetableDetailsForm(props: {
 					<button
 						type="button"
 						onClick={openDescription}
-						className="w-full px-4 py-2 bg-gray-100 text-gray-800 font-medium rounded-md hover:bg-gray-200 transition-colors"
+						className={`${secondaryButtonClassName} w-full`}
 					>
 						Описание
 					</button>
 				</div>
 
 				<div>
-					<label className="block text-xs font-medium text-gray-600 mb-1">Учебный год</label>
+					<label className={labelClassName}>Учебный год</label>
 					<select
-						className="w-full px-3 py-2 border rounded-md bg-white"
+						className={fieldClassName}
 						value={Number.isFinite(props.form.yearStart) ? String(props.form.yearStart) : String(getCurrentAcademicYearStart())}
 						onChange={(e) => {
 							const v = Number.parseInt(e.target.value, 10)
@@ -193,9 +193,9 @@ export function TimetableDetailsForm(props: {
 				</div>
 
 				<div>
-					<label className="block text-xs font-medium text-gray-600 mb-1">Семестр</label>
+					<label className={labelClassName}>Семестр</label>
 					<select
-						className="w-full px-3 py-2 border rounded-md bg-white"
+						className={fieldClassName}
 						value={String(props.form.semestr)}
 						onChange={(e) => {
 							const v = Number.parseInt(e.target.value, 10)
@@ -211,20 +211,20 @@ export function TimetableDetailsForm(props: {
 				</div>
 
 				<div>
-					<label className="block text-xs font-medium text-gray-600 mb-1">Дата начала</label>
+					<label className={labelClassName}>Дата начала</label>
 					<input
 						type="date"
-						className="w-full px-3 py-2 border rounded-md"
+						className={fieldClassName}
 						value={props.form.startDate}
 						onChange={(e) => props.setForm((s) => ({ ...s, startDate: e.target.value }))}
 					/>
 				</div>
 
 				<div>
-					<label className="block text-xs font-medium text-gray-600 mb-1">Дата окончания</label>
+					<label className={labelClassName}>Дата окончания</label>
 					<input
 						type="date"
-						className="w-full px-3 py-2 border rounded-md"
+						className={fieldClassName}
 						value={props.form.endDate}
 						onChange={(e) => props.setForm((s) => ({ ...s, endDate: e.target.value }))}
 					/>
@@ -236,13 +236,13 @@ export function TimetableDetailsForm(props: {
 					className="fixed inset-0 bg-black/30 flex items-center justify-center p-4 z-50"
 					onClick={() => setIsDescriptionOpen(false)}
 				>
-					<div className="bg-white rounded-lg shadow-md w-full max-w-2xl" onClick={(e) => e.stopPropagation()}>
-						<div className="px-5 py-4 border-b border-gray-200 flex items-center justify-between">
-							<div className="text-sm font-semibold text-gray-900">Описание расписания</div>
+					<div className="w-full max-w-2xl rounded-lg border border-[#e2e8f0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]" onClick={(e) => e.stopPropagation()}>
+						<div className="flex items-center justify-between border-b border-[#e2e8f0] px-5 py-4">
+							<div className="text-sm font-semibold text-black">Описание расписания</div>
 							<button
 								type="button"
 								onClick={() => setIsDescriptionOpen(false)}
-								className="px-3 py-2 bg-gray-100 text-gray-800 font-medium rounded-md hover:bg-gray-200 transition-colors"
+								className={secondaryButtonClassName}
 							>
 								Закрыть
 							</button>
@@ -250,7 +250,7 @@ export function TimetableDetailsForm(props: {
 
 						<div className="p-5">
 							<textarea
-								className="w-full px-3 py-2 border rounded-md min-h-[160px]"
+								className={`${textareaClassName} min-h-[160px]`}
 								value={descriptionDraft}
 								onChange={(e) => setDescriptionDraft(e.target.value)}
 							/>
@@ -259,14 +259,14 @@ export function TimetableDetailsForm(props: {
 								<button
 									type="button"
 									onClick={() => setIsDescriptionOpen(false)}
-									className="px-4 py-2 bg-gray-100 text-gray-800 font-medium rounded-md hover:bg-gray-200 transition-colors"
+									className={secondaryButtonClassName}
 								>
 									Отмена
 								</button>
 								<button
 									type="button"
 									onClick={applyDescription}
-									className="px-4 py-2 bg-blue-600 text-white font-medium rounded-md hover:bg-blue-700 transition-colors"
+									className={primaryButtonClassName}
 								>
 									Готово
 								</button>
@@ -306,8 +306,8 @@ export function NewTimetableDetailsForm(props: {
 		<>
 			<div className="flex items-start justify-between gap-4">
 				<div>
-					<h1 className="text-2xl font-bold text-gray-900">Новое расписание</h1>
-					<div className="mt-2 text-sm text-gray-600">
+					<h1 className="text-2xl font-bold leading-8 text-black">Новое расписание</h1>
+					<div className="mt-2 text-sm text-[#64748b]">
 						<span className="font-medium">{props.facultyName}</span>
 						<span className="ml-2">(NFirm: {props.nFirm})</span>
 					</div>
@@ -317,7 +317,7 @@ export function NewTimetableDetailsForm(props: {
 					<button
 						onClick={props.onCreate}
 						disabled={props.isPending}
-						className="px-4 py-2 bg-blue-600 text-white font-medium rounded-md hover:bg-blue-700 transition-colors disabled:opacity-50 cursor-pointer"
+						className={primaryButtonClassName}
 					>
 						{props.isPending ? 'Сохранение…' : 'Создать'}
 					</button>
@@ -326,18 +326,18 @@ export function NewTimetableDetailsForm(props: {
 
 			<div className="mt-6 grid grid-cols-1 md:grid-cols-4 gap-3">
 				<div className="md:col-span-4">
-					<label className="block text-xs font-medium text-gray-600 mb-1">Название</label>
+					<label className={labelClassName}>Название</label>
 					<input
-						className="w-full px-3 py-2 border rounded-md"
+						className={fieldClassName}
 						value={props.form.name}
 						onChange={(e) => props.setForm((s) => ({ ...s, name: e.target.value }))}
 					/>
 				</div>
 
 				<div>
-					<label className="block text-xs font-medium text-gray-600 mb-1">Учебный год</label>
+					<label className={labelClassName}>Учебный год</label>
 					<select
-						className="w-full px-3 py-2 border rounded-md bg-white"
+						className={fieldClassName}
 						value={Number.isFinite(props.form.yearStart) ? String(props.form.yearStart) : String(getCurrentAcademicYearStart())}
 						onChange={(e) => {
 							const v = Number.parseInt(e.target.value, 10)
@@ -353,9 +353,9 @@ export function NewTimetableDetailsForm(props: {
 				</div>
 
 				<div>
-					<label className="block text-xs font-medium text-gray-600 mb-1">Семестр</label>
+					<label className={labelClassName}>Семестр</label>
 					<select
-						className="w-full px-3 py-2 border rounded-md bg-white"
+						className={fieldClassName}
 						value={String(props.form.semestr)}
 						onChange={(e) => {
 							const v = Number.parseInt(e.target.value, 10)
@@ -371,20 +371,20 @@ export function NewTimetableDetailsForm(props: {
 				</div>
 
 				<div>
-					<label className="block text-xs font-medium text-gray-600 mb-1">Дата начала</label>
+					<label className={labelClassName}>Дата начала</label>
 					<input
 						type="date"
-						className="w-full px-3 py-2 border rounded-md"
+						className={fieldClassName}
 						value={props.form.startDate}
 						onChange={(e) => props.setForm((s) => ({ ...s, startDate: e.target.value }))}
 					/>
 				</div>
 
 				<div>
-					<label className="block text-xs font-medium text-gray-600 mb-1">Дата окончания</label>
+					<label className={labelClassName}>Дата окончания</label>
 					<input
 						type="date"
-						className="w-full px-3 py-2 border rounded-md"
+						className={fieldClassName}
 						value={props.form.endDate}
 						onChange={(e) => props.setForm((s) => ({ ...s, endDate: e.target.value }))}
 					/>
@@ -392,9 +392,9 @@ export function NewTimetableDetailsForm(props: {
 			</div>
 
 			<div className="mt-6">
-				<label className="block text-xs font-medium text-gray-600 mb-1">Описание</label>
+				<label className={labelClassName}>Описание</label>
 				<textarea
-					className="w-full px-3 py-2 border rounded-md min-h-[120px]"
+					className={`${textareaClassName} min-h-[120px]`}
 					value={props.form.description}
 					onChange={(e) => props.setForm((s) => ({ ...s, description: e.target.value }))}
 					placeholder="Описание (необязательно)"

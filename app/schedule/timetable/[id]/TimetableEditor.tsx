@@ -165,7 +165,7 @@ export default function TimetableEditorClient(props: {
   }
 
   return (
-    <div className="bg-white rounded-lg shadow-md p-6">
+    <section className="bg-white px-6 py-6">
       <TimetableDetailsForm
         timetable={props.timetable}
         form={form}
@@ -185,7 +185,7 @@ export default function TimetableEditorClient(props: {
       />
 
       <div className="my-6">
-        <div className="h-px w-full bg-gradient-to-r from-transparent via-gray-200 to-transparent" />
+        <div className="h-px w-full bg-[#e2e8f0]" />
       </div>
 
       <EducPlansTable
@@ -197,6 +197,6 @@ export default function TimetableEditorClient(props: {
         setKurs={setKurs}
         selectedEducPlanId={form.educPlanId}
       />
-    </div>
+    </section>
   )
 }

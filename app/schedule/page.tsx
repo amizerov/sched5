@@ -1,41 +1,31 @@
 'use client'
 
-import Link from 'next/link'
 import React, { useState, useEffect } from 'react'
+import { useRouter } from 'next/navigation'
 import FacultyPicker from '@/components/modals/FacultyPicker'
 import { Faculty } from '@/app/groups/actions'
+import { saveFacultyToSession } from '@/lib/facultySession'
 
 export default function SchedulePage() {
+  const router = useRouter()
   const [selectedFaculty, setSelectedFaculty] = useState('')
-  const [selectedFacultyId, setSelectedFacultyId] = useState<number>(0)
   const [isFacultyModalOpen, setIsFacultyModalOpen] = useState(false)
 
   // Загружаем выбранный факультет из localStorage при инициализации
   useEffect(() => {
     const savedFaculty = localStorage.getItem('selectedFaculty')
-    const savedFacultyId = localStorage.getItem('selectedFacultyId')
     
-    if (savedFaculty && savedFacultyId) {
+    if (savedFaculty) {
       setSelectedFaculty(savedFaculty)
-      setSelectedFacultyId(parseInt(savedFacultyId))
+      router.replace('/schedule/timetable')
     }
-  }, [])
+  }, [router])
 
   const handleFacultySelect = (faculty: Faculty) => {
     setSelectedFaculty(faculty.Firm_Name)
-    setSelectedFacultyId(faculty.Nfirm)
     setIsFacultyModalOpen(false)
-    
-    // Сохраняем в localStorage
-    localStorage.setItem('selectedFaculty', faculty.Firm_Name)
-    localStorage.setItem('selectedFacultyId', faculty.Nfirm.toString())
-  }
-
-  const clearFacultySelection = () => {
-    setSelectedFaculty('')
-    setSelectedFacultyId(0)
-    localStorage.removeItem('selectedFaculty')
-    localStorage.removeItem('selectedFacultyId')
+    saveFacultyToSession(faculty)
+    router.push('/schedule/timetable')
   }
 
   const handleFacultyModalClose = () => {
@@ -43,71 +33,47 @@ export default function SchedulePage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4">
-      <div className="max-w-7xl mx-auto">
-        {/* Заголовок */}
-        <div className="text-center mb-8">
-          <h1 className="text-4xl font-bold text-gray-900">Система управления расписанием</h1>
-        </div>
+    <div className="min-h-screen bg-white px-4 py-9 text-[#020817]">
+      <div className="mx-auto flex min-h-[calc(100vh-72px)] w-full max-w-[760px] flex-col items-center">
+        <header className="mb-9 flex flex-col items-center text-center">
+          <img
+            src="/images/logo/znak-NIVC-110x100.jpg"
+            alt="Логотип НИВЦ МГУ"
+            className="mb-5 h-[55px] w-[61px] object-contain"
+          />
+          <h1 className="text-[26px] font-bold leading-8 tracking-normal text-black">
+            АИС &quot;Расписание&quot;
+          </h1>
+          <p className="mt-1 text-sm leading-5 text-[#64748b]">Управление расписанием МГУ</p>
+        </header>
 
-        {/* Выбор факультета */}
-        <div className="bg-white rounded-lg shadow-md p-6 mb-8 max-w-2xl mx-auto">
-          <div className="mb-4">
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              Факультет
-            </label>
+        <section className="w-full max-w-[448px] rounded-lg border border-[#e2e8f0] bg-white px-6 py-6 shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
+          {!selectedFaculty && (
+            <div className="mb-7">
+              <h2 className="text-2xl font-bold leading-8 text-black">Выбор факультета</h2>
+              <p className="mt-1 text-sm leading-5 text-[#64748b]">Выберите факультет для продолжения работы</p>
+            </div>
+          )}
+
+          <label className="mb-2 block text-sm font-semibold text-black">
+            Факультет
+          </label>
           <button
+            type="button"
             onClick={() => setIsFacultyModalOpen(true)}
-            className="w-full px-4 py-3 text-left border border-gray-300 rounded-md bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 cursor-pointer"
+            className="h-10 w-full cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-left text-sm text-[#020817] shadow-sm transition-colors duration-200 hover:bg-slate-50 focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
           >
             {selectedFaculty || 'Выберите факультет'}
           </button>
-        </div>
-      </div>        {/* Модули системы */}
-        {selectedFaculty && (
-          <div className="grid grid-cols-1 gap-6 max-w-3xl mx-auto md:grid-cols-2">
-            {/* Расписание */}
-            <div className="bg-white rounded-lg shadow-md p-6 hover:shadow-lg transition-shadow">
-              <div className="text-center">
-                <div className="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                  <span className="text-2xl">📅</span>
-                </div>
-                <h3 className="text-xl font-semibold text-gray-900 mb-2">Расписание</h3>
-                <p className="text-gray-600 mb-4">Список расписаний по годам и семестрам</p>
-                <Link
-                  href="/schedule/timetable"
-                  className="inline-block px-6 py-2 bg-green-600 text-white font-medium rounded-md hover:bg-green-700 transition-colors"
-                >
-                  Управление расписаниями
-                </Link>
-              </div>
-            </div>
+        </section>
 
-            <div className="bg-white rounded-lg shadow-md p-6 hover:shadow-lg transition-shadow">
-              <div className="text-center">
-                <div className="w-16 h-16 bg-indigo-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                  <span className="text-2xl">👥</span>
-                </div>
-                <h3 className="text-xl font-semibold text-gray-900 mb-2">Составы Audience</h3>
-                <p className="text-gray-600 mb-4">Потоки, подгруппы, виртуальные составы и группы как источник для серий</p>
-                <Link
-                  href="/schedule/audiences"
-                  className="inline-block px-6 py-2 bg-indigo-600 text-white font-medium rounded-md hover:bg-indigo-700 transition-colors"
-                >
-                  Управление составами
-                </Link>
-              </div>
-            </div>
-          </div>
-        )}
+        <p className="mt-8 text-center text-sm leading-5 text-[#64748b]">
+          Выберите факультет, чтобы открыть главную страницу расписаний
+        </p>
 
-        {/* Подсказка если факультет не выбран */}
-        {!selectedFaculty && (
-          <div className="text-center text-gray-500 mt-8">
-            <span className="text-4xl mb-4 block">🎓</span>
-            <p>Выберите факультет, чтобы продолжить работу с системой</p>
-          </div>
-        )}
+        <p className="mt-auto pt-6 text-center text-xs leading-5 text-[#64748b]">
+          © 2025 НИВЦ МГУ имени М.В.Ломоносова
+        </p>
       </div>
 
       {/* Модальное окно выбора факультета */}

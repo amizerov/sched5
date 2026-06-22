@@ -10,6 +10,9 @@ import { listEducPlansForTimetable } from '../actions'
 
 const FILTERS_STORAGE_KEY = 'sched5.educPlans.filters.v1'
 
+const fieldClassName = 'h-10 rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-sm text-[#020817] shadow-sm transition-colors focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25 disabled:cursor-not-allowed disabled:bg-gray-100'
+const primaryButtonClassName = 'inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
+
 type StoredEducPlanFilters = {
 	fkTypeFilter: number
 	fkFormEducFilter: number
@@ -272,14 +275,14 @@ export function EducPlansTable(props: {
 
 	return (
 		<div className="mt-6">
-			<div className="flex items-center justify-between gap-3">
-				<h2 className="text-lg font-semibold text-gray-900">Учебные планы</h2>
-				<div className="flex items-center gap-3">
+			<div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+				<h2 className="text-lg font-semibold text-black">Учебные планы</h2>
+				<div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center">
 					<div className="flex items-center gap-2">
-						<div className="text-sm text-gray-700">Курс:</div>
+						<div className="text-sm font-semibold text-[#475569]">Курс:</div>
 						<input
 							type="number"
-							className="w-[80px] px-3 py-2 border rounded-md"
+							className={`${fieldClassName} w-[80px]`}
 							min={1}
 							max={6}
 							step={1}
@@ -292,9 +295,9 @@ export function EducPlansTable(props: {
 					</div>
 
 					<div className="flex items-center gap-2">
-						<div className="text-sm text-gray-700">Тип обучения:</div>
+						<div className="text-sm font-semibold text-[#475569]">Тип обучения:</div>
 						<select
-							className="px-3 py-2 border rounded-md bg-white min-w-[220px]"
+							className={`${fieldClassName} min-w-[220px]`}
 							value={String(fkTypeFilter)}
 							onChange={(e) => {
 								const v = Number.parseInt(e.target.value, 10)
@@ -311,9 +314,9 @@ export function EducPlansTable(props: {
 					</div>
 
 					<div className="flex items-center gap-2">
-						<div className="text-sm text-gray-700">Форма обучения:</div>
+						<div className="text-sm font-semibold text-[#475569]">Форма обучения:</div>
 						<select
-							className="px-3 py-2 border rounded-md bg-white min-w-[240px]"
+							className={`${fieldClassName} min-w-[240px]`}
 							value={String(fkFormEducFilter)}
 							onChange={(e) => {
 								const v = Number.parseInt(e.target.value, 10)
@@ -331,27 +334,27 @@ export function EducPlansTable(props: {
 				</div>
 			</div>
 
-			<div className="mt-3 overflow-x-auto bg-white rounded-lg border border-gray-200">
+			<div className="mt-3 overflow-x-auto rounded-lg border border-[#e2e8f0] bg-white">
 				<table className="w-full">
-					<thead className="bg-gray-50 border-b border-gray-200">
+					<thead className="border-b border-[#e2e8f0] bg-[#f8fafc]">
 						<tr>
-							<th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Название</th>
-							<th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Тип</th>
-							<th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Форма</th>
-							<th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Стандарт</th>
-							<th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Студенты</th>
+							<th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Название</th>
+							<th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Тип</th>
+							<th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Форма</th>
+							<th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Стандарт</th>
+							<th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Студенты</th>
 						</tr>
 					</thead>
-					<tbody className="divide-y divide-gray-200">
+					<tbody className="divide-y divide-[#e2e8f0]">
 						{isPlansLoading ? (
 							<tr>
-								<td className="px-4 py-6 text-sm text-gray-600" colSpan={5}>
+								<td className="px-4 py-6 text-sm text-[#64748b]" colSpan={5}>
 									Загрузка…
 								</td>
 							</tr>
 						) : plans.length === 0 ? (
 							<tr>
-								<td className="px-4 py-4 text-sm text-gray-600" colSpan={5}>
+								<td className="px-4 py-4 text-sm text-[#64748b]" colSpan={5}>
 									{props.nFirm && props.academicYearStart ? 'Нет учебных планов для выбранного периода.' : 'Выберите корректный учебный год.'}
 								</td>
 							</tr>
@@ -361,7 +364,7 @@ export function EducPlansTable(props: {
 								return (
 									<tr
 										key={p.id}
-										className={isSelected ? 'bg-blue-50 cursor-pointer' : 'hover:bg-gray-50 cursor-pointer'}
+										className={isSelected ? 'cursor-pointer bg-[#3b7fb3]/10' : 'cursor-pointer transition-colors hover:bg-[#f8fafc]'}
 										onClick={() => {
 											if (mode === 'select') {
 												props.onSelectEducPlanId?.(p.id)
@@ -372,21 +375,21 @@ export function EducPlansTable(props: {
 										title={mode === 'select' ? 'Выбрать учебный план' : 'Показать подпланы и серии'}
 									>
 										<td className="px-4 py-3">
-											<div className="text-sm font-medium text-gray-900">{p.name}</div>
-											<div className="text-xs text-gray-500">ID: {p.id}</div>
+											<div className="text-sm font-semibold text-[#020817]">{p.name}</div>
+											<div className="text-xs text-[#64748b]">ID: {p.id}</div>
 										</td>
 										<td className="px-4 py-3">
-											<div className="text-sm text-gray-700">{p.typeName ?? '—'}</div>
-											<div className="text-xs text-gray-500">{p.typeShortName ?? ''}</div>
+											<div className="text-sm text-[#020817]">{p.typeName ?? '—'}</div>
+											<div className="text-xs text-[#64748b]">{p.typeShortName ?? ''}</div>
 										</td>
 										<td className="px-4 py-3">
-											<div className="text-sm text-gray-700">{p.formName ?? '—'}</div>
-											<div className="text-xs text-gray-500">{p.formShortName ?? ''}</div>
+											<div className="text-sm text-[#020817]">{p.formName ?? '—'}</div>
+											<div className="text-xs text-[#64748b]">{p.formShortName ?? ''}</div>
 										</td>
-										<td className="px-4 py-3 text-sm text-gray-700">
+										<td className="px-4 py-3 text-sm text-[#020817]">
 											{formatStandardShort(p.standartName, p.standartGeneration)}
 										</td>
-										<td className="px-4 py-3 text-sm text-gray-700">{p.activeStudentsCnt ?? 0}</td>
+										<td className="px-4 py-3 text-sm text-[#020817]">{p.activeStudentsCnt ?? 0}</td>
 									</tr>
 								)
 							})
@@ -395,72 +398,68 @@ export function EducPlansTable(props: {
 				</table>
 			</div>
 
-			{mode === 'series' ? (
-				<div className="mt-6 border-t border-gray-100 pt-6">
-					{activePlan ? (
-						<div>
-							<div className="mb-4 flex flex-wrap items-end justify-between gap-2">
-								<div>
-									<h3 className="text-lg font-semibold text-gray-900">Подпланы</h3>
-									<p className="text-sm text-gray-500">{activePlan.name}</p>
-								</div>
-								<div className="text-sm text-gray-500">Plan ID: {activePlan.id}</div>
+			{mode === 'series' && activePlan ? (
+				<div className="mt-6 border-t border-[#e2e8f0] pt-6">
+					<div>
+						<div className="mb-4 flex flex-wrap items-end justify-between gap-2">
+							<div>
+								<h3 className="text-lg font-semibold text-black">Подпланы</h3>
+								<p className="text-sm text-[#64748b]">{activePlan.name}</p>
 							</div>
-							{isSubplansLoading ? (
-								<div className="py-8 text-center">
-									<div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-b-2 border-blue-600"></div>
-									<p className="text-gray-600">Загрузка подпланов...</p>
-								</div>
-							) : subplansError ? (
-								<p className="text-sm text-red-500">{subplansError}</p>
-							) : subplans.length === 0 ? (
-								<div className="rounded-lg border border-dashed border-gray-300 bg-gray-50 px-4 py-5">
-									<p className="text-sm text-gray-700">У этого плана нет активных подпланов. Для первого курса это может быть общий план.</p>
-									<button
-										type="button"
-										onClick={() => goToSeriesList(activePlan, null)}
-										className="mt-3 rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-									>
-										Открыть серии общего плана
-									</button>
-								</div>
-							) : (
-								<div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
-									<table className="w-full">
-										<thead className="border-b border-gray-200 bg-gray-50">
-											<tr>
-												<th className="px-4 py-2 text-left text-xs font-medium uppercase tracking-wider text-gray-500">Номер</th>
-												<th className="px-4 py-2 text-left text-xs font-medium uppercase tracking-wider text-gray-500">Название подплана</th>
-												<th className="px-4 py-2 text-left text-xs font-medium uppercase tracking-wider text-gray-500">Активные студенты</th>
-											</tr>
-										</thead>
-										<tbody className="divide-y divide-gray-200">
-											{subplans.map((subplan) => {
-												const isSelectedSubPlan = seriesContext.subPlanId != null && subplan.subPlanId === seriesContext.subPlanId
-												const activeStudents = String(subplan.subPlanNumber ?? '').trim() === '0'
-													? activePlan.activeStudentsCnt ?? 0
-													: subplan.activeStudents
-												return (
-													<tr
-														key={subplan.subPlanId}
-														className={isSelectedSubPlan ? 'cursor-pointer bg-blue-50' : 'cursor-pointer hover:bg-gray-50'}
-														onClick={() => goToSeriesList(activePlan, subplan)}
-														title="Открыть серии по подплану"
-													>
-														<td className="px-4 py-2 text-sm text-gray-700">{subplan.subPlanNumber || '—'}</td>
-														<td className="px-4 py-2 text-sm font-medium text-gray-900">{subplan.subPlanName}</td>
-														<td className="px-4 py-2 text-sm text-gray-700">{activeStudents}</td>
-													</tr>
-												)
-											})}
-										</tbody>
-									</table>
-								</div>
-							)}
+							<div className="text-sm text-[#64748b]">Plan ID: {activePlan.id}</div>
 						</div>
-					) : (
-						<p className="text-sm text-gray-500">Выберите учебный план, чтобы увидеть его подпланы.</p>
-					)}
+						{isSubplansLoading ? (
+							<div className="py-8 text-center">
+								<div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-[#dbeafe] border-b-[#3b7fb3]"></div>
+								<p className="text-[#64748b]">Загрузка подпланов...</p>
+							</div>
+						) : subplansError ? (
+							<p className="text-sm text-red-500">{subplansError}</p>
+						) : subplans.length === 0 ? (
+							<div className="rounded-lg border border-dashed border-[#cbd5e1] bg-[#f8fafc] px-4 py-5">
+								<p className="text-sm text-[#475569]">У этого плана нет активных подпланов. Для первого курса это может быть общий план.</p>
+								<button
+									type="button"
+									onClick={() => goToSeriesList(activePlan, null)}
+									className={`${primaryButtonClassName} mt-3`}
+								>
+									Открыть серии общего плана
+								</button>
+							</div>
+						) : (
+							<div className="overflow-x-auto rounded-lg border border-[#e2e8f0] bg-white">
+								<table className="w-full">
+									<thead className="border-b border-[#e2e8f0] bg-[#f8fafc]">
+										<tr>
+											<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Номер</th>
+											<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Название подплана</th>
+											<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Активные студенты</th>
+										</tr>
+									</thead>
+									<tbody className="divide-y divide-[#e2e8f0]">
+										{subplans.map((subplan) => {
+											const isSelectedSubPlan = seriesContext.subPlanId != null && subplan.subPlanId === seriesContext.subPlanId
+											const activeStudents = String(subplan.subPlanNumber ?? '').trim() === '0'
+												? activePlan.activeStudentsCnt ?? 0
+												: subplan.activeStudents
+											return (
+												<tr
+													key={subplan.subPlanId}
+													className={isSelectedSubPlan ? 'cursor-pointer bg-[#3b7fb3]/10' : 'cursor-pointer transition-colors hover:bg-[#f8fafc]'}
+													onClick={() => goToSeriesList(activePlan, subplan)}
+													title="Открыть серии по подплану"
+												>
+													<td className="px-4 py-2 text-sm text-[#020817]">{subplan.subPlanNumber || '—'}</td>
+													<td className="px-4 py-2 text-sm font-semibold text-[#020817]">{subplan.subPlanName}</td>
+													<td className="px-4 py-2 text-sm text-[#020817]">{activeStudents}</td>
+												</tr>
+											)
+										})}
+									</tbody>
+								</table>
+							</div>
+						)}
+					</div>
 				</div>
 			) : null}
 		</div>

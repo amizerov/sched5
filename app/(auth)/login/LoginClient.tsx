@@ -10,17 +10,29 @@ export default function LoginClient({ nextPath }: { nextPath: string }) {
   const fieldErrors = state?.ok === false ? state.errors ?? {} : {}
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4 py-12">
-      <div className="w-full max-w-md">
-        <div className="bg-white shadow-lg rounded-lg px-8 pt-8 pb-10">
-          <div className="text-center mb-8">
-            <h1 className="text-3xl font-bold text-gray-900 mb-2">Вход в систему</h1>
-            <p className="text-gray-600">МГУ Расписание</p>
+    <main className="min-h-screen bg-white px-4 py-9 text-[#020817]">
+      <div className="mx-auto flex min-h-[calc(100vh-72px)] w-full max-w-[448px] flex-col items-center">
+        <header className="mb-9 flex flex-col items-center text-center">
+          <img
+            src="/images/logo/znak-NIVC-110x100.jpg"
+            alt="Логотип НИВЦ МГУ"
+            className="mb-5 h-[55px] w-[61px] object-contain"
+          />
+          <h1 className="text-[26px] font-bold leading-8 tracking-normal text-black">
+            АИС &quot;Распиисание&quot;
+          </h1>
+          <p className="mt-1 text-sm leading-5 text-[#64748b]">Управление расписанием МГУ</p>
+        </header>
+
+        <section className="w-full rounded-lg border border-[#e2e8f0] bg-white px-6 py-6 shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
+          <div className="mb-7">
+            <h2 className="text-2xl font-bold leading-8 text-black">Вход в систему</h2>
+            <p className="mt-1 text-sm leading-5 text-[#64748b]">Введите ваши учетные данные для входа</p>
           </div>
 
           {state?.ok === false && state.message && (
             <div
-              className="mb-6 p-4 bg-red-50 border border-red-200 rounded-md"
+              className="mb-6 rounded-md border border-red-200 bg-red-50 p-4"
               role="alert"
               aria-live="polite"
             >
@@ -28,12 +40,12 @@ export default function LoginClient({ nextPath }: { nextPath: string }) {
             </div>
           )}
 
-          <form action={formAction} className="space-y-6">
+          <form action={formAction} className="space-y-5">
             <input type="hidden" name="next" value={nextPath} />
 
             <div>
-              <label htmlFor="email" className="block text-sm font-medium text-gray-700 mb-2">
-                Логин
+              <label htmlFor="email" className="mb-2 block text-sm font-semibold text-black">
+                Email
               </label>
               <input
                 id="email"
@@ -45,14 +57,14 @@ export default function LoginClient({ nextPath }: { nextPath: string }) {
                 aria-invalid={fieldErrors.email ? 'true' : 'false'}
                 aria-describedby={fieldErrors.email ? 'email-error' : undefined}
                 className={`
-                  w-full px-4 py-2.5 border rounded-md shadow-sm
-                  focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent
-                  disabled:bg-gray-100 disabled:cursor-not-allowed
+                  h-10 w-full rounded-md border px-3 py-2 text-sm text-[#020817] shadow-sm
                   transition-colors duration-200
+                  focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25
+                  disabled:cursor-not-allowed disabled:bg-gray-100
                   ${
                     fieldErrors.email
-                      ? 'border-red-300 bg-red-50 focus:ring-red-500'
-                      : 'border-gray-300 bg-white'
+                      ? 'border-red-300 bg-red-50 focus:ring-red-500/25'
+                      : 'border-[#cbd5e1] bg-white'
                   }
                 `}
                 placeholder="admin"
@@ -65,7 +77,7 @@ export default function LoginClient({ nextPath }: { nextPath: string }) {
             </div>
 
             <div>
-              <label htmlFor="password" className="block text-sm font-medium text-gray-700 mb-2">
+              <label htmlFor="password" className="mb-2 block text-sm font-semibold text-black">
                 Пароль
               </label>
               <input
@@ -78,14 +90,14 @@ export default function LoginClient({ nextPath }: { nextPath: string }) {
                 aria-invalid={fieldErrors.password ? 'true' : 'false'}
                 aria-describedby={fieldErrors.password ? 'password-error' : undefined}
                 className={`
-                  w-full px-4 py-2.5 border rounded-md shadow-sm
-                  focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent
-                  disabled:bg-gray-100 disabled:cursor-not-allowed
+                  h-10 w-full rounded-md border px-3 py-2 text-sm text-[#020817] shadow-sm
                   transition-colors duration-200
+                  focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25
+                  disabled:cursor-not-allowed disabled:bg-gray-100
                   ${
                     fieldErrors.password
-                      ? 'border-red-300 bg-red-50 focus:ring-red-500'
-                      : 'border-gray-300 bg-white'
+                      ? 'border-red-300 bg-red-50 focus:ring-red-500/25'
+                      : 'border-[#cbd5e1] bg-white'
                   }
                 `}
                 placeholder="••••••••"
@@ -97,10 +109,10 @@ export default function LoginClient({ nextPath }: { nextPath: string }) {
               )}
             </div>
 
-            <div className="flex items-center justify-end">
+            <div>
               <Link
                 href="/forgot-password"
-                className="text-sm text-blue-600 hover:text-blue-800 hover:underline focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 rounded"
+                className="rounded text-sm text-[#2563a7] hover:text-[#1f5f99] hover:underline focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
               >
                 Забыли пароль?
               </Link>
@@ -110,20 +122,20 @@ export default function LoginClient({ nextPath }: { nextPath: string }) {
               type="submit"
               disabled={isPending}
               className={`
-                w-full py-2.5 px-4 rounded-md font-medium text-white
-                focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2
+                h-10 w-full rounded-md px-4 text-sm font-semibold text-white
                 transition-all duration-200
+                focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2
                 ${
                   isPending
-                    ? 'bg-blue-400 cursor-not-allowed'
-                    : 'bg-blue-600 hover:bg-blue-700 active:bg-blue-800'
+                    ? 'cursor-not-allowed bg-[#7fb0d4]'
+                    : 'cursor-pointer bg-[#3b7fb3] hover:bg-[#326f9d] active:bg-[#2c628a]'
                 }
               `}
             >
               {isPending ? (
                 <span className="flex items-center justify-center">
                   <svg
-                    className="animate-spin -ml-1 mr-3 h-5 w-5 text-white"
+                    className="-ml-1 mr-3 h-5 w-5 animate-spin text-white"
                     xmlns="http://www.w3.org/2000/svg"
                     fill="none"
                     viewBox="0 0 24 24"
@@ -149,11 +161,12 @@ export default function LoginClient({ nextPath }: { nextPath: string }) {
               )}
             </button>
           </form>
+        </section>
 
-        </div>
-
-        <p className="mt-6 text-center text-xs text-gray-500">© {new Date().getFullYear()} МГУ. Все права защищены.</p>
+        <p className="mt-6 text-center text-xs leading-5 text-[#64748b]">
+          © 2025 НИВЦ МГУ имени М.В.Ломоносова
+        </p>
       </div>
-    </div>
+    </main>
   )
 }
