@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { fetchSubplans, type SubPlanRow } from '@/app/educplans/actions'
 import { loadFacultyFromSession } from '@/lib/facultySession'
@@ -362,8 +362,8 @@ export function EducPlansTable(props: {
 							plans.map((p) => {
 								const isSelected = activePlan?.id === p.id || (props.selectedEducPlanId != null && p.id === props.selectedEducPlanId)
 								return (
+									<Fragment key={p.id}>
 									<tr
-										key={p.id}
 										className={isSelected ? 'cursor-pointer bg-[#3b7fb3]/10' : 'cursor-pointer transition-colors hover:bg-[#f8fafc]'}
 										onClick={() => {
 											if (mode === 'select') {
@@ -391,6 +391,66 @@ export function EducPlansTable(props: {
 										</td>
 										<td className="px-4 py-3 text-sm text-[#020817]">{p.activeStudentsCnt ?? 0}</td>
 									</tr>
+									{mode === 'series' && activePlan?.id === p.id ? (
+										<tr className="bg-white">
+											<td className="px-4 pb-4 pt-0" colSpan={5}>
+												<div className="rounded-lg border border-[#e2e8f0] bg-[#fbfdff] p-4">
+													{isSubplansLoading ? (
+														<div className="py-6 text-center">
+															<div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-[#dbeafe] border-b-[#3b7fb3]"></div>
+															<p className="text-[#64748b]">Загрузка подпланов...</p>
+														</div>
+													) : subplansError ? (
+														<p className="text-sm text-red-500">{subplansError}</p>
+													) : subplans.length === 0 ? (
+														<div className="rounded-lg border border-dashed border-[#cbd5e1] bg-[#f8fafc] px-4 py-5">
+															<p className="text-sm text-[#475569]">У этого плана нет активных подпланов. Для первого курса это может быть общий план.</p>
+															<button
+																type="button"
+																onClick={() => goToSeriesList(activePlan!, null)}
+																className={`${primaryButtonClassName} mt-3`}
+															>
+																Открыть серии общего плана
+															</button>
+														</div>
+													) : (
+														<div className="overflow-x-auto rounded-lg border border-[#e2e8f0] bg-white">
+															<table className="w-full">
+																<thead className="border-b border-[#e2e8f0] bg-[#f8fafc]">
+																	<tr>
+																		<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Номер</th>
+																		<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Название подплана</th>
+																		<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Активные студенты</th>
+																	</tr>
+																</thead>
+																<tbody className="divide-y divide-[#e2e8f0]">
+																	{subplans.map((subplan) => {
+																		const isSelectedSubPlan = seriesContext.subPlanId != null && subplan.subPlanId === seriesContext.subPlanId
+																		const activeStudents = String(subplan.subPlanNumber ?? '').trim() === '0'
+																			? activePlan!.activeStudentsCnt ?? 0
+																			: subplan.activeStudents
+																		return (
+																			<tr
+																				key={subplan.subPlanId}
+																				className={isSelectedSubPlan ? 'cursor-pointer bg-[#3b7fb3]/10' : 'cursor-pointer transition-colors hover:bg-[#f8fafc]'}
+																					onClick={() => goToSeriesList(activePlan!, subplan)}
+																				title="Открыть серии по подплану"
+																			>
+																				<td className="px-4 py-2 text-sm text-[#020817]">{subplan.subPlanNumber || '—'}</td>
+																				<td className="px-4 py-2 text-sm font-semibold text-[#020817]">{subplan.subPlanName}</td>
+																				<td className="px-4 py-2 text-sm text-[#020817]">{activeStudents}</td>
+																			</tr>
+																		)
+																	})}
+																</tbody>
+															</table>
+														</div>
+													)}
+												</div>
+											</td>
+										</tr>
+									) : null}
+									</Fragment>
 								)
 							})
 						)}
@@ -398,15 +458,15 @@ export function EducPlansTable(props: {
 				</table>
 			</div>
 
-			{mode === 'series' && activePlan ? (
+			{false && mode === 'series' && activePlan ? (
 				<div className="mt-6 border-t border-[#e2e8f0] pt-6">
 					<div>
 						<div className="mb-4 flex flex-wrap items-end justify-between gap-2">
 							<div>
 								<h3 className="text-lg font-semibold text-black">Подпланы</h3>
-								<p className="text-sm text-[#64748b]">{activePlan.name}</p>
+								<p className="text-sm text-[#64748b]">{activePlan!.name}</p>
 							</div>
-							<div className="text-sm text-[#64748b]">Plan ID: {activePlan.id}</div>
+							<div className="text-sm text-[#64748b]">Plan ID: {activePlan!.id}</div>
 						</div>
 						{isSubplansLoading ? (
 							<div className="py-8 text-center">
@@ -420,7 +480,7 @@ export function EducPlansTable(props: {
 								<p className="text-sm text-[#475569]">У этого плана нет активных подпланов. Для первого курса это может быть общий план.</p>
 								<button
 									type="button"
-									onClick={() => goToSeriesList(activePlan, null)}
+									onClick={() => goToSeriesList(activePlan!, null)}
 									className={`${primaryButtonClassName} mt-3`}
 								>
 									Открыть серии общего плана
@@ -440,13 +500,13 @@ export function EducPlansTable(props: {
 										{subplans.map((subplan) => {
 											const isSelectedSubPlan = seriesContext.subPlanId != null && subplan.subPlanId === seriesContext.subPlanId
 											const activeStudents = String(subplan.subPlanNumber ?? '').trim() === '0'
-												? activePlan.activeStudentsCnt ?? 0
+												? activePlan!.activeStudentsCnt ?? 0
 												: subplan.activeStudents
 											return (
 												<tr
 													key={subplan.subPlanId}
 													className={isSelectedSubPlan ? 'cursor-pointer bg-[#3b7fb3]/10' : 'cursor-pointer transition-colors hover:bg-[#f8fafc]'}
-													onClick={() => goToSeriesList(activePlan, subplan)}
+													onClick={() => goToSeriesList(activePlan!, subplan)}
 													title="Открыть серии по подплану"
 												>
 													<td className="px-4 py-2 text-sm text-[#020817]">{subplan.subPlanNumber || '—'}</td>
