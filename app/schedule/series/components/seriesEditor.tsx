@@ -335,6 +335,43 @@ type SeriesEditorProps = {
   seriesId?: string | null
 }
 
+function AppHeader() {
+  return (
+    <header className="border-b border-[#e2e8f0] bg-white">
+      <div className="mx-auto flex h-16 w-full max-w-[1120px] items-center justify-between px-4">
+        <div className="flex min-w-0 items-center gap-7">
+          <Link href="/schedule/timetable" className="flex min-w-0 items-center gap-3 rounded-md focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2">
+            <img src="/images/logo/znak-NIVC-110x100.jpg" alt="Логотип НИВЦ МГУ" className="h-10 w-11 object-contain" />
+            <span className="hidden min-w-0 text-sm font-semibold leading-5 text-black sm:block">
+              АИС &quot;Расписание&quot;
+            </span>
+          </Link>
+
+          <nav className="flex items-center gap-1 text-sm font-medium">
+            <Link href="/schedule/timetable" className="rounded-md px-3 py-2 text-[#475569] transition-colors hover:bg-[#f1f5f9] hover:text-[#020817] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2">Главная</Link>
+            <Link href="/schedule/audiences" className="rounded-md px-3 py-2 text-[#475569] transition-colors hover:bg-[#f1f5f9] hover:text-[#020817] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2">Группы</Link>
+            <Link href="/audfond" className="rounded-md px-3 py-2 text-[#475569] transition-colors hover:bg-[#f1f5f9] hover:text-[#020817] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2">Аудитории</Link>
+            <Link href="/educplans" className="rounded-md px-3 py-2 text-[#475569] transition-colors hover:bg-[#f1f5f9] hover:text-[#020817] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2">Учебные планы</Link>
+          </nav>
+        </div>
+      </div>
+    </header>
+  )
+}
+
+function AppFooter() {
+  return (
+    <footer className="mx-auto w-full max-w-[1120px] px-4 py-6 text-center text-xs leading-5 text-[#64748b]">
+      © 2025 НИВЦ МГУ имени М.В.Ломоносова
+    </footer>
+  )
+}
+
+const primaryButtonClassName = 'inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-[#7fb0d4] disabled:opacity-70'
+const secondaryButtonClassName = 'inline-flex h-10 cursor-pointer items-center justify-center rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#020817] shadow-sm transition-colors hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50'
+const dangerButtonClassName = 'inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-red-600 px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50'
+const cardClassName = 'rounded-lg border border-[#e2e8f0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]'
+
 export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProps) {
   const router = useRouter()
   const editSeriesId = mode === 'edit' ? seriesId : null
@@ -1492,11 +1529,15 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="text-center">
-          <div className="text-6xl mb-4">⏳</div>
-          <p className="text-gray-600">Загрузка...</p>
-        </div>
+      <div className="flex min-h-screen flex-col bg-white text-[#020817]">
+        <AppHeader />
+        <main className="flex flex-1 items-center justify-center px-4 py-12">
+          <div className="text-center">
+            <div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-2 border-[#dbeafe] border-b-[#3b7fb3]"></div>
+            <p className="text-sm text-[#64748b]">Загрузка...</p>
+          </div>
+        </main>
+        <AppFooter />
       </div>
     )
   }
@@ -1507,51 +1548,41 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
     seriesCtx.kurs == null
 
   return (
-    <div className="min-h-screen bg-gray-50 p-2">
-      <div className="max-w-7xl mx-auto">
+    <div className="flex min-h-screen flex-col bg-white text-[#020817]">
+      <AppHeader />
+      <main className="mx-auto w-full max-w-[1120px] flex-1 px-4 pb-8">
         {/* Навигация */}
-        <div className="mb-4 flex items-center justify-between gap-3">
+        <div className="mb-4 flex items-start justify-between gap-4 py-6">
+          <div>
+            <h1 className="text-2xl font-bold leading-8 text-black">
+              {isEditMode ? 'Редактирование шаблона серии' : 'Создание серии занятий'}
+            </h1>
+            <p className="mt-1 text-sm text-[#64748b]">
+              Факультет:{' '}
+              <span className="font-semibold text-[#020817]">{formData.facultet}</span>
+              {formData.facultetId > 0 ? <span className="text-[#64748b]"> (ID: {formData.facultetId})</span> : null}
+            </p>
+          </div>
           <Link
             href="/schedule/series"
-            className="text-gray-600 hover:text-gray-900 flex items-center mb-2"
+            className="inline-flex items-center rounded-md text-sm font-semibold text-[#475569] transition-colors hover:text-[#020817] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
           >
-            ← Вернуться к списку серий
+            ← Назад
           </Link>
-
-          {isEditMode ? (
-            <button
-              type="button"
-              onClick={handleDeleteSeries}
-              disabled={isDeletePending}
-              className="px-4 py-2 bg-red-600 text-white font-medium rounded-md hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {isDeletePending ? 'Удаление...' : 'Удалить серию'}
-            </button>
-          ) : null}
         </div>
 
         {/* Главный заголовок */}
-        <div className="text-center mb-4">
-          <h1 className="text-3xl font-bold text-gray-900">
-            {isEditMode ? 'Редактирование шаблона серии' : 'Создание серии занятий'}
-          </h1>
-          <p className="text-sm text-gray-600 mt-1">
-            Факультет:{' '}
-            <span className="font-medium text-gray-900">{formData.facultet}</span>
-            {formData.facultetId > 0 ? <span className="text-gray-500"> (ID: {formData.facultetId})</span> : null}
-          </p>
-          <p className="text-sm text-gray-600 mt-1">
-            Учебный план:{' '}
-            <span className="font-medium text-gray-900">{seriesCtx.educPlanName ?? '—'}</span>
-            {seriesCtx.educPlanId != null ? <span className="text-gray-500"> (ID: {seriesCtx.educPlanId})</span> : null}
-          </p>
-
-        </div>
-
         {/* Строка выбора подплана */}
-        <div className="bg-white rounded-lg shadow-md px-4 py-2 mb-3">
-          <div className="flex items-center gap-2 text-sm text-gray-700">
-            <span className="font-medium text-gray-600">Подплан:</span>
+        <div className={`${cardClassName} mb-3 px-4 py-2`}>
+          <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-[#020817]">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+              <div>
+                <span className="font-semibold text-[#64748b]">Учебный план:</span>{' '}
+                <span className="font-semibold text-[#020817]">{seriesCtx.educPlanName ?? '—'}</span>
+                {seriesCtx.educPlanId != null ? <span className="text-[#64748b]"> (ID: {seriesCtx.educPlanId})</span> : null}
+              </div>
+            <div className="flex items-center gap-2">
+            <span className="font-semibold text-[#64748b]">Подплан:</span>
             {availableSubPlans.length > 1 ? (
               <select
                 value={seriesCtx.subPlanId ?? ''}
@@ -1560,7 +1591,7 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
                   const row = availableSubPlans.find((sp) => sp.subPlanId === id)
                   if (row) changeSubPlan(row)
                 }}
-                className="px-2 py-1 rounded-md bg-gray-50 border border-gray-200 text-sm text-gray-800 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-400"
+                className="cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-2 py-1 text-sm text-[#020817] shadow-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
               >
                 {availableSubPlans.map((sp) => (
                   <option key={sp.subPlanId} value={sp.subPlanId}>
@@ -1569,56 +1600,68 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
                 ))}
               </select>
             ) : (
-              <span className="font-medium text-gray-900">
+              <span className="font-semibold text-[#020817]">
                 {seriesCtx.subPlanName ?? '—'}
                 {subPlanStudentCount != null && subPlanStudentCount > 0 ? ` (${subPlanStudentCount})` : ''}
-                {subPlanNumber != null ? <span className="text-gray-500"> №{subPlanNumber}</span> : null}
-                {seriesCtx.subPlanId != null ? <span className="text-gray-500"> (ID: {seriesCtx.subPlanId})</span> : null}
+                {subPlanNumber != null ? <span className="text-[#64748b]"> №{subPlanNumber}</span> : null}
+                {seriesCtx.subPlanId != null ? <span className="text-[#64748b]"> (ID: {seriesCtx.subPlanId})</span> : null}
               </span>
             )}
+            </div>
+            </div>
+            {isEditMode ? (
+              <button
+                type="button"
+                onClick={handleDeleteSeries}
+                disabled={isDeletePending}
+                className={secondaryButtonClassName}
+              >
+                {isDeletePending ? 'Удаление...' : 'Удалить серию'}
+              </button>
+            ) : null}
           </div>
         </div>
 
         {/* Информационная строка */}
-        <div className="bg-white rounded-lg shadow-md px-4 py-2 mb-3">
+        <div className={`${cardClassName} mb-3 px-4 py-2`}>
           <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
-            <div className="flex flex-wrap items-center gap-1 text-gray-700">
-              <span className="px-2 py-1 rounded-md bg-gray-50">Год обучения: {formatAcademicYear(yearStudy)}</span>
-              <span className="px-2 py-1 rounded-md bg-gray-50">Семестр: {formatSemestr(seriesCtx.semestr)}</span>
-              <span className="px-2 py-1 rounded-md bg-gray-50">Курс: {formData.course}</span>
-              <span className="px-2 py-1 rounded-md bg-gray-50">Тип: {formatTypeBusiness()}</span>
-              <span className="px-2 py-1 rounded-md bg-gray-50">Форма: {formatFormEduc()}</span>
+            <div className="flex flex-wrap items-center gap-1 text-[#020817]">
+              <span className="rounded-md bg-[#f8fafc] px-2 py-1">Год обучения: {formatAcademicYear(yearStudy)}</span>
+              <span className="rounded-md bg-[#f8fafc] px-2 py-1">Семестр: {formatSemestr(seriesCtx.semestr)}</span>
+              <span className="rounded-md bg-[#f8fafc] px-2 py-1">Курс: {formData.course}</span>
+              <span className="rounded-md bg-[#f8fafc] px-2 py-1">Тип: {formatTypeBusiness()}</span>
+              <span className="rounded-md bg-[#f8fafc] px-2 py-1">Форма: {formatFormEduc()}</span>
             </div>
 
-            <div className="ml-auto flex flex-wrap items-center justify-end gap-1 text-right text-gray-700">
-              <span className="text-gray-500">Даты серии:</span>
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-1 text-right text-[#020817]">
+              <span className="text-[#64748b]">Даты серии:</span>
               {isTermDatesLoading ? (
-                <span className="text-gray-500">загрузка…</span>
+                <span className="text-[#64748b]">загрузка…</span>
               ) : termDates?.success ? (
                 <>
                   <span className="font-medium">{termDates.startDate}</span>
-                  <span className="text-gray-500">—</span>
+                  <span className="text-[#64748b]">—</span>
                   <span className="font-medium">{termDates.endDate}</span>
                 </>
               ) : termDates && !termDates.success ? (
                 <span className="text-red-600">{termDates.message}</span>
               ) : (
-                <span className="text-gray-500">—</span>
+                <span className="text-[#64748b]">—</span>
               )}
-              <span className="px-2 py-1 rounded-md bg-gray-50 border">{formData.weeks} недель</span>
+              <span className="rounded-md border border-[#e2e8f0] bg-[#f8fafc] px-2 py-1">{formData.weeks} недель</span>
             </div>
           </div>
         </div>
 
         {/* Фолбэк: если контекст не заполнен — даём возможность выбрать параметры вручную */}
         {showFallbackSelectors ? (
-          <div className="bg-white rounded-lg shadow-md p-3 mb-3">
-            <div className="text-sm text-gray-600 mb-2">Контекст серии заполнен не полностью — можно указать параметры вручную.</div>
+          <div className={`${cardClassName} mb-3 p-3`}>
+            <div className="mb-2 text-sm text-[#64748b]">Контекст серии заполнен не полностью — можно указать параметры вручную.</div>
             <div className="flex flex-wrap items-center gap-2">
               <select
                 value={formData.year}
                 onChange={(e) => handleInputChange('year', e.target.value)}
-                className="px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm cursor-pointer"
+                className="cursor-pointer rounded-md border border-[#cbd5e1] px-2 py-1.5 text-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
               >
                 <option value="2022-2023">2022-2023</option>
                 <option value="2023-2024">2023-2024</option>
@@ -1630,7 +1673,7 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
               <select
                 value={formData.semester}
                 onChange={(e) => handleInputChange('semester', e.target.value)}
-                className="px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm cursor-pointer"
+                className="cursor-pointer rounded-md border border-[#cbd5e1] px-2 py-1.5 text-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
               >
                 <option value="Осенний">Осенний семестр</option>
                 <option value="Весенний">Весенний семестр</option>
@@ -1639,7 +1682,7 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
               <select
                 value={formData.course}
                 onChange={(e) => handleInputChange('course', e.target.value)}
-                className="px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm cursor-pointer"
+                className="cursor-pointer rounded-md border border-[#cbd5e1] px-2 py-1.5 text-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
               >
                 <option value="1-ый">1-ый курс</option>
                 <option value="2-ой">2-ой курс</option>
@@ -1653,7 +1696,7 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
         ) : null}
 
         {/* Предмет, тип занятия, преподаватели и группы */}
-        <div className="bg-white rounded-lg shadow-md p-3 mb-3">
+        <div className={`${cardClassName} mb-3 p-3`}>
           {/* Первая строка: Предмет, тип занятия и нагрузка */}
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-3">
             {/* Название предмета */}
@@ -1661,7 +1704,7 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
               <button
                 type="button"
                 onClick={() => setIsSubjectPickerOpen(true)}
-                className="w-full px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-left bg-white hover:bg-gray-50 text-sm cursor-pointer"
+                className="w-full cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-2 py-1.5 text-left text-sm shadow-sm hover:bg-[#f8fafc] focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
               >
                 {formData.subject || <span className="text-gray-400">Выберите предмет</span>}
               </button>
@@ -1675,8 +1718,8 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
                 disabled={!formData.subject}
                 className={`flex w-full items-center justify-between rounded-md border px-2 py-1.5 text-left text-sm focus:outline-none ${
                   !formData.subject
-                    ? 'border-gray-200 bg-gray-50 text-gray-400 cursor-not-allowed'
-                    : 'border-gray-300 bg-white focus:ring-2 focus:ring-blue-500 cursor-pointer'
+                    ? 'cursor-not-allowed border-[#e2e8f0] bg-[#f8fafc] text-[#94a3b8]'
+                    : 'cursor-pointer border-[#cbd5e1] bg-white focus:border-[#3b82b6] focus:ring-2 focus:ring-[#3b82b6]/25'
                 }`}
                 aria-haspopup="listbox"
                 aria-expanded={isLessonTypeDropdownOpen}
@@ -1687,7 +1730,7 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
               </button>
 
               {isLessonTypeDropdownOpen ? (
-                <div className="absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-md border border-gray-300 bg-white py-1 shadow-lg" role="listbox">
+                <div className="absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-md border border-[#cbd5e1] bg-white py-1 shadow-lg" role="listbox">
                   {LESSON_TYPE_OPTIONS.map((lessonType) => {
                     const isSelected = lessonType === formData.lessonType
 
@@ -1696,7 +1739,7 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
                         key={lessonType}
                         type="button"
                         onClick={() => updateHoursForLessonType('lessonType', lessonType)}
-                        className={`block w-full px-3 py-2 text-left text-sm cursor-pointer ${isSelected ? 'bg-blue-50 text-blue-700' : 'text-gray-900 hover:bg-gray-50'}`}
+                        className={`block w-full cursor-pointer px-3 py-2 text-left text-sm ${isSelected ? 'bg-[#3b7fb3]/12 text-[#2f6f9f]' : 'text-[#020817] hover:bg-[#f8fafc]'}`}
                         role="option"
                         aria-selected={isSelected}
                       >
@@ -1715,11 +1758,11 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
                   type="text"
                   value={formData.hours || '0'}
                   readOnly
-                  className="w-full px-2 py-1.5 border border-gray-300 rounded-md bg-gray-50 text-sm cursor-not-allowed"
+                  className="w-full cursor-not-allowed rounded-md border border-[#e2e8f0] bg-[#f8fafc] px-2 py-1.5 text-sm"
                   placeholder="0"
                   title="Значение устанавливается автоматически при выборе предмета и типа занятия"
                 />
-                <span className="whitespace-nowrap text-sm text-gray-600">часов</span>
+                <span className="whitespace-nowrap text-sm text-[#64748b]">часов</span>
               </div>
             </div>
           </div>
@@ -1729,7 +1772,7 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
             {/* Преподаватели */}
             <div>
               <div className="flex gap-1">
-                <div className="flex-1 min-h-[38px] px-2 py-1.5 border border-gray-300 rounded-md focus-within:ring-2 focus-within:ring-blue-500 bg-gray-50 flex flex-wrap items-center gap-1">
+                <div className="flex min-h-[38px] flex-1 flex-wrap items-center gap-1 rounded-md border border-[#cbd5e1] bg-[#f8fafc] px-2 py-1.5 focus-within:border-[#3b82b6] focus-within:ring-2 focus-within:ring-[#3b82b6]/25">
                   {formData.prepods.map((prepod, index) => (
                     <span
                       key={index}
@@ -1739,7 +1782,7 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
                       <button
                         type="button"
                         onClick={() => removePrepod(prepod)}
-                        className="ml-2 text-gray-600 hover:text-gray-800 cursor-pointer"
+                        className="ml-2 cursor-pointer text-[#64748b] hover:text-[#020817]"
                       >
                         ×
                       </button>
@@ -1761,7 +1804,7 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
                   className={`px-3 py-1.5 rounded-md text-sm ${
                     !formData.subject
                       ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
-                      : 'bg-gray-500 text-white hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-gray-500 cursor-pointer'
+                      : 'cursor-pointer bg-[#475569] text-white hover:bg-[#334155] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
                   }`}
                   title={!formData.subject ? 'Сначала выберите предмет' : 'Выбрать из списка'}
                 >
@@ -1773,7 +1816,7 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
             {/* Составы */}
             <div>
               <div className="flex items-center gap-3">
-                <div className="flex-1 min-h-[38px] px-2 py-1.5 border border-gray-300 rounded-md focus-within:ring-2 focus-within:ring-blue-500 bg-gray-50 flex flex-wrap items-center gap-1">
+                <div className="flex min-h-[38px] flex-1 flex-wrap items-center gap-1 rounded-md border border-[#cbd5e1] bg-[#f8fafc] px-2 py-1.5 focus-within:border-[#3b82b6] focus-within:ring-2 focus-within:ring-[#3b82b6]/25">
                   {formData.audiences.map((audience) => {
                     const countText = audience.memberCount && audience.memberCount > 0 ? ` (${audience.memberCount})` : ''
                     return (
@@ -1786,7 +1829,7 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
                         <button
                           type="button"
                           onClick={() => removeAudience(audience.id)}
-                          className="ml-2 text-gray-600 hover:text-gray-800 cursor-pointer"
+                          className="ml-2 cursor-pointer text-[#64748b] hover:text-[#020817]"
                         >
                           ×
                         </button>
@@ -1809,14 +1852,14 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
                   className={`px-3 py-1.5 rounded-md text-sm ${
                     !formData.facultetId
                       ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
-                      : 'bg-gray-500 text-white hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-gray-500 cursor-pointer'
+                      : 'cursor-pointer bg-[#475569] text-white hover:bg-[#334155] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
                   }`}
                   title={!formData.facultetId ? 'Сначала выберите факультет' : 'Выбрать состав'}
                 >
                   📋
                 </button>
                 {formData.audiences.length > 0 ? (
-                  <div className="whitespace-nowrap text-sm font-semibold text-blue-600">
+                  <div className="whitespace-nowrap text-sm font-semibold text-[#3b7fb3]">
                     {totalSelectedStudents} чел.
                   </div>
                 ) : null}
@@ -1827,7 +1870,7 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
 
         {/* Сетка расписания или серии занятий или список */}
         {currentStep === 'template' ? (
-          <div className="bg-white rounded-lg shadow-md p-3">
+          <div className={`${cardClassName} p-3`}>
             {/* Схема звонков и кнопка Далее в одной строке */}
             <div className="flex justify-between items-center mb-3">
               <div className="flex flex-wrap items-center gap-2">
@@ -1835,7 +1878,7 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
                   selectedSchedule={selectedBellSchedule}
                   onScheduleChange={setSelectedBellSchedule}
                 />
-                <label className="flex items-center gap-2 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700">
+                <label className="flex items-center gap-2 rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-sm text-[#020817] shadow-sm">
                   <span>Стартовая неделя</span>
                   <input
                     type="number"
@@ -1843,16 +1886,16 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
                     max={Math.max(1, formData.weeks)}
                     value={formData.startWeek}
                     onChange={(e) => handleStartWeekChange(e.target.value)}
-                    className="w-20 rounded-md border border-gray-200 px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className="w-20 rounded-md border border-[#cbd5e1] px-2 py-1 text-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
                     aria-label="Стартовая неделя"
                   />
                 </label>
-                <label className="flex items-center gap-2 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700">
+                <label className="flex items-center gap-2 rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-sm text-[#020817] shadow-sm">
                   <span>Пропуск</span>
                   <select
                     value={formData.skipWeeks}
                     onChange={(e) => handleSkipWeeksChange(e.target.value)}
-                    className="rounded-md border border-gray-200 px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                    className="cursor-pointer rounded-md border border-[#cbd5e1] px-2 py-1 text-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
                     aria-label="Количество пропускаемых недель"
                   >
                     {SKIP_WEEKS_OPTIONS.map((option) => (
@@ -1867,7 +1910,7 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
                 <button
                   type="button"
                   onClick={goToLessonsList}
-                  className="px-4 py-2 bg-gray-600 text-white font-medium rounded-md hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-500 cursor-pointer"
+                  className={secondaryButtonClassName}
                 >
                   Перейти к списку
                 </button>
@@ -1875,7 +1918,7 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
                   type="button"
                   onClick={generateSchedule}
                   disabled={isPending}
-                  className="px-4 py-2 bg-indigo-600 text-white font-medium rounded-md hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className={primaryButtonClassName}
                 >
                   {isPending ? (isEditMode ? 'Обновление...' : 'Создание...') : (isEditMode ? 'Применить шаблон' : 'Создать серию')}
                 </button>
@@ -1966,8 +2009,6 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
             setIsAudiencePickerOpen(false)
           }}
         />
-      </div>
-
       {/* Модальное окно добавления/редактирования занятия */}
       <LessonPicker
         isOpen={isAddLessonPickerOpen}
@@ -2020,6 +2061,8 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
         message={operationMessage}
         onClose={() => setOperationMessage('')}
       />
+      </main>
+      <AppFooter />
     </div>
   )
 }
