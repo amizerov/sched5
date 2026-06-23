@@ -18,17 +18,41 @@ import {
 } from '@tanstack/react-table'
 import { getBuildings, Building } from './actions'
 
+const TABLE_SETTINGS_KEY = 'buildingsTableSettings'
+
+type BuildingsTableSettings = {
+  sorting?: SortingState
+  columnVisibility?: VisibilityState
+  columnOrder?: string[]
+  pagination?: PaginationState
+}
+
+function loadTableSettings(): BuildingsTableSettings {
+  if (typeof window === 'undefined') return {}
+
+  try {
+    const raw = window.localStorage.getItem(TABLE_SETTINGS_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
 export default function BuildingsTable() {
   const router = useRouter()
+  const savedSettings = typeof window === 'undefined' ? {} : loadTableSettings()
+  const [isSettingsReady] = useState(true)
   const [buildings, setBuildings] = useState<Building[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string>('')
   
   // Состояния таблицы
-  const [sorting, setSorting] = useState<SortingState>([])
+  const [sorting, setSorting] = useState<SortingState>(() => savedSettings.sorting ?? [])
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([])
-  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({})
-  const [pagination, setPagination] = useState<PaginationState>({
+  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>(() => savedSettings.columnVisibility ?? {})
+  const [pagination, setPagination] = useState<PaginationState>(() => savedSettings.pagination ?? {
     pageIndex: 0,
     pageSize: 10
   })
@@ -114,9 +138,8 @@ export default function BuildingsTable() {
 
   // Состояние для порядка колонок
   const [columnOrder, setColumnOrder] = useState<string[]>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('buildings-table-column-order')
-      return saved ? JSON.parse(saved) : columns.map(col => col.id!)
+    if (Array.isArray(savedSettings.columnOrder) && savedSettings.columnOrder.length) {
+      return savedSettings.columnOrder
     }
     return columns.map(col => col.id!)
   })
@@ -207,7 +230,7 @@ export default function BuildingsTable() {
   // Сохранение настроек в localStorage при изменении
   useEffect(() => {
     // Не сохраняем, если порядок колонок еще не инициализирован
-    if (columnOrder.length === 0) return
+    if (!isSettingsReady || columnOrder.length === 0) return
     
     const settings = {
       sorting,
@@ -216,8 +239,8 @@ export default function BuildingsTable() {
       pagination
     }
     console.log('Сохраняем настройки:', settings) // Для отладки
-    localStorage.setItem('buildingsTableSettings', JSON.stringify(settings))
-  }, [sorting, columnVisibility, columnOrder, pagination])
+    window.localStorage.setItem(TABLE_SETTINGS_KEY, JSON.stringify(settings))
+  }, [sorting, columnVisibility, columnOrder, pagination, isSettingsReady])
 
   // Обработчик закрытия контекстного меню
   useEffect(() => {
@@ -272,7 +295,7 @@ export default function BuildingsTable() {
 
   if (isLoading) {
     return (
-      <div className="text-center py-8">
+      <div className="py-12 text-center">
         <div className="text-2xl mb-2">⏳</div>
         <p>Загрузка данных...</p>
       </div>
@@ -281,7 +304,7 @@ export default function BuildingsTable() {
 
   if (error) {
     return (
-      <div className="text-center py-8 text-red-600">
+      <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-6 text-center text-sm text-red-700">
         <div className="text-2xl mb-2">❌</div>
         <p>{error}</p>
       </div>
@@ -291,36 +314,36 @@ export default function BuildingsTable() {
   return (
     <div className="space-y-4">
       {/* Панель управления */}
-      <div className="bg-white p-4 rounded-lg shadow-sm">
+      <div className="rounded-lg border border-[#e2e8f0] bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
         <div className="flex flex-wrap gap-4 items-center justify-between">
           {/* Глобальный поиск */}
           <div className="flex items-center gap-2">
             <input
               placeholder="Глобальный поиск..."
-              className="px-3 py-2 border border-gray-300 rounded-md"
+              className="h-10 rounded-md border border-[#cbd5e1] bg-white px-3 text-sm text-[#020817] shadow-sm outline-none transition-colors placeholder:text-[#94a3b8] focus:border-[#3b82b6] focus:ring-2 focus:ring-[#3b82b6]/25"
               onChange={(e) => table.setGlobalFilter(e.target.value)}
             />
           </div>
           
           {/* Статистика */}
-          <div className="text-sm text-gray-600">
+          <div className="text-sm text-[#475569]">
             Всего записей: {table.getFilteredRowModel().rows.length} из {buildings.length}
           </div>
         </div>
       </div>
 
       {/* Таблица */}
-      <div className="bg-white rounded-lg shadow-sm overflow-hidden">
+      <div className="overflow-hidden rounded-lg border border-[#e2e8f0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
         <div className="overflow-x-auto">
           <table className="min-w-full">
             {/* Заголовок */}
-            <thead className="bg-gray-50">
+            <thead className="bg-[#f8fafc]">
               {table.getHeaderGroups().map(headerGroup => (
                 <tr key={headerGroup.id}>
                   {headerGroup.headers.map(header => (
                     <th
                       key={header.id}
-                      className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider border-b border-r border-gray-100 hover:bg-gray-100 transition-all"
+                      className="border-b border-r border-[#e2e8f0] px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#475569] transition-all hover:bg-[#f1f5f9]"
                       style={{ width: header.getSize() }}
                       onContextMenu={handleHeaderRightClick}
                     >
@@ -335,7 +358,7 @@ export default function BuildingsTable() {
                         {/* Иконка сортировки - прижата к правому краю */}
                         {header.column.getCanSort() && (
                           <span 
-                            className="text-gray-500 font-mono text-sm cursor-pointer hover:text-gray-700 flex-shrink-0"
+                            className="flex-shrink-0 cursor-pointer font-mono text-sm text-[#64748b] hover:text-[#2f6f9f]"
                             onClick={header.column.getToggleSortingHandler()}
                           >
                             {header.column.getIsSorted() === 'desc' ? '▼' : 
@@ -350,11 +373,11 @@ export default function BuildingsTable() {
             </thead>
             
             {/* Тело таблицы */}
-            <tbody className="divide-y divide-gray-100">
+            <tbody className="divide-y divide-[#e2e8f0]">
               {table.getRowModel().rows.map((row, index) => (
                 <tr 
                   key={row.id}
-                  className={`${index % 2 === 0 ? 'bg-white' : 'bg-gray-50'} cursor-pointer transition-colors hover:bg-blue-50 focus-within:bg-blue-50`}
+                  className={`${index % 2 === 0 ? 'bg-white' : 'bg-[#fbfdff]'} cursor-pointer transition-colors hover:bg-[#eaf3fb] focus-within:bg-[#eaf3fb]`}
                   onClick={() => openBuildingDetails(row.original.building_id)}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter' || event.key === ' ') {
@@ -367,7 +390,7 @@ export default function BuildingsTable() {
                   aria-label={`Открыть здание ${row.original.name || row.original.name_short || row.original.building_id}`}
                 >
                   {row.getVisibleCells().map(cell => (
-                    <td key={cell.id} className="px-4 py-3 text-sm text-gray-900 border-b border-r border-gray-100">
+                    <td key={cell.id} className="border-b border-r border-[#eef2f7] px-4 py-3 text-sm text-[#020817]">
                       {flexRender(cell.column.columnDef.cell, cell.getContext())}
                     </td>
                   ))}
@@ -379,20 +402,20 @@ export default function BuildingsTable() {
       </div>
 
       {/* Пагинация */}
-      <div className="bg-white p-4 rounded-lg shadow-sm">
+      <div className="rounded-lg border border-[#e2e8f0] bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <button
               onClick={() => table.setPageIndex(0)}
               disabled={!table.getCanPreviousPage()}
-              className="px-3 py-1 bg-blue-500 text-white rounded disabled:bg-gray-300"
+              className="cursor-pointer rounded-md bg-[#3b7fb3] px-3 py-1.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:bg-[#cbd5e1] disabled:text-white"
             >
               {'<<'}
             </button>
             <button
               onClick={table.previousPage}
               disabled={!table.getCanPreviousPage()}
-              className="px-3 py-1 bg-blue-500 text-white rounded disabled:bg-gray-300"
+              className="cursor-pointer rounded-md bg-[#3b7fb3] px-3 py-1.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:bg-[#cbd5e1] disabled:text-white"
             >
               Назад
             </button>
@@ -402,14 +425,14 @@ export default function BuildingsTable() {
             <button
               onClick={table.nextPage}
               disabled={!table.getCanNextPage()}
-              className="px-3 py-1 bg-blue-500 text-white rounded disabled:bg-gray-300"
+              className="cursor-pointer rounded-md bg-[#3b7fb3] px-3 py-1.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:bg-[#cbd5e1] disabled:text-white"
             >
               Далее
             </button>
             <button
               onClick={() => table.setPageIndex(table.getPageCount() - 1)}
               disabled={!table.getCanNextPage()}
-              className="px-3 py-1 bg-blue-500 text-white rounded disabled:bg-gray-300"
+              className="cursor-pointer rounded-md bg-[#3b7fb3] px-3 py-1.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:bg-[#cbd5e1] disabled:text-white"
             >
               {'>>'}
             </button>
@@ -420,7 +443,7 @@ export default function BuildingsTable() {
             <select
               value={table.getState().pagination.pageSize}
               onChange={(e) => table.setPageSize(Number(e.target.value))}
-              className="px-2 py-1 border border-gray-300 rounded text-sm"
+              className="h-9 rounded-md border border-[#cbd5e1] bg-white px-2 text-sm text-[#020817] shadow-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
             >
               {[10, 20, 30, 40, 50].map(pageSize => (
                 <option key={pageSize} value={pageSize}>
@@ -436,18 +459,18 @@ export default function BuildingsTable() {
       {/* Контекстное меню выбора колонок */}
       {contextMenu.show && (
         <div
-          className="fixed bg-white border border-gray-300 rounded-lg shadow-lg py-2 z-50 min-w-64"
+          className="fixed z-50 min-w-64 rounded-lg border border-[#dbe3ee] bg-white py-2 shadow-[0_16px_40px_rgba(15,23,42,0.18)]"
           style={{
             left: contextMenu.x,
             top: contextMenu.y,
           }}
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="px-3 py-2 text-sm font-semibold text-gray-700 border-b">
+          <div className="border-b border-[#e2e8f0] px-3 py-2 text-sm font-semibold text-[#020817]">
             Настройка колонок
           </div>
           
-          <div className="border-t max-h-96 overflow-y-auto">
+          <div className="max-h-96 overflow-y-auto border-t border-[#e2e8f0]">
             {columnOrder.map((columnId, index) => {
               const column = table.getAllLeafColumns().find(col => col.id === columnId)
               if (!column) return null
@@ -455,15 +478,15 @@ export default function BuildingsTable() {
               return (
                 <div
                   key={columnId}
-                  className="flex items-center gap-2 px-3 py-2 hover:bg-gray-50"
+                  className="flex items-center gap-2 px-3 py-2 hover:bg-[#f8fafc]"
                 >
                   <input
                     type="checkbox"
                     checked={column.getIsVisible()}
                     onChange={() => column.toggleVisibility()}
-                    className="rounded text-blue-600"
+                    className="rounded text-[#3b7fb3]"
                   />
-                  <span className="text-sm text-gray-700 flex-1">
+                  <span className="flex-1 text-sm text-[#475569]">
                     {column.columnDef.header as string}
                   </span>
                   <div className="flex flex-col gap-1">
