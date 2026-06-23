@@ -404,7 +404,7 @@ export default function SeriesList() {
   const staticTypeBusiness = formatOptionalName(seriesCtx.typeBusinessName)
   const staticFormEduc = formatOptionalName(seriesCtx.formEducName)
   const staticSubPlan = formatOptionalName(seriesCtx.subPlanName)
-  const staticSubPlanLabel = subPlanStudentCount != null ? `${staticSubPlan} (${subPlanStudentCount})` : staticSubPlan
+  const staticStudents = subPlanStudentCount != null ? String(subPlanStudentCount) : '—'
 
   const staticPlan = (() => {
     if (!seriesCtx.educPlanId) return '—'
@@ -413,6 +413,19 @@ export default function SeriesList() {
     return `ID: ${seriesCtx.educPlanId}`
   })()
 
+  const totalPlanHours = series.reduce((sum, item) => {
+    return Number.isFinite(item.planHours) ? sum + (item.planHours ?? 0) : sum
+  }, 0)
+  const totalActualHours = series.reduce((sum, item) => {
+    return Number.isFinite(item.actualPlannedHours) ? sum + (item.actualPlannedHours ?? 0) : sum
+  }, 0)
+  const fillPercent = totalPlanHours > 0 ? Math.round((totalActualHours / totalPlanHours) * 100) : null
+  const fillBarPercent = fillPercent == null ? 0 : Math.max(0, Math.min(100, fillPercent))
+  const fillLabel =
+    fillPercent == null
+      ? 'нет данных по часам'
+      : `${formatHours(totalActualHours)} / ${formatHours(totalPlanHours)} ч (${fillPercent}%)`
+
   const newSeriesHref = '/schedule/series/new'
 
   return (
@@ -420,9 +433,13 @@ export default function SeriesList() {
       <AppHeader />
       <main className="mx-auto w-full max-w-[1120px] flex-1 px-4 pb-8">
         <div className="mb-4 flex items-start justify-between gap-4 py-6">
-          <div>
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-2">
             <h1 className="text-2xl font-bold leading-8 text-black">Серии занятий</h1>
-            <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-[#64748b]">
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="text-xs uppercase tracking-wider text-[#64748b]">Расписание</span>
+              <span className="text-sm font-semibold text-[#020817]">{activeTimetable?.name ?? timetableTitle}</span>
+            </div>
+            <div className="hidden">
               {activeTimetable ? (
                 <Link
                   href={`/schedule/timetable/${activeTimetable.id}`}
@@ -438,7 +455,7 @@ export default function SeriesList() {
                   }}
                   className="inline-flex items-center rounded-md text-sm font-medium text-[#475569] transition-colors hover:text-[#020817] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
                 >
-                  ← Вернуться к расписанию  {activeTimetable?.name}
+                  ← Назад
                 </Link>
               ) : (
                 <div className="text-sm font-medium text-[#020817]">{timetableTitle}</div>
@@ -449,52 +466,92 @@ export default function SeriesList() {
           <div className="flex items-center gap-3">
             <Link
               href={newSeriesHref}
+              className="hidden"
+            >
+              Создать серию
+            </Link>
+            {activeTimetable ? (
+              <Link
+                href={`/schedule/timetable/${activeTimetable.id}`}
+                onClick={() => {
+                  if (typeof window === 'undefined') return
+                  if (!seriesCtx.kurs) return
+
+                  try {
+                    window.sessionStorage.setItem(getKursStorageKey(activeTimetable.id), String(seriesCtx.kurs))
+                  } catch {
+                    // ignore storage errors
+                  }
+                }}
+                className="inline-flex items-center rounded-md text-sm font-semibold text-[#475569] transition-colors hover:text-[#020817] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
+              >
+                ← Назад
+              </Link>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="mb-6 rounded-lg border border-[#e2e8f0] bg-white px-5 py-4 shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
+          <div className="flex flex-wrap gap-2">
+            <div className="rounded-md bg-[#f8fafc] px-3 py-2">
+              <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Учебный план</span>
+              <span className="text-sm font-semibold text-[#020817]">{staticPlan}</span>
+            </div>
+            {seriesCtx.subPlanId ? (
+              <>
+                <div className="rounded-md bg-[#f8fafc] px-3 py-2">
+                  <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Подплан</span>
+                  <span className="text-sm font-semibold text-[#020817]">{staticSubPlan}</span>
+                  <span className="ml-2 text-xs text-[#64748b]">ID: {seriesCtx.subPlanId}</span>
+                </div>
+                <div className="rounded-md bg-[#f8fafc] px-3 py-2">
+                  <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Студенты</span>
+                  <span className="text-sm font-semibold text-[#020817]">{staticStudents}</span>
+                </div>
+              </>
+            ) : null}
+            <div className="rounded-md bg-[#f8fafc] px-3 py-2">
+              <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Год</span>
+              <span className="text-sm font-semibold text-[#020817]">{staticYear}</span>
+            </div>
+            <div className="rounded-md bg-[#f8fafc] px-3 py-2">
+              <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Семестр</span>
+              <span className="text-sm font-semibold text-[#020817]">{staticSemester}</span>
+            </div>
+            <div className="rounded-md bg-[#f8fafc] px-3 py-2">
+              <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Курс</span>
+              <span className="text-sm font-semibold text-[#020817]">{staticCourse}</span>
+            </div>
+            <div className="rounded-md bg-[#f8fafc] px-3 py-2">
+              <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Тип</span>
+              <span className="text-sm font-semibold text-[#020817]">{staticTypeBusiness}</span>
+            </div>
+            <div className="rounded-md bg-[#f8fafc] px-3 py-2">
+              <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Форма</span>
+              <span className="text-sm font-semibold text-[#020817]">{staticFormEduc}</span>
+            </div>
+            <div className="rounded-md bg-[#f8fafc] px-3 py-2">
+              <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Даты</span>
+              <span className="text-sm font-semibold text-[#020817]">{staticDates}</span>
+            </div>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[#e2e8f0] pt-3">
+            <div className="flex min-w-[280px] flex-1 flex-wrap items-center gap-3">
+              <div>
+                <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Заполнение</span>
+                <span className="text-sm font-semibold text-[#020817]">{fillLabel}</span>
+                <span className="ml-2 text-xs text-[#64748b]">серий: {series.length}</span>
+              </div>
+              <div className="h-2 w-full max-w-[220px] overflow-hidden rounded-full bg-[#e2e8f0]">
+                <div className="h-full rounded-full bg-[#3b7fb3]" style={{ width: `${fillBarPercent}%` }} />
+              </div>
+            </div>
+            <Link
+              href={newSeriesHref}
               className={primaryButtonClassName}
             >
               Создать серию
             </Link>
-          </div>
-        </div>
-
-        <div className="mb-6 rounded-lg border border-[#e2e8f0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-[#e2e8f0] px-6 py-3">
-            <div className="text-xs uppercase tracking-wider text-[#64748b]">Учебный план:</div>
-            <div className="text-sm font-semibold text-[#020817]">{staticPlan}</div>
-          </div>
-
-          {seriesCtx.subPlanId ? (
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-[#e2e8f0] bg-[#f8fafc] px-6 py-3">
-              <div className="text-xs uppercase tracking-wider text-[#64748b]">Подплан:</div>
-              <div className="text-sm font-semibold text-[#020817]">{staticSubPlanLabel}</div>
-              <div className="text-xs text-[#64748b]">ID: {seriesCtx.subPlanId}</div>
-            </div>
-          ) : null}
-
-          <div className="px-6 py-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-4">
-            <div>
-              <div className="text-xs uppercase tracking-wider text-[#64748b]">Учебный год</div>
-              <div className="mt-1 text-sm font-semibold text-[#020817]">{staticYear}</div>
-            </div>
-            <div>
-              <div className="text-xs uppercase tracking-wider text-[#64748b]">Семестр</div>
-              <div className="mt-1 text-sm font-semibold text-[#020817]">{staticSemester}</div>
-            </div>
-            <div>
-              <div className="text-xs uppercase tracking-wider text-[#64748b]">Курс</div>
-              <div className="mt-1 text-sm font-semibold text-[#020817]">{staticCourse}</div>
-            </div>
-            <div>
-              <div className="text-xs uppercase tracking-wider text-[#64748b]">Тип обучения</div>
-              <div className="mt-1 text-sm font-semibold text-[#020817]">{staticTypeBusiness}</div>
-            </div>
-            <div>
-              <div className="text-xs uppercase tracking-wider text-[#64748b]">Форма обучения</div>
-              <div className="mt-1 text-sm font-semibold text-[#020817]">{staticFormEduc}</div>
-            </div>
-            <div>
-              <div className="text-xs uppercase tracking-wider text-[#64748b]">Даты</div>
-              <div className="mt-1 text-sm font-semibold text-[#020817]">{staticDates}</div>
-            </div>
           </div>
         </div>
 

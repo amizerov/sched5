@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
+import Link from 'next/link'
 import { OperationMessageCloud } from '@/components/InfoCloud'
 import type { Semestr, TimetableDetails, TimetableStatus } from '../actions'
 
@@ -113,35 +114,44 @@ export function TimetableDetailsForm(props: {
 					<div className="mt-1 text-base font-semibold text-[#020817]">{props.timetable.facultyName ?? '—'} ID: {props.timetable.facultetId ?? '—'}</div>
 				</div>
 
-				<div className="flex flex-wrap items-center justify-end gap-2">
-					<div className="flex items-center gap-3">
-						<label className="block text-xs font-semibold text-[#475569]">Статус</label>
-						<select
-							className={`${fieldClassName} min-w-[160px]`}
-							value={props.form.status}
-							onChange={(e) => props.setForm((s) => ({ ...s, status: e.target.value as TimetableStatus }))}
-						>
-							<option value="draft">{statusLabel('draft')}</option>
-							<option value="active">{statusLabel('active')}</option>
-							<option value="archived">{statusLabel('archived')}</option>
-						</select>
-					</div>
+				<div className="flex flex-col items-end gap-6">
+					<Link
+						href="/schedule/timetable"
+						className="inline-flex items-center rounded-md text-sm font-semibold text-[#475569] transition-colors hover:text-[#020817] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
+					>
+						← Назад
+					</Link>
 
-					<div className="flex gap-2">
-						<button
-							onClick={props.onDelete}
-							disabled={props.isPending}
-							className={secondaryButtonClassName}
-						>
-							Удалить
-						</button>
-						<button
-							onClick={props.onSave}
-							disabled={props.isPending || !props.isDirty}
-							className={primaryButtonClassName}
-						>
-							{props.isPending ? 'Сохранение…' : 'Сохранить'}
-						</button>
+					<div className="flex flex-wrap items-center justify-end gap-2">
+						<div className="flex items-center gap-3">
+							<label className="block text-xs font-semibold text-[#475569]">Статус</label>
+							<select
+								className={`${fieldClassName} min-w-[160px]`}
+								value={props.form.status}
+								onChange={(e) => props.setForm((s) => ({ ...s, status: e.target.value as TimetableStatus }))}
+							>
+								<option value="draft">{statusLabel('draft')}</option>
+								<option value="active">{statusLabel('active')}</option>
+								<option value="archived">{statusLabel('archived')}</option>
+							</select>
+						</div>
+
+						<div className="flex gap-2">
+							<button
+								onClick={props.onDelete}
+								disabled={props.isPending}
+								className={secondaryButtonClassName}
+							>
+								Удалить
+							</button>
+							<button
+								onClick={props.onSave}
+								disabled={props.isPending || !props.isDirty}
+								className={primaryButtonClassName}
+							>
+								{props.isPending ? 'Сохранение…' : 'Сохранить'}
+							</button>
+						</div>
 					</div>
 				</div>
 			</div>
