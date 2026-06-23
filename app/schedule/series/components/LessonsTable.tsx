@@ -12,6 +12,7 @@ export interface LessonRecord {
   lessonType: string
   prepods: string[]
   auditoriya: string
+  roomId?: number | null
   groups: string[]
 }
 
@@ -19,26 +20,37 @@ interface LessonsTableProps {
   lessons: LessonRecord[]
   selectedGroups?: string[]
   groupStudentCounts?: Array<number | null>
+  plannedHours?: number | string | null
   onEdit: (lesson: LessonRecord) => void
   onDelete: (id: string) => void
   onAdd: () => void
   onBackToTemplate: () => void
-  onSaveSeries?: () => void
 }
 
 export default function LessonsTable({
   lessons,
   selectedGroups = [],
   groupStudentCounts = [],
+  plannedHours = null,
   onEdit,
   onDelete,
   onAdd,
-  onBackToTemplate,
-  onSaveSeries
+  onBackToTemplate
 }: LessonsTableProps) {
   const groupCountMap = new Map(
     selectedGroups.map((groupName, index) => [groupName, groupStudentCounts[index] ?? null] as const)
   )
+  const plannedHoursNumber = Number(plannedHours)
+  const hasPlannedHours = Number.isFinite(plannedHoursNumber) && plannedHoursNumber > 0
+  const actualHours = lessons.reduce((sum, lesson) => {
+    const start = new Date(`2000-01-01T${lesson.startTime}:00`)
+    const end = new Date(`2000-01-01T${lesson.endTime}:00`)
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      return sum + 2
+    }
+    const hours = (end.getTime() - start.getTime()) / 1000 / 60 / 45
+    return sum + (Number.isFinite(hours) && hours > 0 ? hours : 2)
+  }, 0)
 
   const [deleteAlert, setDeleteAlert] = useState<{
     isOpen: boolean;
@@ -73,7 +85,8 @@ export default function LessonsTable({
     <div className="bg-white rounded-lg shadow-md p-3">
       <div className="flex justify-between items-center mb-4">
         <h2 className="text-lg font-semibold text-gray-900">
-          Список занятий, всего {lessons.length} занятий, суммарно {lessons.length * 2} часов
+          Список занятий, всего {lessons.length} занятий, суммарно {Math.round(actualHours)} часов
+          {hasPlannedHours ? `, по плану ${plannedHoursNumber} часов` : ''}
         </h2>
         <div className="space-x-2">
           <button
@@ -88,14 +101,6 @@ export default function LessonsTable({
           >
             Добавить занятие
           </button>
-          {onSaveSeries && lessons.length > 0 && (
-            <button
-              onClick={onSaveSeries}
-              className="px-4 py-1.5 bg-green-600 text-white font-medium rounded-md hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 text-sm cursor-pointer"
-            >
-              💾 Сохранить серию
-            </button>
-          )}
         </div>
       </div>
 

@@ -3,6 +3,7 @@
 import { fetchActivePlans, fetchSubplans } from '@/app/educplans/actions'
 import { getDbPool } from '@/lib/db'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata'
+import { getSubjects } from '@/lib/subjects'
 import sql from 'mssql'
 
 const MSU_SCHED = 'msu_sched.dbo'
@@ -26,6 +27,7 @@ export interface SeriesListItem {
   name: string
   teacherName: string | null
   subPlanId: number | null
+  subjectId: number | null
   classTypeId: number | null
   hoursLoad: number | null
   actualPlannedHours: number | null
@@ -52,6 +54,33 @@ export interface SelectedSubPlanSummary {
   subPlanNumber: string | null
 }
 
+export interface PlanLoadItem {
+  subjectId: number
+  subjectName: string
+  classTypeId: number
+  classTypeName: string
+  hours: number
+}
+
+export interface ExistingSeriesLookupParams {
+  timetableId?: number | null
+  educPlanId?: number | null
+  subPlanId?: number | null
+  subjectId?: number | null
+  subjectName?: string | null
+  classTypeId?: number | null
+  kurs?: number | null
+  typeBusinessId?: number | null
+  formEducId?: number | null
+  academicYearStart?: number | null
+  excludeSeriesId?: number | string | null
+}
+
+export interface ExistingSeriesLookupResult {
+  found: boolean
+  seriesId: number | null
+}
+
 function toIsoDateTime(value: any): string | null {
   if (!value) return null
   const d = value instanceof Date ? value : new Date(value)
@@ -74,6 +103,110 @@ function computeNumTerm(kurs: number, semestr: number): number | null {
   if (!Number.isFinite(normalizedSemestr) || (normalizedSemestr !== 1 && normalizedSemestr !== 2)) return null
 
   return (normalizedKurs - 1) * 2 + normalizedSemestr
+}
+
+function classTypeName(classTypeId: number): string {
+  switch (classTypeId) {
+    case 1:
+      return 'Лекция'
+    case 2:
+      return 'Семинар'
+    case 3:
+      return 'Лабораторная работа'
+    case 4:
+      return 'Практикум'
+    default:
+      return `Тип ${classTypeId}`
+  }
+}
+
+function normalizeSeriesSubjectName(value: unknown, classTypeId?: number | null): string {
+  const raw = String(value ?? '').trim()
+  if (!raw) return ''
+
+  const suffix = ` - ${classTypeName(Number(classTypeId))}`
+  return raw.endsWith(suffix) ? raw.slice(0, -suffix.length).trim() : raw
+}
+
+export async function findExistingSeriesForTemplate(
+  params: ExistingSeriesLookupParams
+): Promise<ExistingSeriesLookupResult> {
+  try {
+    const subjectId = Number(params.subjectId)
+    const classTypeId = Number(params.classTypeId)
+
+    if (!Number.isFinite(subjectId) || subjectId <= 0) return { found: false, seriesId: null }
+    if (!Number.isFinite(classTypeId) || classTypeId <= 0) return { found: false, seriesId: null }
+
+    const pool = await getDbPool()
+    const metadataColumns = await getSeriesMetadataColumns()
+    const req = pool.request()
+
+    req.input('subject_id', sql.Int, subjectId)
+    req.input('classType_id', sql.Int, classTypeId)
+
+    const whereClauses = [
+      's.subject_id = @subject_id',
+      's.classType_id = @classType_id'
+    ]
+
+    const addOptionalIntFilter = (
+      column: string,
+      paramName: string,
+      value: unknown,
+      enabled = true
+    ) => {
+      const numeric = Number(value)
+      if (!enabled || !Number.isFinite(numeric) || numeric <= 0) return
+      req.input(paramName, sql.Int, Math.trunc(numeric))
+      whereClauses.push(`s.${column} = @${paramName}`)
+    }
+
+    addOptionalIntFilter('timetable_id', 'timetable_id', params.timetableId)
+    addOptionalIntFilter('educplan_id', 'educplan_id', params.educPlanId)
+    addOptionalIntFilter('subplan_id', 'subplan_id', params.subPlanId, metadataColumns.subPlanId)
+    addOptionalIntFilter('kurs', 'kurs', params.kurs, metadataColumns.kurs)
+    addOptionalIntFilter('type_business_id', 'type_business_id', params.typeBusinessId, metadataColumns.typeBusinessId)
+    addOptionalIntFilter('form_educ_id', 'form_educ_id', params.formEducId, metadataColumns.formEducId)
+
+    const academicYearStart = Number(params.academicYearStart)
+    if (metadataColumns.educYearStart && Number.isFinite(academicYearStart) && academicYearStart > 1900) {
+      req.input('educ_year_start', sql.Int, Math.trunc(academicYearStart))
+      whereClauses.push('s.educ_year_start = @educ_year_start')
+    }
+
+    const excludeSeriesId = Number(params.excludeSeriesId)
+    if (Number.isFinite(excludeSeriesId) && excludeSeriesId > 0) {
+      req.input('exclude_series_id', sql.Int, Math.trunc(excludeSeriesId))
+      whereClauses.push('s.id <> @exclude_series_id')
+    }
+
+    const res = await req.query(
+      `
+      SELECT TOP 1 s.id, s.Name
+      FROM ${MSU_SCHED}.Series s
+      WHERE ${whereClauses.join(' AND ')}
+      ORDER BY s.id DESC
+      `
+    )
+
+    const rows = res.recordset || []
+    if (!rows.length) return { found: false, seriesId: null }
+
+    const requestedSubject = String(params.subjectName ?? '').trim()
+    const exactSubjectRow = requestedSubject
+      ? rows.find((row: any) => normalizeSeriesSubjectName(row?.Name, classTypeId) === requestedSubject)
+      : rows[0]
+    const matchedRow = exactSubjectRow ?? rows[0]
+    const seriesId = Number(matchedRow?.id)
+
+    return Number.isFinite(seriesId) && seriesId > 0
+      ? { found: true, seriesId }
+      : { found: false, seriesId: null }
+  } catch (error) {
+    console.error('findExistingSeriesForTemplate DB error:', error)
+    return { found: false, seriesId: null }
+  }
 }
 
 async function resolveMsuFacultetIdByNFirm(nFirm: number): Promise<number | null> {
@@ -197,6 +330,7 @@ export async function getSeriesList(params?: {
   subPlanId?: number | null
   kurs?: number | null
   typeBusinessId?: number | null
+  formEducId?: number | null
   academicYearStart?: number | null
 }): Promise<SeriesListItem[]> {
   try {
@@ -219,6 +353,10 @@ export async function getSeriesList(params?: {
     const typeBusinessId = params?.typeBusinessId
     const filterByTypeBusiness =
       metadataColumns.typeBusinessId && Number.isFinite(typeBusinessId) && (typeBusinessId as number) > 0
+
+    const formEducId = params?.formEducId
+    const filterByFormEduc =
+      metadataColumns.formEducId && Number.isFinite(formEducId) && (formEducId as number) > 0
 
     const academicYearStart = params?.academicYearStart
     const filterByAcademicYearStart =
@@ -247,6 +385,10 @@ export async function getSeriesList(params?: {
       req.input('type_business_id', sql.Int, typeBusinessId as number)
     }
 
+    if (filterByFormEduc) {
+      req.input('form_educ_id', sql.Int, formEducId as number)
+    }
+
     if (filterByAcademicYearStart) {
       req.input('educ_year_start', sql.Int, academicYearStart as number)
     }
@@ -257,6 +399,7 @@ export async function getSeriesList(params?: {
       filterBySubPlan ? '(s.subplan_id = @subplan_id OR s.subplan_id IS NULL)' : null,
       filterByKurs ? 's.kurs = @kurs' : null,
       filterByTypeBusiness ? 's.type_business_id = @type_business_id' : null,
+      filterByFormEduc ? 's.form_educ_id = @form_educ_id' : null,
       filterByAcademicYearStart ? 's.educ_year_start = @educ_year_start' : null
     ].filter(Boolean)
 
@@ -284,6 +427,7 @@ export async function getSeriesList(params?: {
         s.id            AS id,
         s.Name          AS name,
         p.Name          AS teacherName,
+        s.subject_id    AS subjectId,
         s.classType_id  AS classTypeId,
         s.hoursLoad     AS hoursLoad,
         CAST(COALESCE(SUM(CASE
@@ -307,6 +451,7 @@ export async function getSeriesList(params?: {
         s.id,
         s.Name,
         p.Name,
+        s.subject_id,
         s.classType_id,
         s.hoursLoad,
         s.created_at,
@@ -323,6 +468,7 @@ export async function getSeriesList(params?: {
       name: String(r.name ?? ''),
       teacherName: r.teacherName == null ? null : String(r.teacherName),
       subPlanId: r.subPlanId == null ? null : Number(r.subPlanId),
+      subjectId: r.subjectId == null ? null : Number(r.subjectId),
       classTypeId: r.classTypeId == null ? null : Number(r.classTypeId),
       hoursLoad: r.hoursLoad == null ? null : Number(r.hoursLoad),
       actualPlannedHours: r.actualPlannedHours == null ? null : Number(r.actualPlannedHours),
@@ -368,6 +514,104 @@ export async function getEducPlanSummary(educPlanId: number): Promise<EducPlanSu
   } catch (error) {
     console.error('getEducPlanSummary DB error:', error)
     return null
+  }
+}
+
+export async function getPlanLoadItems(params: {
+  facultyId?: number | null
+  educPlanId?: number | null
+  subPlanId?: number | null
+  academicYearStart?: number | null
+  kurs?: number | null
+  semestr?: number | null
+  formEducId?: number | null
+  typeBusinessId?: number | null
+}): Promise<PlanLoadItem[]> {
+  try {
+    const facultyId = Number(params.facultyId)
+    const educPlanId = Number(params.educPlanId)
+    const academicYearStart = Number(params.academicYearStart)
+    const kurs = Number(params.kurs)
+    const semestr = Number(params.semestr)
+
+    if (!Number.isFinite(facultyId) || facultyId <= 0) return []
+    if (!Number.isFinite(educPlanId) || educPlanId <= 0) return []
+    if (!Number.isFinite(academicYearStart) || academicYearStart < 1950) return []
+    if (!Number.isFinite(kurs) || kurs <= 0) return []
+    if (!Number.isFinite(semestr) || (semestr !== 1 && semestr !== 2)) return []
+
+    const yearEnter = academicYearStart - kurs + 1
+    const subjectsResult = await getSubjects(
+      facultyId,
+      yearEnter,
+      academicYearStart,
+      semestr,
+      Number.isFinite(Number(params.typeBusinessId)) && Number(params.typeBusinessId) > 0 ? Number(params.typeBusinessId) : 1,
+      params.formEducId ?? undefined,
+      params.subPlanId ?? undefined,
+      educPlanId
+    )
+
+    if (!subjectsResult.success || !subjectsResult.subjects?.length) return []
+
+    const subjectsById = new Map<number, {
+      subjectId: number
+      subjectName: string
+      lect: number
+      sem: number
+      lab: number
+      pract: number
+    }>()
+
+    for (const subject of subjectsResult.subjects) {
+      const subjectId = Number(subject.Subject_ID)
+      const subjectName = String(subject.Subject_Name ?? '').trim()
+      if (!Number.isFinite(subjectId) || subjectId <= 0 || !subjectName) continue
+
+      const current = subjectsById.get(subjectId) ?? {
+        subjectId,
+        subjectName,
+        lect: 0,
+        sem: 0,
+        lab: 0,
+        pract: 0
+      }
+
+      current.lect = Math.max(current.lect, Number(subject.Lect_Hours) || 0)
+      current.sem = Math.max(current.sem, Number(subject.Sem_Hours) || 0)
+      current.lab = Math.max(current.lab, Number(subject.Lab_Hours) || 0)
+      current.pract = Math.max(current.pract, Number(subject.Pract_Hours) || 0)
+      subjectsById.set(subjectId, current)
+    }
+
+    const items: PlanLoadItem[] = []
+    for (const subject of subjectsById.values()) {
+      const loads = [
+        { classTypeId: 1, hours: subject.lect },
+        { classTypeId: 2, hours: subject.sem },
+        { classTypeId: 3, hours: subject.lab },
+        { classTypeId: 4, hours: subject.pract }
+      ]
+
+      for (const load of loads) {
+        if (!Number.isFinite(load.hours) || load.hours <= 0) continue
+        items.push({
+          subjectId: subject.subjectId,
+          subjectName: subject.subjectName,
+          classTypeId: load.classTypeId,
+          classTypeName: classTypeName(load.classTypeId),
+          hours: load.hours
+        })
+      }
+    }
+
+    return items.sort((a, b) => {
+      const byName = a.subjectName.localeCompare(b.subjectName, 'ru')
+      return byName || a.classTypeId - b.classTypeId
+    })
+  } catch (error) {
+    console.error('getPlanLoadItems error', error)
+    return []
   }
 }
 

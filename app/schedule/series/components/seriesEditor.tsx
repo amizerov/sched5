@@ -3,8 +3,8 @@
 import { useState, useTransition, useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { saveScheduleTemplate, validateScheduleData, saveSeriesToDatabase, SeriesData, getSubjectHours, getTermDates, type SeriesTemplateSlot, type SubjectHoursData, type TermDatesResult } from '../new/actions'
-import { getSelectedSubPlanSummary } from '../actions'
+import { validateScheduleData, saveSeriesToDatabase, SeriesData, getSubjectHours, getTermDates, type SeriesTemplateSlot, type SubjectHoursData, type TermDatesResult } from '../new/actions'
+import { findExistingSeriesForTemplate, getSelectedSubPlanSummary, getTimetablesByFaculty } from '../actions'
 import { fetchActivePlans, fetchSubplans, type SubPlanRow } from '@/app/educplans/actions'
 import { deleteSeries, loadSeriesForEdit, saveSeriesEdits } from '../[id]/actions'
 import RoomPicker from '@/components/modals/RoomPicker'
@@ -12,6 +12,7 @@ import SubjectPicker from '@/components/modals/SubjectPicker'
 import PrepodPicker from '@/components/modals/PrepodPicker'
 import AudiencePicker from '@/components/modals/AudiencePicker'
 import LessonPicker, { LessonData } from '@/components/modals/LessonPicker'
+import Alert from '@/components/Alert'
 import InfoCloud, { ValidationErrorCloud, OperationMessageCloud } from '@/components/InfoCloud'
 import LessonsTable, { LessonRecord } from './LessonsTable'
 import ScheduleGrid, { ScheduleSlot, TimeSlot } from './ScheduleGrid'
@@ -59,6 +60,7 @@ interface SeriesLesson {
   startTime: string
   endTime: string
   auditoriya: string
+  roomId?: number | null
   prepods: string[]
   weekNumbers: number[]
 }
@@ -79,6 +81,25 @@ const SKIP_WEEKS_OPTIONS: Array<{ value: number; label: string }> = [
   { value: 3, label: 'Пропуск 3 недель' },
   { value: 4, label: 'Пропуск 4 недель' }
 ]
+
+function getLessonClassTypeId(lessonType: string): number | null {
+  switch (String(lessonType ?? '').trim()) {
+    case 'Лекция':
+      return 1
+    case 'Семинар':
+      return 2
+    case 'Лабораторная работа':
+      return 3
+    case 'Практикум':
+      return 4
+    case 'Зачет':
+      return 5
+    case 'Экзамен':
+      return 6
+    default:
+      return null
+  }
+}
 
 const EMPTY_HOURS_DATA: SubjectHoursData = {
   lect: 0,
@@ -184,7 +205,8 @@ function buildWeekTemplateFromLessons(lessons: LessonRecord[], timeSlots: TimeSl
       day: dayIndex,
       slot: slotIndex,
       isSelected: true,
-      auditoriya: lesson.auditoriya || undefined
+      auditoriya: lesson.auditoriya || undefined,
+      roomId: lesson.roomId ?? null
     }
   }
 
@@ -333,6 +355,7 @@ function inferWeekPatternFromLessons(
 type SeriesEditorProps = {
   mode: 'create' | 'edit'
   seriesId?: string | null
+  initialStep?: 'template' | 'list'
 }
 
 function AppHeader() {
@@ -367,12 +390,12 @@ function AppFooter() {
   )
 }
 
-const primaryButtonClassName = 'inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-[#7fb0d4] disabled:opacity-70'
-const secondaryButtonClassName = 'inline-flex h-10 cursor-pointer items-center justify-center rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#020817] shadow-sm transition-colors hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50'
+const primaryButtonClassName = 'inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold leading-4 text-white shadow-sm transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-[#7fb0d4] disabled:opacity-70'
+const secondaryButtonClassName = 'inline-flex h-10 cursor-pointer items-center justify-center rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold leading-4 text-[#020817] shadow-sm transition-colors hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50'
 const dangerButtonClassName = 'inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-red-600 px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50'
 const cardClassName = 'rounded-lg border border-[#e2e8f0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]'
 
-export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProps) {
+export default function SeriesEditor({ mode, seriesId = null, initialStep = 'template' }: SeriesEditorProps) {
   const router = useRouter()
   const editSeriesId = mode === 'edit' ? seriesId : null
   const isEditMode = Boolean(editSeriesId)
@@ -381,16 +404,18 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
   const [isDeletePending, startDeleteTransition] = useTransition()
   const [validationState, setValidationState] = useState<{ isValid: boolean; errors: string[] } | null>(null)
   const [operationMessage, setOperationMessage] = useState<string>('')
-  const [currentStep, setCurrentStep] = useState<'template' | 'list'>('template')
+  const [currentStep, setCurrentStep] = useState<'template' | 'list'>(initialStep)
   const [isLoading, setIsLoading] = useState(true)
   const [isContextApplied, setIsContextApplied] = useState(false)
   const [isEditSeriesLoaded, setIsEditSeriesLoaded] = useState(false)
+  const [isDeleteSeriesAlertOpen, setIsDeleteSeriesAlertOpen] = useState(false)
 
   const [termDates, setTermDates] = useState<TermDatesResult | null>(null)
   const [isTermDatesLoading, setIsTermDatesLoading] = useState(false)
   const [subPlanStudentCount, setSubPlanStudentCount] = useState<number | null>(null)
   const [subPlanNumber, setSubPlanNumber] = useState<string | null>(null)
   const [availableSubPlans, setAvailableSubPlans] = useState<SubPlanRow[]>([])
+  const [timetableName, setTimetableName] = useState<string | null>(null)
   
   // Состояние модального окна выбора аудитории
   const [isAuditoriumModalOpen, setIsAuditoriumModalOpen] = useState(false)
@@ -429,6 +454,7 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
   const [isLessonTypeDropdownOpen, setIsLessonTypeDropdownOpen] = useState(false)
   const [selectedBellSchedule, setSelectedBellSchedule] = useState<number>(1)
   const lessonTypeDropdownRef = useRef<HTMLDivElement | null>(null)
+  const existingSeriesLookupKeyRef = useRef<string | null>(null)
   
   // Загрузка факультета из localStorage
   useEffect(() => {
@@ -566,6 +592,28 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
   }, [seriesCtx.educPlanId, seriesCtx.academicYearStart, seriesCtx.kurs])
 
   useEffect(() => {
+    if (!formData.facultetId || !seriesCtx.timetableId) {
+      setTimetableName(null)
+      return
+    }
+
+    let cancelled = false
+    getTimetablesByFaculty(formData.facultetId)
+      .then((items) => {
+        if (cancelled) return
+        const row = (items || []).find((item) => item.id === seriesCtx.timetableId)
+        setTimetableName(row?.name ?? null)
+      })
+      .catch(() => {
+        if (!cancelled) setTimetableName(null)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [formData.facultetId, seriesCtx.timetableId])
+
+  useEffect(() => {
     if (!editSeriesId || isEditSeriesLoaded || !formData.facultetId) return
 
     let cancelled = false
@@ -590,6 +638,7 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
         setFormData((prev) => ({
           ...prev,
           educPlanId: data.series.educPlanId ?? prev.educPlanId ?? null,
+          typeBusiness: data.series.typeBusinessId ?? prev.typeBusiness,
           audiences: data.series.audiences?.length ? data.series.audiences : prev.audiences,
           subject: data.series.subject || prev.subject,
           subjectId: data.series.subjectId ?? prev.subjectId,
@@ -623,7 +672,7 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
             ? buildWeekTemplateFromTemplateSlots(data.templateSlots)
             : buildWeekTemplateFromLessons(loadedLessons, getTimeSlotsByScheduleId(nextBellScheduleId))
         )
-        setCurrentStep('template')
+        setCurrentStep(initialStep)
 
         setSeriesCtx((prev) => ({
           faculty: prev.faculty,
@@ -632,9 +681,9 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
           educPlanName: prev.educPlanName ?? null,
           subPlanId: data.series.subPlanId ?? prev.subPlanId ?? null,
           subPlanName: data.series.subPlanName ?? prev.subPlanName ?? null,
-          typeBusinessId: prev.typeBusinessId ?? null,
+          typeBusinessId: data.series.typeBusinessId ?? prev.typeBusinessId ?? null,
           typeBusinessName: prev.typeBusinessName ?? null,
-          formEducId: prev.formEducId ?? null,
+          formEducId: data.series.formEducId ?? prev.formEducId ?? null,
           formEducName: prev.formEducName ?? null,
           kurs: data.series.kursNumber ?? prev.kurs ?? null,
           academicYearStart: data.series.academicYearStart ?? prev.academicYearStart ?? null,
@@ -665,7 +714,64 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
     return () => {
       cancelled = true
     }
-  }, [editSeriesId, formData.facultetId, isEditSeriesLoaded, setSeriesCtx])
+  }, [editSeriesId, formData.facultetId, initialStep, isEditSeriesLoaded, setSeriesCtx])
+
+  useEffect(() => {
+    if (isEditMode || !isContextApplied) return
+
+    const classTypeId = getLessonClassTypeId(formData.lessonType)
+    const subjectId = Number(formData.subjectId)
+    if (!Number.isFinite(subjectId) || subjectId <= 0 || !classTypeId) return
+
+    const lookupParams = {
+      timetableId: seriesCtx.timetableId ?? null,
+      educPlanId: formData.educPlanId ?? null,
+      subPlanId: seriesCtx.subPlanId ?? null,
+      subjectId,
+      subjectName: formData.subject,
+      classTypeId,
+      kurs: Number.parseInt(formData.course.replace(/\D/g, ''), 10) || (seriesCtx.kurs ?? null),
+      typeBusinessId: formData.typeBusiness,
+      formEducId: seriesCtx.formEducId ?? null,
+      academicYearStart: Number.parseInt(formData.year.split('-')[0], 10) || (seriesCtx.academicYearStart ?? null)
+    }
+
+    const key = JSON.stringify(lookupParams)
+    if (existingSeriesLookupKeyRef.current === key) return
+    existingSeriesLookupKeyRef.current = key
+
+    let cancelled = false
+
+    findExistingSeriesForTemplate(lookupParams)
+      .then((result) => {
+        if (cancelled || !result.found || !result.seriesId) return
+        setOperationMessage('Такая серия уже есть. Открываю существующую серию.')
+        router.replace(`/schedule/series/${result.seriesId}?view=list`)
+      })
+      .catch((error) => {
+        console.error('Failed to lookup existing series', error)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [
+    formData.course,
+    formData.educPlanId,
+    formData.lessonType,
+    formData.subject,
+    formData.subjectId,
+    formData.typeBusiness,
+    formData.year,
+    isContextApplied,
+    isEditMode,
+    router,
+    seriesCtx.academicYearStart,
+    seriesCtx.formEducId,
+    seriesCtx.kurs,
+    seriesCtx.subPlanId,
+    seriesCtx.timetableId
+  ])
 
   useEffect(() => {
     if (!formData.facultetId || !formData.subject) return
@@ -1178,6 +1284,23 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
     return templateSlot.auditoriya
   }
 
+  const resolveTemplateRoomIdForRecord = (record: LessonRecord): number | null | undefined => {
+    const dayIndex = getWeekdayIndex(record.date)
+    if (dayIndex == null) return record.roomId
+
+    const currentTimeSlots = getCurrentTimeSlots()
+    const slotIndex = currentTimeSlots.findIndex(
+      (slot) => slot.startTime === record.startTime && slot.endTime === record.endTime
+    )
+
+    if (slotIndex < 0) return record.roomId
+
+    const templateSlot = weekTemplate[dayIndex]?.[slotIndex]
+    if (!templateSlot?.isSelected) return record.roomId
+
+    return templateSlot.roomId ?? null
+  }
+
   const applyTemplateFieldsToRecords = (records: LessonRecord[]): LessonRecord[] => {
     return records.map((record) => ({
       ...record,
@@ -1185,7 +1308,8 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
       lessonType: formData.lessonType,
       prepods: [...formData.prepods],
       groups: [...formData.groups],
-      auditoriya: resolveTemplateAuditoriyaForRecord(record)
+      auditoriya: resolveTemplateAuditoriyaForRecord(record),
+      roomId: resolveTemplateRoomIdForRecord(record) ?? null
     }))
   }
 
@@ -1225,6 +1349,7 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
           startTime: slotTimes.startTime,
           endTime: slotTimes.endTime,
           auditoriya: slot.auditoriya || '',
+          roomId: slot.roomId ?? null,
           prepods: [...formData.prepods],
           weekNumbers: [weekNumber]
         })
@@ -1251,6 +1376,7 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
         lessonType: formData.lessonType,
         prepods: [...formData.prepods],
         auditoriya: lesson.auditoriya,
+        roomId: lesson.roomId ?? null,
         groups: [...formData.groups]
       }
     })
@@ -1258,6 +1384,132 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
     return {
       series: generatedSeries,
       records: generatedRecords
+    }
+  }
+
+  const reloadLessonsFromDatabase = async () => {
+    if (!editSeriesId) return
+    const data = await loadSeriesForEdit(editSeriesId)
+    setLessonRecords(normalizeLoadedLessons(data.lessons || []))
+  }
+
+  const saveSeriesRecords = async (
+    recordsToSave: LessonRecord[],
+    options: {
+      applyTemplateFields?: boolean
+      goToList?: boolean
+      reloadAfterEdit?: boolean
+      successMessage?: string
+    } = {}
+  ): Promise<boolean> => {
+    const recordsForSave = options.applyTemplateFields
+      ? applyTemplateFieldsToRecords(recordsToSave)
+      : recordsToSave
+    const templatePayload = buildTemplatePayload()
+
+    if (recordsForSave.length === 0 && (!isEditMode || options.applyTemplateFields)) {
+      setOperationMessage('Нет занятий для сохранения')
+      return false
+    }
+
+    try {
+      const seriesData = convertToSeriesData(formData)
+
+      if (isEditMode && editSeriesId) {
+        const result = await saveSeriesEdits(editSeriesId, {
+          series: {
+            id: editSeriesId,
+            name: `${formData.subject} - ${formData.lessonType}`,
+            subject: formData.subject,
+            course: formData.course,
+            year: formData.year,
+            semester: formData.semester,
+            lessonType: formData.lessonType,
+            hours: formData.hours,
+            timetableId: seriesCtx.timetableId ?? null,
+            educPlanId: formData.educPlanId ?? null,
+            subPlanId: seriesCtx.subPlanId ?? null,
+            facultetId: formData.facultetId,
+            typeBusinessId: formData.typeBusiness,
+            formEducId: seriesCtx.formEducId ?? null,
+            kursNumber: Number.parseInt(formData.course.replace(/\D/g, ''), 10) || null,
+            academicYearStart: Number.parseInt(formData.year.split('-')[0], 10) || null,
+            semestr: formData.semester === 'Осенний' ? 1 : formData.semester === 'Весенний' ? 2 : null,
+            subjectId: formData.subjectId ?? null,
+            audiences: [...formData.audiences],
+            groups: [...formData.groups],
+            groupIds: [...formData.groupIds],
+            weeksCount: formData.weeks,
+            startDate: templatePayload.startDate,
+            endDate: templatePayload.endDate,
+            bellScheduleId: selectedBellSchedule,
+            startWeek: templatePayload.startWeek,
+            skipWeeks: templatePayload.skipWeeks,
+            prepods: [...formData.prepods],
+            prepodIds: [...formData.prepodIds]
+          },
+          lessons: recordsForSave,
+          templateSlots: templatePayload.slots
+        })
+
+        if (!result.success) {
+          setOperationMessage('Ошибка сохранения: ' + result.message)
+          return false
+        }
+
+        setLessonRecords(recordsForSave)
+        if (options.reloadAfterEdit) {
+          await reloadLessonsFromDatabase()
+        }
+        if (options.goToList) {
+          setCurrentStep('list')
+        }
+        setOperationMessage(options.successMessage ?? result.message)
+        showNotification(options.successMessage ?? 'Серия сохранена')
+        return true
+      }
+
+      const classTypeId = getLessonClassTypeId(formData.lessonType)
+      const subjectId = Number(formData.subjectId)
+      if (Number.isFinite(subjectId) && subjectId > 0 && classTypeId) {
+        const existing = await findExistingSeriesForTemplate({
+          timetableId: seriesCtx.timetableId ?? null,
+          educPlanId: formData.educPlanId ?? null,
+          subPlanId: seriesCtx.subPlanId ?? null,
+          subjectId,
+          subjectName: formData.subject,
+          classTypeId,
+          kurs: Number.parseInt(formData.course.replace(/\D/g, ''), 10) || (seriesCtx.kurs ?? null),
+          typeBusinessId: formData.typeBusiness,
+          formEducId: seriesCtx.formEducId ?? null,
+          academicYearStart: Number.parseInt(formData.year.split('-')[0], 10) || (seriesCtx.academicYearStart ?? null)
+        })
+
+        if (existing.found && existing.seriesId) {
+          setOperationMessage('Такая серия уже есть. Открываю существующую серию.')
+          router.push(`/schedule/series/${existing.seriesId}?view=list`)
+          return true
+        }
+      }
+
+      const result = await saveSeriesToDatabase(seriesData, recordsForSave, templatePayload)
+
+      if (!result.success) {
+        setOperationMessage('Ошибка сохранения: ' + result.message)
+        return false
+      }
+
+      setOperationMessage(result.message)
+      showNotification('Серия успешно сохранена в базу данных!')
+      if (result.seriesId) {
+        router.push(`/schedule/series/${result.seriesId}?view=list`)
+      } else {
+        router.push('/schedule/series')
+      }
+      return true
+    } catch (error) {
+      setOperationMessage('Ошибка при сохранении серии: ' + (error instanceof Error ? error.message : 'Неизвестная ошибка'))
+      return false
     }
   }
 
@@ -1270,39 +1522,38 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
         return
       }
 
-      // Валидация на сервере
-      const seriesData = convertToSeriesData(formData);
+      const slotsWithoutRoomId = weekTemplate
+        .flat()
+        .filter((slot) => slot.isSelected && slot.auditoriya && !(Number.isFinite(Number(slot.roomId)) && Number(slot.roomId) > 0))
+
+      if (slotsWithoutRoomId.length) {
+        setValidationState({
+          isValid: false,
+          errors: ['В шаблоне есть аудитории без ID. Перевыберите аудитории из справочника.']
+        })
+        setOperationMessage('Перевыберите аудитории из справочника, чтобы сохранить их ID')
+        return
+      }
+
+      const seriesData = convertToSeriesData(formData)
       const validation = await validateScheduleData(seriesData)
-      
+
       if (!validation.isValid) {
         setValidationState(validation)
         setOperationMessage('Пожалуйста, исправьте ошибки в форме')
         return
       }
-      
+
       setValidationState(null)
-      const selectedSlots = weekTemplate.flat().filter((slot) => slot.isSelected)
       const { series: newSeries, records } = buildLessonsFromTemplate(lessonRecords)
+      setSeriesLessons(newSeries)
 
-      if (isEditMode) {
-        setSeriesLessons(newSeries)
-        setLessonRecords(records)
-        setCurrentStep('list')
-        setOperationMessage(`Шаблон серии обновлен на ${formData.weeks} недель. Подготовлено ${newSeries.length} занятий для сохранения.`)
-        return
-      }
-
-      // Сохранение шаблона и переход к редактируемому списку
-      const result = await saveScheduleTemplate(seriesData, selectedSlots)
-      
-      if (result.success) {
-        setSeriesLessons(newSeries)
-        setLessonRecords(records)
-        setCurrentStep('list')
-        setOperationMessage(`Создан шаблон расписания на ${formData.weeks} недель семестра. Показано ${newSeries.length} занятий для редактирования.`)
-      } else {
-        setOperationMessage(result.message)
-      }
+      await saveSeriesRecords(records, {
+        applyTemplateFields: true,
+        goToList: true,
+        reloadAfterEdit: true,
+        successMessage: `Серия сохранена. Создано ${records.length} занятий по шаблону.`
+      })
     })
   }
 
@@ -1313,19 +1564,25 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
   }
 
   const goToLessonsList = () => {
-    const activeWeekNumbers = getActiveWeekNumbers(formData.weeks, formData.startWeek, formData.skipWeeks)
-    if (!activeWeekNumbers.length) {
-      setValidationState({ isValid: false, errors: ['Выбранный шаблон недель не даёт ни одного занятия'] })
-      setOperationMessage('Проверьте стартовую неделю и интервал пропуска')
-      return
-    }
-
-    const { series, records } = buildLessonsFromTemplate(lessonRecords)
-    setSeriesLessons(series)
-    setLessonRecords(records)
     setCurrentStep('list')
     setOperationMessage('')
     setValidationState(null)
+  }
+
+  const persistLessonList = (nextRecords: LessonRecord[], successMessage: string) => {
+    setLessonRecords(nextRecords)
+    if (!isEditMode || !editSeriesId) return
+
+    startTransition(async () => {
+      const saved = await saveSeriesRecords(nextRecords, {
+        reloadAfterEdit: true,
+        successMessage
+      })
+
+      if (!saved) {
+        await reloadLessonsFromDatabase()
+      }
+    })
   }
 
   const addLessonRecord = (record: Omit<LessonRecord, 'id'>) => {
@@ -1333,8 +1590,7 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
       ...record,
       id: Date.now().toString()
     }
-    setLessonRecords(prev => [...prev, newRecord])
-    showNotification('Занятие добавлено')
+    persistLessonList([...lessonRecords, newRecord], 'Занятие добавлено')
   }
 
   const handleAddLessonSubmit = (lessonData: LessonData) => {
@@ -1346,6 +1602,7 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
       lessonType: lessonData.lessonType,
       prepods: lessonData.prepods,
       auditoriya: lessonData.auditoriya,
+      roomId: lessonData.roomId ?? null,
       groups: lessonData.groups
     }
     
@@ -1360,16 +1617,15 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
   }
 
   const updateLessonRecord = (id: string, record: Omit<LessonRecord, 'id'>) => {
-    setLessonRecords(prev => prev.map(item => 
+    const nextRecords = lessonRecords.map(item =>
       item.id === id ? { ...record, id } : item
-    ))
+    )
+    persistLessonList(nextRecords, 'Занятие обновлено')
     setEditingLesson(null)
-    showNotification('Занятие обновлено')
   }
 
   const deleteLessonRecord = (id: string) => {
-    setLessonRecords(prev => prev.filter(item => item.id !== id))
-    showNotification('Занятие удалено')
+    persistLessonList(lessonRecords.filter(item => item.id !== id), 'Занятие удалено')
   }
 
   // Функция преобразования ScheduleFormData в SeriesData
@@ -1394,7 +1650,8 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
       auditoriya: formData.auditoriya,
       prepods: formData.prepods,
       prepodIds: formData.prepodIds,
-      typeBusiness: formData.typeBusiness
+      typeBusiness: formData.typeBusiness,
+      formEducId: seriesCtx.formEducId ?? null
     };
   };
 
@@ -1428,90 +1685,13 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
     }
   }
 
-  const handleSaveSeries = async () => {
-    const normalizedLessonRecords = applyTemplateFieldsToRecords(lessonRecords)
-    const templatePayload = buildTemplatePayload()
-
-    if (normalizedLessonRecords.length === 0) {
-      setOperationMessage('Нет занятий для сохранения')
-      return
-    }
-
-    startTransition(async () => {
-      try {
-        const seriesData = convertToSeriesData(formData);
-        if (isEditMode && editSeriesId) {
-          const result = await saveSeriesEdits(editSeriesId, {
-            series: {
-              id: editSeriesId,
-              name: `${formData.subject} - ${formData.lessonType}`,
-              subject: formData.subject,
-              course: formData.course,
-              year: formData.year,
-              semester: formData.semester,
-              lessonType: formData.lessonType,
-              hours: formData.hours,
-              timetableId: seriesCtx.timetableId ?? null,
-              educPlanId: formData.educPlanId ?? null,
-              facultetId: formData.facultetId,
-              typeBusinessId: formData.typeBusiness,
-              kursNumber: Number.parseInt(formData.course.replace(/\D/g, ''), 10) || null,
-              academicYearStart: Number.parseInt(formData.year.split('-')[0], 10) || null,
-              semestr: formData.semester === 'Осенний' ? 1 : formData.semester === 'Весенний' ? 2 : null,
-              subjectId: formData.subjectId ?? null,
-              audiences: [...formData.audiences],
-              groups: [...formData.groups],
-              groupIds: [...formData.groupIds],
-              weeksCount: formData.weeks,
-              startDate: templatePayload.startDate,
-              endDate: templatePayload.endDate,
-              bellScheduleId: selectedBellSchedule,
-              startWeek: templatePayload.startWeek,
-              skipWeeks: templatePayload.skipWeeks,
-              prepods: [...formData.prepods],
-              prepodIds: [...formData.prepodIds]
-            },
-            lessons: normalizedLessonRecords,
-            templateSlots: templatePayload.slots
-          })
-
-          if (result.success) {
-            setLessonRecords(normalizedLessonRecords)
-            setOperationMessage(result.message)
-            showNotification('Изменения серии сохранены')
-            setTimeout(() => {
-              router.replace(`/schedule/series/${editSeriesId}`)
-            }, 1200)
-          } else {
-            setOperationMessage('Ошибка сохранения: ' + result.message)
-          }
-          return
-        }
-
-        const result = await saveSeriesToDatabase(seriesData, normalizedLessonRecords, templatePayload)
-        
-        if (result.success) {
-          setOperationMessage(result.message)
-          showNotification('Серия успешно сохранена в базу данных!')
-          
-          // Через 3 секунды перенаправляем на список серий
-          setTimeout(() => {
-            window.location.href = '/schedule/series'
-          }, 3000)
-          
-        } else {
-          setOperationMessage('Ошибка сохранения: ' + result.message)
-        }
-        
-      } catch (error) {
-        setOperationMessage('Ошибка при сохранении серии: ' + (error instanceof Error ? error.message : 'Неизвестная ошибка'))
-      }
-    })
-  }
-
   const handleDeleteSeries = () => {
     if (!editSeriesId) return
-    if (!window.confirm('Удалить серию занятий? Это действие нельзя отменить.')) return
+    setIsDeleteSeriesAlertOpen(true)
+  }
+
+  const confirmDeleteSeries = () => {
+    if (!editSeriesId) return
 
     startDeleteTransition(async () => {
       const result = await deleteSeries(editSeriesId)
@@ -1520,6 +1700,7 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
         return
       }
 
+      setIsDeleteSeriesAlertOpen(false)
       showNotification('Серия удалена')
       setTimeout(() => {
         router.push('/schedule/series')
@@ -1550,13 +1731,19 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
   return (
     <div className="flex min-h-screen flex-col bg-white text-[#020817]">
       <AppHeader />
-      <main className="mx-auto w-full max-w-[1120px] flex-1 px-4 pb-8">
+      <main className="mx-auto w-full max-w-[1120px] flex-1 px-5 pb-8">
         {/* Навигация */}
-        <div className="mb-4 flex items-start justify-between gap-4 py-6">
+        <div className="mb-4 flex items-start justify-between gap-4 pt-6 pb-3">
           <div>
-            <h1 className="text-2xl font-bold leading-8 text-black">
-              {isEditMode ? 'Редактирование шаблона серии' : 'Создание серии занятий'}
-            </h1>
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-2">
+              <h1 className="text-2xl font-bold leading-8 text-black">
+                {isEditMode ? 'Редактор серии' : 'Создание серии занятий'}
+              </h1>
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="text-xs uppercase tracking-wider text-[#64748b]">Расписание</span>
+                <span className="text-sm font-semibold text-[#020817]">{timetableName ?? '—'}</span>
+              </div>
+            </div>
             <p className="mt-1 text-sm text-[#64748b]">
               Факультет:{' '}
               <span className="font-semibold text-[#020817]">{formData.facultet}</span>
@@ -1573,9 +1760,10 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
 
         {/* Главный заголовок */}
         {/* Строка выбора подплана */}
-        <div className={`${cardClassName} mb-3 px-4 py-2`}>
-          <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-[#020817]">
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+        <div className="mb-3 flex items-stretch gap-3">
+        <div className={`${cardClassName} min-h-10 flex-1 px-4 py-2`}>
+          <div className="flex min-h-8 flex-wrap items-center gap-3 text-sm text-[#020817]">
+            <div className="flex flex-wrap items-center gap-x-7 gap-y-2">
               <div>
                 <span className="font-semibold text-[#64748b]">Учебный план:</span>{' '}
                 <span className="font-semibold text-[#020817]">{seriesCtx.educPlanName ?? '—'}</span>
@@ -1609,45 +1797,32 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
             )}
             </div>
             </div>
-            {isEditMode ? (
-              <button
-                type="button"
-                onClick={handleDeleteSeries}
-                disabled={isDeletePending}
-                className={secondaryButtonClassName}
-              >
-                {isDeletePending ? 'Удаление...' : 'Удалить серию'}
-              </button>
-            ) : null}
           </div>
+        </div>
+        {isEditMode ? (
+          <button
+            type="button"
+            onClick={handleDeleteSeries}
+            disabled={isDeletePending}
+            className={`${secondaryButtonClassName} min-w-[132px] self-stretch`}
+          >
+            {isDeletePending ? 'Удаление...' : 'Удалить серию'}
+          </button>
+        ) : null}
         </div>
 
         {/* Информационная строка */}
         <div className={`${cardClassName} mb-3 px-4 py-2`}>
           <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
             <div className="flex flex-wrap items-center gap-1 text-[#020817]">
-              <span className="rounded-md bg-[#f8fafc] px-2 py-1">Год обучения: {formatAcademicYear(yearStudy)}</span>
-              <span className="rounded-md bg-[#f8fafc] px-2 py-1">Семестр: {formatSemestr(seriesCtx.semestr)}</span>
-              <span className="rounded-md bg-[#f8fafc] px-2 py-1">Курс: {formData.course}</span>
-              <span className="rounded-md bg-[#f8fafc] px-2 py-1">Тип: {formatTypeBusiness()}</span>
-              <span className="rounded-md bg-[#f8fafc] px-2 py-1">Форма: {formatFormEduc()}</span>
+              <span className="rounded-md bg-[#f8fafc] px-2 py-1">Год обучения: <span className="font-medium">{formatAcademicYear(yearStudy)}</span></span>
+              <span className="rounded-md bg-[#f8fafc] px-2 py-1">Семестр: <span className="font-medium">{formatSemestr(seriesCtx.semestr)}</span></span>
+              <span className="rounded-md bg-[#f8fafc] px-2 py-1">Курс: <span className="font-medium">{formData.course}</span></span>
+              <span className="rounded-md bg-[#f8fafc] px-2 py-1">Тип: <span className="font-medium">{formatTypeBusiness()}</span></span>
+              <span className="rounded-md bg-[#f8fafc] px-2 py-1">Форма: <span className="font-medium">{formatFormEduc()}</span></span>
             </div>
 
             <div className="ml-auto flex flex-wrap items-center justify-end gap-1 text-right text-[#020817]">
-              <span className="text-[#64748b]">Даты серии:</span>
-              {isTermDatesLoading ? (
-                <span className="text-[#64748b]">загрузка…</span>
-              ) : termDates?.success ? (
-                <>
-                  <span className="font-medium">{termDates.startDate}</span>
-                  <span className="text-[#64748b]">—</span>
-                  <span className="font-medium">{termDates.endDate}</span>
-                </>
-              ) : termDates && !termDates.success ? (
-                <span className="text-red-600">{termDates.message}</span>
-              ) : (
-                <span className="text-[#64748b]">—</span>
-              )}
               <span className="rounded-md border border-[#e2e8f0] bg-[#f8fafc] px-2 py-1">{formData.weeks} недель</span>
             </div>
           </div>
@@ -1695,6 +1870,8 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
           </div>
         ) : null}
 
+        {currentStep === 'template' ? (
+          <>
         {/* Предмет, тип занятия, преподаватели и группы */}
         <div className={`${cardClassName} mb-3 p-3`}>
           {/* Первая строка: Предмет, тип занятия и нагрузка */}
@@ -1868,34 +2045,33 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
           </div>
         </div>
 
-        {/* Сетка расписания или серии занятий или список */}
-        {currentStep === 'template' ? (
+        {/* Сетка расписания */}
           <div className={`${cardClassName} p-3`}>
             {/* Схема звонков и кнопка Далее в одной строке */}
-            <div className="flex justify-between items-center mb-3">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="mb-3 flex items-start justify-between gap-3">
+              <div className="flex min-w-0 flex-nowrap items-center gap-4">
                 <BellScheme
                   selectedSchedule={selectedBellSchedule}
                   onScheduleChange={setSelectedBellSchedule}
                 />
-                <label className="flex items-center gap-2 rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-sm text-[#020817] shadow-sm">
-                  <span>Стартовая неделя</span>
+                <label className="flex items-center gap-2 text-sm text-[#020817]">
+                  <span className="font-semibold leading-4">Стартовая<br />неделя</span>
                   <input
                     type="number"
                     min={1}
                     max={Math.max(1, formData.weeks)}
                     value={formData.startWeek}
                     onChange={(e) => handleStartWeekChange(e.target.value)}
-                    className="w-20 rounded-md border border-[#cbd5e1] px-2 py-1 text-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
+                    className="h-[34px] w-[52px] rounded-md border border-[#cbd5e1] bg-white px-2 text-sm shadow-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
                     aria-label="Стартовая неделя"
                   />
                 </label>
-                <label className="flex items-center gap-2 rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-sm text-[#020817] shadow-sm">
-                  <span>Пропуск</span>
+                <label className="flex items-center gap-2 text-sm text-[#020817]">
+                  <span className="font-semibold leading-4">Пропуск</span>
                   <select
                     value={formData.skipWeeks}
                     onChange={(e) => handleSkipWeeksChange(e.target.value)}
-                    className="cursor-pointer rounded-md border border-[#cbd5e1] px-2 py-1 text-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
+                    className="h-[34px] w-[154px] cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-2 text-sm shadow-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
                     aria-label="Количество пропускаемых недель"
                   >
                     {SKIP_WEEKS_OPTIONS.map((option) => (
@@ -1906,21 +2082,23 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
                   </select>
                 </label>
               </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={goToLessonsList}
-                  className={secondaryButtonClassName}
-                >
-                  Перейти к списку
-                </button>
+              <div className="flex shrink-0 gap-2">
+                {isEditMode ? (
+                  <button
+                    type="button"
+                    onClick={goToLessonsList}
+                    className={`${secondaryButtonClassName} min-w-[148px]`}
+                  >
+                    Список занятий
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={generateSchedule}
                   disabled={isPending}
-                  className={primaryButtonClassName}
+                  className={`${primaryButtonClassName} min-w-[162px]`}
                 >
-                  {isPending ? (isEditMode ? 'Обновление...' : 'Создание...') : (isEditMode ? 'Применить шаблон' : 'Создать серию')}
+                  {isPending ? 'Сохранение...' : 'Сохранить'}
                 </button>
               </div>
             </div>
@@ -1932,12 +2110,14 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
               onOpenAuditoriumModal={openAuditoriumModal}
             />
           </div>
-        ) : currentStep === 'list' ? (
+          </>
+        ) : (
           // Список занятий для редактирования
           <LessonsTable
             lessons={lessonRecords}
             selectedGroups={formData.groups}
             groupStudentCounts={formData.groupStudentCounts}
+            plannedHours={formData.hours}
             onEdit={(lesson) => {
               setEditingLesson(lesson)
               setIsAddLessonPickerOpen(true)
@@ -1945,9 +2125,8 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
             onDelete={deleteLessonRecord}
             onAdd={() => setIsAddLessonPickerOpen(true)}
             onBackToTemplate={() => setCurrentStep('template')}
-            onSaveSeries={handleSaveSeries}
           />
-        ) : null}
+        )}
 
         {/* SubjectPicker */}
         <SubjectPicker
@@ -2041,6 +2220,18 @@ export default function SeriesEditor({ mode, seriesId = null }: SeriesEditorProp
         onClose={handleAuditoriumModalClose}
         onSelect={handleAuditoriumSelect}
         facultyId={formData.facultetId}
+      />
+
+      <Alert
+        isOpen={isDeleteSeriesAlertOpen}
+        title="Удалить серию?"
+        message={`Серия "${formData.subject || 'Без названия'} - ${formData.lessonType || 'тип занятия'}" и все связанные занятия будут удалены. Это действие нельзя отменить.`}
+        type="danger"
+        confirmText="Удалить серию"
+        cancelText="Отмена"
+        isPending={isDeletePending}
+        onConfirm={confirmDeleteSeries}
+        onCancel={() => setIsDeleteSeriesAlertOpen(false)}
       />
 
       {/* Компоненты уведомлений */}

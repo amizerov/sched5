@@ -40,13 +40,13 @@ export default function BellScheme({
 }: BellSchemeProps) {
   return (
     <div className={`flex items-center gap-2 ${className}`}>
-      <label className="text-sm font-medium text-gray-700">
-        Схема звонков:
+      <label className="text-sm font-semibold leading-4 text-[#020817]">
+        Схема<br />звонков:
       </label>
       <select
         value={selectedSchedule}
         onChange={(e) => onScheduleChange(Number.parseInt(e.target.value, 10) || 1)}
-        className="px-2 py-1.5 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm cursor-pointer"
+        className="h-[34px] w-[160px] cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-2 text-sm text-[#020817] shadow-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
       >
         {BELL_SCHEDULES.map(schedule => (
           <option key={schedule.id} value={schedule.id}>

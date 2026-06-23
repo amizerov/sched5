@@ -4,7 +4,6 @@ import { getDbPool } from '@/lib/db';
 import { syncSeriesAudiences } from '@/lib/audiences'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata';
 import { getSubjects } from '@/lib/subjects';
-import { resolveRoomIdByLabel } from '@/lib/rooms';
 import sql from 'mssql';
 
 export type TermDatesResult =
@@ -114,6 +113,7 @@ export interface SeriesData {
   prepods: string[]
   prepodIds?: Array<number | null>  // ID преподавателей по тем же индексам, что и prepods
   typeBusiness: number
+  formEducId?: number | null
 }
 
 export interface SeriesLesson {
@@ -135,6 +135,7 @@ export interface LessonRecord {
   lessonType: string
   prepods: string[]
   auditoriya: string
+  roomId?: number | null
   groups: string[]
 }
 
@@ -390,6 +391,11 @@ function findTemplateSlotForLesson(
 }
 
 function resolveRoomIdForLesson(lesson: LessonRecord, templateSlots: SeriesTemplateSlot[] | null | undefined): number {
+  const lessonRoomId = lesson.roomId == null ? NaN : Number(lesson.roomId)
+  if (Number.isFinite(lessonRoomId) && lessonRoomId > 0) {
+    return Math.trunc(lessonRoomId)
+  }
+
   const exactSlot = findTemplateSlotForLesson(lesson, templateSlots)
   const normalizedRoomId = exactSlot?.roomId == null ? NaN : Number(exactSlot.roomId)
 
@@ -677,27 +683,13 @@ export async function enrichTemplateSlotsWithResolvedRooms(
 ): Promise<SeriesTemplateSlot[]> {
   const normalizedSlots = normalizeTemplateSlots(slots)
 
-  return Promise.all(
-    normalizedSlots.map(async (slot) => {
-      const normalizedRoomId = slot.roomId == null ? NaN : Number(slot.roomId)
-      if (Number.isFinite(normalizedRoomId) && normalizedRoomId > 0) {
-        return {
-          ...slot,
-          roomId: Math.trunc(normalizedRoomId)
-        }
-      }
-
-      const resolvedRoomId = await resolveRoomIdByLabel(slot.auditoriya, facultetId ?? undefined)
-      if (!resolvedRoomId && slot.auditoriya) {
-        throw new Error(`Не удалось определить room_id для аудитории "${slot.auditoriya}"`)
-      }
-
-      return {
-        ...slot,
-        roomId: resolvedRoomId
-      }
-    })
-  )
+  return normalizedSlots.map((slot) => {
+    const normalizedRoomId = slot.roomId == null ? NaN : Number(slot.roomId)
+    return {
+      ...slot,
+      roomId: Number.isFinite(normalizedRoomId) && normalizedRoomId > 0 ? Math.trunc(normalizedRoomId) : null
+    }
+  })
 }
 
 export async function syncSeriesTemplate(
@@ -999,6 +991,11 @@ export async function saveSeriesToDatabase(
       if (metadataColumns.typeBusinessId) {
         seriesMetaReq.input('type_business_id', sql.Int, seriesData.typeBusiness)
         seriesAssignments.push('type_business_id = @type_business_id')
+      }
+
+      if (metadataColumns.formEducId) {
+        seriesMetaReq.input('form_educ_id', sql.Int, seriesData.formEducId ?? null)
+        seriesAssignments.push('form_educ_id = @form_educ_id')
       }
 
       if (metadataColumns.educYearStart) {

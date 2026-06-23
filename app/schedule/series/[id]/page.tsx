@@ -6,8 +6,15 @@ function parseId(value: string): number {
   return Number.isFinite(parsed) ? parsed : NaN
 }
 
-export default async function EditSeriesPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function EditSeriesPage({
+  params,
+  searchParams
+}: {
+  params: Promise<{ id: string }>
+  searchParams?: Promise<{ view?: string }>
+}) {
   const { id } = await params
+  const query = searchParams ? await searchParams : {}
   const seriesId = String(id ?? '').trim()
   const numericId = parseId(seriesId)
 
@@ -15,5 +22,5 @@ export default async function EditSeriesPage({ params }: { params: Promise<{ id:
     notFound()
   }
 
-  return <SeriesEditor mode="edit" seriesId={seriesId} />
+  return <SeriesEditor mode="edit" seriesId={seriesId} initialStep={query.view === 'list' ? 'list' : 'template'} />
 }

@@ -28,6 +28,7 @@ export interface SeriesEditorData {
     subPlanId?: number | null
     subPlanName?: string | null
     typeBusinessId?: number | null
+    formEducId?: number | null
     facultetId?: number | null
     kursNumber?: number | null
     academicYearStart?: number | null
@@ -95,6 +96,11 @@ function findTemplateSlotForLesson(
 }
 
 function resolveRoomIdForLesson(lesson: LessonRecord, templateSlots: SeriesTemplateSlot[] | null | undefined): number {
+  const lessonRoomId = lesson.roomId == null ? NaN : Number(lesson.roomId)
+  if (Number.isFinite(lessonRoomId) && lessonRoomId > 0) {
+    return Math.trunc(lessonRoomId)
+  }
+
   const exactSlot = findTemplateSlotForLesson(lesson, templateSlots)
   const normalizedRoomId = exactSlot?.roomId == null ? NaN : Number(exactSlot.roomId)
 
@@ -310,6 +316,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
           ${metadataColumns.subPlanId ? 's.subplan_id     AS subplan_id,' : 'CAST(NULL AS INT) AS subplan_id,'}
           ${metadataColumns.kurs ? 's.kurs          AS kurs_number,' : 'CAST(NULL AS INT) AS kurs_number,'}
           ${metadataColumns.typeBusinessId ? 's.type_business_id AS type_business_id,' : 'CAST(NULL AS INT) AS type_business_id,'}
+          ${metadataColumns.formEducId ? 's.form_educ_id AS form_educ_id,' : 'CAST(NULL AS INT) AS form_educ_id,'}
           ${metadataColumns.educYearStart ? 's.educ_year_start  AS educ_year_start,' : 'CAST(NULL AS INT) AS educ_year_start,'}
           t.facultet_id  AS facultet_id,
           t.academic_year AS academic_year,
@@ -395,6 +402,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
     const subPlanId = row.subplan_id == null ? null : Number(row.subplan_id)
     const kursNumber = row.kurs_number == null ? null : Number(row.kurs_number)
     const typeBusinessId = row.type_business_id == null ? null : Number(row.type_business_id)
+    const formEducId = row.form_educ_id == null ? null : Number(row.form_educ_id)
     const academicYearStartFromSeries = row.educ_year_start == null ? null : Number(row.educ_year_start)
 
     let subPlanName: string | null = null
@@ -719,12 +727,14 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         lessonType: classTypeLabel(r.classType_id == null ? classTypeId : Number(r.classType_id)),
         prepods: prepodsBySchedule.get(String(r.id)) ?? [],
         auditoriya: r.room_id == null ? '' : `Ауд. #${r.room_id}`,
+        roomId: r.room_id == null ? null : Number(r.room_id),
         groups: []
       }
 
       const templateSlot = findTemplateSlotForLesson(lesson, templateSlots)
       if (templateSlot?.auditoriya) {
         lesson.auditoriya = templateSlot.auditoriya
+        lesson.roomId = templateSlot.roomId ?? lesson.roomId ?? null
       }
 
       return lesson
@@ -746,6 +756,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         subPlanId: Number.isFinite(subPlanId as number) ? (subPlanId as number) : null,
         subPlanName,
         typeBusinessId: Number.isFinite(typeBusinessId as number) ? (typeBusinessId as number) : null,
+        formEducId: Number.isFinite(formEducId as number) ? (formEducId as number) : null,
         facultetId: facultyId,
         kursNumber: Number.isFinite(kursNumber as number) ? (kursNumber as number) : null,
         academicYearStart,
@@ -787,6 +798,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         subPlanId: null,
         subPlanName: null,
         typeBusinessId: null,
+        formEducId: null,
         kursNumber: null,
         academicYearStart: null,
         semestr: null,
@@ -857,6 +869,11 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
     if (metadataColumns.typeBusinessId) {
       updateSeriesReq.input('type_business_id', sql.Int, data.series.typeBusinessId ?? null)
       optionalAssignments.push('type_business_id = COALESCE(@type_business_id, type_business_id)')
+    }
+
+    if (metadataColumns.formEducId) {
+      updateSeriesReq.input('form_educ_id', sql.Int, data.series.formEducId ?? null)
+      optionalAssignments.push('form_educ_id = COALESCE(@form_educ_id, form_educ_id)')
     }
 
     if (metadataColumns.educYearStart) {

@@ -33,12 +33,12 @@ export default function ScheduleGrid({
     <div className="overflow-x-auto">
       <div className="min-w-full">
         {/* Заголовок таблицы */}
-        <div className="grid grid-cols-7 gap-1 mb-2">
-          <div className="text-center font-medium text-gray-700 py-1 text-sm">
+        <div className="mb-2 grid grid-cols-[150px_repeat(6,minmax(0,1fr))] gap-1">
+          <div className="py-1 text-center text-sm font-semibold text-[#020817]">
             Пара / Время
           </div>
           {DAYS.map((day) => (
-            <div key={day} className="text-center font-medium text-gray-700 py-1 text-sm">
+            <div key={day} className="py-1 text-center text-sm font-semibold text-[#020817]">
               {day}
             </div>
           ))}
@@ -46,10 +46,10 @@ export default function ScheduleGrid({
 
         {/* Строки с парами */}
         {SLOTS.map((slot, slotIndex) => (
-          <div key={slotIndex} className="grid grid-cols-7 gap-1 mb-1">
-            <div className="text-center py-1.5 bg-gray-50 font-medium text-gray-700 rounded text-sm">
+          <div key={slotIndex} className="mb-1 grid grid-cols-[150px_repeat(6,minmax(0,1fr))] gap-1">
+            <div className="rounded bg-[#f8fafc] py-1.5 text-center text-sm font-semibold text-[#020817]">
               <div>{slot} пара</div>
-              <div className="text-xs text-gray-500">
+              <div className="text-xs font-normal text-[#475569]">
                 {timeSlots[slotIndex].startTime}-{timeSlots[slotIndex].endTime}
               </div>
             </div>
@@ -58,25 +58,25 @@ export default function ScheduleGrid({
               return (
                 <div
                   key={`${dayIndex}-${slotIndex}`}
-                  className={`h-12 rounded border-2 transition-colors p-1 ${
+                  className={`h-[47px] rounded border-2 p-1 transition-colors ${
                     slotData.isSelected
-                      ? 'bg-gray-500 border-gray-600 text-white'
-                      : 'bg-white border-gray-200 hover:border-gray-300 hover:bg-gray-50'
+                      ? 'border-[#475569] bg-[#475569] text-white'
+                      : 'border-[#e2e8f0] bg-white hover:border-[#cbd5e1] hover:bg-[#f8fafc]'
                   }`}
                 >
                   {!slotData.isSelected ? (
                     <button
                       onClick={() => onOpenAuditoriumModal(dayIndex, slotIndex)}
-                      className="w-full h-full flex items-center justify-center text-gray-400 hover:text-gray-500 cursor-pointer"
+                      className="flex h-full w-full cursor-pointer items-center justify-center text-[#94a3b8] hover:text-[#64748b]"
                     >
                       +
                     </button>
                   ) : (
-                    <div className="h-full relative">
+                    <div className="relative h-full">
                       {/* Кнопка удаления поверх */}
                       <button
                         onClick={() => onToggleSlot(dayIndex, slotIndex)}
-                        className="absolute top-0 right-0 w-4 h-4 bg-red-500 hover:bg-red-600 text-white rounded-full text-xs flex items-center justify-center cursor-pointer z-10 transform translate-x-1 -translate-y-1"
+                        className="absolute right-0 top-0 z-10 flex h-4 w-4 -translate-y-1 translate-x-1 cursor-pointer items-center justify-center rounded-full bg-red-500 text-xs text-white hover:bg-red-600"
                         style={{ fontSize: '8px', lineHeight: '1' }}
                       >
                         ✕
@@ -88,10 +88,10 @@ export default function ScheduleGrid({
                           e.stopPropagation()
                           onOpenAuditoriumModal(dayIndex, slotIndex)
                         }}
-                        className="w-full h-full flex items-center justify-center bg-white text-gray-800 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer rounded border shadow-sm"
+                        className="flex h-full w-full cursor-pointer items-center justify-center rounded border border-[#020817] bg-white text-[#020817] shadow-sm hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]"
                         title={slotData.auditoriya ? `Аудитория: ${slotData.auditoriya}` : 'Выберите аудиторию'}
                       >
-                        <span className="text-xs font-medium truncate px-1">
+                        <span className="truncate px-1 text-xs font-semibold">
                           {slotData.auditoriya || 'Выбрать аудиторию'}
                         </span>
                       </button>

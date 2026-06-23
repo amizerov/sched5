@@ -13,6 +13,7 @@ export interface LessonData {
   lessonType: string;
   prepods: string[];
   auditoriya: string;
+  roomId?: number | null;
   groups: string[];
 }
 
@@ -82,6 +83,7 @@ export default function LessonPicker({
     lessonType: editingLesson?.lessonType || fixedLessonType || 'Лекция',
     prepods: editingLesson?.prepods || [],
     auditoriya: editingLesson?.auditoriya || '',
+    roomId: editingLesson?.roomId ?? null,
     groups: editingLesson?.groups || fixedGroups || []
   }));
   
@@ -132,6 +134,7 @@ export default function LessonPicker({
         lessonType: fixedLessonType || editingLesson.lessonType,
         prepods: editingLesson.prepods,
         auditoriya: editingLesson.auditoriya,
+        roomId: editingLesson.roomId ?? null,
         groups: fixedGroups || editingLesson.groups || []
       });
     } else {
@@ -143,6 +146,7 @@ export default function LessonPicker({
         lessonType: fixedLessonType || 'Лекция',
         prepods: [],
         auditoriya: '',
+        roomId: null,
         groups: fixedGroups || []
       });
     }
@@ -196,9 +200,11 @@ export default function LessonPicker({
   };
 
   const selectRoom = (room: { id?: string | number; value: string }) => {
+    const roomId = room.id == null ? NaN : Number(room.id)
     setFormData(prev => ({
       ...prev,
-      auditoriya: room.value
+      auditoriya: room.value,
+      roomId: Number.isFinite(roomId) && roomId > 0 ? roomId : null
     }));
     setIsRoomPickerOpen(false);
   };

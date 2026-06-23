@@ -7,6 +7,7 @@ import { loadFacultyFromSession, SelectedFaculty } from '@/lib/facultySession'
 import { useSeriesContext } from '../../SeriesContext'
 import {
   getEducPlanSummary,
+  getPlanLoadItems,
   getSelectedSubPlanSummary,
   getSeriesList,
   getTimetablesByFaculty,
@@ -15,6 +16,7 @@ import {
 
 interface SeriesSummary {
   id: string
+  subjectId: number | null
   subject: string
   teacherName: string
   year: string
@@ -127,8 +129,29 @@ function formatOptionalName(value: unknown): string {
   return s || '—'
 }
 
+function normalizeSubjectKey(value: string): string {
+  return String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+function makePlanLoadKey(subjectId: number | null | undefined, subjectName: string, classTypeId: number | null | undefined): string {
+  const typeKey = Number.isFinite(Number(classTypeId)) && Number(classTypeId) > 0 ? Number(classTypeId) : 0
+  const subjectKey = Number.isFinite(Number(subjectId)) && Number(subjectId) > 0
+    ? `id:${Number(subjectId)}`
+    : `name:${normalizeSubjectKey(subjectName)}`
+
+  return `${subjectKey}|type:${typeKey}`
+}
+
 function getKursStorageKey(timetableId: number): string {
   return `sched5.timetable.${timetableId}.kurs.v1`
+}
+
+interface PlanLoadSummary {
+  subjectId: number
+  subjectName: string
+  classTypeId: number
+  classTypeName: string
+  hours: number
 }
 
 function AppHeader() {
@@ -198,6 +221,8 @@ export default function SeriesList() {
 
   const [series, setSeries] = useState<SeriesSummary[]>([])
   const [isSeriesLoading, setIsSeriesLoading] = useState(false)
+  const [planLoads, setPlanLoads] = useState<PlanLoadSummary[]>([])
+  const [isPlanLoadsLoading, setIsPlanLoadsLoading] = useState(false)
 
   const [timetables, setTimetables] = useState<TimetableListItem[]>([])
   const [selectedTimetableId, setSelectedTimetableId] = useState<number | null>(null)
@@ -325,12 +350,14 @@ export default function SeriesList() {
       subPlanId: seriesCtx.subPlanId,
       kurs: seriesCtx.kurs,
       typeBusinessId: seriesCtx.typeBusinessId,
+      formEducId: seriesCtx.formEducId,
       academicYearStart: seriesCtx.academicYearStart
     })
       .then((items) => {
         setSeries(
           (items || []).map((s) => ({
             id: s.id,
+            subjectId: s.subjectId ?? null,
             subject: stripLessonTypeFromSeriesName(s.name, s.classTypeId),
             teacherName: formatOptionalName(s.teacherName),
             year: s.academicYear || '—',
@@ -348,7 +375,47 @@ export default function SeriesList() {
         setSeries([])
       })
       .finally(() => setIsSeriesLoading(false))
-  }, [selectedFaculty, selectedTimetableId, seriesCtx.educPlanId, seriesCtx.subPlanId, seriesCtx.kurs, seriesCtx.typeBusinessId, seriesCtx.academicYearStart])
+  }, [selectedFaculty, selectedTimetableId, seriesCtx.educPlanId, seriesCtx.subPlanId, seriesCtx.kurs, seriesCtx.typeBusinessId, seriesCtx.formEducId, seriesCtx.academicYearStart])
+
+  useEffect(() => {
+    if (
+      !selectedFaculty ||
+      !seriesCtx.educPlanId ||
+      !seriesCtx.academicYearStart ||
+      !seriesCtx.kurs ||
+      !seriesCtx.semestr
+    ) {
+      setPlanLoads([])
+      return
+    }
+
+    setIsPlanLoadsLoading(true)
+    getPlanLoadItems({
+      facultyId: selectedFaculty.id,
+      educPlanId: seriesCtx.educPlanId,
+      subPlanId: seriesCtx.subPlanId,
+      academicYearStart: seriesCtx.academicYearStart,
+      kurs: seriesCtx.kurs,
+      semestr: seriesCtx.semestr,
+      formEducId: seriesCtx.formEducId,
+      typeBusinessId: seriesCtx.typeBusinessId
+    })
+      .then((items) => setPlanLoads(items || []))
+      .catch((error) => {
+        console.error('Failed to load plan loads', error)
+        setPlanLoads([])
+      })
+      .finally(() => setIsPlanLoadsLoading(false))
+  }, [
+    selectedFaculty,
+    seriesCtx.academicYearStart,
+    seriesCtx.educPlanId,
+    seriesCtx.formEducId,
+    seriesCtx.kurs,
+    seriesCtx.semestr,
+    seriesCtx.subPlanId,
+    seriesCtx.typeBusinessId
+  ])
 
   if (isLoading) {
     return (
@@ -413,18 +480,38 @@ export default function SeriesList() {
     return `ID: ${seriesCtx.educPlanId}`
   })()
 
-  const totalPlanHours = series.reduce((sum, item) => {
-    return Number.isFinite(item.planHours) ? sum + (item.planHours ?? 0) : sum
+  const seriesActualByPlanKey = series.reduce((map, item) => {
+    const key = makePlanLoadKey(item.subjectId, item.subject, item.lessonType === '—' ? null : (
+      item.lessonType === 'Лекция' ? 1 :
+      item.lessonType === 'Семинар' ? 2 :
+      item.lessonType === 'Лабораторная работа' ? 3 :
+      item.lessonType === 'Практикум' ? 4 :
+      item.lessonType === 'Зачет' ? 5 :
+      item.lessonType === 'Экзамен' ? 6 : null
+    ))
+    const current = map.get(key) ?? 0
+    map.set(key, current + (Number.isFinite(item.actualPlannedHours) ? item.actualPlannedHours ?? 0 : 0))
+    return map
+  }, new Map<string, number>())
+
+  const totalPlanHours = planLoads.reduce((sum, item) => sum + item.hours, 0)
+  const totalActualHours = planLoads.reduce((sum, item) => {
+    const key = makePlanLoadKey(item.subjectId, item.subjectName, item.classTypeId)
+    const actual = seriesActualByPlanKey.get(key) ?? 0
+    return sum + Math.min(item.hours, actual)
   }, 0)
-  const totalActualHours = series.reduce((sum, item) => {
-    return Number.isFinite(item.actualPlannedHours) ? sum + (item.actualPlannedHours ?? 0) : sum
+  const coveredPlanItems = planLoads.reduce((sum, item) => {
+    const key = makePlanLoadKey(item.subjectId, item.subjectName, item.classTypeId)
+    return sum + ((seriesActualByPlanKey.get(key) ?? 0) > 0 ? 1 : 0)
   }, 0)
   const fillPercent = totalPlanHours > 0 ? Math.round((totalActualHours / totalPlanHours) * 100) : null
   const fillBarPercent = fillPercent == null ? 0 : Math.max(0, Math.min(100, fillPercent))
   const fillLabel =
-    fillPercent == null
-      ? 'нет данных по часам'
-      : `${formatHours(totalActualHours)} / ${formatHours(totalPlanHours)} ч (${fillPercent}%)`
+    isPlanLoadsLoading
+      ? 'загрузка плана…'
+      : fillPercent == null
+        ? 'нет данных по плану'
+        : `${formatHours(totalActualHours)} / ${formatHours(totalPlanHours)} ч (${fillPercent}%)`
 
   const newSeriesHref = '/schedule/series/new'
 
@@ -540,7 +627,9 @@ export default function SeriesList() {
               <div>
                 <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Заполнение</span>
                 <span className="text-sm font-semibold text-[#020817]">{fillLabel}</span>
-                <span className="ml-2 text-xs text-[#64748b]">серий: {series.length}</span>
+                <span className="ml-2 text-xs text-[#64748b]">
+                  позиций: {coveredPlanItems}/{planLoads.length} · серий: {series.length}
+                </span>
               </div>
               <div className="h-2 w-full max-w-[220px] overflow-hidden rounded-full bg-[#e2e8f0]">
                 <div className="h-full rounded-full bg-[#3b7fb3]" style={{ width: `${fillBarPercent}%` }} />

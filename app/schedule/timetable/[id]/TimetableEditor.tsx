@@ -6,6 +6,7 @@ import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import type { TimetableDetails } from '../actions'
 import { deleteTimetable, getTermDates, updateTimetable } from '../actions'
 import { EducPlansTable } from '../components/educplans'
+import Alert from '@/components/Alert'
 import {
   getCurrentAcademicYearStart,
   parseAcademicYearStart,
@@ -39,6 +40,7 @@ export default function TimetableEditorClient(props: {
   const { state: seriesContext } = useSeriesContext()
   const [isPending, startTransition] = useTransition()
   const [message, setMessage] = useState<string>('')
+  const [isDeleteAlertOpen, setIsDeleteAlertOpen] = useState(false)
 
   const initialState = useMemo<TimetableFormState>(() => ({
     name: props.timetable.name,
@@ -152,7 +154,10 @@ export default function TimetableEditorClient(props: {
   }
 
   const remove = () => {
-    if (!window.confirm('Удалить расписание? Это действие нельзя отменить.')) return
+    setIsDeleteAlertOpen(true)
+  }
+
+  const confirmRemove = () => {
     setMessage('')
     startTransition(async () => {
       const res = await deleteTimetable(props.timetable.id)
@@ -160,6 +165,7 @@ export default function TimetableEditorClient(props: {
         setMessage(res.message || 'Ошибка удаления')
         return
       }
+      setIsDeleteAlertOpen(false)
       router.push('/schedule/timetable')
     })
   }
@@ -196,6 +202,18 @@ export default function TimetableEditorClient(props: {
         kurs={kurs}
         setKurs={setKurs}
         selectedEducPlanId={form.educPlanId}
+      />
+
+      <Alert
+        isOpen={isDeleteAlertOpen}
+        title="Удалить расписание?"
+        message={`Расписание "${form.name || props.timetable.name}" будет удалено. Это действие нельзя отменить.`}
+        type="danger"
+        confirmText="Удалить"
+        cancelText="Отмена"
+        isPending={isPending}
+        onConfirm={confirmRemove}
+        onCancel={() => setIsDeleteAlertOpen(false)}
       />
     </section>
   )
