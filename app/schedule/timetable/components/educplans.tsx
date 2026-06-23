@@ -394,7 +394,7 @@ export function EducPlansTable(props: {
 									{mode === 'series' && activePlan?.id === p.id ? (
 										<tr className="bg-white">
 											<td className="px-4 pb-4 pt-0" colSpan={5}>
-												<div className="rounded-lg border border-[#e2e8f0] bg-[#fbfdff] p-4">
+												<div className="bg-white">
 													{isSubplansLoading ? (
 														<div className="py-6 text-center">
 															<div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-[#dbeafe] border-b-[#3b7fb3]"></div>

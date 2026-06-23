@@ -45,7 +45,7 @@ function getActualHoursClasses(plan: number | null | undefined, actual: number |
   }
 
   if (plan == null || !Number.isFinite(plan)) {
-    return 'bg-blue-100 text-blue-700'
+    return 'bg-[#3b7fb3]/12 text-[#2f6f9f]'
   }
 
   if (actual === plan) {
@@ -130,6 +130,65 @@ function formatOptionalName(value: unknown): string {
 function getKursStorageKey(timetableId: number): string {
   return `sched5.timetable.${timetableId}.kurs.v1`
 }
+
+function AppHeader() {
+  return (
+    <header className="border-b border-[#e2e8f0] bg-white">
+      <div className="mx-auto flex h-16 w-full max-w-[1120px] items-center justify-between px-4">
+        <div className="flex min-w-0 items-center gap-7">
+          <Link href="/schedule/timetable" className="flex min-w-0 items-center gap-3 rounded-md focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2">
+            <img
+              src="/images/logo/znak-NIVC-110x100.jpg"
+              alt="Логотип НИВЦ МГУ"
+              className="h-10 w-11 object-contain"
+            />
+            <span className="hidden min-w-0 text-sm font-semibold leading-5 text-black sm:block">
+              АИС &quot;Расписание&quot;
+            </span>
+          </Link>
+
+          <nav className="flex items-center gap-1 text-sm font-medium">
+            <Link
+              href="/schedule/timetable"
+              className="rounded-md px-3 py-2 text-[#475569] transition-colors hover:bg-[#f1f5f9] hover:text-[#020817] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
+            >
+              Главная
+            </Link>
+            <Link
+              href="/schedule/audiences"
+              className="rounded-md px-3 py-2 text-[#475569] transition-colors hover:bg-[#f1f5f9] hover:text-[#020817] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
+            >
+              Группы
+            </Link>
+            <Link
+              href="/audfond"
+              className="rounded-md px-3 py-2 text-[#475569] transition-colors hover:bg-[#f1f5f9] hover:text-[#020817] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
+            >
+              Аудитории
+            </Link>
+            <Link
+              href="/educplans"
+              className="rounded-md px-3 py-2 text-[#475569] transition-colors hover:bg-[#f1f5f9] hover:text-[#020817] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
+            >
+              Учебные планы
+            </Link>
+          </nav>
+        </div>
+      </div>
+    </header>
+  )
+}
+
+function AppFooter() {
+  return (
+    <footer className="mx-auto w-full max-w-[1120px] px-4 py-6 text-center text-xs leading-5 text-[#64748b]">
+      © 2025 НИВЦ МГУ имени М.В.Ломоносова
+    </footer>
+  )
+}
+
+const primaryButtonClassName = 'inline-flex h-10 items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
+const secondaryButtonClassName = 'inline-flex h-10 items-center justify-center rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#020817] shadow-sm transition-colors hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
 
 export default function SeriesList() {
   const router = useRouter()
@@ -293,31 +352,37 @@ export default function SeriesList() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-gray-50 p-4 flex items-center justify-center">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
-          <p className="text-gray-600">Загрузка...</p>
-        </div>
+      <div className="flex min-h-screen flex-col bg-white text-[#020817]">
+        <AppHeader />
+        <main className="flex flex-1 items-center justify-center px-4 py-12">
+          <div className="text-center">
+            <div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-2 border-[#dbeafe] border-b-[#3b7fb3]"></div>
+            <p className="text-sm text-[#64748b]">Загрузка...</p>
+          </div>
+        </main>
+        <AppFooter />
       </div>
     )
   }
 
   if (!selectedFaculty) {
     return (
-      <div className="min-h-screen bg-gray-50 p-4">
-        <div className="max-w-2xl mx-auto">
-          <div className="text-center py-12">
+      <div className="flex min-h-screen flex-col bg-white text-[#020817]">
+        <AppHeader />
+        <main className="mx-auto flex w-full max-w-[1120px] flex-1 items-center justify-center px-4 py-12">
+          <section className="w-full max-w-[448px] rounded-lg border border-[#e2e8f0] bg-white px-6 py-6 text-center shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
             <div className="text-6xl mb-4">🏛️</div>
-            <h2 className="text-2xl font-bold text-gray-900 mb-4">Факультет не выбран</h2>
-            <p className="text-gray-600 mb-6">Для работы с сериями занятий необходимо сначала выбрать факультет</p>
+            <h2 className="mb-4 text-2xl font-bold text-black">Факультет не выбран</h2>
+            <p className="mb-6 text-sm leading-5 text-[#64748b]">Для работы с сериями занятий необходимо сначала выбрать факультет</p>
             <Link
               href="/schedule"
-              className="inline-block px-6 py-3 bg-blue-600 text-white font-medium rounded-md hover:bg-blue-700 transition-colors"
+              className={primaryButtonClassName}
             >
               Выбрать факультет
             </Link>
-          </div>
-        </div>
+          </section>
+        </main>
+        <AppFooter />
       </div>
     )
   }
@@ -351,12 +416,13 @@ export default function SeriesList() {
   const newSeriesHref = '/schedule/series/new'
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4">
-      <div className="max-w-7xl mx-auto">
-        <div className="flex justify-between items-start mb-4">
+    <div className="flex min-h-screen flex-col bg-white text-[#020817]">
+      <AppHeader />
+      <main className="mx-auto w-full max-w-[1120px] flex-1 px-4 pb-8">
+        <div className="mb-4 flex items-start justify-between gap-4 py-6">
           <div>
-            <h1 className="text-3xl font-bold text-gray-900">Серии занятий</h1>
-            <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-gray-600">
+            <h1 className="text-2xl font-bold leading-8 text-black">Серии занятий</h1>
+            <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-[#64748b]">
               {activeTimetable ? (
                 <Link
                   href={`/schedule/timetable/${activeTimetable.id}`}
@@ -370,107 +436,101 @@ export default function SeriesList() {
                       // ignore storage errors
                     }
                   }}
-                  className="text-gray-600 hover:text-gray-900 flex items-center"
+                  className="inline-flex items-center rounded-md text-sm font-medium text-[#475569] transition-colors hover:text-[#020817] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
                 >
                   ← Вернуться к расписанию  {activeTimetable?.name}
                 </Link>
               ) : (
-                <div className="text-sm font-medium text-gray-900">{timetableTitle}</div>
+                <div className="text-sm font-medium text-[#020817]">{timetableTitle}</div>
               )}
             </div>
           </div>
 
           <div className="flex items-center gap-3">
             <Link
-              href="/schedule/audiences"
-              className="px-6 py-3 bg-white text-gray-700 font-medium rounded-md border border-gray-300 hover:bg-gray-50 transition-colors"
-            >
-              Составы Audience
-            </Link>
-            <Link
               href={newSeriesHref}
-              className="px-6 py-3 bg-blue-600 text-white font-medium rounded-md hover:bg-blue-700 transition-colors"
+              className={primaryButtonClassName}
             >
               Создать серию
             </Link>
           </div>
         </div>
 
-        <div className="mb-6 rounded-lg border border-gray-200 bg-white shadow-sm">
-          <div className="px-6 py-3 border-b border-gray-100 flex flex-wrap items-center gap-x-2 gap-y-1">
-            <div className="text-xs uppercase tracking-wider text-gray-500">Учебный план:</div>
-            <div className="text-sm font-medium text-gray-900">{staticPlan}</div>
+        <div className="mb-6 rounded-lg border border-[#e2e8f0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-[#e2e8f0] px-6 py-3">
+            <div className="text-xs uppercase tracking-wider text-[#64748b]">Учебный план:</div>
+            <div className="text-sm font-semibold text-[#020817]">{staticPlan}</div>
           </div>
 
           {seriesCtx.subPlanId ? (
-            <div className="px-6 py-3 border-b border-gray-100 flex flex-wrap items-center gap-x-2 gap-y-1 bg-gray-50/60">
-              <div className="text-xs uppercase tracking-wider text-gray-500">Подплан:</div>
-              <div className="text-sm font-medium text-gray-900">{staticSubPlanLabel}</div>
-              <div className="text-xs text-gray-500">ID: {seriesCtx.subPlanId}</div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-[#e2e8f0] bg-[#f8fafc] px-6 py-3">
+              <div className="text-xs uppercase tracking-wider text-[#64748b]">Подплан:</div>
+              <div className="text-sm font-semibold text-[#020817]">{staticSubPlanLabel}</div>
+              <div className="text-xs text-[#64748b]">ID: {seriesCtx.subPlanId}</div>
             </div>
           ) : null}
 
           <div className="px-6 py-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-4">
             <div>
-              <div className="text-xs uppercase tracking-wider text-gray-500">Учебный год</div>
-              <div className="mt-1 text-sm font-medium text-gray-900">{staticYear}</div>
+              <div className="text-xs uppercase tracking-wider text-[#64748b]">Учебный год</div>
+              <div className="mt-1 text-sm font-semibold text-[#020817]">{staticYear}</div>
             </div>
             <div>
-              <div className="text-xs uppercase tracking-wider text-gray-500">Семестр</div>
-              <div className="mt-1 text-sm font-medium text-gray-900">{staticSemester}</div>
+              <div className="text-xs uppercase tracking-wider text-[#64748b]">Семестр</div>
+              <div className="mt-1 text-sm font-semibold text-[#020817]">{staticSemester}</div>
             </div>
             <div>
-              <div className="text-xs uppercase tracking-wider text-gray-500">Курс</div>
-              <div className="mt-1 text-sm font-medium text-gray-900">{staticCourse}</div>
+              <div className="text-xs uppercase tracking-wider text-[#64748b]">Курс</div>
+              <div className="mt-1 text-sm font-semibold text-[#020817]">{staticCourse}</div>
             </div>
             <div>
-              <div className="text-xs uppercase tracking-wider text-gray-500">Тип обучения</div>
-              <div className="mt-1 text-sm font-medium text-gray-900">{staticTypeBusiness}</div>
+              <div className="text-xs uppercase tracking-wider text-[#64748b]">Тип обучения</div>
+              <div className="mt-1 text-sm font-semibold text-[#020817]">{staticTypeBusiness}</div>
             </div>
             <div>
-              <div className="text-xs uppercase tracking-wider text-gray-500">Форма обучения</div>
-              <div className="mt-1 text-sm font-medium text-gray-900">{staticFormEduc}</div>
+              <div className="text-xs uppercase tracking-wider text-[#64748b]">Форма обучения</div>
+              <div className="mt-1 text-sm font-semibold text-[#020817]">{staticFormEduc}</div>
             </div>
             <div>
-              <div className="text-xs uppercase tracking-wider text-gray-500">Даты</div>
-              <div className="mt-1 text-sm font-medium text-gray-900">{staticDates}</div>
+              <div className="text-xs uppercase tracking-wider text-[#64748b]">Даты</div>
+              <div className="mt-1 text-sm font-semibold text-[#020817]">{staticDates}</div>
             </div>
           </div>
         </div>
 
         {!seriesCtx.educPlanId ? (
-          <div className="mb-6 rounded-lg border border-gray-200 bg-gray-50 px-6 py-4 text-sm text-gray-700">
+          <div className="mb-6 rounded-lg border border-[#e2e8f0] bg-[#f8fafc] px-6 py-4 text-sm text-[#475569]">
             Учебный план не выбран. Это нормально для неплановых серий (например, концерты и другие мероприятия).
           </div>
         ) : null}
 
-        <div className="bg-white rounded-lg shadow-md overflow-hidden">
+        <div className="overflow-hidden rounded-lg border border-[#e2e8f0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
           {isTimetablesLoading ? (
             <div className="text-center py-12">
-              <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600 mx-auto mb-3"></div>
-              <p className="text-gray-600">Загрузка расписаний...</p>
+              <div className="mx-auto mb-3 h-10 w-10 animate-spin rounded-full border-2 border-[#dbeafe] border-b-[#3b7fb3]"></div>
+              <p className="text-[#64748b]">Загрузка расписаний...</p>
             </div>
           ) : !selectedTimetableId ? (
             <div className="text-center py-12">
               <div className="text-6xl mb-4">🗓️</div>
-              <h3 className="text-xl font-medium text-gray-900 mb-2">Нет доступных расписаний</h3>
-              <p className="text-gray-500">
+              <h3 className="mb-2 text-xl font-semibold text-black">Нет доступных расписаний</h3>
+              <p className="text-[#64748b]">
                 Для факультета "{selectedFaculty.name}" не найдено расписаний. Добавьте расписание, чтобы продолжить работу с сериями.
               </p>
             </div>
           ) : isSeriesLoading ? (
             <div className="text-center py-12">
-              <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600 mx-auto mb-3"></div>
-              <p className="text-gray-600">Загрузка серий...</p>
+              <div className="mx-auto mb-3 h-10 w-10 animate-spin rounded-full border-2 border-[#dbeafe] border-b-[#3b7fb3]"></div>
+              <p className="text-[#64748b]">Загрузка серий...</p>
             </div>
           ) : series.length === 0 ? (
             <div className="text-center py-12">
               <div className="text-6xl mb-4">📋</div>
-              <h3 className="text-xl font-medium text-gray-900 mb-2">Нет созданных серий</h3>
-              <p className="text-gray-500 mb-6">Создайте первую серию занятий для факультета "{selectedFaculty.name}"</p>
+              <h3 className="mb-2 text-xl font-semibold text-black">Нет созданных серий</h3>
+              <p className="mb-6 text-[#64748b]">Создайте первую серию занятий для факультета "{selectedFaculty.name}"</p>
               <Link
                 href={newSeriesHref}
-                className="inline-block px-6 py-3 bg-blue-600 text-white font-medium rounded-md hover:bg-blue-700 transition-colors"
+                className={primaryButtonClassName}
               >
                 Создать серию
               </Link>
@@ -478,52 +538,52 @@ export default function SeriesList() {
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full">
-                <thead className="bg-gray-50 border-b border-gray-200">
+                <thead className="border-b border-[#e2e8f0] bg-[#f8fafc]">
                   <tr>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Предмет</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Тип</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Преподаватель</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">По УП</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">ПЛАН</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Занятий</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Создано</th>
+                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Предмет</th>
+                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Тип</th>
+                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Преподаватель</th>
+                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">По УП</th>
+                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">ПЛАН</th>
+                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Занятий</th>
+                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Создано</th>
                   </tr>
                 </thead>
-                <tbody className="bg-white divide-y divide-gray-200">
+                <tbody className="divide-y divide-[#e2e8f0] bg-white">
                   {series.map((item) => (
                     <tr
                       key={item.id}
-                      className="group cursor-pointer border-l-4 border-l-transparent transition-colors hover:bg-blue-50 hover:border-l-blue-500 focus-within:bg-blue-50"
+                      className="group cursor-pointer border-l-4 border-l-transparent transition-colors hover:border-l-[#3b7fb3] hover:bg-[#f8fafc] focus-within:bg-[#f8fafc]"
                       onClick={() => router.push(`/schedule/series/${item.id}`)}
                       title="Открыть редактор серии"
                     >
                       <td className="px-6 py-4">
                         <div className="flex items-center justify-between gap-3">
-                          <div className="text-sm font-medium text-gray-900 group-hover:text-blue-900">{item.subject}</div>
-                          <span className="text-xs text-blue-600 opacity-0 transition-opacity group-hover:opacity-100">
+                          <div className="text-sm font-semibold text-[#020817] group-hover:text-[#2f6f9f]">{item.subject}</div>
+                          <span className="text-xs text-[#3b7fb3] opacity-0 transition-opacity group-hover:opacity-100">
                             Открыть
                           </span>
                         </div>
                       </td>
                       <td className="px-6 py-4">
-                        <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-blue-100 text-blue-800">{item.lessonType}</span>
+                        <span className="inline-flex rounded-full bg-[#3b7fb3]/12 px-2 py-1 text-xs font-semibold text-[#2f6f9f]">{item.lessonType}</span>
                       </td>
-                      <td className="px-6 py-4 text-sm text-gray-700">{item.teacherName}</td>
-                      <td className="px-6 py-4 text-sm text-gray-900">
+                      <td className="px-6 py-4 text-sm text-[#020817]">{item.teacherName}</td>
+                      <td className="px-6 py-4 text-sm text-[#020817]">
                         <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${getPlanHoursClasses(item.planHours)}`}>
                           {formatHours(item.planHours)}
                         </span>
                       </td>
-                      <td className="px-6 py-4 text-sm text-gray-900">
+                      <td className="px-6 py-4 text-sm text-[#020817]">
                         <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${getActualHoursClasses(item.planHours, item.actualPlannedHours)}`}>
                           {formatHours(item.actualPlannedHours)}
                         </span>
                       </td>
-                      <td className="px-6 py-4 text-sm text-gray-900">{item.lessonsCount}</td>
-                      <td className="px-6 py-4 text-sm text-gray-500">
+                      <td className="px-6 py-4 text-sm text-[#020817]">{item.lessonsCount}</td>
+                      <td className="px-6 py-4 text-sm text-[#64748b]">
                         <div className="flex items-center justify-between gap-3">
                           <span>{item.createdAt ? new Date(item.createdAt).toLocaleDateString('ru-RU') : '—'}</span>
-                          <span className="text-lg leading-none text-blue-400 transition-transform group-hover:translate-x-1 group-hover:text-blue-600">
+                          <span className="text-lg leading-none text-[#7fb0d4] transition-transform group-hover:translate-x-1 group-hover:text-[#3b7fb3]">
                             ›
                           </span>
                         </div>
@@ -535,7 +595,8 @@ export default function SeriesList() {
             </div>
           )}
         </div>
-      </div>
+      </main>
+      <AppFooter />
     </div>
   )
 }
