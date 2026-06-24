@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import Alert from '@/components/Alert';
 
 export interface LessonRecord {
@@ -21,6 +21,8 @@ interface LessonsTableProps {
   selectedGroups?: string[]
   groupStudentCounts?: Array<number | null>
   plannedHours?: number | string | null
+  subject?: string
+  lessonType?: string
   onEdit: (lesson: LessonRecord) => void
   onDelete: (id: string) => void
   onAdd: () => void
@@ -32,6 +34,8 @@ export default function LessonsTable({
   selectedGroups = [],
   groupStudentCounts = [],
   plannedHours = null,
+  subject,
+  lessonType,
   onEdit,
   onDelete,
   onAdd,
@@ -51,6 +55,23 @@ export default function LessonsTable({
     const hours = (end.getTime() - start.getTime()) / 1000 / 60 / 45
     return sum + (Number.isFinite(hours) && hours > 0 ? hours : 2)
   }, 0)
+  const displaySubject = subject || lessons[0]?.subject || '—'
+  const displayLessonType = lessonType || lessons[0]?.lessonType || '—'
+  const [pageIndex, setPageIndex] = useState(0)
+  const [pageSize, setPageSize] = useState(10)
+  const pageCount = Math.max(1, Math.ceil(lessons.length / pageSize))
+  const normalizedPageIndex = Math.min(pageIndex, pageCount - 1)
+  const pagedLessons = useMemo(() => {
+    const start = normalizedPageIndex * pageSize
+    return lessons.slice(start, start + pageSize)
+  }, [lessons, normalizedPageIndex, pageSize])
+  const canPreviousPage = normalizedPageIndex > 0
+  const canNextPage = normalizedPageIndex < pageCount - 1
+
+  const changePageSize = (value: number) => {
+    setPageSize(value)
+    setPageIndex(0)
+  }
 
   const [deleteAlert, setDeleteAlert] = useState<{
     isOpen: boolean;
@@ -83,12 +104,15 @@ export default function LessonsTable({
   };
   return (
     <div className="bg-white rounded-lg shadow-md p-3">
-      <div className="flex justify-between items-center mb-4">
-        <h2 className="text-lg font-semibold text-gray-900">
-          Список занятий, всего {lessons.length} занятий, суммарно {Math.round(actualHours)} часов
-          {hasPlannedHours ? `, по плану ${plannedHoursNumber} часов` : ''}
-        </h2>
-        <div className="space-x-2">
+      <div className="mb-4 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="rounded-md bg-[#f8fafc] px-2 py-1 text-sm font-semibold text-[#020817]">{displaySubject}</span>
+          <span className="rounded-md bg-[#f8fafc] px-2 py-1 text-sm font-semibold text-[#020817]">{displayLessonType}</span>
+        </div>
+        <div className="whitespace-nowrap text-sm font-medium text-[#020817]">
+          {lessons.length} занятий, {Math.round(actualHours)} часов{hasPlannedHours ? `, по плану ${plannedHoursNumber}` : ''}
+        </div>
+        <div className="flex justify-end gap-2">
           <button
             onClick={onBackToTemplate}
             className="px-3 py-1.5 bg-gray-500 text-white font-medium rounded-md hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-gray-500 text-sm cursor-pointer"
@@ -105,18 +129,16 @@ export default function LessonsTable({
       </div>
 
       {lessons.length > 0 ? (
-        <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-gray-200">
+        <>
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-gray-200">
             <thead className="bg-gray-50">
               <tr>
                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Дата и время
+                  Дата
                 </th>
                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Предмет
-                </th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Тип занятия
+                  Время
                 </th>
                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                   Преподаватели
@@ -130,7 +152,7 @@ export default function LessonsTable({
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
-              {lessons.map((lesson) => (
+              {pagedLessons.map((lesson) => (
                 <tr 
                   key={lesson.id}
                   onClick={() => onEdit(lesson)}
@@ -138,13 +160,9 @@ export default function LessonsTable({
                 >
                   <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-900">
                     <div className="font-medium">{new Date(lesson.date).toLocaleDateString('ru-RU')}</div>
-                    <div className="text-gray-500 text-xs">{lesson.startTime} - {lesson.endTime}</div>
                   </td>
                   <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
-                    {lesson.subject}
-                  </td>
-                  <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
-                    {lesson.lessonType}
+                    {lesson.startTime} - {lesson.endTime}
                   </td>
                   <td className="px-4 py-4 text-sm text-gray-500">
                     {lesson.prepods.join(', ')}
@@ -177,8 +195,65 @@ export default function LessonsTable({
                 </tr>
               ))}
             </tbody>
-          </table>
-        </div>
+            </table>
+          </div>
+
+          <div className="flex items-center justify-between border-t border-[#e2e8f0] bg-white px-4 py-4">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPageIndex(0)}
+                disabled={!canPreviousPage}
+                className="cursor-pointer rounded-md bg-[#3b7fb3] px-3 py-1.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:bg-[#cbd5e1]"
+              >
+                {'<<'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPageIndex((page) => Math.max(0, page - 1))}
+                disabled={!canPreviousPage}
+                className="cursor-pointer rounded-md bg-[#3b7fb3] px-3 py-1.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:bg-[#cbd5e1]"
+              >
+                Назад
+              </button>
+              <span className="text-sm text-[#020817]">
+                Страница {normalizedPageIndex + 1} из {pageCount}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPageIndex((page) => Math.min(pageCount - 1, page + 1))}
+                disabled={!canNextPage}
+                className="cursor-pointer rounded-md bg-[#3b7fb3] px-3 py-1.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:bg-[#cbd5e1]"
+              >
+                Далее
+              </button>
+              <button
+                type="button"
+                onClick={() => setPageIndex(pageCount - 1)}
+                disabled={!canNextPage}
+                className="cursor-pointer rounded-md bg-[#3b7fb3] px-3 py-1.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:bg-[#cbd5e1]"
+              >
+                {'>>'}
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-[#020817]">Показать:</span>
+              <select
+                value={pageSize}
+                onChange={(event) => changePageSize(Number(event.target.value))}
+                className="h-9 rounded-md border border-[#cbd5e1] bg-white px-2 text-sm text-[#020817] shadow-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
+              >
+                {[10, 20, 30, 40, 50].map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </select>
+              <span className="text-sm text-[#020817]">записей</span>
+            </div>
+          </div>
+        </>
       ) : (
         <div className="text-center py-8">
           <p className="text-gray-500 mb-4">
@@ -186,16 +261,6 @@ export default function LessonsTable({
           </p>
         </div>
       )}
-
-      {/* Информация о списке */}
-      <div className="mt-6 p-4 bg-blue-50 rounded-md">
-        <p className="text-sm text-blue-800">
-          <strong>Управление занятиями:</strong> Кликните на строку для редактирования занятия. 
-          Наведите на строку и нажмите на крестик (×) для удаления. 
-          Занятия, созданные из шаблона, можно изменять индивидуально. 
-          Каждое занятие может иметь свое время, предмет, тип, преподавателей и аудиторию.
-        </p>
-      </div>
 
       {/* Alert для подтверждения удаления */}
       <Alert

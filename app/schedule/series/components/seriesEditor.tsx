@@ -2118,6 +2118,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
             selectedGroups={formData.groups}
             groupStudentCounts={formData.groupStudentCounts}
             plannedHours={formData.hours}
+            subject={formData.subject}
+            lessonType={formData.lessonType}
             onEdit={(lesson) => {
               setEditingLesson(lesson)
               setIsAddLessonPickerOpen(true)
