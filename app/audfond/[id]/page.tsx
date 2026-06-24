@@ -114,10 +114,6 @@ export default async function BuildingDetailsPage({ params }: { params: Promise<
               </span>
             </div>
 
-            <div className="mt-4 flex gap-5 text-sm leading-6">
-              <span className="text-xs font-semibold uppercase tracking-wider text-[#64748b]">Факультеты</span>
-              <span className="text-[#020817]">{building.faculties || 'Нет привязанных факультетов'}</span>
-            </div>
           </div>
 
           <div className="grid items-start gap-2">
@@ -141,14 +137,15 @@ export default async function BuildingDetailsPage({ params }: { params: Promise<
         </section>
 
         <section className={`${cardClassName} overflow-hidden`}>
-          <div className="border-b border-[#e2e8f0] px-5 py-4">
-            <h2 className="text-lg font-bold leading-7 text-black">Аудитории здания</h2>
-          </div>
-
           {building.rooms.length === 0 ? (
-            <div className="px-5 py-10 text-center text-sm text-[#64748b]">
-              Для этого здания аудитории не найдены.
-            </div>
+            <>
+              <div className="border-b border-[#e2e8f0] px-5 py-4">
+                <h2 className="text-lg font-bold leading-7 text-black">Аудитории здания</h2>
+              </div>
+              <div className="px-5 py-10 text-center text-sm text-[#64748b]">
+                Для этого здания аудитории не найдены.
+              </div>
+            </>
           ) : (
             <RoomsTable rooms={building.rooms} />
           )}

@@ -1,7 +1,10 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { ReactNode, useMemo, useState } from 'react'
 import type { BuildingRoom } from '../actions'
+
+type SortKey = 'room' | 'floor' | 'capacity' | 'type' | 'area' | 'faculty' | 'accessibility'
+type SortDirection = 'asc' | 'desc'
 
 function formatRoomFloor(minFloor?: number | null, maxFloor?: number | null): string {
   if (minFloor == null && maxFloor == null) return '-'
@@ -11,16 +14,82 @@ function formatRoomFloor(minFloor?: number | null, maxFloor?: number | null): st
   return `${minFloor}-${maxFloor}`
 }
 
+function getRoomLabel(room: BuildingRoom): string {
+  return room.room_number || room.room_name || `#${room.room_id}`
+}
+
+function normalizeSearch(value: unknown): string {
+  return String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+function compareValues(a: string | number, b: string | number, direction: SortDirection): number {
+  const result = typeof a === 'number' && typeof b === 'number'
+    ? a - b
+    : String(a).localeCompare(String(b), 'ru', { numeric: true, sensitivity: 'base' })
+
+  return direction === 'asc' ? result : -result
+}
+
 export default function RoomsTable({ rooms }: { rooms: BuildingRoom[] }) {
   const [pageIndex, setPageIndex] = useState(0)
   const [pageSize, setPageSize] = useState(10)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [sortKey, setSortKey] = useState<SortKey>('room')
+  const [sortDirection, setSortDirection] = useState<SortDirection>('asc')
 
-  const pageCount = Math.max(1, Math.ceil(rooms.length / pageSize))
+  const filteredRows = useMemo(() => {
+    const query = normalizeSearch(searchQuery)
+    if (!query) return rooms
+
+    return rooms.filter((room) => {
+      const values = [
+        getRoomLabel(room),
+        room.room_name,
+        formatRoomFloor(room.floor_min, room.floor_max),
+        room.capacity,
+        room.capacity_types,
+        room.area,
+        room.faculty_name,
+        room.is_fit_for_disabled ? 'доступная' : 'обычная'
+      ]
+
+      return normalizeSearch(values.join(' ')).includes(query)
+    })
+  }, [rooms, searchQuery])
+
+  const sortedRows = useMemo(() => {
+    const rows = [...filteredRows]
+
+    rows.sort((a, b) => {
+      switch (sortKey) {
+        case 'room':
+          return compareValues(getRoomLabel(a), getRoomLabel(b), sortDirection)
+        case 'floor':
+          return compareValues(a.floor_min ?? -1, b.floor_min ?? -1, sortDirection)
+        case 'capacity':
+          return compareValues(a.capacity ?? -1, b.capacity ?? -1, sortDirection)
+        case 'type':
+          return compareValues(a.capacity_types || '', b.capacity_types || '', sortDirection)
+        case 'area':
+          return compareValues(a.area ?? -1, b.area ?? -1, sortDirection)
+        case 'faculty':
+          return compareValues(a.faculty_name || '', b.faculty_name || '', sortDirection)
+        case 'accessibility':
+          return compareValues(a.is_fit_for_disabled ? 1 : 0, b.is_fit_for_disabled ? 1 : 0, sortDirection)
+        default:
+          return 0
+      }
+    })
+
+    return rows
+  }, [filteredRows, sortDirection, sortKey])
+
+  const pageCount = Math.max(1, Math.ceil(sortedRows.length / pageSize))
   const normalizedPageIndex = Math.min(pageIndex, pageCount - 1)
   const currentRows = useMemo(() => {
     const start = normalizedPageIndex * pageSize
-    return rooms.slice(start, start + pageSize)
-  }, [normalizedPageIndex, pageSize, rooms])
+    return sortedRows.slice(start, start + pageSize)
+  }, [normalizedPageIndex, pageSize, sortedRows])
 
   const canPreviousPage = normalizedPageIndex > 0
   const canNextPage = normalizedPageIndex < pageCount - 1
@@ -30,24 +99,73 @@ export default function RoomsTable({ rooms }: { rooms: BuildingRoom[] }) {
     setPageIndex(0)
   }
 
+  const changeSearchQuery = (value: string) => {
+    setSearchQuery(value)
+    setPageIndex(0)
+  }
+
+  const changeSort = (key: SortKey) => {
+    setSortKey((currentKey) => {
+      if (currentKey === key) {
+        setSortDirection((currentDirection) => currentDirection === 'asc' ? 'desc' : 'asc')
+        return currentKey
+      }
+
+      setSortDirection('asc')
+      return key
+    })
+    setPageIndex(0)
+  }
+
+  const sortMark = (key: SortKey) => {
+    if (sortKey !== key) return '↕'
+    return sortDirection === 'asc' ? '↑' : '↓'
+  }
+
+  const SortHeader = ({ sort, children }: { sort: SortKey; children: ReactNode }) => (
+    <th className="border-b border-[#e2e8f0] px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#475569]">
+      <button
+        type="button"
+        onClick={() => changeSort(sort)}
+        className="flex w-full cursor-pointer items-center justify-between gap-2 text-left uppercase tracking-wider transition-colors hover:text-[#020817] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
+      >
+        <span>{children}</span>
+        <span className="text-[#64748b]">{sortMark(sort)}</span>
+      </button>
+    </th>
+  )
+
   return (
     <>
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#e2e8f0] bg-white px-5 py-4">
+        <h2 className="text-lg font-bold leading-7 text-black">Аудитории здания</h2>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(event) => changeSearchQuery(event.target.value)}
+            placeholder="Поиск по аудиториям..."
+            className="h-10 w-full min-w-[260px] max-w-[320px] rounded-md border border-[#cbd5e1] bg-white px-3 text-sm text-[#020817] shadow-sm placeholder:text-[#94a3b8] focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
+          />
+        </div>
+      </div>
+
       <div className="overflow-x-auto">
         <table className="min-w-full">
           <thead className="bg-[#f8fafc]">
             <tr>
-              <th className="border-b border-[#e2e8f0] px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#475569]">Аудитория</th>
-              <th className="border-b border-[#e2e8f0] px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#475569]">Этаж</th>
-              <th className="border-b border-[#e2e8f0] px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#475569]">Вместимость</th>
-              <th className="border-b border-[#e2e8f0] px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#475569]">Тип мест</th>
-              <th className="border-b border-[#e2e8f0] px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#475569]">Площадь</th>
-              <th className="border-b border-[#e2e8f0] px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#475569]">Факультет</th>
-              <th className="border-b border-[#e2e8f0] px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#475569]">Доступность</th>
+              <SortHeader sort="room">Аудитория</SortHeader>
+              <SortHeader sort="floor">Этаж</SortHeader>
+              <SortHeader sort="capacity">Мест</SortHeader>
+              <SortHeader sort="type">Тип мест</SortHeader>
+              <SortHeader sort="area">Площадь</SortHeader>
+              <SortHeader sort="faculty">Факультет</SortHeader>
+              <SortHeader sort="accessibility">Доступность</SortHeader>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#e2e8f0]">
             {currentRows.map((room, index) => {
-              const roomLabel = room.room_number || room.room_name || `#${room.room_id}`
+              const roomLabel = getRoomLabel(room)
 
               return (
                 <tr key={room.room_id} className={index % 2 === 0 ? 'bg-white' : 'bg-[#fbfdff]'}>
@@ -64,12 +182,19 @@ export default function RoomsTable({ rooms }: { rooms: BuildingRoom[] }) {
                   <td className="px-4 py-3 text-sm text-[#475569]">{room.faculty_name || '-'}</td>
                   <td className="px-4 py-3 text-sm">
                     <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${room.is_fit_for_disabled ? 'bg-emerald-100 text-emerald-700' : 'bg-[#f1f5f9] text-[#475569]'}`}>
-                      {room.is_fit_for_disabled ? 'Доступна' : 'Обычная'}
+                      {room.is_fit_for_disabled ? 'Доступная' : 'Обычная'}
                     </span>
                   </td>
                 </tr>
               )
             })}
+            {currentRows.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="px-4 py-10 text-center text-sm text-[#64748b]">
+                  По вашему запросу аудитории не найдены.
+                </td>
+              </tr>
+            ) : null}
           </tbody>
         </table>
       </div>

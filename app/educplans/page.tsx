@@ -5,6 +5,7 @@ import Link from 'next/link'
 import FacultyPicker from '@/components/modals/FacultyPicker'
 import type { Faculty } from '@/app/groups/actions'
 import { loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
+import { logoutAction } from '@/lib/auth/actions'
 import {
 	fetchActivePlans,
 	fetchSubplans,
@@ -26,6 +27,52 @@ const FORM_OPTIONS = [
 const COURSE_OPTIONS: Record<string, string[]> = {
 	'1': ['1', '2', '3', '4', '5', '6'],
 	'2': ['1', '2', '3']
+}
+
+const navLinkClassName = 'rounded-md px-3 py-2 text-[#475569] transition-colors hover:bg-[#f1f5f9] hover:text-[#020817] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
+const activeNavLinkClassName = 'rounded-md bg-[#eaf3fb] px-3 py-2 text-[#2f6f9f] shadow-sm focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
+const inputClassName = 'w-full rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-sm text-[#020817] shadow-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25 disabled:bg-[#f8fafc] disabled:text-[#94a3b8]'
+const cardClassName = 'rounded-lg border border-[#e2e8f0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]'
+
+function AppHeader() {
+	return (
+		<header className="border-b border-[#e2e8f0] bg-white">
+			<div className="mx-auto flex h-16 w-full max-w-[1120px] items-center justify-between px-4">
+				<div className="flex min-w-0 items-center gap-7">
+					<Link href="/schedule/timetable" className="flex min-w-0 items-center gap-3 rounded-md focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2">
+						<img src="/images/logo/znak-NIVC-110x100.jpg" alt="Логотип НИВЦ МГУ" className="h-10 w-11 object-contain" />
+						<span className="hidden min-w-0 text-sm font-semibold leading-5 text-black sm:block">
+							АИС &quot;Расписание&quot;
+						</span>
+					</Link>
+
+					<nav className="flex items-center gap-1 text-sm font-medium">
+						<Link href="/schedule/timetable" className={navLinkClassName}>Главная</Link>
+						<Link href="/schedule/audiences" className={navLinkClassName}>Группы</Link>
+						<Link href="/audfond" className={navLinkClassName}>Аудитории</Link>
+						<Link href="/educplans" className={activeNavLinkClassName} aria-current="page">Учебные планы</Link>
+					</nav>
+				</div>
+
+				<form action={logoutAction}>
+					<button
+						type="submit"
+						className="inline-flex h-9 cursor-pointer items-center justify-center rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#020817] shadow-sm transition-colors hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
+					>
+						Выход
+					</button>
+				</form>
+			</div>
+		</header>
+	)
+}
+
+function AppFooter() {
+	return (
+		<footer className="mx-auto w-full max-w-[1120px] px-4 py-6 text-center text-xs leading-5 text-[#64748b]">
+			© 2025 НИВЦ МГУ имени М.В.Ломоносова
+		</footer>
+	)
 }
 
 function currentYearStart(): number {
@@ -162,33 +209,32 @@ export default function EducPlansPage() {
 
 	if (isLoadingFaculty) {
 		return (
-			<div className="min-h-screen bg-gray-50 p-4 flex items-center justify-center">
-				<div className="text-center">
-					<div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
-					<p className="text-gray-600">Загрузка...</p>
-				</div>
+			<div className="flex min-h-screen flex-col bg-white text-[#020817]">
+				<AppHeader />
+				<main className="flex flex-1 items-center justify-center px-4 py-12">
+					<div className="text-center">
+						<div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-2 border-[#dbeafe] border-b-[#3b7fb3]"></div>
+						<p className="text-sm text-[#64748b]">Загрузка...</p>
+					</div>
+				</main>
+				<AppFooter />
 			</div>
 		)
 	}
 
 	return (
-		<div className="min-h-screen bg-gray-50 p-4">
-			<div className="max-w-7xl mx-auto">
-				<div className="mb-4">
-					<Link href="/schedule" className="text-gray-600 hover:text-gray-900 flex items-center mb-2">
-						← Вернуться к главной
-					</Link>
-				</div>
-
-				<div className="bg-white rounded-lg shadow-md p-6">
-					<div className="flex flex-wrap justify-between gap-4 mb-6">
+		<div className="flex min-h-screen flex-col bg-white text-[#020817]">
+			<AppHeader />
+			<main className="mx-auto w-full max-w-[1120px] flex-1 px-4 pb-8 pt-6">
+				<div className={`${cardClassName} p-6`}>
+					<div className="mb-6 flex flex-wrap justify-between gap-4">
 						<div>
-							<h1 className="text-2xl font-bold text-gray-900">Учебные планы</h1>
+							<h1 className="text-2xl font-bold leading-8 text-black">Учебные планы</h1>
 							{selectedFaculty ? (
 								<button
 									type="button"
 									onClick={() => setIsFacultyPickerOpen(true)}
-									className="mt-1 inline-flex items-center rounded px-3 py-1 text-sm text-blue-700 bg-blue-50 hover:bg-blue-100 hover:text-blue-900 transition-colors cursor-pointer"
+									className="mt-2 inline-flex cursor-pointer items-center rounded-md bg-[#eaf3fb] px-3 py-1.5 text-sm text-[#2f6f9f] transition-colors hover:bg-[#dbeafe] hover:text-[#020817]"
 								>
 									<span className="font-medium">{selectedFaculty.name}</span>
 									<span className="ml-2 text-gray-500">(NFirm: {selectedFaculty.id})</span>
@@ -197,7 +243,7 @@ export default function EducPlansPage() {
 								<button
 									type="button"
 									onClick={() => setIsFacultyPickerOpen(true)}
-									className="mt-1 inline-flex rounded px-3 py-1 text-sm text-blue-700 bg-blue-50 hover:bg-blue-100 hover:text-blue-900 underline-offset-2 transition-colors cursor-pointer"
+									className="mt-2 inline-flex cursor-pointer rounded-md bg-[#eaf3fb] px-3 py-1.5 text-sm text-[#2f6f9f] transition-colors hover:bg-[#dbeafe] hover:text-[#020817]"
 								>
 									Выберите факультет, чтобы увидеть учебные планы
 								</button>
@@ -206,18 +252,18 @@ export default function EducPlansPage() {
 						<div className="flex gap-2">
 							<Link
 								href="/schedule/timetable"
-								className="px-4 py-2 bg-gray-100 text-gray-800 font-medium rounded-md hover:bg-gray-200 transition-colors"
+								className="inline-flex h-10 items-center justify-center rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#020817] shadow-sm transition-colors hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
 							>
 								К расписаниям
 							</Link>
 						</div>
 					</div>
 
-<div className="grid gap-3 md:gap-4 mb-6 grid-cols-1 md:grid-cols-[130px_110px_160px_minmax(180px,1fr)_minmax(180px,1fr)] md:items-end">
+<div className="mb-6 grid grid-cols-1 gap-3 md:grid-cols-[130px_110px_160px_minmax(180px,1fr)_minmax(180px,1fr)] md:items-end md:gap-4">
 					<div className="flex flex-col">
-						<label className="block text-xs font-medium text-gray-600 mb-1">Учебный год</label>
+						<label className="mb-1 block text-xs font-medium text-[#475569]">Учебный год</label>
 						<select
-							className="w-full px-3 py-2 border rounded-md bg-white text-sm"
+							className={inputClassName}
 							value={yearStart}
 							onChange={(e) => setYearStart(e.target.value)}
 							disabled={!selectedFaculty}
@@ -231,9 +277,9 @@ export default function EducPlansPage() {
 					</div>
 
 					<div className="flex flex-col">
-						<label className="block text-xs font-medium text-gray-600 mb-1">Курс</label>
+						<label className="mb-1 block text-xs font-medium text-[#475569]">Курс</label>
 						<select
-							className="w-full px-3 py-2 border rounded-md bg-white text-sm"
+							className={inputClassName}
 							value={course}
 							onChange={(e) => setCourse(e.target.value)}
 							disabled={!selectedFaculty}
@@ -247,9 +293,9 @@ export default function EducPlansPage() {
 					</div>
 
 					<div className="flex flex-col">
-						<label className="block text-xs font-medium text-gray-600 mb-1">Семестр</label>
+						<label className="mb-1 block text-xs font-medium text-[#475569]">Семестр</label>
 						<select
-							className="w-full px-3 py-2 border rounded-md bg-white text-sm"
+							className={inputClassName}
 							value={semester}
 							onChange={(e) => setSemester(e.target.value as '1' | '2')}
 							disabled={!selectedFaculty}
@@ -260,9 +306,9 @@ export default function EducPlansPage() {
 					</div>
 
 					<div className="flex flex-col">
-						<label className="block text-xs font-medium text-gray-600 mb-1">Тип обучения</label>
+						<label className="mb-1 block text-xs font-medium text-[#475569]">Тип обучения</label>
 						<select
-							className="w-full px-3 py-2 border rounded-md bg-white text-sm"
+							className={inputClassName}
 							value={planType}
 							onChange={(e) => setPlanType(e.target.value)}
 							disabled={!selectedFaculty}
@@ -277,9 +323,9 @@ export default function EducPlansPage() {
 					</div>
 
 					<div className="flex flex-col">
-						<label className="block text-xs font-medium text-gray-600 mb-1">Форма обучения</label>
+						<label className="mb-1 block text-xs font-medium text-[#475569]">Форма обучения</label>
 						<select
-							className="w-full px-3 py-2 border rounded-md bg-white text-sm"
+							className={inputClassName}
 							value={formEduc}
 							onChange={(e) => setFormEduc(e.target.value)}
 							disabled={!selectedFaculty}
@@ -295,7 +341,7 @@ export default function EducPlansPage() {
 
 				</div>
 
-				<div className="bg-white rounded-lg border border-gray-200">
+				<div className="overflow-hidden rounded-lg border border-[#e2e8f0] bg-white">
 						{isLoadingPlans ? (
 							<div className="text-center py-12">
 								<div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600 mx-auto mb-3"></div>
@@ -410,7 +456,7 @@ export default function EducPlansPage() {
 						</div>
 					</div>
 				</div>
-			</div>
+			</main>
 
 			<FacultyPicker
 				isOpen={isFacultyPickerOpen}
@@ -418,6 +464,7 @@ export default function EducPlansPage() {
 				onSelect={handleFacultySelect}
 				selectedFacName={selectedFaculty?.name || ''}
 			/>
+			<AppFooter />
 		</div>
 	)
 }

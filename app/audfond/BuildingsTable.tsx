@@ -314,21 +314,14 @@ export default function BuildingsTable() {
   return (
     <div className="space-y-4">
       {/* Панель управления */}
-      <div className="rounded-lg border border-[#e2e8f0] bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
-        <div className="flex flex-wrap gap-4 items-center justify-between">
-          {/* Глобальный поиск */}
-          <div className="flex items-center gap-2">
-            <input
-              placeholder="Глобальный поиск..."
-              className="h-10 rounded-md border border-[#cbd5e1] bg-white px-3 text-sm text-[#020817] shadow-sm outline-none transition-colors placeholder:text-[#94a3b8] focus:border-[#3b82b6] focus:ring-2 focus:ring-[#3b82b6]/25"
-              onChange={(e) => table.setGlobalFilter(e.target.value)}
-            />
-          </div>
-          
-          {/* Статистика */}
-          <div className="text-sm text-[#475569]">
-            Всего записей: {table.getFilteredRowModel().rows.length} из {buildings.length}
-          </div>
+      <div className="rounded-lg border border-[#e2e8f0] bg-white px-4 py-4 shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <h1 className="text-lg font-bold leading-7 text-black">Учебные здания</h1>
+          <input
+            placeholder="Глобальный поиск..."
+            className="ml-auto h-10 w-full max-w-[320px] rounded-md border border-[#cbd5e1] bg-white px-3 text-sm text-[#020817] shadow-sm outline-none transition-colors placeholder:text-[#94a3b8] focus:border-[#3b82b6] focus:ring-2 focus:ring-[#3b82b6]/25 sm:w-[320px]"
+            onChange={(e) => table.setGlobalFilter(e.target.value)}
+          />
         </div>
       </div>
 
