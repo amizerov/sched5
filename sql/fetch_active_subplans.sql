@@ -1,5 +1,26 @@
 SET NOCOUNT ON;
 
+/*
+    Подпланы учебного плана для АИС «Расписание».
+
+    Назначение:
+    - вернуть ВСЕ подпланы учебного плана так же, как они видны в 1С;
+    - не скрывать подпланы без активных групп/студентов;
+    - для каждого подплана дополнительно показать количество активных групп и студентов;
+    - для основного подплана Sub_Plan_Num = 0 показывать активность по всему плану;
+    - для остальных подпланов показывать активность только по группам,
+      у которых Group_Stud.FK_Sub_Plan = PrK_Sub_Plan.
+
+    Ожидаемые параметры:
+    - @PrK_Plan  INT  -- код учебного плана;
+    - @YearEnter INT  -- год поступления / год набора.
+
+    ВАЖНО:
+    Раньше запрос возвращал только основной подплан + подпланы, где есть активные группы.
+    Из-за этого в интерфейсе мог отображаться 1 подплан, хотя в 1С у плана их 6.
+    Теперь RowsToReturn строится от dbo.Sub_Plan через LEFT JOIN к рассчитанной активности.
+*/
+
 ;WITH LastStatus AS
 (
     SELECT
@@ -24,6 +45,10 @@ ActiveEntrants AS
       AND FK_Status_Type IN (1, 2, 3, 4, 5, 9)
 ),
 
+/*
+    Активность по плану целиком.
+    Используется для основного подплана Sub_Plan_Num = 0.
+*/
 PlanActive AS
 (
     SELECT
@@ -33,18 +58,18 @@ PlanActive AS
         COUNT(DISTINCT en.PrK_Entrant) AS Active_Students
     FROM dbo.Plan_Year_Enter pye
 
-    JOIN dbo.Group_Stud gs
-      ON gs.FK_Plan_Year = pye.PrK_Plan_Year
-     AND gs.NFirm = pye.NFirm
+    INNER JOIN dbo.Group_Stud gs
+        ON gs.FK_Plan_Year = pye.PrK_Plan_Year
+       AND gs.NFirm = pye.NFirm
 
-    JOIN dbo.Entrant en
-      ON en.FK_Group_Stud = gs.PrK_Group_Stud
-     AND en.NFirm = gs.NFirm
-     AND en.Owner_Group = gs.Owner
+    INNER JOIN dbo.Entrant en
+        ON en.FK_Group_Stud = gs.PrK_Group_Stud
+       AND en.NFirm = gs.NFirm
+       AND en.Owner_Group = gs.Owner
 
-    JOIN ActiveEntrants ae
-      ON ae.FK_Entrant = en.PrK_Entrant
-     AND ae.NFirm = en.NFirm
+    INNER JOIN ActiveEntrants ae
+        ON ae.FK_Entrant = en.PrK_Entrant
+       AND ae.NFirm = en.NFirm
 
     WHERE pye.FK_Plan = @PrK_Plan
       AND pye.Year_Enter = @YearEnter
@@ -54,35 +79,39 @@ PlanActive AS
         pye.NFirm
 ),
 
+/*
+    Активность по конкретным подпланам.
+    Здесь остаются только подпланы, на которые реально привязаны группы,
+    но это CTE больше НЕ определяет список возвращаемых подпланов.
+    Список возвращаемых подпланов определяется ниже из dbo.Sub_Plan.
+*/
 SubPlanActive AS
 (
     SELECT
         sp.FK_Plan,
         sp.PrK_Sub_Plan,
-        sp.Sub_Plan_Name,
-        sp.Sub_Plan_Num,
         sp.NFirm,
         COUNT(DISTINCT gs.PrK_Group_Stud) AS Active_Groups,
         COUNT(DISTINCT en.PrK_Entrant) AS Active_Students
     FROM dbo.Sub_Plan sp
 
-    JOIN dbo.Group_Stud gs
-      ON gs.FK_Sub_Plan = sp.PrK_Sub_Plan
-     AND gs.NFirm = sp.NFirm
+    INNER JOIN dbo.Group_Stud gs
+        ON gs.FK_Sub_Plan = sp.PrK_Sub_Plan
+       AND gs.NFirm = sp.NFirm
 
-    JOIN dbo.Plan_Year_Enter pye
-      ON pye.PrK_Plan_Year = gs.FK_Plan_Year
-     AND pye.NFirm = gs.NFirm
-     AND pye.FK_Plan = sp.FK_Plan
+    INNER JOIN dbo.Plan_Year_Enter pye
+        ON pye.PrK_Plan_Year = gs.FK_Plan_Year
+       AND pye.NFirm = gs.NFirm
+       AND pye.FK_Plan = sp.FK_Plan
 
-    JOIN dbo.Entrant en
-      ON en.FK_Group_Stud = gs.PrK_Group_Stud
-     AND en.NFirm = gs.NFirm
-     AND en.Owner_Group = gs.Owner
+    INNER JOIN dbo.Entrant en
+        ON en.FK_Group_Stud = gs.PrK_Group_Stud
+       AND en.NFirm = gs.NFirm
+       AND en.Owner_Group = gs.Owner
 
-    JOIN ActiveEntrants ae
-      ON ae.FK_Entrant = en.PrK_Entrant
-     AND ae.NFirm = en.NFirm
+    INNER JOIN ActiveEntrants ae
+        ON ae.FK_Entrant = en.PrK_Entrant
+       AND ae.NFirm = en.NFirm
 
     WHERE sp.FK_Plan = @PrK_Plan
       AND pye.Year_Enter = @YearEnter
@@ -92,11 +121,14 @@ SubPlanActive AS
     GROUP BY
         sp.FK_Plan,
         sp.PrK_Sub_Plan,
-        sp.Sub_Plan_Name,
-        sp.Sub_Plan_Num,
         sp.NFirm
 ),
 
+/*
+    Главное исправление:
+    возвращаем ВСЕ подпланы учебного плана из dbo.Sub_Plan,
+    а активность подтягиваем через LEFT JOIN.
+*/
 RowsToReturn AS
 (
     SELECT
@@ -105,29 +137,32 @@ RowsToReturn AS
         sp.Sub_Plan_Name,
         sp.Sub_Plan_Num,
         sp.NFirm,
-        ISNULL(pa.Active_Groups, 0) AS Active_Groups,
-        ISNULL(pa.Active_Students, 0) AS Active_Students
+
+        CASE
+            WHEN ISNULL(sp.Sub_Plan_Num, -1) = 0
+                THEN ISNULL(pa.Active_Groups, 0)
+            ELSE ISNULL(spa.Active_Groups, 0)
+        END AS Active_Groups,
+
+        CASE
+            WHEN ISNULL(sp.Sub_Plan_Num, -1) = 0
+                THEN ISNULL(pa.Active_Students, 0)
+            ELSE ISNULL(spa.Active_Students, 0)
+        END AS Active_Students
+
     FROM dbo.Sub_Plan sp
 
     LEFT JOIN PlanActive pa
-      ON pa.FK_Plan = sp.FK_Plan
-     AND pa.NFirm = sp.NFirm
+        ON pa.FK_Plan = sp.FK_Plan
+       AND pa.NFirm = sp.NFirm
+
+    LEFT JOIN SubPlanActive spa
+        ON spa.FK_Plan = sp.FK_Plan
+       AND spa.NFirm = sp.NFirm
+       AND spa.PrK_Sub_Plan = sp.PrK_Sub_Plan
 
     WHERE sp.FK_Plan = @PrK_Plan
-      AND ISNULL(sp.Sub_Plan_Num, -1) = 0
       AND ISNULL(sp.IsExt, 0) <> 55
-
-    UNION ALL
-
-    SELECT
-        spa.FK_Plan,
-        spa.PrK_Sub_Plan,
-        spa.Sub_Plan_Name,
-        spa.Sub_Plan_Num,
-        spa.NFirm,
-        spa.Active_Groups,
-        spa.Active_Students
-    FROM SubPlanActive spa
 )
 
 SELECT

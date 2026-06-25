@@ -32,8 +32,10 @@ interface ScheduleFormData {
   subjectOrderId?: number
   componentId?: number
   subjectId?: number // Добавляем ID предмета
+  expectedStudentCount?: number | null
   lessonType: string
   hours: string
+  totalHours: string
   course: string
   year: string
   semester: string
@@ -433,8 +435,10 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     subjectOrderId: undefined,
     componentId: undefined,
     subjectId: undefined,
+    expectedStudentCount: null,
     lessonType: 'Лекция',
     hours: '',
+    totalHours: '',
     course: '1-ый',
     year: '2025-2026',
     semester: 'Осенний',
@@ -458,7 +462,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   const [isLessonTypeDropdownOpen, setIsLessonTypeDropdownOpen] = useState(false)
   const [selectedBellSchedule, setSelectedBellSchedule] = useState<number>(1)
   const lessonTypeDropdownRef = useRef<HTMLDivElement | null>(null)
-  const existingSeriesLookupKeyRef = useRef<string | null>(null)
   
   // Загрузка факультета из localStorage
   useEffect(() => {
@@ -659,6 +662,9 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
           subjectId: data.series.subjectId ?? prev.subjectId,
           lessonType: data.series.lessonType || prev.lessonType,
           hours: data.series.hours || prev.hours,
+          totalHours: Number(data.series.hours) > 0 && loadedWeeks > 0
+            ? String(Number(data.series.hours) * loadedWeeks)
+            : prev.totalHours,
           year: data.series.year || prev.year,
           semester: data.series.semester || prev.semester,
           weeks: loadedWeeks,
@@ -732,65 +738,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   }, [editSeriesId, formData.facultetId, initialStep, isEditSeriesLoaded, setSeriesCtx])
 
   useEffect(() => {
-    if (isEditMode || !isContextApplied) return
-
-    const classTypeId = getLessonClassTypeId(formData.lessonType)
-    const subjectId = Number(formData.subjectId)
-    if (!Number.isFinite(subjectId) || subjectId <= 0 || !classTypeId) return
-
-    const lookupParams = {
-      timetableId: seriesCtx.timetableId ?? null,
-      educPlanId: formData.educPlanId ?? null,
-      subPlanId: seriesCtx.subPlanId ?? null,
-      subjectId,
-      subjectName: formData.subject,
-      classTypeId,
-      kurs: Number.parseInt(formData.course.replace(/\D/g, ''), 10) || (seriesCtx.kurs ?? null),
-      typeBusinessId: formData.typeBusiness,
-      formEducId: seriesCtx.formEducId ?? null,
-      academicYearStart: Number.parseInt(formData.year.split('-')[0], 10) || (seriesCtx.academicYearStart ?? null)
-    }
-
-    const key = JSON.stringify(lookupParams)
-    if (existingSeriesLookupKeyRef.current === key) return
-    existingSeriesLookupKeyRef.current = key
-
-    let cancelled = false
-
-    findExistingSeriesForTemplate(lookupParams)
-      .then((result) => {
-        if (cancelled || !result.found || !result.seriesId) return
-        setOperationMessage('Такая серия уже есть. Открываю существующую серию.')
-        router.replace(`/schedule/series/${result.seriesId}?view=list`)
-      })
-      .catch((error) => {
-        console.error('Failed to lookup existing series', error)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [
-    formData.course,
-    formData.educPlanId,
-    formData.lessonType,
-    formData.subject,
-    formData.subjectId,
-    formData.typeBusiness,
-    formData.year,
-    isContextApplied,
-    isEditMode,
-    router,
-    seriesCtx.academicYearStart,
-    seriesCtx.formEducId,
-    seriesCtx.kurs,
-    seriesCtx.subPlanId,
-    seriesCtx.timetableId
-  ])
-
-  useEffect(() => {
     if (!formData.facultetId || !formData.subject) return
-    if (hasAnySubjectHours(formData.hoursData)) return
+    if (hasAnySubjectHours(formData.hoursData) && formData.expectedStudentCount != null) return
 
     let cancelled = false
     const requestedSubject = formData.subject
@@ -818,7 +767,9 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
             ...prev,
             subjectId: result.subjectId ?? prev.subjectId,
             hoursData: result.hours,
-            hours: nextHours > 0 ? String(nextHours) : prev.hours
+            hours: nextHours > 0 ? String(nextHours) : prev.hours,
+            totalHours: nextHours > 0 ? String(nextHours * prev.weeks) : prev.totalHours,
+            expectedStudentCount: result.studentCount ?? prev.expectedStudentCount
           }
         })
       })
@@ -832,6 +783,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   }, [
     formData.course,
     formData.educPlanId,
+    formData.expectedStudentCount,
     formData.facultetId,
     formData.hoursData,
     formData.semester,
@@ -915,6 +867,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   const totalSelectedStudents = formData.groupStudentCounts.reduce<number>((sum, count) => {
     return sum + (typeof count === 'number' && count > 0 ? count : 0)
   }, 0)
+  const expectedSubjectStudents = formData.expectedStudentCount
 
   const formatAcademicYear = (start: number | null): string => {
     if (!start) return '—'
@@ -1204,6 +1157,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     console.log('selectSubject вызван:', { subject, hours, subjectId });
     const nextLessonType = details?.activityType || formData.lessonType
     const currentHours = details?.hours ?? (hours ? getHoursForLessonType(nextLessonType, hours) : 0);
+    const totalHours = details?.totalHours ?? (currentHours > 0 ? currentHours * formData.weeks : 0)
     const subjectChanged = subject !== formData.subject
 
     setFormData(prev => ({
@@ -1212,9 +1166,11 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       subjectId,
       subjectOrderId: details?.subjectOrderId,
       componentId: details?.componentId,
+      expectedStudentCount: details?.studentCount ?? null,
       lessonType: nextLessonType,
       hoursData: hours || { ...EMPTY_HOURS_DATA },
       hours: currentHours.toString(),
+      totalHours: totalHours > 0 ? totalHours.toString() : '',
       // Очищаем преподавателей, аудиторию и группы при смене предмета
       ...(subjectChanged ? {
         prepods: [],
@@ -1251,8 +1207,10 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       ...prev,
       subject: '',
       subjectId: undefined,
+      expectedStudentCount: null,
       hoursData: { ...EMPTY_HOURS_DATA },
       hours: '0',
+      totalHours: '',
       prepods: [],
       prepodIds: [],
       audiences: [],
@@ -1273,7 +1231,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       setFormData(prev => ({
         ...prev,
         [field]: value,
-        hours: hours.toString()
+        hours: hours.toString(),
+        totalHours: hours > 0 ? String(hours * prev.weeks) : ''
       }));
       setLessonRecords(prev => prev.map((lesson) => ({ ...lesson, lessonType: value })))
       setIsLessonTypeDropdownOpen(false)
@@ -1284,7 +1243,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
   const getLessonTypeOptionLabel = (lessonType: string): string => {
     const hours = getHoursForLessonType(lessonType, formData.hoursData)
-    return `${lessonType} • ${hours} часов`
+    return `${lessonType} • ${hours} ч/нед`
   }
 
   const getCurrentTimeSlots = (): TimeSlot[] => {
@@ -1787,13 +1746,13 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         <div className="mb-3 flex items-stretch gap-3">
         <div className={`${cardClassName} min-h-10 flex-1 px-4 py-2`}>
           <div className="flex min-h-8 flex-wrap items-center gap-3 text-sm text-[#020817]">
-            <div className="flex flex-wrap items-center gap-x-7 gap-y-2">
-              <div>
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-7 gap-y-2">
+              <div className="min-w-0">
                 <span className="font-semibold text-[#64748b]">Учебный план:</span>{' '}
                 <span className="font-semibold text-[#020817]">{seriesCtx.educPlanName ?? '—'}</span>
                 {seriesCtx.educPlanId != null ? <span className="text-[#64748b]"> (ID: {seriesCtx.educPlanId})</span> : null}
               </div>
-            <div className="flex items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
             <span className="font-semibold text-[#64748b]">Подплан:</span>
             {availableSubPlans.length > 1 ? (
               <select
@@ -1803,18 +1762,17 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                   const row = availableSubPlans.find((sp) => sp.subPlanId === id)
                   if (row) changeSubPlan(row)
                 }}
-                className="cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-2 py-1 text-sm text-[#020817] shadow-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
+                className="min-w-[260px] max-w-full flex-1 cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-2 py-1 text-sm text-[#020817] shadow-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
               >
                 {availableSubPlans.map((sp) => (
                   <option key={sp.subPlanId} value={sp.subPlanId}>
-                    {sp.subPlanName}{sp.activeStudents > 0 ? ` (${sp.activeStudents})` : ''}{sp.subPlanNumber != null ? ` №${sp.subPlanNumber}` : ''} (ID: {sp.subPlanId})
+                    {sp.subPlanName}{sp.subPlanNumber != null ? ` №${sp.subPlanNumber}` : ''} (ID: {sp.subPlanId})
                   </option>
                 ))}
               </select>
             ) : (
-              <span className="font-semibold text-[#020817]">
+              <span className="min-w-0 font-semibold text-[#020817]">
                 {seriesCtx.subPlanName ?? '—'}
-                {subPlanStudentCount != null && subPlanStudentCount > 0 ? ` (${subPlanStudentCount})` : ''}
                 {subPlanNumber != null ? <span className="text-[#64748b]"> №{subPlanNumber}</span> : null}
                 {seriesCtx.subPlanId != null ? <span className="text-[#64748b]"> (ID: {seriesCtx.subPlanId})</span> : null}
               </span>
@@ -1842,8 +1800,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
               <span className="rounded-md bg-[#f8fafc] px-2 py-1">Год обучения: <span className="font-medium">{formatAcademicYear(yearStudy)}</span></span>
               <span className="rounded-md bg-[#f8fafc] px-2 py-1">Семестр: <span className="font-medium">{formatSemestr(seriesCtx.semestr)}</span></span>
               <span className="rounded-md bg-[#f8fafc] px-2 py-1">Курс: <span className="font-medium">{formData.course}</span></span>
-              <span className="rounded-md bg-[#f8fafc] px-2 py-1">Тип: <span className="font-medium">{formatTypeBusiness()}</span></span>
-              <span className="rounded-md bg-[#f8fafc] px-2 py-1">Форма: <span className="font-medium">{formatFormEduc()}</span></span>
+              <span className="rounded-md bg-[#f8fafc] px-2 py-1">Уровень образования: <span className="font-medium">{formatTypeBusiness()}</span></span>
+              <span className="rounded-md bg-[#f8fafc] px-2 py-1">Форма обучения: <span className="font-medium">{formatFormEduc()}</span></span>
             </div>
 
             <div className="ml-auto flex flex-wrap items-center justify-end gap-1 text-right text-[#020817]">
@@ -1899,13 +1857,13 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         {/* Предмет, тип занятия, преподаватели и группы */}
         <div className={`${cardClassName} mb-3 p-3`}>
           {/* Первая строка: Предмет, тип занятия и нагрузка */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-3">
+          <div className="grid grid-cols-1 gap-3 mb-3 md:grid-cols-[minmax(0,1fr)_202px_142px_148px]">
             {/* Название предмета */}
-            <div className="md:col-span-2">
+            <div className="min-w-0">
               <button
                 type="button"
                 onClick={() => setIsSubjectPickerOpen(true)}
-                className="w-full cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-2 py-1.5 text-left text-sm shadow-sm hover:bg-[#f8fafc] focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
+                className="w-full cursor-pointer truncate rounded-md border border-[#cbd5e1] bg-white px-2 py-1.5 text-left text-sm shadow-sm hover:bg-[#f8fafc] focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
               >
                 {formData.subject || <span className="text-gray-400">Выберите предмет</span>}
               </button>
@@ -1926,7 +1884,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                 aria-expanded={isLessonTypeDropdownOpen}
                 title={!formData.subject ? 'Сначала выберите предмет' : undefined}
               >
-                <span>{formData.lessonType}</span>
+                <span className="truncate">{formData.lessonType}</span>
                 <span className="text-gray-400">▾</span>
               </button>
 
@@ -1954,16 +1912,29 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
             {/* Нагрузка в часах */}
             <div>
-              <div className="flex items-center gap-2">
+              <div className="relative">
                 <input
                   type="text"
                   value={formData.hours || '0'}
                   readOnly
-                  className="w-full cursor-not-allowed rounded-md border border-[#e2e8f0] bg-[#f8fafc] px-2 py-1.5 text-sm"
+                  className="w-full cursor-not-allowed rounded-md border border-[#e2e8f0] bg-[#f8fafc] py-1.5 pl-2 pr-14 text-right text-sm"
                   placeholder="0"
                   title="Значение устанавливается автоматически при выборе предмета и типа занятия"
                 />
-                <span className="whitespace-nowrap text-sm text-[#64748b]">часов</span>
+                <span className="pointer-events-none absolute inset-y-0 right-2 flex items-center whitespace-nowrap text-sm text-[#64748b]">ч/нед</span>
+              </div>
+            </div>
+            <div>
+              <div className="relative">
+                <input
+                  type="text"
+                  value={formData.totalHours || '0'}
+                  readOnly
+                  className="w-full cursor-not-allowed rounded-md border border-[#e2e8f0] bg-[#f8fafc] py-1.5 pl-2 pr-16 text-right text-sm"
+                  placeholder="0"
+                  title="Семестровая нагрузка: часы в неделю * количество недель"
+                />
+                <span className="pointer-events-none absolute inset-y-0 right-2 flex items-center whitespace-nowrap text-sm text-[#64748b]">ч/всего</span>
               </div>
             </div>
           </div>
@@ -2038,13 +2009,18 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                     )
                   })}
                   {formData.audiences.length === 0 && (
-                    <span className="text-sm text-gray-500">Составы (необязательно)</span>
+                    <span className="text-sm text-gray-500">Потоки, группы, составы</span>
                   )}
                   <input
                     type="text"
                     className="flex-1 min-w-[120px] bg-transparent border-none outline-none text-sm"
                     readOnly
                   />
+                  {formData.subject && expectedSubjectStudents != null ? (
+                    <span className="ml-auto whitespace-nowrap text-sm font-semibold text-[#3b7fb3]">
+                      Всего: {expectedSubjectStudents} чел.
+                    </span>
+                  ) : null}
                 </div>
                 <button
                   type="button"
@@ -2059,11 +2035,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                 >
                   📋
                 </button>
-                {formData.audiences.length > 0 ? (
-                  <div className="whitespace-nowrap text-sm font-semibold text-[#3b7fb3]">
-                    {totalSelectedStudents} чел.
-                  </div>
-                ) : null}
               </div>
             </div>
           </div>
@@ -2141,7 +2112,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
             lessons={lessonRecords}
             selectedGroups={formData.groups}
             groupStudentCounts={formData.groupStudentCounts}
-            plannedHours={formData.hours}
+            plannedHours={formData.totalHours || ((Number(formData.hours) > 0 && formData.weeks > 0) ? String(Number(formData.hours) * formData.weeks) : formData.hours)}
             subject={formData.subject}
             lessonType={formData.lessonType}
             onEdit={(lesson) => {

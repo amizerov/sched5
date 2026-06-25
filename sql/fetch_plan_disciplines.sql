@@ -175,6 +175,7 @@ SELECT
     cr.Full_Subject_Name AS Subject_Name,
     cr.Activity_Type AS Activity_Type,
     cr.Hours_Per_Week AS Hours_Per_Week,
+    cr.Hours_Per_Week AS hoursPerWeek,
     cr.PrK_Sub_Plan AS Sub_Plan_ID,
     cr.Sub_Plan_Name AS Sub_Plan_Name,
     specNames.Specialization_Names AS Specialization_Names,
@@ -201,8 +202,10 @@ SELECT
     cr.PrK_Comp_Term AS Component_ID,
     cr.Num_Term AS Num_Term,
     cr.Quan_Week AS Weeks_Count,
+    cr.Quan_Week AS weeksCount,
     cr.Total_Hours AS Audience_Hours,
-    cr.Total_Hours AS Total_Hours
+    cr.Total_Hours AS Total_Hours,
+    cr.Total_Hours AS totalHours
 FROM ComponentRows cr
 OUTER APPLY
 (

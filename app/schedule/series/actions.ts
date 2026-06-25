@@ -60,6 +60,8 @@ export interface PlanLoadItem {
   classTypeId: number
   classTypeName: string
   hours: number
+  weeksCount: number | null
+  totalHours: number | null
 }
 
 export interface ExistingSeriesLookupParams {
@@ -554,13 +556,37 @@ export async function getPlanLoadItems(params: {
 
     if (!subjectsResult.success || !subjectsResult.subjects?.length) return []
 
+    type LoadValue = {
+      hours: number
+      weeksCount: number | null
+      totalHours: number | null
+    }
+
+    const emptyLoad = (): LoadValue => ({ hours: 0, weeksCount: null, totalHours: null })
+    const mergeLoad = (current: LoadValue, hours: number, weeksCount: number | null, totalHours: number | null): LoadValue => {
+      if (!Number.isFinite(hours) || hours <= 0) return current
+      const normalizedTotal = Number.isFinite(Number(totalHours)) && Number(totalHours) > 0
+        ? Number(totalHours)
+        : (Number.isFinite(Number(weeksCount)) && Number(weeksCount) > 0 ? hours * Number(weeksCount) : null)
+
+      if (current.totalHours != null && normalizedTotal != null) {
+        return normalizedTotal > current.totalHours ? { hours, weeksCount, totalHours: normalizedTotal } : current
+      }
+
+      if (current.totalHours == null && normalizedTotal != null) {
+        return { hours, weeksCount, totalHours: normalizedTotal }
+      }
+
+      return hours > current.hours ? { hours, weeksCount, totalHours: normalizedTotal } : current
+    }
+
     const subjectsById = new Map<number, {
       subjectId: number
       subjectName: string
-      lect: number
-      sem: number
-      lab: number
-      pract: number
+      lect: LoadValue
+      sem: LoadValue
+      lab: LoadValue
+      pract: LoadValue
     }>()
 
     for (const subject of subjectsResult.subjects) {
@@ -571,36 +597,41 @@ export async function getPlanLoadItems(params: {
       const current = subjectsById.get(subjectId) ?? {
         subjectId,
         subjectName,
-        lect: 0,
-        sem: 0,
-        lab: 0,
-        pract: 0
+        lect: emptyLoad(),
+        sem: emptyLoad(),
+        lab: emptyLoad(),
+        pract: emptyLoad()
       }
 
-      current.lect = Math.max(current.lect, Number(subject.Lect_Hours) || 0)
-      current.sem = Math.max(current.sem, Number(subject.Sem_Hours) || 0)
-      current.lab = Math.max(current.lab, Number(subject.Lab_Hours) || 0)
-      current.pract = Math.max(current.pract, Number(subject.Pract_Hours) || 0)
+      const weeksCount = subject.Weeks_Count == null && subject.weeksCount == null ? null : Number(subject.Weeks_Count ?? subject.weeksCount)
+      const totalHours = subject.Total_Hours == null && subject.totalHours == null ? null : Number(subject.Total_Hours ?? subject.totalHours)
+
+      current.lect = mergeLoad(current.lect, Number(subject.Lect_Hours) || 0, weeksCount, totalHours)
+      current.sem = mergeLoad(current.sem, Number(subject.Sem_Hours) || 0, weeksCount, totalHours)
+      current.lab = mergeLoad(current.lab, Number(subject.Lab_Hours) || 0, weeksCount, totalHours)
+      current.pract = mergeLoad(current.pract, Number(subject.Pract_Hours) || 0, weeksCount, totalHours)
       subjectsById.set(subjectId, current)
     }
 
     const items: PlanLoadItem[] = []
     for (const subject of subjectsById.values()) {
       const loads = [
-        { classTypeId: 1, hours: subject.lect },
-        { classTypeId: 2, hours: subject.sem },
-        { classTypeId: 3, hours: subject.lab },
-        { classTypeId: 4, hours: subject.pract }
+        { classTypeId: 1, load: subject.lect },
+        { classTypeId: 2, load: subject.sem },
+        { classTypeId: 3, load: subject.lab },
+        { classTypeId: 4, load: subject.pract }
       ]
 
-      for (const load of loads) {
+      for (const { classTypeId, load } of loads) {
         if (!Number.isFinite(load.hours) || load.hours <= 0) continue
         items.push({
           subjectId: subject.subjectId,
           subjectName: subject.subjectName,
-          classTypeId: load.classTypeId,
-          classTypeName: classTypeName(load.classTypeId),
-          hours: load.hours
+          classTypeId,
+          classTypeName: classTypeName(classTypeId),
+          hours: load.hours,
+          weeksCount: load.weeksCount,
+          totalHours: load.totalHours
         })
       }
     }

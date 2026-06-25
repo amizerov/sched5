@@ -9,6 +9,8 @@ export interface SubjectSelectionDetails {
   componentId?: number
   activityType?: string
   hours?: number
+  totalHours?: number
+  studentCount?: number
   subPlanId?: number
 }
 
@@ -65,16 +67,24 @@ function parseSemester(value?: string): number | null {
 }
 
 function buildSubtitle(subject: Subject): string {
-  const parts = [`ID: ${subject.Subject_ID}`]
+  const parts: string[] = []
   const activityType = normalizeActivityType(subject.Activity_Type)
+  const hoursPerWeek = subject.hoursPerWeek ?? subject.Hours_Per_Week
+  const weeksCount = subject.weeksCount ?? subject.Weeks_Count
+  const totalHours = subject.totalHours ?? subject.Total_Hours
+
   if (activityType) parts.push(activityType)
-  if (subject.Hours_Per_Week != null) parts.push(`${subject.Hours_Per_Week} \u0447`)
+  if (hoursPerWeek != null) parts.push(`${hoursPerWeek} ч/нед`)
+  if (weeksCount != null) parts.push(`${weeksCount} нед`)
+  if (totalHours != null) parts.push(`всего ${totalHours} ч`)
   if (subject.SubPlanSpecializationText || subject.Subplan_Specialization || subject.Sub_Plan_Name) {
     parts.push(String(subject.SubPlanSpecializationText || subject.Subplan_Specialization || subject.Sub_Plan_Name))
   }
-  if (subject.Group_Count != null) parts.push(`\u0413\u0440\u0443\u043f\u043f: ${subject.Group_Count}`)
-  if (subject.Student_Count != null) parts.push(`\u0421\u0442\u0443\u0434\u0435\u043d\u0442\u043e\u0432: ${subject.Student_Count}`)
-  return parts.join(' \u2022 ')
+  if (subject.Group_Count != null) parts.push(`Групп: ${subject.Group_Count}`)
+  if (subject.Student_Count != null) parts.push(`Студентов: ${subject.Student_Count}`)
+  parts.push(`ID: ${subject.Subject_ID}`)
+
+  return parts.join(' • ')
 }
 
 export default function SubjectPicker({
@@ -167,7 +177,7 @@ export default function SubjectPicker({
         id: index,
         label: subject,
         value: subject,
-        subtitle: subject === normalizedSelectedValue ? '\u0422\u0435\u043a\u0443\u0449\u0438\u0439 \u043f\u0440\u0435\u0434\u043c\u0435\u0442 \u0441\u0435\u0440\u0438\u0438' : ''
+        subtitle: subject === normalizedSelectedValue ? 'Текущий предмет серии' : ''
       }))
     }
 
@@ -194,7 +204,9 @@ export default function SubjectPicker({
         subjectOrderId: subjectData.Subject_Order_ID,
         componentId: subjectData.Component_ID,
         activityType: normalizeActivityType(subjectData.Activity_Type),
-        hours: subjectData.Hours_Per_Week,
+        hours: subjectData.hoursPerWeek ?? subjectData.Hours_Per_Week,
+        totalHours: subjectData.totalHours ?? subjectData.Total_Hours,
+        studentCount: subjectData.Student_Count,
         subPlanId: subjectData.Sub_Plan_ID
       })
       return
@@ -207,11 +219,11 @@ export default function SubjectPicker({
     <PickerBase
       isOpen={isOpen}
       onClose={onClose}
-      title={loading ? '\u0417\u0430\u0433\u0440\u0443\u0437\u043a\u0430 \u043f\u0440\u0435\u0434\u043c\u0435\u0442\u043e\u0432...' : '\u0412\u044b\u0431\u0435\u0440\u0438\u0442\u0435 \u043f\u0440\u0435\u0434\u043c\u0435\u0442'}
+      title={loading ? 'Загрузка предметов...' : 'Выберите предмет'}
       items={items}
       onSelect={handleSelect}
       selectedValue={selectedValue}
-      searchPlaceholder="\u041f\u043e\u0438\u0441\u043a \u043f\u0440\u0435\u0434\u043c\u0435\u0442\u0430..."
+      searchPlaceholder="Поиск предмета..."
       storageKey="subjectPickerModal"
       defaultSize={{ width: 600, height: 500 }}
       allowCustomInput={false}

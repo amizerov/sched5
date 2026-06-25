@@ -33,6 +33,7 @@ export interface PickerBaseProps {
   loading?: boolean;
   error?: string;
   emptyText?: string;
+  listHeader?: ReactNode;
   renderItem?: (item: PickerItem, isSelected: boolean) => ReactNode;
 }
 
@@ -59,6 +60,7 @@ export default function PickerBase({
   loading = false,
   error = '',
   emptyText = 'Ничего не найдено',
+  listHeader,
   renderItem
 }: PickerBaseProps) {
   const [windowState, setWindowState] = useState<WindowState>({
@@ -278,6 +280,7 @@ export default function PickerBase({
             </div>
           ) : (
             <div className="space-y-1">
+              {listHeader}
               {filteredItems.map((item) => {
                 const isSelected = selectedValue === item.value || selectedValue === item.label;
                 return (
@@ -285,7 +288,7 @@ export default function PickerBase({
                     key={item.id}
                     onClick={() => onSelect(item)}
                     disabled={item.disabled}
-                    className={`${item.disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
+                    className={`w-full text-left ${item.disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
                   >
                     {renderItem ? renderItem(item, isSelected) : defaultRenderItem(item, isSelected)}
                   </button>

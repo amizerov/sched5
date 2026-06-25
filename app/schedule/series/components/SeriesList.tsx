@@ -21,6 +21,7 @@ interface SeriesSummary {
   teacherName: string
   year: string
   semester: string
+  classTypeId: number | null
   lessonType: string
   planHours: number | null
   actualPlannedHours: number | null
@@ -142,6 +143,19 @@ function makePlanLoadKey(subjectId: number | null | undefined, subjectName: stri
   return `${subjectKey}|type:${typeKey}`
 }
 
+function getPlanLoadTotalHours(item: PlanLoadSummary): number {
+  const totalHours = Number(item.totalHours)
+  if (Number.isFinite(totalHours) && totalHours > 0) return totalHours
+
+  const hours = Number(item.hours)
+  const weeksCount = Number(item.weeksCount)
+  if (Number.isFinite(hours) && hours > 0 && Number.isFinite(weeksCount) && weeksCount > 0) {
+    return hours * weeksCount
+  }
+
+  return Number.isFinite(hours) && hours > 0 ? hours : 0
+}
+
 function getKursStorageKey(timetableId: number): string {
   return `sched5.timetable.${timetableId}.kurs.v1`
 }
@@ -152,6 +166,8 @@ interface PlanLoadSummary {
   classTypeId: number
   classTypeName: string
   hours: number
+  weeksCount: number | null
+  totalHours: number | null
 }
 
 function AppHeader() {
@@ -231,6 +247,7 @@ export default function SeriesList() {
   const [educPlanName, setEducPlanName] = useState<string | null>(null)
   const [isEducPlanLoading, setIsEducPlanLoading] = useState(false)
   const [subPlanStudentCount, setSubPlanStudentCount] = useState<number | null>(null)
+  const [subPlanNumber, setSubPlanNumber] = useState<string | null>(null)
 
   useEffect(() => {
     const faculty = loadFacultyFromSession()
@@ -295,6 +312,7 @@ export default function SeriesList() {
     const facultyId = selectedFaculty?.id
     if (!facultyId || !seriesCtx.educPlanId || !seriesCtx.subPlanId || !seriesCtx.academicYearStart || !seriesCtx.kurs || !seriesCtx.semestr) {
       setSubPlanStudentCount(null)
+      setSubPlanNumber(null)
       return
     }
 
@@ -313,12 +331,14 @@ export default function SeriesList() {
       .then((summary) => {
         if (!isCancelled) {
           setSubPlanStudentCount(summary?.studentCount ?? null)
+          setSubPlanNumber(summary?.subPlanNumber ?? null)
         }
       })
       .catch((error) => {
         console.error('Failed to load subplan student count', error)
         if (!isCancelled) {
           setSubPlanStudentCount(null)
+          setSubPlanNumber(null)
         }
       })
 
@@ -362,6 +382,7 @@ export default function SeriesList() {
             teacherName: formatOptionalName(s.teacherName),
             year: s.academicYear || '—',
             semester: formatSemester(s.periodName),
+            classTypeId: s.classTypeId ?? null,
             lessonType: classTypeLabel(s.classTypeId),
             planHours: s.hoursLoad ?? null,
             actualPlannedHours: s.actualPlannedHours ?? null,
@@ -471,6 +492,13 @@ export default function SeriesList() {
   const staticTypeBusiness = formatOptionalName(seriesCtx.typeBusinessName)
   const staticFormEduc = formatOptionalName(seriesCtx.formEducName)
   const staticSubPlan = formatOptionalName(seriesCtx.subPlanName)
+  const staticSubPlanNumber = (() => {
+    const fromSummary = String(subPlanNumber ?? '').trim().replace(/^№\s*/i, '').trim()
+    if (fromSummary) return fromSummary
+
+    const fromName = String(seriesCtx.subPlanName ?? '').match(/№\s*([^\s]+)/i)?.[1]?.trim()
+    return fromName || null
+  })()
   const staticStudents = subPlanStudentCount != null ? String(subPlanStudentCount) : '—'
 
   const staticPlan = (() => {
@@ -481,24 +509,22 @@ export default function SeriesList() {
   })()
 
   const seriesActualByPlanKey = series.reduce((map, item) => {
-    const key = makePlanLoadKey(item.subjectId, item.subject, item.lessonType === '—' ? null : (
-      item.lessonType === 'Лекция' ? 1 :
-      item.lessonType === 'Семинар' ? 2 :
-      item.lessonType === 'Лабораторная работа' ? 3 :
-      item.lessonType === 'Практикум' ? 4 :
-      item.lessonType === 'Зачет' ? 5 :
-      item.lessonType === 'Экзамен' ? 6 : null
-    ))
+    const key = makePlanLoadKey(item.subjectId, item.subject, item.classTypeId)
     const current = map.get(key) ?? 0
     map.set(key, current + (Number.isFinite(item.actualPlannedHours) ? item.actualPlannedHours ?? 0 : 0))
     return map
   }, new Map<string, number>())
 
-  const totalPlanHours = planLoads.reduce((sum, item) => sum + item.hours, 0)
+  const planTotalHoursByKey = planLoads.reduce((map, item) => {
+    const key = makePlanLoadKey(item.subjectId, item.subjectName, item.classTypeId)
+    map.set(key, getPlanLoadTotalHours(item))
+    return map
+  }, new Map<string, number>())
+  const totalPlanHours = planLoads.reduce((sum, item) => sum + getPlanLoadTotalHours(item), 0)
   const totalActualHours = planLoads.reduce((sum, item) => {
     const key = makePlanLoadKey(item.subjectId, item.subjectName, item.classTypeId)
     const actual = seriesActualByPlanKey.get(key) ?? 0
-    return sum + Math.min(item.hours, actual)
+    return sum + Math.min(getPlanLoadTotalHours(item), actual)
   }, 0)
   const coveredPlanItems = planLoads.reduce((sum, item) => {
     const key = makePlanLoadKey(item.subjectId, item.subjectName, item.classTypeId)
@@ -587,18 +613,16 @@ export default function SeriesList() {
             {seriesCtx.subPlanId ? (
               <>
                 <div className="rounded-md bg-[#f8fafc] px-3 py-2">
-                  <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Подплан</span>
+                  <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">
+                    Подплан{staticSubPlanNumber ? ` №${staticSubPlanNumber}` : ''}
+                  </span>
                   <span className="text-sm font-semibold text-[#020817]">{staticSubPlan}</span>
                   <span className="ml-2 text-xs text-[#64748b]">ID: {seriesCtx.subPlanId}</span>
-                </div>
-                <div className="rounded-md bg-[#f8fafc] px-3 py-2">
-                  <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Студенты</span>
-                  <span className="text-sm font-semibold text-[#020817]">{staticStudents}</span>
                 </div>
               </>
             ) : null}
             <div className="rounded-md bg-[#f8fafc] px-3 py-2">
-              <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Год</span>
+              <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Учебный год</span>
               <span className="text-sm font-semibold text-[#020817]">{staticYear}</span>
             </div>
             <div className="rounded-md bg-[#f8fafc] px-3 py-2">
@@ -610,17 +634,19 @@ export default function SeriesList() {
               <span className="text-sm font-semibold text-[#020817]">{staticCourse}</span>
             </div>
             <div className="rounded-md bg-[#f8fafc] px-3 py-2">
-              <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Тип</span>
+              <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Уровень образования</span>
               <span className="text-sm font-semibold text-[#020817]">{staticTypeBusiness}</span>
             </div>
             <div className="rounded-md bg-[#f8fafc] px-3 py-2">
-              <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Форма</span>
+              <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Форма обучения</span>
               <span className="text-sm font-semibold text-[#020817]">{staticFormEduc}</span>
             </div>
-            <div className="rounded-md bg-[#f8fafc] px-3 py-2">
-              <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Даты</span>
-              <span className="text-sm font-semibold text-[#020817]">{staticDates}</span>
-            </div>
+            {seriesCtx.subPlanId ? (
+              <div className="rounded-md bg-[#f8fafc] px-3 py-2">
+                <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Студентов</span>
+                <span className="text-sm font-semibold text-[#020817]">{staticStudents}</span>
+              </div>
+            ) : null}
           </div>
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[#e2e8f0] pt-3">
             <div className="flex min-w-[280px] flex-1 flex-wrap items-center gap-3">
@@ -696,7 +722,11 @@ export default function SeriesList() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#e2e8f0] bg-white">
-                  {series.map((item) => (
+                  {series.map((item) => {
+                    const rowPlanKey = makePlanLoadKey(item.subjectId, item.subject, item.classTypeId)
+                    const rowPlanHours = planTotalHoursByKey.get(rowPlanKey) ?? item.planHours
+
+                    return (
                     <tr
                       key={item.id}
                       className="group cursor-pointer border-l-4 border-l-transparent transition-colors hover:border-l-[#3b7fb3] hover:bg-[#f8fafc] focus-within:bg-[#f8fafc]"
@@ -716,12 +746,12 @@ export default function SeriesList() {
                       </td>
                       <td className="px-6 py-4 text-sm text-[#020817]">{item.teacherName}</td>
                       <td className="px-6 py-4 text-sm text-[#020817]">
-                        <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${getPlanHoursClasses(item.planHours)}`}>
-                          {formatHours(item.planHours)}
+                        <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${getPlanHoursClasses(rowPlanHours)}`}>
+                          {formatHours(rowPlanHours)}
                         </span>
                       </td>
                       <td className="px-6 py-4 text-sm text-[#020817]">
-                        <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${getActualHoursClasses(item.planHours, item.actualPlannedHours)}`}>
+                        <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${getActualHoursClasses(rowPlanHours, item.actualPlannedHours)}`}>
                           {formatHours(item.actualPlannedHours)}
                         </span>
                       </td>
@@ -735,7 +765,8 @@ export default function SeriesList() {
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    )
+                  })}
                 </tbody>
               </table>
             </div>

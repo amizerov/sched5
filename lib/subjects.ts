@@ -16,6 +16,7 @@ export interface Subject {
   Pract_Hours: number
   Activity_Type?: string
   Hours_Per_Week?: number
+  hoursPerWeek?: number
   Component_ID?: number
   Plan_ID?: number
   Plan_Name?: string
@@ -26,7 +27,10 @@ export interface Subject {
   Subplan_Specialization?: string
   Group_Count?: number
   Student_Count?: number
+  Weeks_Count?: number
+  weeksCount?: number
   Total_Hours?: number
+  totalHours?: number
   Sub_Plan_Names?: string
   Group_Names?: string
   Display_Name?: string
@@ -113,7 +117,15 @@ export async function getSubjects(
 
     const subjects = (result.recordset || []).map((row: any): Subject => {
       const activityType = row.Activity_Type == null ? '' : String(row.Activity_Type).trim()
-      const hoursPerWeek = row.Hours_Per_Week == null ? 0 : Number(row.Hours_Per_Week)
+      const hoursPerWeek = row.Hours_Per_Week == null && row.hoursPerWeek == null
+        ? 0
+        : Number(row.Hours_Per_Week ?? row.hoursPerWeek)
+      const weeksCount = row.Weeks_Count == null && row.weeksCount == null
+        ? undefined
+        : Number(row.Weeks_Count ?? row.weeksCount)
+      const totalHours = row.Total_Hours == null && row.totalHours == null
+        ? undefined
+        : Number(row.Total_Hours ?? row.totalHours)
       const subjectName = row.Subject_Name ?? row.Discipline_Name ?? ''
       const subPlanText = row.SubPlanSpecializationText ?? row.Subplan_Specialization
 
@@ -125,6 +137,7 @@ export async function getSubjects(
         ...buildHoursForActivity(activityType, hoursPerWeek),
         Activity_Type: activityType,
         Hours_Per_Week: hoursPerWeek,
+        hoursPerWeek,
         Component_ID: row.Component_ID == null ? undefined : Number(row.Component_ID),
         Plan_ID: normalizedPlanId,
         Sub_Plan_ID: row.Sub_Plan_ID == null ? undefined : Number(row.Sub_Plan_ID),
@@ -134,7 +147,10 @@ export async function getSubjects(
         Subplan_Specialization: row.Subplan_Specialization == null ? undefined : String(row.Subplan_Specialization).trim(),
         Group_Count: row.Group_Count == null ? undefined : Number(row.Group_Count),
         Student_Count: row.Student_Count == null ? undefined : Number(row.Student_Count),
-        Total_Hours: row.Total_Hours == null ? undefined : Number(row.Total_Hours),
+        Weeks_Count: weeksCount,
+        weeksCount,
+        Total_Hours: totalHours,
+        totalHours,
         Display_Name: String(subjectName).trim()
       }
     })

@@ -21,6 +21,12 @@ export interface RoomOption {
   label: string
   value: string
   subtitle?: string
+  roomNumber?: string | null
+  roomName?: string | null
+  buildingName?: string | null
+  buildingShort?: string | null
+  capacity?: number | null
+  capacityTypes?: string | null
 }
 
 function normalizeRoomLabel(value: string): string {
@@ -120,7 +126,13 @@ async function getMysqlRoomOptions(facultyId?: number): Promise<RoomOption[]> {
     id: row.room_id,
     label: formatRoomLabel(row),
     value: formatRoomLabel(row),
-    subtitle: formatRoomSubtitle(row)
+    subtitle: formatRoomSubtitle(row),
+    roomNumber: row.room_number,
+    roomName: row.room_name,
+    buildingName: row.building_name,
+    buildingShort: row.building_short,
+    capacity: row.capacity,
+    capacityTypes: row.capacity_types
   }))
 }
 

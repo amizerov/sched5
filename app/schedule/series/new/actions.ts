@@ -219,7 +219,7 @@ export async function getSubjectHours(args: {
   formEducId?: number | null
   subPlanId?: number | null
   planId?: number | null
-}): Promise<{ success: boolean; hours: SubjectHoursData; subjectId: number | null; message?: string }> {
+}): Promise<{ success: boolean; hours: SubjectHoursData; subjectId: number | null; studentCount?: number | null; message?: string }> {
   try {
     const facultyId = Number(args.facultyId)
     const courseNumber = normalizeCourseLabel(args.course)
@@ -285,7 +285,8 @@ export async function getSubjectHours(args: {
     return {
       success: true,
       hours: buildSubjectHours(matchedSubject),
-      subjectId: Number(matchedSubject.Subject_ID) || (Number.isFinite(normalizedSubjectId) ? normalizedSubjectId : null)
+      subjectId: Number(matchedSubject.Subject_ID) || (Number.isFinite(normalizedSubjectId) ? normalizedSubjectId : null),
+      studentCount: matchedSubject.Student_Count == null ? null : Number(matchedSubject.Student_Count)
     }
   } catch (error) {
     console.error('[getSubjectHours] error:', error)
