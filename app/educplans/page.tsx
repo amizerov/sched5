@@ -13,9 +13,10 @@ import {
 	type SubPlanRow
 } from './actions'
 
-const TYPE_OPTIONS = [
-	{ value: '1', label: 'Основной (бакалавриат/специалитет)' },
-	{ value: '2', label: 'Магистратура' }
+const EDUC_LEVEL_OPTIONS = [
+	{ value: '1', label: 'Специалист' },
+	{ value: '2', label: 'Бакалавриат' },
+	{ value: '3', label: 'Магистратура' }
 ]
 
 const FORM_OPTIONS = [
@@ -26,7 +27,8 @@ const FORM_OPTIONS = [
 
 const COURSE_OPTIONS: Record<string, string[]> = {
 	'1': ['1', '2', '3', '4', '5', '6'],
-	'2': ['1', '2', '3']
+	'2': ['1', '2', '3', '4'],
+	'3': ['1', '2', '3']
 }
 
 const navLinkClassName = 'rounded-md px-3 py-2 text-[#475569] transition-colors hover:bg-[#f1f5f9] hover:text-[#020817] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
@@ -156,14 +158,14 @@ export default function EducPlansPage() {
 	useEffect(() => {
 		if (!selectedFaculty) return
 		if (!yearStart) return
-		const typeParam = planType ? Number(planType) : null
+		const educLevelParam = planType ? Number(planType) : null
 		const formEducParam = formEduc ? Number(formEduc) : null
 		const kursParam = course ? Number(course) : 1
 		const semesterNum = semester === '1' ? 1 : 2
 		// Calculate Num_Term = (course - 1) * 2 + semester
 		const numTerm = (kursParam - 1) * 2 + semesterNum
 
-		console.log(`[EducPlans] Fetching plans: Year=${yearStart}, Course=${kursParam}, Semester=${semesterNum}, NumTerm=${numTerm}, FormEduc=${formEducParam}, Type=${typeParam}`)
+		console.log(`[EducPlans] Fetching plans: Year=${yearStart}, Course=${kursParam}, Semester=${semesterNum}, NumTerm=${numTerm}, FormEduc=${formEducParam}, EducLevel=${educLevelParam}`)
 
 		setIsLoadingPlans(true)
 		setPlansError('')
@@ -172,7 +174,7 @@ export default function EducPlansPage() {
 			yearStart: Number(yearStart),
 			numTerm: numTerm,
 			fkFormEduc: formEducParam,
-			fkType: typeParam
+			educLevelId: educLevelParam
 		})
 			.then((plans) => {
 				console.log(`[EducPlans] Received ${plans.length} plans`, plans)
@@ -229,7 +231,6 @@ export default function EducPlansPage() {
 				<div className={`${cardClassName} p-6`}>
 					<div className="mb-6 flex flex-wrap justify-between gap-4">
 						<div>
-							<h1 className="text-2xl font-bold leading-8 text-black">Учебные планы</h1>
 							{selectedFaculty ? (
 								<button
 									type="button"
@@ -248,14 +249,6 @@ export default function EducPlansPage() {
 									Выберите факультет, чтобы увидеть учебные планы
 								</button>
 							)}
-						</div>
-						<div className="flex gap-2">
-							<Link
-								href="/schedule/timetable"
-								className="inline-flex h-10 items-center justify-center rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#020817] shadow-sm transition-colors hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
-							>
-								К расписаниям
-							</Link>
 						</div>
 					</div>
 
@@ -306,7 +299,7 @@ export default function EducPlansPage() {
 					</div>
 
 					<div className="flex flex-col">
-						<label className="mb-1 block text-xs font-medium text-[#475569]">Тип обучения</label>
+						<label className="mb-1 block text-xs font-medium text-[#475569]">Уровень образования</label>
 						<select
 							className={inputClassName}
 							value={planType}
@@ -314,7 +307,7 @@ export default function EducPlansPage() {
 							disabled={!selectedFaculty}
 						>
 							<option value="">Все</option>
-							{TYPE_OPTIONS.map((option) => (
+							{EDUC_LEVEL_OPTIONS.map((option) => (
 								<option key={option.value} value={option.value}>
 									{option.label}
 								</option>
@@ -366,7 +359,7 @@ export default function EducPlansPage() {
 									<thead className="bg-gray-50 border-b border-gray-200">
 										<tr>
 											<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Название</th>
-											<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Тип</th>
+											<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Уровень</th>
 											<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Форма</th>
 											<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Стандарт</th>
 											<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Студенты</th>
@@ -386,8 +379,8 @@ export default function EducPlansPage() {
 														<div className="text-xs text-gray-500">ID: {plan.planId}</div>
 													</td>
 													<td className="px-6 py-4 text-sm text-gray-700">
-														<div>{plan.typeName || '—'}</div>
-														<div className="text-xs text-gray-500">{plan.typeShortName || ''}</div>
+														<div>{plan.educLevelName || '—'}</div>
+														<div className="text-xs text-gray-500">{plan.educLevelShortName || ''}</div>
 													</td>
 													<td className="px-6 py-4 text-sm text-gray-700">
 														<div>{plan.formName || '—'}</div>
@@ -451,7 +444,7 @@ export default function EducPlansPage() {
 									)}
 								</div>
 							) : (
-								<p className="text-sm text-gray-500">Выберите учебный план, чтобы увидеть его подпланы.</p>
+								null
 							)}
 						</div>
 					</div>
