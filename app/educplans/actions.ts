@@ -55,6 +55,16 @@ export interface FetchPlansParams {
   educLevelId?: number | null
 }
 
+export interface EducPlanDictionaryOption {
+  value: string
+  label: string
+}
+
+export interface EducPlanDictionaries {
+  educLevels: EducPlanDictionaryOption[]
+  educForms: EducPlanDictionaryOption[]
+}
+
 let fetchActiveEducPlansSql: string | null = null
 let fetchActiveSubplansSql: string | null = null
 
@@ -128,8 +138,8 @@ export async function fetchActivePlans(params: FetchPlansParams): Promise<StudyP
 
     return (result.recordset || []).map((row: any) => {
       const educLevelId = row.Educ_Level_ID == null ? null : Number(row.Educ_Level_ID)
-      const educLevelName = row.Educ_Level_Name == null ? null : String(row.Educ_Level_Name)
-      const educLevelShortName = row.Educ_Level_Short_Name == null ? null : String(row.Educ_Level_Short_Name)
+      const educLevelName = row.Sched_Educ_Level_Name == null ? null : String(row.Sched_Educ_Level_Name).trim()
+      const educLevelShortName = row.Sched_Educ_Level_Short_Name == null ? null : String(row.Sched_Educ_Level_Short_Name).trim()
 
       return {
         planId: Number(row.Plan_ID),
@@ -142,8 +152,8 @@ export async function fetchActivePlans(params: FetchPlansParams): Promise<StudyP
         typeName: educLevelName,
         typeShortName: educLevelShortName,
         formId: row.Fk_Form_Educ == null ? null : Number(row.Fk_Form_Educ),
-        formName: row.Form_Name == null ? null : String(row.Form_Name),
-        formShortName: row.Form_Short_Name == null ? null : String(row.Form_Short_Name),
+        formName: row.Sched_Form_Name == null ? null : String(row.Sched_Form_Name).trim(),
+        formShortName: row.Sched_Form_Short_Name == null ? null : String(row.Sched_Form_Short_Name).trim(),
         formNameEn: row.Form_Name_En == null ? null : String(row.Form_Name_En),
         formNameGenitive: row.Form_Name_Genitive == null ? null : String(row.Form_Name_Genitive),
         planNameEn: row.Engl_Plan == null ? null : String(row.Engl_Plan).trim(),
@@ -160,6 +170,40 @@ export async function fetchActivePlans(params: FetchPlansParams): Promise<StudyP
   } catch (error) {
     console.error('fetchActivePlans error', error)
     return []
+  }
+}
+
+export async function fetchEducPlanDictionaries(): Promise<EducPlanDictionaries> {
+  try {
+    const pool = await getDbPool()
+    const result = await pool.request().query(`
+      SELECT id, [name]
+      FROM msu_sched.dbo.Educ_Level
+      ORDER BY id;
+
+      SELECT id, [name]
+      FROM msu_sched.dbo.Educ_Form
+      ORDER BY id;
+    `)
+
+    const recordsets = result.recordsets as sql.IRecordSet<any>[]
+
+    return {
+      educLevels: (recordsets[0] || []).map((row: any) => ({
+        value: String(row.id),
+        label: String(row.name ?? '').trim()
+      })),
+      educForms: (recordsets[1] || []).map((row: any) => ({
+        value: String(row.id),
+        label: String(row.name ?? '').trim()
+      }))
+    }
+  } catch (error) {
+    console.error('fetchEducPlanDictionaries error', error)
+    return {
+      educLevels: [],
+      educForms: []
+    }
   }
 }
 

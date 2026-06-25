@@ -8,6 +8,7 @@ import { loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySessi
 import { logoutAction } from '@/lib/auth/actions'
 import {
 	fetchActivePlans,
+	fetchEducPlanDictionaries,
 	fetchSubplans,
 	type StudyPlanRow,
 	type SubPlanRow
@@ -36,6 +37,7 @@ const activeNavLinkClassName = 'rounded-md bg-[#eaf3fb] px-3 py-2 text-[#2f6f9f]
 const inputClassName = 'w-full rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-sm text-[#020817] shadow-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25 disabled:bg-[#f8fafc] disabled:text-[#94a3b8]'
 const cardClassName = 'rounded-lg border border-[#e2e8f0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]'
 type PlanModalTab = 'properties' | 'subplans'
+type DictionaryOption = { value: string; label: string }
 
 function AppHeader() {
 	return (
@@ -407,6 +409,8 @@ export default function EducPlansPage() {
 	const [planType, setPlanType] = useState<string>('')
 	const [course, setCourse] = useState<string>('1')
 	const [formEduc, setFormEduc] = useState<string>('')
+	const [educLevelOptions, setEducLevelOptions] = useState<DictionaryOption[]>([])
+	const [formOptions, setFormOptions] = useState<DictionaryOption[]>([])
 	const [activePlan, setActivePlan] = useState<{ id: number; name: string } | null>(null)
 	const [isPlanModalOpen, setIsPlanModalOpen] = useState(false)
 	const [activePlanModalTab, setActivePlanModalTab] = useState<PlanModalTab>('properties')
@@ -429,6 +433,26 @@ export default function EducPlansPage() {
 		const faculty = loadFacultyFromSession()
 		setSelectedFaculty(faculty)
 		setIsLoadingFaculty(false)
+	}, [])
+
+	useEffect(() => {
+		let cancelled = false
+
+		fetchEducPlanDictionaries()
+			.then((dictionaries) => {
+				if (cancelled) return
+				setEducLevelOptions(dictionaries.educLevels)
+				setFormOptions(dictionaries.educForms)
+			})
+			.catch(() => {
+				if (cancelled) return
+				setEducLevelOptions([])
+				setFormOptions([])
+			})
+
+		return () => {
+			cancelled = true
+		}
 	}, [])
 
 	const handleFacultySelect = (faculty: Faculty) => {
@@ -631,7 +655,7 @@ export default function EducPlansPage() {
 							disabled={!selectedFaculty}
 						>
 							<option value="">Все</option>
-							{EDUC_LEVEL_OPTIONS.map((option) => (
+							{educLevelOptions.map((option) => (
 								<option key={option.value} value={option.value}>
 									{option.label}
 								</option>
@@ -648,7 +672,7 @@ export default function EducPlansPage() {
 							disabled={!selectedFaculty}
 						>
 							<option value="">Все</option>
-							{FORM_OPTIONS.map((option) => (
+							{formOptions.map((option) => (
 								<option key={option.value} value={option.value}>
 									{option.label}
 								</option>
