@@ -3,18 +3,80 @@ SET NOCOUNT ON;
 DECLARE @YearEnter INT = @AcademicYear - @Course + 1;
 DECLARE @NumTerm INT = (@Course - 1) * 2 + @SemesterInCourse;
 
-;WITH PlanYear AS
+;WITH LastStatus AS
 (
-    SELECT TOP 1
-        pye.PrK_Plan_Year,
+    SELECT
+        s.FK_Entrant,
+        s.NFirm,
+        s.FK_Status_Type,
+        ROW_NUMBER() OVER
+        (
+            PARTITION BY s.FK_Entrant, s.NFirm
+            ORDER BY s.Status_Date DESC, s.PrK_Status DESC
+        ) AS rn
+    FROM dbo.Status s
+),
+ActiveEntrants AS
+(
+    SELECT
+        FK_Entrant,
+        NFirm
+    FROM LastStatus
+    WHERE rn = 1
+      AND FK_Status_Type IN (1, 2, 3, 4, 5, 9)
+),
+PlanStudents AS
+(
+    SELECT
         pye.NFirm,
         pye.FK_Plan,
-        pye.Year_Enter
+        COUNT(DISTINCT gs.PrK_Group_Stud) AS Group_Count,
+        COUNT(DISTINCT en.PrK_Entrant) AS Student_Count
     FROM dbo.Plan_Year_Enter pye
+    INNER JOIN dbo.Group_Stud gs
+        ON gs.NFirm = pye.NFirm
+       AND gs.FK_Plan_Year = pye.PrK_Plan_Year
+    INNER JOIN dbo.Entrant en
+        ON en.NFirm = gs.NFirm
+       AND en.FK_Group_Stud = gs.PrK_Group_Stud
+       AND en.Owner_Group = gs.Owner
+    INNER JOIN ActiveEntrants ae
+        ON ae.NFirm = en.NFirm
+       AND ae.FK_Entrant = en.PrK_Entrant
     WHERE pye.NFirm = @NFirm
       AND pye.FK_Plan = @PrK_Plan
       AND pye.Year_Enter = @YearEnter
-    ORDER BY pye.PrK_Plan_Year DESC
+    GROUP BY
+        pye.NFirm,
+        pye.FK_Plan
+),
+SubPlanStudents AS
+(
+    SELECT
+        pye.NFirm,
+        pye.FK_Plan,
+        gs.FK_Sub_Plan,
+        COUNT(DISTINCT gs.PrK_Group_Stud) AS Group_Count,
+        COUNT(DISTINCT en.PrK_Entrant) AS Student_Count
+    FROM dbo.Plan_Year_Enter pye
+    INNER JOIN dbo.Group_Stud gs
+        ON gs.NFirm = pye.NFirm
+       AND gs.FK_Plan_Year = pye.PrK_Plan_Year
+    INNER JOIN dbo.Entrant en
+        ON en.NFirm = gs.NFirm
+       AND en.FK_Group_Stud = gs.PrK_Group_Stud
+       AND en.Owner_Group = gs.Owner
+    INNER JOIN ActiveEntrants ae
+        ON ae.NFirm = en.NFirm
+       AND ae.FK_Entrant = en.PrK_Entrant
+    WHERE pye.NFirm = @NFirm
+      AND pye.FK_Plan = @PrK_Plan
+      AND pye.Year_Enter = @YearEnter
+      AND gs.FK_Sub_Plan IS NOT NULL
+    GROUP BY
+        pye.NFirm,
+        pye.FK_Plan,
+        gs.FK_Sub_Plan
 ),
 Components AS
 (
@@ -35,6 +97,7 @@ Components AS
         sno.PrK_Subject_Order,
         sno.Order_Plan,
         sno.FK_Bloc,
+        sno.FK_Subject_Name,
 
         b.Short_Name_Bloc,
         b.Name_Bloc,
@@ -60,6 +123,7 @@ Components AS
        AND sp.FK_Plan = @PrK_Plan
     WHERE ct.NFirm = @NFirm
       AND ct.Num_Term = @NumTerm
+      AND (@Sub_Plan_ID IS NULL OR ct.FK_Sub_Plan = @Sub_Plan_ID)
       AND ct.Beg_Act <= @YearEnter
       AND (ct.End_Act = 0 OR ct.End_Act >= @YearEnter)
       AND ISNULL(sp.IsExt, 0) <> 55
@@ -76,6 +140,7 @@ ComponentRows AS
 
         c.Short_Name_Bloc,
         c.Name_Bloc,
+        c.FK_Subject_Name,
         c.Full_Subject_Name,
 
         c.PrK_Sub_Plan,
@@ -104,22 +169,40 @@ ComponentRows AS
 )
 SELECT
     cr.Short_Name_Bloc AS Block_Name,
+    cr.FK_Subject_Name AS Subject_ID,
+    cr.PrK_Subject_Order AS Subject_Order_ID,
     cr.Full_Subject_Name AS Discipline_Name,
+    cr.Full_Subject_Name AS Subject_Name,
     cr.Activity_Type AS Activity_Type,
     cr.Hours_Per_Week AS Hours_Per_Week,
+    cr.PrK_Sub_Plan AS Sub_Plan_ID,
+    cr.Sub_Plan_Name AS Sub_Plan_Name,
+    specNames.Specialization_Names AS Specialization_Names,
     CASE
         WHEN specNames.Specialization_Names IS NOT NULL
              AND LTRIM(RTRIM(specNames.Specialization_Names)) <> N''
             THEN cr.Sub_Plan_Name + N' / ' + specNames.Specialization_Names
         ELSE cr.Sub_Plan_Name
     END AS Subplan_Specialization,
-    kaf.Kafedra_Name AS Kafedra_Name,
+    CASE
+        WHEN specNames.Specialization_Names IS NOT NULL
+             AND LTRIM(RTRIM(specNames.Specialization_Names)) <> N''
+            THEN cr.Sub_Plan_Name + N' / ' + specNames.Specialization_Names
+        ELSE cr.Sub_Plan_Name
+    END AS SubPlanSpecializationText,
+    CASE
+        WHEN cr.Sub_Plan_Num = 0 THEN ISNULL(ps.Student_Count, 0)
+        ELSE ISNULL(sps.Student_Count, 0)
+    END AS Student_Count,
+    CASE
+        WHEN cr.Sub_Plan_Num = 0 THEN ISNULL(ps.Group_Count, 0)
+        ELSE ISNULL(sps.Group_Count, 0)
+    END AS Group_Count,
     cr.PrK_Comp_Term AS Component_ID,
-    cr.PrK_Subject_Order AS Subject_Order_ID,
-    cr.PrK_Sub_Plan AS Sub_Plan_ID,
     cr.Num_Term AS Num_Term,
     cr.Quan_Week AS Weeks_Count,
-    cr.Total_Hours AS Audience_Hours
+    cr.Total_Hours AS Audience_Hours,
+    cr.Total_Hours AS Total_Hours
 FROM ComponentRows cr
 OUTER APPLY
 (
@@ -143,29 +226,13 @@ OUTER APPLY
             N''
         ) AS Specialization_Names
 ) specNames
-OUTER APPLY
-(
-    SELECT TOP 1
-        f.Short_Name AS Kafedra_Name
-    FROM dbo.Subject_Order_Kaf sok
-    INNER JOIN dbo.Firm f
-        ON f.NFirm = sok.NFirm_Kaf
-    LEFT JOIN PlanYear py
-        ON py.NFirm = sok.NFirm
-    WHERE sok.NFirm = cr.NFirm
-      AND sok.Fk_Subject_Order = cr.PrK_Subject_Order
-      AND
-      (
-          sok.Fk_Plan_Year = py.PrK_Plan_Year
-          OR sok.Fk_Plan_Year IS NULL
-      )
-    ORDER BY
-        CASE
-            WHEN sok.Fk_Plan_Year IS NOT NULL THEN 0
-            ELSE 1
-        END,
-        f.Short_Name
-) kaf
+LEFT JOIN PlanStudents ps
+    ON ps.NFirm = cr.NFirm
+   AND ps.FK_Plan = @PrK_Plan
+LEFT JOIN SubPlanStudents sps
+    ON sps.NFirm = cr.NFirm
+   AND sps.FK_Plan = @PrK_Plan
+   AND sps.FK_Sub_Plan = cr.PrK_Sub_Plan
 ORDER BY
     cr.Sub_Plan_Num,
     cr.Sub_Plan_Name,

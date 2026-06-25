@@ -2,19 +2,19 @@
 
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { fetchSubplans, type SubPlanRow } from '@/app/educplans/actions'
+import { fetchEducPlanDictionaries, fetchSubplans, type EducPlanDictionaryOption, type SubPlanRow } from '@/app/educplans/actions'
 import { loadFacultyFromSession } from '@/lib/facultySession'
 import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import type { EducPlanListRow, Semestr } from '../actions'
 import { listEducPlansForTimetable } from '../actions'
 
-const FILTERS_STORAGE_KEY = 'sched5.educPlans.filters.v1'
+const FILTERS_STORAGE_KEY = 'sched5.educPlans.filters.v2'
 
 const fieldClassName = 'h-10 rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-sm text-[#020817] shadow-sm transition-colors focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25 disabled:cursor-not-allowed disabled:bg-gray-100'
 const primaryButtonClassName = 'inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
 
 type StoredEducPlanFilters = {
-	fkTypeFilter: number
+	educLevelFilter: number
 	fkFormEducFilter: number
 }
 
@@ -28,11 +28,11 @@ function loadStoredFilters(): StoredEducPlanFilters | null {
 		const parsed = JSON.parse(raw) as Partial<StoredEducPlanFilters> | null
 		if (!parsed || typeof parsed !== 'object') return null
 
-		const fkTypeFilter = Number(parsed.fkTypeFilter)
+		const educLevelFilter = Number(parsed.educLevelFilter)
 		const fkFormEducFilter = Number(parsed.fkFormEducFilter)
 
 		return {
-			fkTypeFilter: Number.isFinite(fkTypeFilter) && fkTypeFilter >= 0 ? fkTypeFilter : 0,
+			educLevelFilter: Number.isFinite(educLevelFilter) && educLevelFilter >= 0 ? educLevelFilter : 0,
 			fkFormEducFilter: Number.isFinite(fkFormEducFilter) && fkFormEducFilter >= 0 ? fkFormEducFilter : 0
 		}
 	} catch {
@@ -101,8 +101,10 @@ export function EducPlansTable(props: {
 	const [subplans, setSubplans] = useState<SubPlanRow[]>([])
 	const [isSubplansLoading, setIsSubplansLoading] = useState(false)
 	const [subplansError, setSubplansError] = useState<string>('')
-	const [fkTypeFilter, setFkTypeFilter] = useState<number>(() => loadStoredFilters()?.fkTypeFilter ?? 0)
+	const [educLevelFilter, setEducLevelFilter] = useState<number>(() => loadStoredFilters()?.educLevelFilter ?? 0)
 	const [fkFormEducFilter, setFkFormEducFilter] = useState<number>(() => loadStoredFilters()?.fkFormEducFilter ?? 0)
+	const [dictionaryEducLevelOptions, setDictionaryEducLevelOptions] = useState<EducPlanDictionaryOption[]>([])
+	const [dictionaryFormOptions, setDictionaryFormOptions] = useState<EducPlanDictionaryOption[]>([])
 
 	const numTerm = useMemo(() => {
 		const k = Number(props.kurs)
@@ -145,18 +147,28 @@ export function EducPlansTable(props: {
 	}, [])
 
 	useEffect(() => {
+		let cancelled = false
+
+		fetchEducPlanDictionaries()
+			.then((dictionaries) => {
+				if (cancelled) return
+				setDictionaryEducLevelOptions(dictionaries.educLevels)
+				setDictionaryFormOptions(dictionaries.educForms)
+			})
+			.catch(() => {
+				if (cancelled) return
+				setDictionaryEducLevelOptions([])
+				setDictionaryFormOptions([])
+			})
+
+		return () => {
+			cancelled = true
+		}
+	}, [])
+
+	useEffect(() => {
 		if (!didHydrateStoredFilters) return
-		if (!facetPlans.length) return
-
-		const stored = loadStoredFilters()
-		if (stored) return
-
-		const defaultTypeId = findDefaultTypeFilterId(facetPlans)
-		const defaultFormId = findDefaultFormFilterId(facetPlans)
-
-		if (defaultTypeId !== fkTypeFilter) setFkTypeFilter(defaultTypeId)
-		if (defaultFormId !== fkFormEducFilter) setFkFormEducFilter(defaultFormId)
-	}, [didHydrateStoredFilters, facetPlans, fkTypeFilter, fkFormEducFilter])
+	}, [didHydrateStoredFilters])
 
 	useEffect(() => {
 		if (!didHydrateStoredFilters) return
@@ -165,14 +177,14 @@ export function EducPlansTable(props: {
 			window.sessionStorage.setItem(
 				FILTERS_STORAGE_KEY,
 				JSON.stringify({
-					fkTypeFilter,
+					educLevelFilter,
 					fkFormEducFilter
 				} satisfies StoredEducPlanFilters)
 			)
 		} catch {
 			// ignore storage errors
 		}
-	}, [didHydrateStoredFilters, fkTypeFilter, fkFormEducFilter])
+	}, [didHydrateStoredFilters, educLevelFilter, fkFormEducFilter])
 
 	useEffect(() => {
 		if (!props.nFirm || !Number.isFinite(props.academicYearStart) || props.academicYearStart <= 1900 || !Number.isFinite(numTerm)) {
@@ -185,7 +197,7 @@ export function EducPlansTable(props: {
 			nFirm: props.nFirm,
 			yearStudy: props.academicYearStart,
 			numTerm,
-			fkType: 0,
+			educLevelId: 0,
 			fkFormEduc: 0
 		})
 			.then((items) => setFacetPlans(items || []))
@@ -205,7 +217,7 @@ export function EducPlansTable(props: {
 			nFirm: props.nFirm,
 			yearStudy: props.academicYearStart,
 			numTerm,
-			fkType: fkTypeFilter,
+			educLevelId: educLevelFilter,
 			fkFormEduc: fkFormEducFilter
 		})
 			.then((items) => {
@@ -218,7 +230,7 @@ export function EducPlansTable(props: {
 				setPlans([])
 			})
 			.finally(() => setIsPlansLoading(false))
-	}, [props.nFirm, props.academicYearStart, numTerm, fkTypeFilter, fkFormEducFilter])
+	}, [props.nFirm, props.academicYearStart, numTerm, educLevelFilter, fkFormEducFilter])
 
 	useEffect(() => {
 		if (!activePlan) return
@@ -295,18 +307,18 @@ export function EducPlansTable(props: {
 					</div>
 
 					<div className="flex items-center gap-2">
-						<div className="text-sm font-semibold text-[#475569]">Тип обучения:</div>
+						<div className="text-sm font-semibold text-[#475569]">Уровень образования:</div>
 						<select
 							className={`${fieldClassName} min-w-[220px]`}
-							value={String(fkTypeFilter)}
+							value={String(educLevelFilter)}
 							onChange={(e) => {
 								const v = Number.parseInt(e.target.value, 10)
-								setFkTypeFilter(Number.isFinite(v) ? v : 0)
+								setEducLevelFilter(Number.isFinite(v) ? v : 0)
 							}}
 						>
 							<option value="0">Все</option>
-							{typeOptions.map((opt) => (
-								<option key={opt.value} value={String(opt.value)}>
+							{dictionaryEducLevelOptions.map((opt) => (
+								<option key={opt.value} value={opt.value}>
 									{opt.label}
 								</option>
 							))}
@@ -324,8 +336,8 @@ export function EducPlansTable(props: {
 							}}
 						>
 							<option value="0">Все</option>
-							{formOptions.map((opt) => (
-								<option key={opt.value} value={String(opt.value)}>
+							{dictionaryFormOptions.map((opt) => (
+								<option key={opt.value} value={opt.value}>
 									{opt.label}
 								</option>
 							))}
@@ -339,7 +351,7 @@ export function EducPlansTable(props: {
 					<thead className="border-b border-[#e2e8f0] bg-[#f8fafc]">
 						<tr>
 							<th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Название</th>
-							<th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Тип</th>
+							<th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Уровень</th>
 							<th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Форма</th>
 							<th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Стандарт</th>
 							<th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Студенты</th>

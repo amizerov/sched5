@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import Link from 'next/link'
 import FacultyPicker from '@/components/modals/FacultyPicker'
 import type { Faculty } from '@/app/groups/actions'
@@ -9,7 +9,9 @@ import { logoutAction } from '@/lib/auth/actions'
 import {
 	fetchActivePlans,
 	fetchEducPlanDictionaries,
+	fetchPlanDisciplines,
 	fetchSubplans,
+	type PlanDisciplineRow,
 	type StudyPlanRow,
 	type SubPlanRow
 } from './actions'
@@ -36,8 +38,21 @@ const navLinkClassName = 'rounded-md px-3 py-2 text-[#475569] transition-colors 
 const activeNavLinkClassName = 'rounded-md bg-[#eaf3fb] px-3 py-2 text-[#2f6f9f] shadow-sm focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
 const inputClassName = 'w-full rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-sm text-[#020817] shadow-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25 disabled:bg-[#f8fafc] disabled:text-[#94a3b8]'
 const cardClassName = 'rounded-lg border border-[#e2e8f0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]'
-type PlanModalTab = 'properties' | 'subplans'
+type PlanModalTab = 'properties' | 'subplans' | 'disciplines'
 type DictionaryOption = { value: string; label: string }
+type ResizeEdge = 'top' | 'right' | 'bottom' | 'left' | 'top-left' | 'top-right' | 'bottom-right' | 'bottom-left'
+type DisciplineSortKey = 'blockName' | 'disciplineName' | 'activityType' | 'hoursPerWeek' | 'subplanSpecialization' | 'studentCount' | 'groupCount'
+type SortDirection = 'asc' | 'desc'
+type PlanModalGeometry = {
+	left?: number
+	top?: number
+	width?: number
+	height?: number
+}
+
+const PLAN_MODAL_GEOMETRY_STORAGE_KEY = 'educplans.planModal.geometry'
+const PLAN_MODAL_MIN_WIDTH = 640
+const PLAN_MODAL_MIN_HEIGHT = 420
 
 function AppHeader() {
 	return (
@@ -98,12 +113,62 @@ function buildYearOptions(): number[] {
 	return Array.from({ length: 5 }, (_, idx) => start - idx)
 }
 
+function readPlanModalGeometry(): { position: { left: number; top: number } | null; size: { width: number; height: number } | null } {
+	if (typeof window === 'undefined') return { position: null, size: null }
+
+	try {
+		const rawValue = window.localStorage.getItem(PLAN_MODAL_GEOMETRY_STORAGE_KEY)
+		if (!rawValue) return { position: null, size: null }
+
+		const parsed = JSON.parse(rawValue) as PlanModalGeometry
+		const hasPosition = Number.isFinite(parsed.left) && Number.isFinite(parsed.top)
+		const hasSize = Number.isFinite(parsed.width) && Number.isFinite(parsed.height)
+
+		return {
+			position: hasPosition
+				? {
+					left: Math.max(0, Math.min(Number(parsed.left), window.innerWidth - 80)),
+					top: Math.max(0, Math.min(Number(parsed.top), window.innerHeight - 40))
+				}
+				: null,
+			size: hasSize
+				? {
+					width: Math.max(PLAN_MODAL_MIN_WIDTH, Number(parsed.width)),
+					height: Math.max(PLAN_MODAL_MIN_HEIGHT, Number(parsed.height))
+				}
+				: null
+		}
+	} catch {
+		return { position: null, size: null }
+	}
+}
+
+function savePlanModalGeometry(position: { left: number; top: number } | null, size: { width: number; height: number } | null) {
+	if (typeof window === 'undefined') return
+	if (!position && !size) return
+
+	const geometry: PlanModalGeometry = {}
+	if (position) {
+		geometry.left = Math.round(position.left)
+		geometry.top = Math.round(position.top)
+	}
+	if (size) {
+		geometry.width = Math.round(size.width)
+		geometry.height = Math.round(size.height)
+	}
+
+	window.localStorage.setItem(PLAN_MODAL_GEOMETRY_STORAGE_KEY, JSON.stringify(geometry))
+}
+
 interface PlanModalProps {
 	isOpen: boolean
 	plan: StudyPlanRow | null
 	subplans: SubPlanRow[]
 	isLoadingSubplans: boolean
 	subplansError: string
+	disciplines: PlanDisciplineRow[]
+	isLoadingDisciplines: boolean
+	disciplinesError: string
 	activeTab: PlanModalTab
 	onTabChange: (tab: PlanModalTab) => void
 	onClose: () => void
@@ -115,12 +180,18 @@ function PlanModal({
 	subplans,
 	isLoadingSubplans,
 	subplansError,
+	disciplines,
+	isLoadingDisciplines,
+	disciplinesError,
 	activeTab,
 	onTabChange,
 	onClose
 }: PlanModalProps) {
 	const [position, setPosition] = useState<{ left: number; top: number } | null>(null)
+	const [size, setSize] = useState<{ width: number; height: number } | null>(null)
+	const [isMaximized, setIsMaximized] = useState(false)
 	const [isSpecialtyAlertOpen, setIsSpecialtyAlertOpen] = useState(false)
+	const [disciplineSort, setDisciplineSort] = useState<{ key: DisciplineSortKey; direction: SortDirection } | null>(null)
 	const dragRef = useRef<{
 		pointerId: number
 		startX: number
@@ -128,14 +199,33 @@ function PlanModal({
 		startLeft: number
 		startTop: number
 	} | null>(null)
+	const resizeRef = useRef<{
+		pointerId: number
+		edge: ResizeEdge
+		startX: number
+		startY: number
+		startLeft: number
+		startTop: number
+		startWidth: number
+		startHeight: number
+	} | null>(null)
 
 	useEffect(() => {
 		if (isOpen) {
-			setPosition(null)
+			const savedGeometry = readPlanModalGeometry()
+			setPosition(savedGeometry.position)
+			setSize(savedGeometry.size)
+			setIsMaximized(false)
 			dragRef.current = null
+			resizeRef.current = null
 			setIsSpecialtyAlertOpen(false)
 		}
 	}, [isOpen, plan?.planId])
+
+	useEffect(() => {
+		if (!isOpen || isMaximized) return
+		savePlanModalGeometry(position, size)
+	}, [isOpen, isMaximized, position, size])
 
 	useEffect(() => {
 		if (!isOpen || isLoadingSubplans || subplans.length === 0) return
@@ -154,14 +244,61 @@ function PlanModal({
 		}
 	}, [isOpen, isLoadingSubplans, subplans])
 
+	const sortedDisciplines = useMemo(() => {
+		if (!disciplineSort) return disciplines
+
+		const getValue = (row: PlanDisciplineRow): string | number => {
+			switch (disciplineSort.key) {
+				case 'hoursPerWeek':
+					return row.hoursPerWeek
+				case 'studentCount':
+					return row.studentCount
+				case 'groupCount':
+					return row.groupCount
+				case 'blockName':
+					return row.blockName || ''
+				case 'disciplineName':
+					return row.disciplineName || ''
+				case 'activityType':
+					return row.activityType || ''
+				case 'subplanSpecialization':
+					return row.subplanSpecialization || ''
+				default:
+					return ''
+			}
+		}
+
+		return disciplines
+			.map((discipline, index) => ({ discipline, index }))
+			.sort((left, right) => {
+				const leftValue = getValue(left.discipline)
+				const rightValue = getValue(right.discipline)
+				const directionMultiplier = disciplineSort.direction === 'asc' ? 1 : -1
+
+				if (typeof leftValue === 'number' && typeof rightValue === 'number') {
+					const diff = leftValue - rightValue
+					return diff === 0 ? left.index - right.index : diff * directionMultiplier
+				}
+
+				const diff = String(leftValue).localeCompare(String(rightValue), 'ru', { sensitivity: 'base', numeric: true })
+				return diff === 0 ? left.index - right.index : diff * directionMultiplier
+			})
+			.map(({ discipline }) => discipline)
+	}, [disciplineSort, disciplines])
+
 	if (!isOpen || !plan) return null
 
 	const fieldClassName = 'h-7 w-full border border-[#aeb4bb] bg-white px-2 text-[13px] leading-7 text-[#1f2937] shadow-inner'
 	const compactFieldClassName = 'h-7 w-36 border border-[#aeb4bb] bg-white px-2 text-[13px] leading-7 text-[#1f2937] shadow-inner'
 	const yearFieldClassName = 'h-7 w-20 border border-[#aeb4bb] bg-white px-2 text-[13px] leading-7 text-[#1f2937] shadow-inner'
 	const labelClassName = 'shrink-0 text-[13px] text-[#3f3f46]'
+	const hasManualSize = Boolean(size)
+	const useFlexibleModalBody = isMaximized || hasManualSize
 	const tabClassName = (tab: PlanModalTab) =>
 		`h-8 border border-[#aeb4bb] px-3 text-[13px] ${activeTab === tab ? 'border-b-white bg-white text-[#111827]' : 'bg-[#f3f4f6] text-[#374151] hover:bg-white'}`
+	const tabPanelClassName = `border-x border-b border-[#aeb4bb] bg-white p-3 ${useFlexibleModalBody ? 'flex min-h-0 flex-1 flex-col' : 'min-h-[340px]'}`
+	const tabContentClassName = useFlexibleModalBody ? 'flex min-h-0 flex-1 flex-col' : ''
+	const tableScrollClassName = `overflow-auto border border-[#c8c8c8] ${useFlexibleModalBody ? 'min-h-0 flex-1' : 'max-h-[300px]'}`
 	const unitTimeText = plan.unitTimeName || (plan.unitTimeMinutes ? `час (${plan.unitTimeMinutes} минут)` : '')
 	const mainSubplan = subplans.find((subplan) => subplan.subPlanNumber === '0')
 	const specialtyText = isLoadingSubplans ? 'Загрузка и проверка...' : mainSubplan?.specialtyName || '—'
@@ -173,8 +310,27 @@ function PlanModal({
 		))
 		: []
 	const isSpecialtyCheckPassed = !isLoadingSubplans && Boolean(mainSubplan?.specialtyId) && mismatchedSpecialtySubplans.length === 0
+	const resizeHandleClassName = isMaximized ? 'hidden' : 'absolute z-10'
+	const resizeHandles: Array<{ edge: ResizeEdge; className: string }> = [
+		{ edge: 'top', className: 'left-2 right-2 top-[-4px] h-2 cursor-n-resize' },
+		{ edge: 'right', className: 'bottom-2 right-[-4px] top-2 w-2 cursor-e-resize' },
+		{ edge: 'bottom', className: 'bottom-[-4px] left-2 right-2 h-2 cursor-s-resize' },
+		{ edge: 'left', className: 'bottom-2 left-[-4px] top-2 w-2 cursor-w-resize' },
+		{ edge: 'top-left', className: 'left-[-5px] top-[-5px] h-3 w-3 cursor-nw-resize' },
+		{ edge: 'top-right', className: 'right-[-5px] top-[-5px] h-3 w-3 cursor-ne-resize' },
+		{ edge: 'bottom-right', className: 'bottom-[-5px] right-[-5px] h-4 w-4 cursor-se-resize' },
+		{ edge: 'bottom-left', className: 'bottom-[-5px] left-[-5px] h-3 w-3 cursor-sw-resize' }
+	]
+
+	const buildModalStyle = (): CSSProperties | undefined => {
+		if (isMaximized) return undefined
+
+		const basePosition: CSSProperties = position ? { left: position.left, top: position.top } : { left: '50%', top: '50%', transform: 'translate(-50%, -50%)' }
+		return size ? { ...basePosition, width: size.width, height: size.height } : basePosition
+	}
 
 	const handleHeaderPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+		if (isMaximized) return
 		if ((event.target as HTMLElement).closest('button')) return
 
 		const modal = event.currentTarget.closest('[data-plan-modal]') as HTMLDivElement | null
@@ -212,6 +368,107 @@ function PlanModal({
 		event.currentTarget.releasePointerCapture(event.pointerId)
 	}
 
+	const handleResizePointerDown = (edge: ResizeEdge) => (event: PointerEvent<HTMLDivElement>) => {
+		if (isMaximized) return
+
+		const modal = event.currentTarget.closest('[data-plan-modal]') as HTMLDivElement | null
+		if (!modal) return
+
+		event.preventDefault()
+		event.stopPropagation()
+
+		const rect = modal.getBoundingClientRect()
+		resizeRef.current = {
+			pointerId: event.pointerId,
+			edge,
+			startX: event.clientX,
+			startY: event.clientY,
+			startLeft: rect.left,
+			startTop: rect.top,
+			startWidth: rect.width,
+			startHeight: rect.height
+		}
+		setPosition({ left: rect.left, top: rect.top })
+		setSize({ width: rect.width, height: rect.height })
+		event.currentTarget.setPointerCapture(event.pointerId)
+	}
+
+	const handleResizePointerMove = (event: PointerEvent<HTMLDivElement>) => {
+		const resize = resizeRef.current
+		if (!resize || resize.pointerId !== event.pointerId) return
+
+		const deltaX = event.clientX - resize.startX
+		const deltaY = event.clientY - resize.startY
+		const fromLeft = resize.edge.includes('left')
+		const fromRight = resize.edge.includes('right')
+		const fromTop = resize.edge.includes('top')
+		const fromBottom = resize.edge.includes('bottom')
+
+		let nextLeft = resize.startLeft
+		let nextTop = resize.startTop
+		let nextWidth = resize.startWidth
+		let nextHeight = resize.startHeight
+
+		if (fromRight) {
+			nextWidth = Math.max(PLAN_MODAL_MIN_WIDTH, resize.startWidth + deltaX)
+		}
+
+		if (fromBottom) {
+			nextHeight = Math.max(PLAN_MODAL_MIN_HEIGHT, resize.startHeight + deltaY)
+		}
+
+		if (fromLeft) {
+			nextWidth = Math.max(PLAN_MODAL_MIN_WIDTH, resize.startWidth - deltaX)
+			nextLeft = resize.startLeft + resize.startWidth - nextWidth
+		}
+
+		if (fromTop) {
+			nextHeight = Math.max(PLAN_MODAL_MIN_HEIGHT, resize.startHeight - deltaY)
+			nextTop = resize.startTop + resize.startHeight - nextHeight
+		}
+
+		setPosition({ left: nextLeft, top: nextTop })
+		setSize({ width: nextWidth, height: nextHeight })
+	}
+
+	const handleResizePointerUp = (event: PointerEvent<HTMLDivElement>) => {
+		const resize = resizeRef.current
+		if (!resize || resize.pointerId !== event.pointerId) return
+
+		resizeRef.current = null
+		event.currentTarget.releasePointerCapture(event.pointerId)
+	}
+
+	const handleDisciplineSort = (key: DisciplineSortKey) => {
+		setDisciplineSort((current) => {
+			if (current?.key !== key) {
+				return { key, direction: 'asc' }
+			}
+
+			return {
+				key,
+				direction: current.direction === 'asc' ? 'desc' : 'asc'
+			}
+		})
+	}
+
+	const renderDisciplineSortHeader = (key: DisciplineSortKey, label: string, align: 'left' | 'right' = 'left') => {
+		const isActive = disciplineSort?.key === key
+		const indicator = isActive ? (disciplineSort.direction === 'asc' ? '▲' : '▼') : '↕'
+
+		return (
+			<button
+				type="button"
+				className={`flex w-full items-center gap-1 text-[13px] font-normal text-[#4b5563] hover:text-[#111827] ${align === 'right' ? 'justify-end text-right' : 'justify-start text-left'}`}
+				onClick={() => handleDisciplineSort(key)}
+				title={`Сортировать: ${label}`}
+			>
+				<span>{label}</span>
+				<span className={`text-[10px] ${isActive ? 'text-[#111827]' : 'text-[#9ca3af]'}`}>{indicator}</span>
+			</button>
+		)
+	}
+
 	return (
 		<div
 			className="fixed inset-0 z-50 bg-black/35"
@@ -224,11 +481,11 @@ function PlanModal({
 		>
 			<div
 				data-plan-modal
-				className="fixed flex max-h-[calc(100vh-96px)] w-[min(900px,calc(100vw-48px))] flex-col overflow-hidden border border-[#9ca3af] bg-[#f8f8f8] shadow-2xl"
-				style={position ? { left: position.left, top: position.top } : { left: '50%', top: '50%', transform: 'translate(-50%, -50%)' }}
+				className={`fixed flex flex-col overflow-hidden border border-[#9ca3af] bg-[#f8f8f8] shadow-2xl ${isMaximized ? 'inset-4 h-auto w-auto max-h-none' : hasManualSize ? 'min-h-[420px] min-w-[640px]' : 'max-h-[calc(100vh-96px)] w-[min(900px,calc(100vw-48px))]'}`}
+				style={buildModalStyle()}
 			>
 				<div
-					className="flex min-h-10 cursor-move select-none items-center justify-between gap-3 border-b border-[#d1d5db] bg-white px-3"
+					className="flex min-h-10 cursor-default select-none items-center justify-between gap-3 border-b border-[#d1d5db] bg-white px-3"
 					onPointerDown={handleHeaderPointerDown}
 					onPointerMove={handleHeaderPointerMove}
 					onPointerUp={handleHeaderPointerUp}
@@ -240,17 +497,28 @@ function PlanModal({
 							{plan.planName} (ID: {plan.planId})
 						</h2>
 					</div>
-					<button
-						type="button"
-						onClick={onClose}
-						className="flex h-8 w-8 items-center justify-center border border-transparent text-xl leading-none text-[#374151] hover:border-[#cbd5e1] hover:bg-[#f3f4f6]"
-						aria-label="Закрыть"
-					>
-						×
-					</button>
+					<div className="flex shrink-0 items-center gap-1">
+						<button
+							type="button"
+							onClick={() => setIsMaximized((value) => !value)}
+							className="flex h-8 w-8 items-center justify-center border border-transparent text-lg leading-none text-[#374151] hover:border-[#cbd5e1] hover:bg-[#f3f4f6]"
+							aria-label={isMaximized ? 'Вернуть размер формы' : 'Развернуть форму на весь экран'}
+							title={isMaximized ? 'Вернуть размер' : 'Развернуть'}
+						>
+							{isMaximized ? '❐' : '□'}
+						</button>
+						<button
+							type="button"
+							onClick={onClose}
+							className="flex h-8 w-8 items-center justify-center border border-transparent text-xl leading-none text-[#374151] hover:border-[#cbd5e1] hover:bg-[#f3f4f6]"
+							aria-label="Закрыть"
+						>
+							×
+						</button>
+					</div>
 				</div>
 
-				<div className="overflow-auto p-3">
+				<div className={`flex-1 overflow-auto p-3 ${useFlexibleModalBody ? 'flex min-h-0 flex-col' : ''}`}>
 					<div className="flex flex-col gap-2 text-[13px]">
 						<div className="flex flex-wrap items-center gap-x-9 gap-y-2">
 							<label className="flex w-[320px] items-center justify-end gap-2">
@@ -298,9 +566,10 @@ function PlanModal({
 					<div className="mt-3 flex border-b border-[#aeb4bb]">
 						<button type="button" className={tabClassName('properties')} onClick={() => onTabChange('properties')}>Свойства</button>
 						<button type="button" className={tabClassName('subplans')} onClick={() => onTabChange('subplans')}>Подпланы</button>
+						<button type="button" className={tabClassName('disciplines')} onClick={() => onTabChange('disciplines')}>Дисциплины</button>
 					</div>
 
-					<div className="min-h-[340px] border-x border-b border-[#aeb4bb] bg-white p-3">
+					<div className={tabPanelClassName}>
 						{activeTab === 'properties' ? (
 							<div className="grid max-w-[700px] grid-cols-1 gap-3 text-[13px]">
 								<label className="flex items-center gap-3">
@@ -324,8 +593,8 @@ function PlanModal({
 									<input className={fieldClassName} value={unitTimeText} readOnly />
 								</label>
 							</div>
-						) : (
-							<div>
+						) : activeTab === 'subplans' ? (
+							<div className={tabContentClassName}>
 								{isLoadingSubplans ? (
 									<div className="py-12 text-center">
 										<div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-b-2 border-blue-600"></div>
@@ -336,7 +605,7 @@ function PlanModal({
 								) : subplans.length === 0 ? (
 									<p className="text-sm text-gray-500">У этого плана нет активных подпланов.</p>
 								) : (
-									<div className="max-h-[300px] overflow-auto border border-[#c8c8c8]">
+									<div className={tableScrollClassName}>
 										<table className="w-full border-collapse text-[13px]">
 											<thead className="sticky top-0 z-10 bg-[#eeeeee] text-[#4b5563]">
 												<tr>
@@ -353,6 +622,48 @@ function PlanModal({
 														<td className="border-b border-r border-[#dddddd] px-2 py-2">{index === 0 ? 'Основной' : 'Подплан специализации'}</td>
 														<td className="border-b border-r border-[#dddddd] px-2 py-2">{subplan.subPlanName}</td>
 														<td className="border-b border-[#dddddd] px-2 py-2">{subplan.activeStudents}</td>
+													</tr>
+												))}
+											</tbody>
+										</table>
+									</div>
+								)}
+							</div>
+						) : (
+							<div className={tabContentClassName}>
+								{isLoadingDisciplines ? (
+									<div className="py-12 text-center">
+										<div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-b-2 border-blue-600"></div>
+										<p className="text-sm text-gray-600">Загрузка дисциплин...</p>
+									</div>
+								) : disciplinesError ? (
+									<p className="text-sm text-red-500">{disciplinesError}</p>
+								) : disciplines.length === 0 ? (
+									<p className="text-sm text-gray-500">Для выбранного семестра дисциплины не найдены.</p>
+								) : (
+									<div className={tableScrollClassName}>
+										<table className="w-full min-w-[980px] border-collapse text-[13px]">
+											<thead className="sticky top-0 z-10 bg-[#eeeeee] text-[#4b5563]">
+												<tr>
+													<th className="border-b border-r border-[#c8c8c8] px-2 py-2 text-left font-normal">{renderDisciplineSortHeader('blockName', 'Блок')}</th>
+													<th className="border-b border-r border-[#c8c8c8] px-2 py-2 text-left font-normal">{renderDisciplineSortHeader('disciplineName', 'Дисциплина')}</th>
+													<th className="border-b border-r border-[#c8c8c8] px-2 py-2 text-left font-normal">{renderDisciplineSortHeader('activityType', 'Тип занятия')}</th>
+													<th className="border-b border-r border-[#c8c8c8] px-2 py-2 text-right font-normal">{renderDisciplineSortHeader('hoursPerWeek', 'Часы', 'right')}</th>
+													<th className="border-b border-r border-[#c8c8c8] px-2 py-2 text-left font-normal">{renderDisciplineSortHeader('subplanSpecialization', 'Подплан/специализация')}</th>
+													<th className="border-b border-r border-[#c8c8c8] px-2 py-2 text-right font-normal">{renderDisciplineSortHeader('studentCount', 'Студентов', 'right')}</th>
+													<th className="border-b border-[#c8c8c8] px-2 py-2 text-right font-normal">{renderDisciplineSortHeader('groupCount', 'Групп', 'right')}</th>
+												</tr>
+											</thead>
+											<tbody>
+												{sortedDisciplines.map((discipline, index) => (
+													<tr key={`${discipline.componentId}-${discipline.activityType}-${index}`} className={index === 0 ? 'bg-[#fff5c7]' : 'even:bg-[#fafafa]'}>
+														<td className="border-b border-r border-[#dddddd] px-2 py-2">{discipline.blockName || '—'}</td>
+														<td className="border-b border-r border-[#dddddd] px-2 py-2">{discipline.disciplineName || '—'}</td>
+														<td className="border-b border-r border-[#dddddd] px-2 py-2">{discipline.activityType || '—'}</td>
+														<td className="border-b border-r border-[#dddddd] px-2 py-2 text-right">{discipline.hoursPerWeek}</td>
+														<td className="border-b border-r border-[#dddddd] px-2 py-2">{discipline.subplanSpecialization || '—'}</td>
+														<td className="border-b border-r border-[#dddddd] px-2 py-2 text-right">{discipline.studentCount}</td>
+														<td className="border-b border-[#dddddd] px-2 py-2 text-right">{discipline.groupCount}</td>
 													</tr>
 												))}
 											</tbody>
@@ -394,6 +705,17 @@ function PlanModal({
 						</div>
 					</div>
 				) : null}
+				{resizeHandles.map((handle) => (
+					<div
+						key={handle.edge}
+						className={`${resizeHandleClassName} ${handle.className}`}
+						onPointerDown={handleResizePointerDown(handle.edge)}
+						onPointerMove={handleResizePointerMove}
+						onPointerUp={handleResizePointerUp}
+						onPointerCancel={handleResizePointerUp}
+						aria-hidden="true"
+					/>
+				))}
 			</div>
 		</div>
 	)
@@ -417,6 +739,9 @@ export default function EducPlansPage() {
 	const [subplans, setSubplans] = useState<SubPlanRow[]>([])
 	const [isLoadingSubplans, setIsLoadingSubplans] = useState(false)
 	const [subplansError, setSubplansError] = useState('')
+	const [disciplines, setDisciplines] = useState<PlanDisciplineRow[]>([])
+	const [isLoadingDisciplines, setIsLoadingDisciplines] = useState(false)
+	const [disciplinesError, setDisciplinesError] = useState('')
 	const [plans, setPlans] = useState<StudyPlanRow[]>([])
 	const [isLoadingPlans, setIsLoadingPlans] = useState(false)
 	const [plansError, setPlansError] = useState<string>('')
@@ -485,6 +810,8 @@ export default function EducPlansPage() {
 		setIsPlanModalOpen(false)
 		setSubplans([])
 		setSubplansError('')
+		setDisciplines([])
+		setDisciplinesError('')
 		selectedPlanIdRef.current = null
 	}, [selectedFaculty, yearStart, semester, planType, course, formEduc])
 
@@ -531,7 +858,10 @@ export default function EducPlansPage() {
 	}, [selectedFaculty, yearStart, semester, planType, course, formEduc])
 
 	const handlePlanRowClick = (plan: StudyPlanRow) => {
+		if (!selectedFaculty) return
+
 		const planMeta = { id: plan.planId, name: plan.planName }
+		const semesterInCourse: 1 | 2 = semester === '1' ? 1 : 2
 		setActivePlan(planMeta)
 		setActivePlanModalTab('properties')
 		setIsPlanModalOpen(true)
@@ -539,6 +869,9 @@ export default function EducPlansPage() {
 		setIsLoadingSubplans(true)
 		setSubplans([])
 		setSubplansError('')
+		setIsLoadingDisciplines(true)
+		setDisciplines([])
+		setDisciplinesError('')
 
 		fetchSubplans(planMeta.id, Number(yearStart), Number(course))
 			.then((rows) => {
@@ -553,6 +886,28 @@ export default function EducPlansPage() {
 			.finally(() => {
 				if (selectedPlanIdRef.current === planMeta.id) {
 					setIsLoadingSubplans(false)
+				}
+			})
+
+		fetchPlanDisciplines({
+			nFirm: selectedFaculty.id,
+			planId: planMeta.id,
+			academicYear: Number(yearStart),
+			course: Number(course),
+			semesterInCourse
+		})
+			.then((rows) => {
+				if (selectedPlanIdRef.current !== planMeta.id) return
+				setDisciplines(rows)
+			})
+			.catch(() => {
+				if (selectedPlanIdRef.current !== planMeta.id) return
+				setDisciplines([])
+				setDisciplinesError('Не удалось загрузить дисциплины')
+			})
+			.finally(() => {
+				if (selectedPlanIdRef.current === planMeta.id) {
+					setIsLoadingDisciplines(false)
 				}
 			})
 	}
@@ -765,6 +1120,9 @@ export default function EducPlansPage() {
 				subplans={subplans}
 				isLoadingSubplans={isLoadingSubplans}
 				subplansError={subplansError}
+				disciplines={disciplines}
+				isLoadingDisciplines={isLoadingDisciplines}
+				disciplinesError={disciplinesError}
 				activeTab={activePlanModalTab}
 				onTabChange={setActivePlanModalTab}
 				onClose={() => setIsPlanModalOpen(false)}

@@ -1,24 +1,80 @@
-'use client';
+'use client'
 
-import { useEffect, useState } from 'react';
-import PickerBase, { PickerItem } from './PickerBase';
-import { getSubjects, Subject } from '@/lib/subjects';
+import { useEffect, useMemo, useState } from 'react'
+import PickerBase, { PickerItem } from './PickerBase'
+import { getSubjects, Subject } from '@/lib/subjects'
+
+export interface SubjectSelectionDetails {
+  subjectOrderId?: number
+  componentId?: number
+  activityType?: string
+  hours?: number
+  subPlanId?: number
+}
 
 interface SubjectPickerProps {
-  isOpen: boolean;
-  onClose: () => void;
-  onSelect: (subject: string, hours?: { lect: number; sem: number; lab: number; pract: number }, subjectId?: number) => void;
-  selectedValue?: string;
-  subjects?: string[]; // Опциональный - статичный список
-  // Параметры для загрузки из БД
-  facultyId?: number;  // Изменено на ID факультета
-  course?: string;
-  studyYear?: string;
-  semester?: string;
-  typeBusinessId?: number; // Тип бизнеса (1 - бакалавр, 2 - магистр, 3 - специалист)
-  formEducId?: number;
-  subPlanId?: number;
-  planId?: number;
+  isOpen: boolean
+  onClose: () => void
+  onSelect: (
+    subject: string,
+    hours?: { lect: number; sem: number; lab: number; pract: number },
+    subjectId?: number,
+    details?: SubjectSelectionDetails
+  ) => void
+  selectedValue?: string
+  subjects?: string[]
+  facultyId?: number
+  course?: string
+  studyYear?: string
+  semester?: string
+  typeBusinessId?: number
+  formEducId?: number
+  subPlanId?: number
+  planId?: number
+}
+
+function normalizeActivityType(value?: string): string | undefined {
+  const raw = String(value ?? '').trim().toLowerCase()
+  if (!raw) return undefined
+  if (raw.includes('\u043b\u0435\u043a')) return '\u041b\u0435\u043a\u0446\u0438\u044f'
+  if (raw.includes('\u0441\u0435\u043c')) return '\u0421\u0435\u043c\u0438\u043d\u0430\u0440'
+  if (raw.includes('\u043b\u0430\u0431')) return '\u041b\u0430\u0431\u043e\u0440\u0430\u0442\u043e\u0440\u043d\u0430\u044f \u0440\u0430\u0431\u043e\u0442\u0430'
+  if (raw.includes('\u043f\u0440\u0430\u043a')) return '\u041f\u0440\u0430\u043a\u0442\u0438\u043a\u0443\u043c'
+  return String(value ?? '').trim()
+}
+
+function parseStudyYearStart(value?: string): number | null {
+  const raw = String(value ?? '').trim()
+  const match = raw.match(/^(\d{4})/)
+  if (!match) return null
+  const year = Number(match[1])
+  return Number.isFinite(year) ? year : null
+}
+
+function parseCourse(value?: string): number | null {
+  const course = Number.parseInt(String(value ?? '').replace(/\D/g, ''), 10)
+  return Number.isFinite(course) && course > 0 ? course : null
+}
+
+function parseSemester(value?: string): number | null {
+  const raw = String(value ?? '').trim().toLowerCase()
+  if (!raw) return null
+  if (raw === '1' || raw.includes('\u043e\u0441\u0435\u043d')) return 1
+  if (raw === '2' || raw.includes('\u0432\u0435\u0441\u0435\u043d')) return 2
+  return null
+}
+
+function buildSubtitle(subject: Subject): string {
+  const parts = [`ID: ${subject.Subject_ID}`]
+  const activityType = normalizeActivityType(subject.Activity_Type)
+  if (activityType) parts.push(activityType)
+  if (subject.Hours_Per_Week != null) parts.push(`${subject.Hours_Per_Week} \u0447`)
+  if (subject.SubPlanSpecializationText || subject.Subplan_Specialization || subject.Sub_Plan_Name) {
+    parts.push(String(subject.SubPlanSpecializationText || subject.Subplan_Specialization || subject.Sub_Plan_Name))
+  }
+  if (subject.Group_Count != null) parts.push(`\u0413\u0440\u0443\u043f\u043f: ${subject.Group_Count}`)
+  if (subject.Student_Count != null) parts.push(`\u0421\u0442\u0443\u0434\u0435\u043d\u0442\u043e\u0432: ${subject.Student_Count}`)
+  return parts.join(' \u2022 ')
 }
 
 export default function SubjectPicker({
@@ -36,159 +92,131 @@ export default function SubjectPicker({
   subPlanId,
   planId
 }: SubjectPickerProps) {
-  const [dbSubjects, setDbSubjects] = useState<Subject[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string>('');
+  const [dbSubjects, setDbSubjects] = useState<Subject[]>([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
 
-  const findSubjectMatch = (value: string, subjects: Subject[]): Subject | undefined => {
-    const normalized = String(value || '').trim();
-    if (!normalized) return undefined;
-
-    return subjects.find((subject) => {
-      const displayName = String(subject.Display_Name || subject.Subject_Name || '').trim();
-      const subjectName = String(subject.Subject_Name || '').trim();
-      return displayName === normalized || subjectName === normalized;
-    });
-  };
-
-  // Загрузка предметов из БД при изменении параметров
   useEffect(() => {
-    if (!isOpen || !facultyId || !course || !studyYear || !semester) return;
-    
+    if (!isOpen || subjects) return
+    if (!facultyId || !course || !studyYear || !semester) return
+
+    const currentYear = parseStudyYearStart(studyYear)
+    const courseNumber = parseCourse(course)
+    const semesterNumber = parseSemester(semester)
+
+    if (!currentYear || !courseNumber || !semesterNumber) return
+
+    if (!planId) {
+      setDbSubjects([])
+      setError('PlanId is required')
+      return
+    }
+
+    let cancelled = false
+
     const loadSubjects = async () => {
-      setLoading(true);
-      setError('');
-      
+      setLoading(true)
+      setError('')
+
       try {
-        // Вычисляем год поступления из курса и учебного года
-        const currentYear = parseInt(studyYear.split('-')[0]); // "2025-2026" -> 2025
-        const courseNumber = parseInt(course.replace(/\D/g, '')); // "1-ый" -> 1
-        const yearEnter = currentYear - courseNumber + 1;
-        
-        // Преобразуем семестр в число (1 или 2)
-        const semesterNumber = semester.toLowerCase().includes('осенний') ? 1 : 2;
-        
-        const result = await getSubjects(facultyId, yearEnter, currentYear, semesterNumber, typeBusinessId, formEducId, subPlanId, planId);
-        
+        const yearEnter = currentYear - courseNumber + 1
+        const result = await getSubjects(
+          facultyId,
+          yearEnter,
+          currentYear,
+          semesterNumber,
+          typeBusinessId,
+          formEducId,
+          subPlanId,
+          planId
+        )
+
+        if (cancelled) return
+
         if (result.success && result.subjects) {
-          console.log('Загруженные предметы:', result.subjects.length, 'предметов');
-          
-          // Не группируем предметы, а показываем каждый с указанием программы
-          const subjectsWithPrograms = result.subjects.map(subject => ({
-            ...subject,
-            // Добавляем программу к названию если есть дубликаты
-            Display_Name: subject.Sub_Plan_Name && subject.Sub_Plan_Name !== subject.Subject_Name
-              ? `${subject.Subject_Name} (${subject.Sub_Plan_Name})`
-              : subject.Subject_Name
-          }));
-          
-          setDbSubjects(subjectsWithPrograms);
+          setDbSubjects(result.subjects)
         } else {
-          setError(result.error || 'Ошибка загрузки предметов');
+          setDbSubjects([])
+          setError(result.error || 'Failed to load subjects')
         }
       } catch (err) {
-        setError('Ошибка соединения с базой данных');
+        if (!cancelled) {
+          setDbSubjects([])
+          setError(err instanceof Error ? err.message : 'Failed to load subjects')
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false)
       }
-    };
-    
-    loadSubjects();
-  }, [isOpen, facultyId, course, studyYear, semester, typeBusinessId, formEducId, subPlanId, planId]);
-
-  // Определяем, какие предметы использовать
-  let subjectsToUse: string[] = [];
-  let subjectsData: Subject[] = [];
-  
-  if (subjects) {
-    // Используем переданный статичный список
-    subjectsToUse = subjects;
-  } else if (dbSubjects.length > 0) {
-    // Используем предметы из БД, используя Display_Name или Subject_Name
-    subjectsToUse = dbSubjects.map(s => s.Display_Name || s.Subject_Name);
-    subjectsData = dbSubjects;
-  }
-
-  const normalizedSelectedValue = String(selectedValue || '').trim();
-  const selectedSubjectData = findSubjectMatch(normalizedSelectedValue, subjectsData);
-
-  if (normalizedSelectedValue && !selectedSubjectData && !subjectsToUse.includes(normalizedSelectedValue)) {
-    subjectsToUse = [normalizedSelectedValue, ...subjectsToUse];
-  }
-  // Если нет данных - показываем пустой список или сообщение о загрузке
-
-  // Конвертируем в PickerItem формат
-  const items: PickerItem[] = subjectsToUse.map((subject, index) => {
-    const subjectData = findSubjectMatch(subject, subjectsData);
-    
-    let subtitle = '';
-    if (subjectData) {
-      const hours = [];
-      if (subjectData.Lect_Hours > 0) hours.push(`Лек: ${subjectData.Lect_Hours}ч`);
-      if (subjectData.Sem_Hours > 0) hours.push(`Сем: ${subjectData.Sem_Hours}ч`);
-      if (subjectData.Lab_Hours > 0) hours.push(`Лаб: ${subjectData.Lab_Hours}ч`);
-      if (subjectData.Pract_Hours > 0) hours.push(`Пр: ${subjectData.Pract_Hours}ч`);
-      
-      // Добавляем ID предмета, часы и группы
-      const hoursText = hours.length > 0 ? hours.join(', ') : '';
-      const parts = [`ID: ${subjectData.Subject_ID}`];
-      if (hoursText) parts.push(hoursText);
-      //if (subjectData.Group_Names) parts.push(`${subjectData.Group_Names}`);
-      subtitle = parts.join(' • ');
-    } else if (subject === normalizedSelectedValue) {
-      subtitle = 'Текущий предмет серии';
     }
-    
-    return {
+
+    loadSubjects()
+
+    return () => {
+      cancelled = true
+    }
+  }, [course, facultyId, formEducId, isOpen, planId, semester, studyYear, subPlanId, subjects, typeBusinessId])
+
+  const items = useMemo<PickerItem[]>(() => {
+    if (subjects) {
+      const normalizedSelectedValue = String(selectedValue || '').trim()
+      const values = normalizedSelectedValue && !subjects.includes(normalizedSelectedValue)
+        ? [normalizedSelectedValue, ...subjects]
+        : subjects
+
+      return values.map((subject, index) => ({
+        id: index,
+        label: subject,
+        value: subject,
+        subtitle: subject === normalizedSelectedValue ? '\u0422\u0435\u043a\u0443\u0449\u0438\u0439 \u043f\u0440\u0435\u0434\u043c\u0435\u0442 \u0441\u0435\u0440\u0438\u0438' : ''
+      }))
+    }
+
+    return dbSubjects.map((subject, index) => ({
       id: index,
-      label: subject,
-      value: subject,
-      subtitle: subtitle
-    };
-  });
+      label: subject.Display_Name || subject.Subject_Name,
+      value: `db:${index}`,
+      subtitle: buildSubtitle(subject)
+    }))
+  }, [dbSubjects, selectedValue, subjects])
 
   const handleSelect = (item: PickerItem) => {
-    const subjectData = findSubjectMatch(item.value, subjectsData);
-    
-    console.log('DEBUG SubjectPicker handleSelect:', {
-      item,
-      subjectData,
-      hasSubjectId: subjectData?.Subject_ID
-    });
-    
-    if (subjectData) {
-      // Передаем предмет с информацией о часах и ID предмета
+    if (String(item.value).startsWith('db:')) {
+      const index = Number(item.id)
+      const subjectData = Number.isInteger(index) ? dbSubjects[index] : undefined
+      if (!subjectData) return
+
       onSelect(subjectData.Subject_Name, {
         lect: subjectData.Lect_Hours,
         sem: subjectData.Sem_Hours,
         lab: subjectData.Lab_Hours,
         pract: subjectData.Pract_Hours
-      }, subjectData.Subject_ID);
-    } else {
-      // Передаем только название предмета (без ID для кастомного ввода)
-      onSelect(item.value);
+      }, subjectData.Subject_ID, {
+        subjectOrderId: subjectData.Subject_Order_ID,
+        componentId: subjectData.Component_ID,
+        activityType: normalizeActivityType(subjectData.Activity_Type),
+        hours: subjectData.Hours_Per_Week,
+        subPlanId: subjectData.Sub_Plan_ID
+      })
+      return
     }
-  };
 
-  const handleCustomInput = (value: string) => {
-    // Для кастомного ввода ID предмета не передается
-    onSelect(value);
-  };
+    onSelect(item.value)
+  }
 
   return (
     <PickerBase
       isOpen={isOpen}
       onClose={onClose}
-      title={loading ? "Загрузка предметов..." : "Выберите предмет"}
+      title={loading ? '\u0417\u0430\u0433\u0440\u0443\u0437\u043a\u0430 \u043f\u0440\u0435\u0434\u043c\u0435\u0442\u043e\u0432...' : '\u0412\u044b\u0431\u0435\u0440\u0438\u0442\u0435 \u043f\u0440\u0435\u0434\u043c\u0435\u0442'}
       items={items}
       onSelect={handleSelect}
       selectedValue={selectedValue}
-      searchPlaceholder="Поиск предмета..."
+      searchPlaceholder="\u041f\u043e\u0438\u0441\u043a \u043f\u0440\u0435\u0434\u043c\u0435\u0442\u0430..."
       storageKey="subjectPickerModal"
       defaultSize={{ width: 600, height: 500 }}
       allowCustomInput={false}
       loading={loading}
       error={error}
     />
-  );
+  )
 }

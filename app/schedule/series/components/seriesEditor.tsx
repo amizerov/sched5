@@ -8,7 +8,7 @@ import { findExistingSeriesForTemplate, getSelectedSubPlanSummary, getTimetables
 import { fetchActivePlans, fetchSubplans, type SubPlanRow } from '@/app/educplans/actions'
 import { deleteSeries, loadSeriesForEdit, saveSeriesEdits } from '../[id]/actions'
 import RoomPicker from '@/components/modals/RoomPicker'
-import SubjectPicker from '@/components/modals/SubjectPicker'
+import SubjectPicker, { type SubjectSelectionDetails } from '@/components/modals/SubjectPicker'
 import PrepodPicker from '@/components/modals/PrepodPicker'
 import AudiencePicker from '@/components/modals/AudiencePicker'
 import LessonPicker, { LessonData } from '@/components/modals/LessonPicker'
@@ -29,6 +29,8 @@ interface ScheduleFormData {
   typeBusiness: number // Тип обучения (dbo.Type_Business)
   audiences: AudienceSummary[]
   subject: string
+  subjectOrderId?: number
+  componentId?: number
   subjectId?: number // Добавляем ID предмета
   lessonType: string
   hours: string
@@ -428,6 +430,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     typeBusiness: 1, // По умолчанию: основное отделение
     audiences: [],
     subject: '',
+    subjectOrderId: undefined,
+    componentId: undefined,
     subjectId: undefined,
     lessonType: 'Лекция',
     hours: '',
@@ -521,6 +525,17 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     setFormData((prev) => ({ ...prev, ...patch }))
     setIsContextApplied(true)
   }, [isContextApplied, seriesCtx])
+
+  useEffect(() => {
+    const typeBusinessId = Number(seriesCtx.typeBusinessId)
+    if (!Number.isFinite(typeBusinessId) || typeBusinessId <= 0) return
+
+    setFormData((prev) => (
+      prev.typeBusiness === typeBusinessId
+        ? prev
+        : { ...prev, typeBusiness: typeBusinessId }
+    ))
+  }, [seriesCtx.typeBusinessId])
 
   useEffect(() => {
     if (
@@ -790,7 +805,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       typeBusinessId: formData.typeBusiness,
       formEducId: seriesCtx.formEducId ?? null,
       subPlanId: seriesCtx.subPlanId ?? null,
-      planId: formData.educPlanId ?? null
+      planId: formData.educPlanId ?? seriesCtx.educPlanId ?? null
     })
       .then((result) => {
         if (cancelled || !result.success || !hasAnySubjectHours(result.hours)) return
@@ -824,6 +839,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     formData.subjectId,
     formData.typeBusiness,
     formData.year,
+    seriesCtx.educPlanId,
     seriesCtx.formEducId,
     seriesCtx.subPlanId
   ])
@@ -1184,15 +1200,19 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     }
   };
 
-  const selectSubject = (subject: string, hours?: { lect: number; sem: number; lab: number; pract: number }, subjectId?: number) => {
+  const selectSubject = (subject: string, hours?: { lect: number; sem: number; lab: number; pract: number }, subjectId?: number, details?: SubjectSelectionDetails) => {
     console.log('selectSubject вызван:', { subject, hours, subjectId });
-    const currentHours = hours ? getHoursForLessonType(formData.lessonType, hours) : 0;
+    const nextLessonType = details?.activityType || formData.lessonType
+    const currentHours = details?.hours ?? (hours ? getHoursForLessonType(nextLessonType, hours) : 0);
     const subjectChanged = subject !== formData.subject
 
     setFormData(prev => ({
       ...prev,
       subject,
       subjectId,
+      subjectOrderId: details?.subjectOrderId,
+      componentId: details?.componentId,
+      lessonType: nextLessonType,
       hoursData: hours || { ...EMPTY_HOURS_DATA },
       hours: currentHours.toString(),
       // Очищаем преподавателей, аудиторию и группы при смене предмета
@@ -1209,8 +1229,12 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     setLessonRecords(prev => prev.map((lesson) => ({
       ...lesson,
       subject,
+      lessonType: nextLessonType,
       ...(subjectChanged ? { prepods: [], auditoriya: '' } : {})
     })))
+    if (details?.subPlanId && details.subPlanId !== seriesCtx.subPlanId) {
+      setSeriesCtx({ subPlanId: details.subPlanId })
+    }
     setIsSubjectPickerOpen(false)
     setValidationState(null)
     setOperationMessage('')
@@ -2134,8 +2158,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         <SubjectPicker
           isOpen={isSubjectPickerOpen}
           onClose={() => setIsSubjectPickerOpen(false)}
-          onSelect={(subject, hours, subjectId) => {
-            selectSubject(subject, hours, subjectId);
+          onSelect={(subject, hours, subjectId, details) => {
+            selectSubject(subject, hours, subjectId, details);
           }}
           facultyId={formData.facultetId}
           course={formData.course}
@@ -2144,7 +2168,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
           typeBusinessId={formData.typeBusiness}
           formEducId={seriesCtx.formEducId ?? undefined}
           subPlanId={seriesCtx.subPlanId ?? undefined}
-          planId={formData.educPlanId ?? undefined}
+          planId={formData.educPlanId ?? seriesCtx.educPlanId ?? undefined}
           selectedValue={formData.subject}
         />
 
@@ -2178,7 +2202,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
           facultyId={formData.facultetId}
           subjectId={formData.subjectId}
           lessonType={formData.lessonType}
-          planId={formData.educPlanId ?? undefined}
+          planId={formData.educPlanId ?? seriesCtx.educPlanId ?? undefined}
           subPlanId={seriesCtx.subPlanId ?? undefined}
           numTerm={term ?? undefined}
           yearEnter={yearEnter}

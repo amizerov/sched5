@@ -46,6 +46,22 @@ export interface SubPlanRow {
   activeStudents: number
 }
 
+export interface PlanDisciplineRow {
+  blockName: string | null
+  disciplineName: string
+  activityType: string
+  hoursPerWeek: number
+  subplanSpecialization: string | null
+  studentCount: number
+  groupCount: number
+  componentId: number
+  subjectOrderId: number
+  subPlanId: number
+  numTerm: number
+  weeksCount: number | null
+  audienceHours: number | null
+}
+
 export interface FetchPlansParams {
   nFirm: number
   yearStart: number
@@ -67,6 +83,7 @@ export interface EducPlanDictionaries {
 
 let fetchActiveEducPlansSql: string | null = null
 let fetchActiveSubplansSql: string | null = null
+let fetchPlanDisciplinesSql: string | null = null
 
 async function getFetchActiveEducPlansSql(): Promise<string> {
   if (process.env.NODE_ENV !== 'production') {
@@ -102,6 +119,24 @@ async function getFetchActiveSubplansSql(): Promise<string> {
   }
 
   return fetchActiveSubplansSql
+}
+
+async function getFetchPlanDisciplinesSql(): Promise<string> {
+  if (process.env.NODE_ENV !== 'production') {
+    return readFile(
+      path.join(process.cwd(), 'sql', 'fetch_plan_disciplines.sql'),
+      'utf8'
+    )
+  }
+
+  if (!fetchPlanDisciplinesSql) {
+    fetchPlanDisciplinesSql = await readFile(
+      path.join(process.cwd(), 'sql', 'fetch_plan_disciplines.sql'),
+      'utf8'
+    )
+  }
+
+  return fetchPlanDisciplinesSql
 }
 
 export async function fetchActivePlans(params: FetchPlansParams): Promise<StudyPlanRow[]> {
@@ -237,6 +272,54 @@ export async function fetchSubplans(planId: number, yearStart: number, course: n
     }))
   } catch (error) {
     console.error('fetchSubplans error', error)
+    return []
+  }
+}
+
+export async function fetchPlanDisciplines(params: {
+  nFirm: number
+  planId: number
+  academicYear: number
+  course: number
+  semesterInCourse: SemesterOption
+}): Promise<PlanDisciplineRow[]> {
+  const { nFirm, planId, academicYear, course, semesterInCourse } = params
+
+  if (!Number.isFinite(nFirm) || nFirm <= 0) return []
+  if (!Number.isFinite(planId) || planId <= 0) return []
+  if (!Number.isFinite(academicYear) || academicYear < 1950) return []
+  if (!Number.isFinite(course) || course < 1) return []
+  if (semesterInCourse !== 1 && semesterInCourse !== 2) return []
+
+  try {
+    const pool = await getDbPool()
+    const result = await pool
+      .request()
+      .input('NFirm', sql.Int, nFirm)
+      .input('PrK_Plan', sql.Int, planId)
+      .input('AcademicYear', sql.Int, academicYear)
+      .input('Course', sql.Int, course)
+      .input('SemesterInCourse', sql.Int, semesterInCourse)
+      .input('Sub_Plan_ID', sql.Int, null)
+      .query(await getFetchPlanDisciplinesSql())
+
+    return (result.recordset || []).map((row: any) => ({
+      blockName: row.Block_Name == null ? null : String(row.Block_Name).trim(),
+      disciplineName: row.Discipline_Name == null ? '' : String(row.Discipline_Name).trim(),
+      activityType: row.Activity_Type == null ? '' : String(row.Activity_Type).trim(),
+      hoursPerWeek: row.Hours_Per_Week == null ? 0 : Number(row.Hours_Per_Week),
+      subplanSpecialization: row.Subplan_Specialization == null ? null : String(row.Subplan_Specialization).trim(),
+      studentCount: row.Student_Count == null ? 0 : Number(row.Student_Count),
+      groupCount: row.Group_Count == null ? 0 : Number(row.Group_Count),
+      componentId: row.Component_ID == null ? 0 : Number(row.Component_ID),
+      subjectOrderId: row.Subject_Order_ID == null ? 0 : Number(row.Subject_Order_ID),
+      subPlanId: row.Sub_Plan_ID == null ? 0 : Number(row.Sub_Plan_ID),
+      numTerm: row.Num_Term == null ? 0 : Number(row.Num_Term),
+      weeksCount: row.Weeks_Count == null ? null : Number(row.Weeks_Count),
+      audienceHours: row.Audience_Hours == null ? null : Number(row.Audience_Hours)
+    }))
+  } catch (error) {
+    console.error('fetchPlanDisciplines error', error)
     return []
   }
 }

@@ -1,9 +1,24 @@
 'use server'
 
 import { getDbPool } from '@/lib/db'
+import { readFile } from 'fs/promises'
 import sql from 'mssql'
+import path from 'path'
 
 const MSU_SCHED = 'msu_sched.dbo'
+let fetchActiveEducPlansSql: string | null = null
+
+async function getFetchActiveEducPlansSql(): Promise<string> {
+  if (process.env.NODE_ENV !== 'production') {
+    return readFile(path.join(process.cwd(), 'sql', 'fetch_active_educ_plans.sql'), 'utf8')
+  }
+
+  if (!fetchActiveEducPlansSql) {
+    fetchActiveEducPlansSql = await readFile(path.join(process.cwd(), 'sql', 'fetch_active_educ_plans.sql'), 'utf8')
+  }
+
+  return fetchActiveEducPlansSql
+}
 
 export type TimetableStatus = 'draft' | 'active' | 'archived'
 export type Semestr = 1 | 2
@@ -497,6 +512,7 @@ export async function listActiveStudyPlans(params: {
   semester: 1 | 2
   fkType?: number | null
   fkFormEduc?: number | null
+  educLevelId?: number | null
 }): Promise<StudyPlanOption[]> {
   try {
     if (!Number.isFinite(params.nFirm) || params.nFirm <= 0) return []
@@ -542,6 +558,7 @@ export async function listEducPlansForTimetable(params: {
   numTerm: number
   fkFormEduc?: number | null
   fkType?: number | null
+  educLevelId?: number | null
 }): Promise<EducPlanListRow[]> {
   try {
     if (!Number.isFinite(params.nFirm) || params.nFirm <= 0) return []
@@ -556,23 +573,24 @@ export async function listEducPlansForTimetable(params: {
       .input('Num_Term', sql.Int, params.numTerm)
       // Процедура использует 0 для фильтра "любой", а не NULL
       .input('Fk_Form_Educ', sql.Int, params.fkFormEduc ?? 0)
-      .input('Fk_Type', sql.Int, params.fkType ?? 0)
+      .input('Educ_Level', sql.Int, params.educLevelId ?? params.fkType ?? 0)
 
-    const res = await req.execute('dbo.am_GetEducPlans')
+    const res = await req.query(await getFetchActiveEducPlansSql())
 
     return (res.recordset || [])
       .map((row: any) => {
         const id = Number(row.Plan_ID)
         if (!Number.isFinite(id) || id <= 0) return null
+        const educLevelId = row.Educ_Level_ID == null ? null : Number(row.Educ_Level_ID)
         return {
           id,
           name: String(row.Plan_Name ?? '').trim(),
-          typeId: row.Fk_Type == null ? null : Number(row.Fk_Type),
-          typeName: row.Type_Name == null ? null : String(row.Type_Name),
-          typeShortName: row.Type_Short_Name == null ? null : String(row.Type_Short_Name),
+          typeId: educLevelId,
+          typeName: row.Sched_Educ_Level_Name == null ? null : String(row.Sched_Educ_Level_Name).trim(),
+          typeShortName: row.Sched_Educ_Level_Short_Name == null ? null : String(row.Sched_Educ_Level_Short_Name).trim(),
           formId: row.Fk_Form_Educ == null ? null : Number(row.Fk_Form_Educ),
-          formName: row.Form_Name == null ? null : String(row.Form_Name),
-          formShortName: row.Form_Short_Name == null ? null : String(row.Form_Short_Name),
+          formName: row.Sched_Form_Name == null ? null : String(row.Sched_Form_Name).trim(),
+          formShortName: row.Sched_Form_Short_Name == null ? null : String(row.Sched_Form_Short_Name).trim(),
           standartGeneration: row.Standart_Generation == null ? null : Number(row.Standart_Generation),
           standartName: row.Standart_Name == null ? null : String(row.Standart_Name),
           activeStudentsCnt: row.ActiveStudentsCnt == null ? 0 : Number(row.ActiveStudentsCnt)

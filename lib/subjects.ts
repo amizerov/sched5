@@ -1,56 +1,68 @@
 'use server'
 
-import { getDbPool } from './db';
-import sql from 'mssql';
+import { getDbPool } from './db'
+import { readFile } from 'fs/promises'
+import path from 'path'
+import sql from 'mssql'
 
-// Интерфейс для предмета из БД
 export interface Subject {
   Subject_ID: number
+  Subject_Order_ID?: number
   Subject_Name: string
   Num_Term: number
   Lect_Hours: number
   Sem_Hours: number
   Lab_Hours: number
   Pract_Hours: number
+  Activity_Type?: string
+  Hours_Per_Week?: number
+  Component_ID?: number
   Plan_ID?: number
   Plan_Name?: string
   Sub_Plan_ID?: number
   Sub_Plan_Name?: string
-  Sub_Plan_Names?: string // Подпланы через запятую (из объединенных данных)
-  Group_Names?: string // Группы через запятую
-  Display_Name?: string // Для отображения с программой
+  Specialization_Names?: string
+  SubPlanSpecializationText?: string
+  Subplan_Specialization?: string
+  Group_Count?: number
+  Student_Count?: number
+  Total_Hours?: number
+  Sub_Plan_Names?: string
+  Group_Names?: string
+  Display_Name?: string
 }
 
-async function resolveEffectiveSubPlanId(
-  pool: sql.ConnectionPool,
-  yearEnter: number,
-  yearStudy: number,
-  subPlanId?: number
-): Promise<number | null> {
-  const normalizedSubPlanId = Number(subPlanId)
+let fetchPlanDisciplinesSql: string | null = null
 
-  if (!Number.isFinite(normalizedSubPlanId) || normalizedSubPlanId <= 0) {
-    return null
+async function getFetchPlanDisciplinesSql(): Promise<string> {
+  if (process.env.NODE_ENV !== 'production') {
+    return readFile(path.join(process.cwd(), 'sql', 'fetch_plan_disciplines.sql'), 'utf8')
   }
 
-  try {
-    const subPlanMeta = await pool.request()
-      .input('Sub_Plan_ID', sql.Int, normalizedSubPlanId)
-      .query(`
-        SELECT TOP 1 Sub_Plan_Num
-        FROM dbo.Sub_Plan
-        WHERE PrK_Sub_Plan = @Sub_Plan_ID
-      `)
+  if (!fetchPlanDisciplinesSql) {
+    fetchPlanDisciplinesSql = await readFile(path.join(process.cwd(), 'sql', 'fetch_plan_disciplines.sql'), 'utf8')
+  }
 
-    const subPlanNumber = Number(subPlanMeta.recordset?.[0]?.Sub_Plan_Num)
-    return subPlanNumber === 0 ? null : normalizedSubPlanId
-  } catch (error) {
-    console.error('Не удалось определить номер подплана для фильтра предметов:', error)
-    return normalizedSubPlanId
+  return fetchPlanDisciplinesSql
+}
+
+function normalizePositiveInt(value: unknown): number | null {
+  const numeric = Number(value)
+  return Number.isFinite(numeric) && numeric > 0 ? Math.trunc(numeric) : null
+}
+
+function buildHoursForActivity(activityType: string, hoursPerWeek: number): Pick<Subject, 'Lect_Hours' | 'Sem_Hours' | 'Lab_Hours' | 'Pract_Hours'> {
+  const activity = activityType.trim().toLowerCase()
+  const hours = Number.isFinite(hoursPerWeek) && hoursPerWeek > 0 ? hoursPerWeek : 0
+
+  return {
+    Lect_Hours: activity.includes('\u043b\u0435\u043a') ? hours : 0,
+    Sem_Hours: activity.includes('\u0441\u0435\u043c') ? hours : 0,
+    Lab_Hours: activity.includes('\u043b\u0430\u0431') ? hours : 0,
+    Pract_Hours: activity.includes('\u043f\u0440\u0430\u043a') ? hours : 0
   }
 }
 
-// Функция для получения предметов из БД через процедуру am_GetSubjLoadsWithGroups
 export async function getSubjects(
   facultyId: number,
   yearEnter: number,
@@ -62,7 +74,7 @@ export async function getSubjects(
   planId?: number
 ): Promise<{ success: boolean; subjects?: Subject[]; error?: string }> {
   try {
-    console.log('Вызов getSubjects с параметрами:', {
+    console.log('getSubjects params:', {
       facultyId,
       yearEnter,
       yearStudy,
@@ -71,36 +83,71 @@ export async function getSubjects(
       formEducId,
       subPlanId,
       planId
-    });
+    })
 
-    const pool = await getDbPool();
-    const effectiveSubPlanId = await resolveEffectiveSubPlanId(pool, yearEnter, yearStudy, subPlanId)
+    const normalizedPlanId = normalizePositiveInt(planId)
+    if (!normalizedPlanId) {
+      return {
+        success: false,
+        error: 'PlanId is required to load subjects'
+      }
+    }
 
-    const request = pool.request();
-    request.input('Nfirm', sql.Int, facultyId);
-    request.input('Year_Enter', sql.Int, yearEnter);
-    request.input('Year_Study', sql.Int, yearStudy);
-    request.input('Semester', sql.Int, semester);
-    request.input('Fk_Type', sql.Int, typeBusinessId);
-    request.input('Fk_Form_Educ', sql.Int, Number.isFinite(Number(formEducId)) && Number(formEducId) > 0 ? Number(formEducId) : null);
-    request.input('Sub_Plan_ID', sql.Int, effectiveSubPlanId);
+    const course = yearStudy - yearEnter + 1
+    if (!Number.isFinite(course) || course < 1) {
+      return {
+        success: false,
+        error: 'Invalid course parameters'
+      }
+    }
 
-    const result = await request.execute('am_GetSubjLoadsWithGroups');
-    const subjects = (result.recordset || []) as Subject[];
-    const normalizedPlanId = Number(planId)
-    const filteredSubjects = Number.isFinite(normalizedPlanId) && normalizedPlanId > 0
-      ? subjects.filter((subject) => Number(subject.Plan_ID) === normalizedPlanId)
-      : subjects
-    
+    const pool = await getDbPool()
+    const result = await pool.request()
+      .input('NFirm', sql.Int, facultyId)
+      .input('PrK_Plan', sql.Int, normalizedPlanId)
+      .input('AcademicYear', sql.Int, yearStudy)
+      .input('Course', sql.Int, course)
+      .input('SemesterInCourse', sql.Int, semester)
+      .input('Sub_Plan_ID', sql.Int, normalizePositiveInt(subPlanId))
+      .query(await getFetchPlanDisciplinesSql())
+
+    const subjects = (result.recordset || []).map((row: any): Subject => {
+      const activityType = row.Activity_Type == null ? '' : String(row.Activity_Type).trim()
+      const hoursPerWeek = row.Hours_Per_Week == null ? 0 : Number(row.Hours_Per_Week)
+      const subjectName = row.Subject_Name ?? row.Discipline_Name ?? ''
+      const subPlanText = row.SubPlanSpecializationText ?? row.Subplan_Specialization
+
+      return {
+        Subject_ID: row.Subject_ID == null ? 0 : Number(row.Subject_ID),
+        Subject_Order_ID: row.Subject_Order_ID == null ? undefined : Number(row.Subject_Order_ID),
+        Subject_Name: String(subjectName).trim(),
+        Num_Term: row.Num_Term == null ? (course - 1) * 2 + semester : Number(row.Num_Term),
+        ...buildHoursForActivity(activityType, hoursPerWeek),
+        Activity_Type: activityType,
+        Hours_Per_Week: hoursPerWeek,
+        Component_ID: row.Component_ID == null ? undefined : Number(row.Component_ID),
+        Plan_ID: normalizedPlanId,
+        Sub_Plan_ID: row.Sub_Plan_ID == null ? undefined : Number(row.Sub_Plan_ID),
+        Sub_Plan_Name: row.Sub_Plan_Name == null ? undefined : String(row.Sub_Plan_Name).trim(),
+        Specialization_Names: row.Specialization_Names == null ? undefined : String(row.Specialization_Names).trim(),
+        SubPlanSpecializationText: subPlanText == null ? undefined : String(subPlanText).trim(),
+        Subplan_Specialization: row.Subplan_Specialization == null ? undefined : String(row.Subplan_Specialization).trim(),
+        Group_Count: row.Group_Count == null ? undefined : Number(row.Group_Count),
+        Student_Count: row.Student_Count == null ? undefined : Number(row.Student_Count),
+        Total_Hours: row.Total_Hours == null ? undefined : Number(row.Total_Hours),
+        Display_Name: String(subjectName).trim()
+      }
+    })
+
     return {
       success: true,
-      subjects: filteredSubjects
-    };
+      subjects
+    }
   } catch (error) {
-    console.error('Ошибка получения предметов:', error);
+    console.error('getSubjects error:', error)
     return {
       success: false,
-      error: `Не удалось загрузить предметы из базы данных: ${error instanceof Error ? error.message : 'Unknown error'}`
-    };
+      error: `Failed to load subjects: ${error instanceof Error ? error.message : 'Unknown error'}`
+    }
   }
 }
