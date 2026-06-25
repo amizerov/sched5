@@ -21,8 +21,14 @@ export interface StudyPlanRow {
   formShortName: string | null
   formNameEn: string | null
   formNameGenitive: string | null
+  planNameEn: string | null
   standartGeneration: number | null
   standartName: string | null
+  creationYear: number | null
+  lastUsageYear: number | null
+  unitTimeId: number | null
+  unitTimeName: string | null
+  unitTimeMinutes: number | null
   activeStudentsCnt: number
 }
 
@@ -30,6 +36,13 @@ export interface SubPlanRow {
   subPlanId: number
   subPlanNumber: string | null
   subPlanName: string
+  specialtyCount: number
+  specialtyId: number | null
+  specialtyMincod: string | null
+  specialtyOkso: string | null
+  specialtyTypeId: number | null
+  specialtyTypeName: string | null
+  specialtyName: string | null
   activeStudents: number
 }
 
@@ -43,8 +56,16 @@ export interface FetchPlansParams {
 }
 
 let fetchActiveEducPlansSql: string | null = null
+let fetchActiveSubplansSql: string | null = null
 
 async function getFetchActiveEducPlansSql(): Promise<string> {
+  if (process.env.NODE_ENV !== 'production') {
+    return readFile(
+      path.join(process.cwd(), 'sql', 'fetch_active_educ_plans.sql'),
+      'utf8'
+    )
+  }
+
   if (!fetchActiveEducPlansSql) {
     fetchActiveEducPlansSql = await readFile(
       path.join(process.cwd(), 'sql', 'fetch_active_educ_plans.sql'),
@@ -53,6 +74,24 @@ async function getFetchActiveEducPlansSql(): Promise<string> {
   }
 
   return fetchActiveEducPlansSql
+}
+
+async function getFetchActiveSubplansSql(): Promise<string> {
+  if (process.env.NODE_ENV !== 'production') {
+    return readFile(
+      path.join(process.cwd(), 'sql', 'fetch_active_subplans.sql'),
+      'utf8'
+    )
+  }
+
+  if (!fetchActiveSubplansSql) {
+    fetchActiveSubplansSql = await readFile(
+      path.join(process.cwd(), 'sql', 'fetch_active_subplans.sql'),
+      'utf8'
+    )
+  }
+
+  return fetchActiveSubplansSql
 }
 
 export async function fetchActivePlans(params: FetchPlansParams): Promise<StudyPlanRow[]> {
@@ -107,8 +146,14 @@ export async function fetchActivePlans(params: FetchPlansParams): Promise<StudyP
         formShortName: row.Form_Short_Name == null ? null : String(row.Form_Short_Name),
         formNameEn: row.Form_Name_En == null ? null : String(row.Form_Name_En),
         formNameGenitive: row.Form_Name_Genitive == null ? null : String(row.Form_Name_Genitive),
+        planNameEn: row.Engl_Plan == null ? null : String(row.Engl_Plan).trim(),
         standartGeneration: row.Standart_Generation == null ? null : Number(row.Standart_Generation),
         standartName: row.Standart_Name == null ? null : String(row.Standart_Name),
+        creationYear: row.God == null ? null : Number(row.God),
+        lastUsageYear: row.Last_Usage_Year == null ? null : Number(row.Last_Usage_Year),
+        unitTimeId: row.FK_Unit_Time == null ? null : Number(row.FK_Unit_Time),
+        unitTimeName: row.Unit_Time_Name == null ? null : String(row.Unit_Time_Name).trim(),
+        unitTimeMinutes: row.Unit_Time_Minutes == null ? null : Number(row.Unit_Time_Minutes),
         activeStudentsCnt: row.ActiveStudentsCnt == null ? 0 : Number(row.ActiveStudentsCnt)
       }
     })
@@ -131,12 +176,19 @@ export async function fetchSubplans(planId: number, yearStart: number, course: n
       .request()
       .input('PrK_Plan', sql.Int, planId)
       .input('YearEnter', sql.Int, yearEnter)
-      .execute('am_GetActiveSubplans_v4')
+      .query(await getFetchActiveSubplansSql())
 
     return (result.recordset || []).map((row: any) => ({
       subPlanId: Number(row.Sub_Plan_ID),
       subPlanNumber: row.Sub_Plan_Num == null ? null : String(row.Sub_Plan_Num),
       subPlanName: row.Sub_Plan_Name == null ? 'Без названия' : String(row.Sub_Plan_Name),
+      specialtyCount: row.Specialty_Count == null ? 0 : Number(row.Specialty_Count),
+      specialtyId: row.Specialty_ID == null ? null : Number(row.Specialty_ID),
+      specialtyMincod: row.Specialty_Mincod == null ? null : String(row.Specialty_Mincod).trim(),
+      specialtyOkso: row.Specialty_OKSO == null ? null : String(row.Specialty_OKSO).trim(),
+      specialtyTypeId: row.Specialty_Type_ID == null ? null : Number(row.Specialty_Type_ID),
+      specialtyTypeName: row.Specialty_Type_Name == null ? null : String(row.Specialty_Type_Name).trim(),
+      specialtyName: row.Specialty_Name == null ? null : String(row.Specialty_Name).trim(),
       activeStudents: row.Active_Students == null ? 0 : Number(row.Active_Students)
     }))
   } catch (error) {

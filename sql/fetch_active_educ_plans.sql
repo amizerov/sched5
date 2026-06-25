@@ -159,6 +159,10 @@ SELECT
     st.Standart_Generation AS Standart_Generation,
     ep.God,
     ep.Engl_Name_Plan AS Engl_Plan,
+    ep.FK_Unit_Time,
+    ut.Name_Time AS Unit_Time_Name,
+    ut.Les_Minuten AS Unit_Time_Minutes,
+    lastUsage.Last_Usage_Year,
     ac.ActiveStudentsCnt
 FROM dbo.Educ_Plan ep
 JOIN ActiveCnt ac
@@ -167,6 +171,8 @@ JOIN dbo.Form_Education fe
   ON fe.PrK_Form_Educ = ep.Fk_Form_Educ
 LEFT JOIN dbo.Standart st
   ON st.PrK_Standart = ep.Fk_Standart
+LEFT JOIN dbo.Unit_Time ut
+  ON ut.PrK_Unit_Time = ep.FK_Unit_Time
 INNER JOIN ValidPlanLevels vpl
   ON vpl.FK_Plan = ep.PrK_Plan
  AND vpl.NFirm = ep.NFirm
@@ -174,6 +180,13 @@ LEFT JOIN msu_sched.dbo.Educ_Level el
   ON el.id = vpl.EducLevelCode
 LEFT JOIN msu_sched.dbo.Educ_Form ef
   ON ef.id = ep.Fk_Form_Educ
+OUTER APPLY
+(
+    SELECT MAX(pye.Year_Enter) AS Last_Usage_Year
+    FROM dbo.Plan_Year_Enter pye
+    WHERE pye.Nfirm = ep.NFirm
+      AND pye.FK_Plan = ep.PrK_Plan
+) lastUsage
 WHERE ep.Nfirm = @Nfirm
   AND (@Fk_Form_Educ = 0 OR ep.Fk_Form_Educ = @Fk_Form_Educ)
   AND (@Educ_Level = 0 OR vpl.EducLevelCode = @Educ_Level)
