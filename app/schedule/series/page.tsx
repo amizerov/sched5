@@ -1,23 +1,7 @@
 import { Suspense } from 'react'
 import Link from 'next/link'
 import SeriesList from './components/SeriesList'
-
-function AppHeader() {
-  return (
-    <header className="border-b border-[#e2e8f0] bg-white">
-      <div className="mx-auto flex h-16 w-full max-w-[1120px] items-center justify-between px-4">
-        <div className="flex min-w-0 items-center gap-7">
-          <Link href="/schedule/timetable" className="flex min-w-0 items-center gap-3 rounded-md focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2">
-            <img src="/images/logo/znak-NIVC-110x100.jpg" alt="Логотип НИВЦ МГУ" className="h-10 w-11 object-contain" />
-            <span className="hidden min-w-0 text-sm font-semibold leading-5 text-black sm:block">
-              АИС &quot;Расписание&quot;
-            </span>
-          </Link>
-        </div>
-      </div>
-    </header>
-  )
-}
+import AppHeader from '@/components/AppHeader'
 
 function AppFooter() {
   return (

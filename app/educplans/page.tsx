@@ -2,10 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import Link from 'next/link'
+import AppHeader from '@/components/AppHeader'
 import FacultyPicker from '@/components/modals/FacultyPicker'
 import type { Faculty } from '@/app/groups/actions'
 import { loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
-import { logoutAction } from '@/lib/auth/actions'
 import {
 	fetchActivePlans,
 	fetchEducPlanDictionaries,
@@ -53,39 +53,6 @@ type PlanModalGeometry = {
 const PLAN_MODAL_GEOMETRY_STORAGE_KEY = 'educplans.planModal.geometry'
 const PLAN_MODAL_MIN_WIDTH = 640
 const PLAN_MODAL_MIN_HEIGHT = 420
-
-function AppHeader() {
-	return (
-		<header className="border-b border-[#e2e8f0] bg-white">
-			<div className="mx-auto flex h-16 w-full max-w-[1120px] items-center justify-between px-4">
-				<div className="flex min-w-0 items-center gap-7">
-					<Link href="/schedule/timetable" className="flex min-w-0 items-center gap-3 rounded-md focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2">
-						<img src="/images/logo/znak-NIVC-110x100.jpg" alt="Логотип НИВЦ МГУ" className="h-10 w-11 object-contain" />
-						<span className="hidden min-w-0 text-sm font-semibold leading-5 text-black sm:block">
-							АИС &quot;Расписание&quot;
-						</span>
-					</Link>
-
-					<nav className="flex items-center gap-1 text-sm font-medium">
-						<Link href="/schedule/timetable" className={navLinkClassName}>Главная</Link>
-						<Link href="/schedule/audiences" className={navLinkClassName}>Группы</Link>
-						<Link href="/audfond" className={navLinkClassName}>Аудитории</Link>
-						<Link href="/educplans" className={activeNavLinkClassName} aria-current="page">Учебные планы</Link>
-					</nav>
-				</div>
-
-				<form action={logoutAction}>
-					<button
-						type="submit"
-						className="inline-flex h-9 cursor-pointer items-center justify-center rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#020817] shadow-sm transition-colors hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
-					>
-						Выход
-					</button>
-				</form>
-			</div>
-		</header>
-	)
-}
 
 function AppFooter() {
 	return (

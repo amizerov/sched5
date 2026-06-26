@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import AppHeader from '@/components/AppHeader'
 import { loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
 import { createTimetable, type Semestr, type TimetableStatus } from '../actions'
 import {
@@ -189,10 +190,13 @@ export default function NewTimetablePage() {
 
 	if (isLoadingFaculty) {
 		return (
-			<div className="min-h-screen bg-gray-50 p-4 flex items-center justify-center">
-				<div className="text-center">
-					<div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
-					<p className="text-gray-600">Загрузка...</p>
+			<div className="flex min-h-screen flex-col bg-gray-50">
+				<AppHeader />
+				<div className="flex flex-1 items-center justify-center p-4">
+					<div className="text-center">
+						<div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
+						<p className="text-gray-600">Загрузка...</p>
+					</div>
 				</div>
 			</div>
 		)
@@ -200,8 +204,9 @@ export default function NewTimetablePage() {
 
 	if (!selectedFaculty) {
 		return (
-			<div className="min-h-screen bg-gray-50 p-4">
-				<div className="max-w-2xl mx-auto">
+			<div className="flex min-h-screen flex-col bg-gray-50">
+				<AppHeader />
+				<div className="max-w-2xl mx-auto w-full p-4">
 					<div className="text-center py-12">
 						<div className="text-6xl mb-4">🏛️</div>
 						<h2 className="text-2xl font-bold text-gray-900 mb-4">Факультет не выбран</h2>
@@ -219,8 +224,9 @@ export default function NewTimetablePage() {
 	}
 
 	return (
-		<div className="min-h-screen bg-gray-50 p-4">
-			<div className="max-w-4xl mx-auto">
+		<div className="flex min-h-screen flex-col bg-gray-50">
+			<AppHeader />
+			<div className="max-w-4xl mx-auto w-full p-4">
 				<div className="mb-4">
 					<Link
 						href="/schedule/timetable"

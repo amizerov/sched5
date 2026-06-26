@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import FacultyPicker from '@/components/modals/FacultyPicker'
 import { Faculty } from '@/app/groups/actions'
 import { saveFacultyToSession } from '@/lib/facultySession'
+import AppHeader from '@/components/AppHeader'
 
 export default function SchedulePage() {
   const router = useRouter()
@@ -33,8 +34,9 @@ export default function SchedulePage() {
   }
 
   return (
-    <div className="min-h-screen bg-white px-4 py-9 text-[#020817]">
-      <div className="mx-auto flex min-h-[calc(100vh-72px)] w-full max-w-[760px] flex-col items-center">
+    <div className="flex min-h-screen flex-col bg-white text-[#020817]">
+      <AppHeader />
+      <div className="mx-auto flex w-full max-w-[760px] flex-1 flex-col items-center px-4 py-9">
         <header className="mb-9 flex flex-col items-center text-center">
           <img
             src="/images/logo/znak-NIVC-110x100.jpg"
