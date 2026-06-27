@@ -14,7 +14,7 @@ import PrepodPicker from '@/components/modals/PrepodPicker'
 import AudiencePicker from '@/components/modals/AudiencePicker'
 import LessonPicker, { LessonData } from '@/components/modals/LessonPicker'
 import Alert from '@/components/Alert'
-import InfoCloud, { ValidationErrorCloud, OperationMessageCloud } from '@/components/InfoCloud'
+import { ValidationErrorCloud, OperationMessageCloud } from '@/components/InfoCloud'
 import LessonsTable, { LessonRecord } from './LessonsTable'
 import ScheduleGrid, { ScheduleSlot, TimeSlot } from './ScheduleGrid'
 import BellScheme, { getTimeSlotsByScheduleId } from '@/components/BellScheme'
@@ -471,8 +471,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     hoursData: { ...EMPTY_HOURS_DATA }
   })
 
-  const [isNotificationVisible, setIsNotificationVisible] = useState(false)
-  const [notificationMessage, setNotificationMessage] = useState('')
   const [isSubjectPickerOpen, setIsSubjectPickerOpen] = useState(false)
   const [isLessonTypeDropdownOpen, setIsLessonTypeDropdownOpen] = useState(false)
   const [isPrepodPickerOpen, setIsPrepodPickerOpen] = useState(false)
@@ -1027,12 +1025,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   const [editingLesson, setEditingLesson] = useState<LessonRecord | null>(null)
   const [isAddLessonPickerOpen, setIsAddLessonPickerOpen] = useState(false)
 
-  // Функция для показа уведомления
-  const showNotification = (message: string) => {
-    setNotificationMessage(message)
-    setIsNotificationVisible(true)
-  }
-
   // Функция для открытия модального окна выбора аудитории
   const openAuditoriumModal = (day: number, slot: number) => {
     const existingSlot = weekTemplate[day]?.[slot]
@@ -1545,7 +1537,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
           setCurrentStep('list')
         }
         setOperationMessage(options.successMessage ?? result.message)
-        showNotification(options.successMessage ?? 'Серия сохранена')
         return true
       }
 
@@ -1580,7 +1571,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       }
 
       setOperationMessage(result.message)
-      showNotification('Серия успешно сохранена в базу данных!')
       if (result.seriesId) {
         router.push(`/schedule/series/${result.seriesId}?view=list`)
       } else {
@@ -1598,7 +1588,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       const activeWeekNumbers = getActiveWeekNumbers(formData.weeks, formData.startWeek, formData.skipWeeks)
       if (!activeWeekNumbers.length) {
         setValidationState({ isValid: false, errors: ['Выбранный шаблон недель не даёт ни одного занятия'] })
-        setOperationMessage('Проверьте стартовую неделю и интервал пропуска')
         return
       }
 
@@ -1611,7 +1600,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
           isValid: false,
           errors: ['В шаблоне есть аудитории без ID. Перевыберите аудитории из справочника.']
         })
-        setOperationMessage('Перевыберите аудитории из справочника, чтобы сохранить их ID')
         return
       }
 
@@ -1620,7 +1608,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
       if (!validation.isValid) {
         setValidationState(validation)
-        setOperationMessage('Пожалуйста, исправьте ошибки в форме')
         return
       }
 
@@ -1788,7 +1775,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       }
 
       setIsDeleteSeriesAlertOpen(false)
-      showNotification('Серия удалена')
+      setOperationMessage('Серия удалена')
       setTimeout(() => {
         router.push('/schedule/series')
       }, 600)
@@ -2336,13 +2323,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       />
 
       {/* Компоненты уведомлений */}
-      <InfoCloud
-        isVisible={isNotificationVisible}
-        message={notificationMessage}
-        type="success"
-        onClose={() => setIsNotificationVisible(false)}
-      />
-
       <ValidationErrorCloud
         isVisible={validationState !== null && !validationState.isValid}
         errors={validationState?.errors || []}
