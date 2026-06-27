@@ -83,7 +83,7 @@ BEGIN
 
     DECLARE @Prepods TABLE (
         prepod_id INT NOT NULL PRIMARY KEY,
-        prepod_name NVARCHAR(200) NULL,
+        prepod_name NVARCHAR(150) NULL,
         sort_key INT NOT NULL
     );
 
@@ -97,7 +97,7 @@ BEGIN
         FROM OPENJSON(@prepods_json) j
         CROSS APPLY OPENJSON(j.[value]) WITH (
             id INT '$.id',
-            [name] NVARCHAR(200) '$.name'
+            [name] NVARCHAR(150) '$.name'
         ) t
         WHERE t.id IS NOT NULL
           AND t.id > 0
@@ -138,21 +138,24 @@ BEGIN
     IF OBJECT_ID(N'dbo.Prepod', N'U') IS NOT NULL
        AND EXISTS (SELECT 1 FROM @Prepods)
     BEGIN
-        DECLARE @is_identity BIT = 0;
-        SELECT @is_identity = CASE WHEN COLUMNPROPERTY(OBJECT_ID(N'dbo.Prepod'), N'id', 'IsIdentity') = 1 THEN 1 ELSE 0 END;
-
-        IF @is_identity = 1
-            SET IDENTITY_INSERT dbo.Prepod ON;
+        UPDATE pr
+        SET [Name] = p.prepod_name
+        FROM dbo.Prepod pr WITH (UPDLOCK, HOLDLOCK)
+        JOIN @Prepods p ON p.prepod_id = pr.id
+        WHERE p.prepod_name IS NOT NULL
+          AND p.prepod_name <> N''
+          AND ISNULL(pr.[Name], N'') <> p.prepod_name;
 
         INSERT INTO dbo.Prepod (id, [Name])
         SELECT
             p.prepod_id,
             COALESCE(p.prepod_name, CONCAT(N'Преподаватель #', p.prepod_id))
         FROM @Prepods p
-        WHERE NOT EXISTS (SELECT 1 FROM dbo.Prepod pr WHERE pr.id = p.prepod_id);
-
-        IF @is_identity = 1
-            SET IDENTITY_INSERT dbo.Prepod OFF;
+        WHERE NOT EXISTS (
+            SELECT 1
+            FROM dbo.Prepod pr WITH (UPDLOCK, HOLDLOCK)
+            WHERE pr.id = p.prepod_id
+        );
     END
 
     DECLARE @Inserted TABLE (series_id INT NOT NULL);
@@ -187,7 +190,7 @@ BEGIN
     IF @series_id IS NOT NULL AND OBJECT_ID(N'dbo.x_Prepod_Series', N'U') IS NOT NULL
     BEGIN
         INSERT INTO dbo.x_Prepod_Series (series_id, prepod_id)
-        SELECT @series_id, p.prepod_id
+        SELECT DISTINCT @series_id, p.prepod_id
         FROM @Prepods p
         WHERE NOT EXISTS (
             SELECT 1

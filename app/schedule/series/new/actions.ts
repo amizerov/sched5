@@ -366,6 +366,25 @@ function normalizeTeacherName(value: unknown): string {
   return String(value ?? '').trim().replace(/\s+/g, ' ')
 }
 
+function toPrepodName(value: unknown): string {
+  const normalized = normalizeTeacherName(value)
+  return normalized.length > 150 ? normalized.slice(0, 150) : normalized
+}
+
+function uniquePositiveIds(values: Array<number | string | null | undefined>): number[] {
+  const seen = new Set<number>()
+  const ids: number[] = []
+
+  for (const value of values) {
+    const id = parseTeacherId(value)
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    ids.push(id)
+  }
+
+  return ids
+}
+
 function getWeekdayIndex(date: string): number | null {
   const value = new Date(`${date}T00:00:00`)
   if (Number.isNaN(value.getTime())) return null
@@ -528,7 +547,7 @@ export async function ensureTeacherRefs(
 ): Promise<{ teacherNames: string[]; teacherIds: number[]; teacherIdMap: Map<string, number> }> {
   const pairs = (teacherNames ?? [])
     .map((name, index) => ({
-      name: normalizeTeacherName(name),
+      name: toPrepodName(name),
       id: parseTeacherId(teacherIds?.[index])
     }))
     .filter((pair) => pair.name)
@@ -537,6 +556,7 @@ export async function ensureTeacherRefs(
   const resolvedTeacherIds: number[] = []
   const teacherIdMap = new Map<string, number>()
   const cacheByName = new Map<string, number>()
+  const seenTeacherIds = new Set<number>()
 
   for (const pair of pairs) {
     let teacherId = pair.id
@@ -545,14 +565,65 @@ export async function ensureTeacherRefs(
       teacherId = cacheByName.get(pair.name) ?? null
     }
 
+    if (teacherId) {
+      const ensuredTeacherRes = await transaction
+        .request()
+        .input('id', sql.Int, teacherId)
+        .input('Name', sql.NVarChar(150), pair.name)
+        .query(`
+          DECLARE @existing_id INT;
+
+          SELECT @existing_id = id
+          FROM msu_sched.dbo.Prepod WITH (UPDLOCK, HOLDLOCK)
+          WHERE id = @id;
+
+          IF @existing_id IS NULL
+          BEGIN
+            INSERT INTO msu_sched.dbo.Prepod (id, [Name])
+            OUTPUT INSERTED.id AS id
+            VALUES (@id, @Name);
+          END
+          ELSE
+          BEGIN
+            UPDATE msu_sched.dbo.Prepod
+            SET [Name] = @Name
+            WHERE id = @id
+              AND @Name <> N''
+              AND ISNULL([Name], N'') <> @Name;
+
+            SELECT @id AS id;
+          END
+        `)
+
+      const ensuredTeacherId = Number(ensuredTeacherRes.recordset?.[0]?.id)
+      if (!Number.isFinite(ensuredTeacherId) || ensuredTeacherId <= 0) {
+        throw new Error(`Не удалось синхронизировать преподавателя "${pair.name}" (id=${teacherId})`)
+      }
+      teacherId = ensuredTeacherId
+    }
+
     if (!teacherId) {
       const existingTeacherRes = await transaction
         .request()
-        .input('Name', sql.NVarChar(200), pair.name)
+        .input('Name', sql.NVarChar(150), pair.name)
         .query(`
-          SELECT TOP 1 id
-          FROM msu_sched.dbo.Prepod
-          WHERE LTRIM(RTRIM(Name)) = LTRIM(RTRIM(@Name))
+          DECLARE @existing_id INT;
+
+          SELECT TOP (1) @existing_id = id
+          FROM msu_sched.dbo.Prepod WITH (UPDLOCK, HOLDLOCK)
+          WHERE LOWER(LTRIM(RTRIM([Name]))) = LOWER(@Name)
+          ORDER BY id;
+
+          IF @existing_id IS NOT NULL
+          BEGIN
+            UPDATE msu_sched.dbo.Prepod
+            SET [Name] = @Name
+            WHERE id = @existing_id
+              AND @Name <> N''
+              AND ISNULL([Name], N'') <> @Name;
+          END
+
+          SELECT @existing_id AS id;
         `)
 
       const existingTeacherId = Number(existingTeacherRes.recordset?.[0]?.id)
@@ -562,30 +633,16 @@ export async function ensureTeacherRefs(
     if (!teacherId) {
       const insertTeacherRes = await transaction
         .request()
-        .input('Name', sql.NVarChar(200), pair.name)
+        .input('Name', sql.NVarChar(150), pair.name)
         .query(`
-          DECLARE @is_identity BIT = CASE
-            WHEN COLUMNPROPERTY(OBJECT_ID(N'msu_sched.dbo.Prepod'), N'id', 'IsIdentity') = 1 THEN 1
-            ELSE 0
-          END;
+          DECLARE @next_id INT;
 
-          IF @is_identity = 1
-          BEGIN
-            INSERT INTO msu_sched.dbo.Prepod ([Name])
-            OUTPUT INSERTED.id AS id
-            VALUES (@Name);
-          END
-          ELSE
-          BEGIN
-            DECLARE @next_id INT;
+          SELECT @next_id = ISNULL(MAX(id), 0) + 1
+          FROM msu_sched.dbo.Prepod WITH (UPDLOCK, HOLDLOCK);
 
-            SELECT @next_id = ISNULL(MAX(id), 0) + 1
-            FROM msu_sched.dbo.Prepod WITH (UPDLOCK, HOLDLOCK);
-
-            INSERT INTO msu_sched.dbo.Prepod (id, [Name])
-            OUTPUT INSERTED.id AS id
-            VALUES (@next_id, @Name);
-          END
+          INSERT INTO msu_sched.dbo.Prepod (id, [Name])
+          OUTPUT INSERTED.id AS id
+          VALUES (@next_id, @Name);
         `)
 
       const insertedTeacherId = Number(insertTeacherRes.recordset?.[0]?.id)
@@ -600,8 +657,11 @@ export async function ensureTeacherRefs(
       teacherIdMap.set(pair.name, teacherId)
     }
 
-    resolvedTeacherNames.push(pair.name)
-    resolvedTeacherIds.push(teacherId)
+    if (!seenTeacherIds.has(teacherId)) {
+      seenTeacherIds.add(teacherId)
+      resolvedTeacherNames.push(pair.name)
+      resolvedTeacherIds.push(teacherId)
+    }
   }
 
   return {
@@ -963,17 +1023,17 @@ export async function saveSeriesToDatabase(
       // Получаем ID главного преподавателя (берем первого)
       const mainPrepodId = resolvedTeachers.teacherIds[0] ?? null;
 
-      const prepodIdsJson = JSON.stringify(
-        resolvedTeachers.teacherIds.filter((id) => Number.isFinite(id) && id > 0)
-      )
+      const resolvedSeriesTeacherIds = uniquePositiveIds(resolvedTeachers.teacherIds)
+
+      const prepodIdsJson = JSON.stringify(resolvedSeriesTeacherIds)
 
       const prepodsJson = JSON.stringify(
-        resolvedTeachers.teacherIds
+        resolvedSeriesTeacherIds
           .map((id, idx) => ({ id, name: resolvedTeachers.teacherNames[idx] ?? null }))
           .filter((p) => Number.isFinite(p.id) && p.id > 0)
       )
 
-      const templatePrepodIds = resolvedTeachers.teacherIds.filter((id) => Number.isFinite(id) && id > 0)
+      const templatePrepodIds = resolvedSeriesTeacherIds
       const templateWithResolvedRooms = template
         ? {
             ...template,
@@ -1093,6 +1153,12 @@ export async function saveSeriesToDatabase(
           }
         }
         
+        const lessonTeacherIds = uniquePositiveIds(
+          (lesson.prepods || []).map((teacherName) => resolvedTeachers.teacherIdMap.get(normalizeTeacherName(teacherName)))
+        )
+        const effectiveLessonTeacherIds = lessonTeacherIds.length ? lessonTeacherIds : templatePrepodIds
+        lessonPrepodId = effectiveLessonTeacherIds[0] ?? mainPrepodId
+
         const resolvedRoomId = resolveRoomIdForLesson(lesson, templateWithResolvedRooms?.slots)
         const resolvedParaNum = resolveParaNumForLesson(lesson, templateWithResolvedRooms?.slots)
 
@@ -1114,8 +1180,8 @@ export async function saveSeriesToDatabase(
         const scheduleId: number | null = scheduleInsert.recordset?.[0]?.schedule_id ?? null
 
         // Для каждого занятия привязываем всех преподавателей из шаблона
-        if (scheduleId && templatePrepodIds.length) {
-          const valuesSql = templatePrepodIds.map((id) => `(${id})`).join(',')
+        if (scheduleId && effectiveLessonTeacherIds.length) {
+          const valuesSql = effectiveLessonTeacherIds.map((id) => `(${id})`).join(',')
           const linkPrepodsReq = transaction.request()
           linkPrepodsReq.input('schedule_id', sql.Int, scheduleId)
 
@@ -1123,7 +1189,7 @@ export async function saveSeriesToDatabase(
             IF OBJECT_ID(N'msu_sched.dbo.x_Schedule_Prepod', N'U') IS NOT NULL
             BEGIN
               INSERT INTO msu_sched.dbo.x_Schedule_Prepod (schedule_id, prepod_id)
-              SELECT @schedule_id, v.prepod_id
+              SELECT DISTINCT @schedule_id, v.prepod_id
               FROM (VALUES ${valuesSql}) AS v(prepod_id)
               WHERE NOT EXISTS (
                 SELECT 1

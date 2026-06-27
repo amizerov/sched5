@@ -276,6 +276,11 @@ function normalizeTeacherIds(values: Array<number | string> | null | undefined):
   )
 }
 
+function normalizeTeacherName(value: unknown): string {
+  const normalized = String(value ?? '').trim().replace(/\s+/g, ' ')
+  return normalized.length > 150 ? normalized.slice(0, 150) : normalized
+}
+
 function buildTeacherIdMap(names: string[] | null | undefined, ids: Array<number | string> | null | undefined): Map<string, number> {
   const map = new Map<string, number>()
   const normalizedIds = normalizeTeacherIds(ids)
@@ -567,12 +572,10 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
             p.id           AS prepod_id,
             p.Name         AS prepod_name
           FROM ${MSU_SCHED}.x_Schedule_Prepod sp
+          JOIN ${MSU_SCHED}.Schedule sc ON sc.id = sp.schedule_id
           JOIN ${MSU_SCHED}.Prepod p ON p.id = sp.prepod_id
-          WHERE sp.schedule_id IN (
-            SELECT sc.id
-            FROM ${MSU_SCHED}.Schedule sc
-            WHERE sc.series_id = @series_id
-          )
+          WHERE sc.series_id = @series_id
+          ORDER BY sp.schedule_id, CASE WHEN sp.prepod_id = sc.prepod_id THEN 0 ELSE 1 END, p.Name
         END
         ELSE
         BEGIN
@@ -597,9 +600,10 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
             ps.prepod_id AS prepod_id,
             p.Name       AS prepod_name
           FROM ${MSU_SCHED}.x_Prepod_Series ps
+          JOIN ${MSU_SCHED}.Series s ON s.id = ps.series_id
           JOIN ${MSU_SCHED}.Prepod p ON p.id = ps.prepod_id
           WHERE ps.series_id = @series_id
-          ORDER BY p.Name
+          ORDER BY CASE WHEN ps.prepod_id = s.prepod_id THEN 0 ELSE 1 END, p.Name
         END
         ELSE
         BEGIN
@@ -921,7 +925,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         IF OBJECT_ID(N'${MSU_SCHED}.x_Prepod_Series', N'U') IS NOT NULL
         BEGIN
           INSERT INTO ${MSU_SCHED}.x_Prepod_Series (series_id, prepod_id)
-          SELECT @series_id, v.prepod_id
+          SELECT DISTINCT @series_id, v.prepod_id
           FROM (VALUES ${seriesTeacherValuesSql}) AS v(prepod_id);
         END
       `)
@@ -980,9 +984,10 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       const endDt = toDateTime(lesson.date, lesson.endTime)
       const resolvedRoomId = resolveRoomIdForLesson(lesson, resolvedTemplateSlots)
       const resolvedParaNum = resolveParaNumForLesson(lesson, resolvedTemplateSlots)
-      const lessonTeacherIds = normalizeTeacherIds(
-        (lesson.prepods || []).map((teacherName) => teacherIdMap.get(String(teacherName).trim()) ?? NaN)
+      const lessonSpecificTeacherIds = normalizeTeacherIds(
+        (lesson.prepods || []).map((teacherName) => teacherIdMap.get(normalizeTeacherName(teacherName)) ?? NaN)
       )
+      const lessonTeacherIds = lessonSpecificTeacherIds.length ? lessonSpecificTeacherIds : normalizedSeriesTeacherIds
       const mainLessonTeacherId = lessonTeacherIds[0] ?? mainSeriesTeacherId
 
       if (isExisting) {
@@ -1022,7 +1027,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
             IF OBJECT_ID(N'${MSU_SCHED}.x_Schedule_Prepod', N'U') IS NOT NULL
             BEGIN
               INSERT INTO ${MSU_SCHED}.x_Schedule_Prepod (schedule_id, prepod_id)
-              SELECT @schedule_id, v.prepod_id
+              SELECT DISTINCT @schedule_id, v.prepod_id
               FROM (VALUES ${lessonTeacherValuesSql}) AS v(prepod_id);
             END
           `)
@@ -1052,7 +1057,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
             IF OBJECT_ID(N'${MSU_SCHED}.x_Schedule_Prepod', N'U') IS NOT NULL
             BEGIN
               INSERT INTO ${MSU_SCHED}.x_Schedule_Prepod (schedule_id, prepod_id)
-              SELECT @schedule_id, v.prepod_id
+              SELECT DISTINCT @schedule_id, v.prepod_id
               FROM (VALUES ${lessonTeacherValuesSql}) AS v(prepod_id);
             END
           `)
