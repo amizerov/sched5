@@ -70,15 +70,6 @@ interface SeriesLesson {
   weekNumbers: number[]
 }
 
-const LESSON_TYPE_OPTIONS = [
-  'Лекция',
-  'Семинар',
-  'Лабораторная работа',
-  'Практикум',
-  'Зачет',
-  'Экзамен'
-] as const
-
 const SKIP_WEEKS_OPTIONS: Array<{ value: number; label: string }> = [
   { value: 0, label: 'Без пропуска' },
   { value: 1, label: 'Пропуск 1 недели' },
@@ -113,6 +104,10 @@ const EMPTY_HOURS_DATA: SubjectHoursData = {
   pract: 0
 }
 
+function hasAnySubjectHours(hoursData?: SubjectHoursData | null): boolean {
+  return Boolean(hoursData && [hoursData.lect, hoursData.sem, hoursData.lab, hoursData.pract].some((value) => Number(value) > 0))
+}
+
 function formatLocalDate(date: Date): string {
   const year = date.getFullYear()
   const month = `${date.getMonth() + 1}`.padStart(2, '0')
@@ -134,11 +129,6 @@ function getWeekdayIndex(date: string): number | null {
 
 function normalizeGroupName(value: unknown): string {
   return String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
-}
-
-function hasAnySubjectHours(hoursData?: SubjectHoursData | null): boolean {
-  if (!hoursData) return false
-  return [hoursData.lect, hoursData.sem, hoursData.lab, hoursData.pract].some((value) => Number(value) > 0)
 }
 
 function deriveLegacyGroupsFromAudiences(audiences: AudienceSummary[]): Pick<ScheduleFormData, 'groups' | 'groupIds' | 'groupStudentCounts'> {
@@ -230,7 +220,10 @@ function buildWeekTemplateFromTemplateSlots(templateSlots: SeriesTemplateSlot[])
       slot: templateSlot.slot,
       isSelected: true,
       auditoriya: templateSlot.auditoriya || undefined,
-      roomId: templateSlot.roomId ?? null
+      roomId: templateSlot.roomId ?? null,
+      startWeek: templateSlot.startWeek ?? null,
+      endWeek: templateSlot.endWeek ?? null,
+      skipWeeks: templateSlot.skipWeeks ?? null
     }
   }
 
@@ -290,6 +283,40 @@ function getActiveWeekNumbers(weeksCount: number, startWeek: number, skipWeeks: 
   }
 
   return weekNumbers
+}
+
+function countWeeks(startWeek: number, endWeek: number, weekPattern: number): number {
+  const normalizedEndWeek = Math.max(1, Math.trunc(Number(endWeek) || 1))
+  const normalizedStartWeek = normalizeStartWeek(startWeek, normalizedEndWeek)
+  const normalizedSkipWeeks = normalizeSkipWeeks(weekPattern)
+  let count = 0
+
+  for (let weekNumber = normalizedStartWeek; weekNumber <= normalizedEndWeek; weekNumber++) {
+    if (shouldIncludeWeek(weekNumber, normalizedStartWeek, normalizedSkipWeeks)) {
+      count += 1
+    }
+  }
+
+  return count
+}
+
+function calcSlotHours(slot: Pick<ScheduleSlot, 'startWeek' | 'endWeek' | 'skipWeeks'>, semesterWeeks: number, fallbackStartWeek: number, fallbackSkipWeeks: number): number {
+  const endWeek = normalizeStartWeek(slot.endWeek ?? semesterWeeks, semesterWeeks)
+  const startWeek = normalizeStartWeek(slot.startWeek ?? fallbackStartWeek, endWeek)
+  const skipWeeks = normalizeSkipWeeks(slot.skipWeeks ?? fallbackSkipWeeks)
+  return 2 * countWeeks(startWeek, endWeek, skipWeeks)
+}
+
+function calcPlacedHours(slots: ScheduleSlot[], semesterWeeks: number, fallbackStartWeek: number, fallbackSkipWeeks: number): number {
+  return slots
+    .filter((slot) => slot.isSelected)
+    .reduce((sum, slot) => sum + calcSlotHours(slot, semesterWeeks, fallbackStartWeek, fallbackSkipWeeks), 0)
+}
+
+function formatSkipWeeksLabel(skipWeeks: number): string {
+  if (skipWeeks === 1) return 'через неделю'
+  if (skipWeeks > 1) return `пропуск ${skipWeeks} нед.`
+  return 'каждую неделю'
 }
 
 function inferWeekPatternFromLessons(
@@ -363,6 +390,17 @@ type SeriesEditorProps = {
   initialStep?: 'template' | 'list'
 }
 
+type PlacementDraft = {
+  day: number
+  slot: number
+  startWeek: number
+  endWeek: number
+  skipWeeks: number
+  auditoriya: string
+  roomId: number | null
+  comment: string
+}
+
 function AppFooter() {
   return (
     <footer className="mx-auto w-full max-w-[1120px] px-4 py-6 text-center text-xs leading-5 text-[#64748b]">
@@ -401,6 +439,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   // Состояние модального окна выбора аудитории
   const [isAuditoriumModalOpen, setIsAuditoriumModalOpen] = useState(false)
   const [modalContext, setModalContext] = useState<{ day: number; slot: number } | null>(null)
+  const [isPlacementModalOpen, setIsPlacementModalOpen] = useState(false)
+  const [placementDraft, setPlacementDraft] = useState<PlacementDraft | null>(null)
   
   const [formData, setFormData] = useState<ScheduleFormData>({
     facultet: '',
@@ -413,7 +453,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     componentId: undefined,
     subjectId: undefined,
     expectedStudentCount: null,
-    lessonType: 'Лекция',
+    lessonType: '',
     hours: '',
     totalHours: '',
     course: '1-ый',
@@ -434,9 +474,9 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   const [isNotificationVisible, setIsNotificationVisible] = useState(false)
   const [notificationMessage, setNotificationMessage] = useState('')
   const [isSubjectPickerOpen, setIsSubjectPickerOpen] = useState(false)
+  const [isLessonTypeDropdownOpen, setIsLessonTypeDropdownOpen] = useState(false)
   const [isPrepodPickerOpen, setIsPrepodPickerOpen] = useState(false)
   const [isAudiencePickerOpen, setIsAudiencePickerOpen] = useState(false)
-  const [isLessonTypeDropdownOpen, setIsLessonTypeDropdownOpen] = useState(false)
   const [selectedBellSchedule, setSelectedBellSchedule] = useState<number>(1)
   const lessonTypeDropdownRef = useRef<HTMLDivElement | null>(null)
   
@@ -715,6 +755,9 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   }, [editSeriesId, formData.facultetId, initialStep, isEditSeriesLoaded, setSeriesCtx])
 
   useEffect(() => {
+    // The selected picker row is the sole source of load and lesson type.
+    return
+
     if (!formData.facultetId || !formData.subject) return
     if (hasAnySubjectHours(formData.hoursData) && formData.expectedStudentCount != null) return
 
@@ -992,8 +1035,19 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
   // Функция для открытия модального окна выбора аудитории
   const openAuditoriumModal = (day: number, slot: number) => {
-    setModalContext({ day, slot });
-    setIsAuditoriumModalOpen(true);
+    const existingSlot = weekTemplate[day]?.[slot]
+    setModalContext({ day, slot })
+    setPlacementDraft({
+      day,
+      slot,
+      startWeek: normalizeStartWeek(existingSlot?.startWeek ?? formData.startWeek, formData.weeks),
+      endWeek: normalizeStartWeek(existingSlot?.endWeek ?? formData.weeks, formData.weeks),
+      skipWeeks: normalizeSkipWeeks(existingSlot?.skipWeeks ?? formData.skipWeeks),
+      auditoriya: existingSlot?.auditoriya ?? '',
+      roomId: existingSlot?.roomId ?? null,
+      comment: existingSlot?.comment ?? ''
+    })
+    setIsPlacementModalOpen(true)
   };
 
   // Функция для расчета дат занятий
@@ -1001,7 +1055,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     dayOfWeek: number,
     weeksCount: number,
     startWeek: number,
-    skipWeeks: number
+    skipWeeks: number,
+    endWeek: number = weeksCount
   ): Array<{ date: Date; weekNumber: number }> => {
     const dates: Array<{ date: Date; weekNumber: number }> = []
     const fallbackYear = Number.parseInt(formData.year.split('-')[0], 10) || new Date().getFullYear()
@@ -1017,7 +1072,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     }
     
     // Генерируем даты для каждой недели
-    const activeWeekNumbers = getActiveWeekNumbers(weeksCount, startWeek, skipWeeks)
+    const normalizedEndWeek = normalizeStartWeek(endWeek, weeksCount)
+    const activeWeekNumbers = getActiveWeekNumbers(normalizedEndWeek, startWeek, skipWeeks)
 
     for (const weekNumber of activeWeekNumbers) {
       const week = weekNumber - 1
@@ -1032,23 +1088,66 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
   // Обработчик выбора аудитории
   const handleAuditoriumSelect = (auditorium: { id?: string | number; value: string }) => {
+    const parsedRoomId = auditorium.id == null ? NaN : Number(auditorium.id)
+    const nextRoomId = Number.isFinite(parsedRoomId) && parsedRoomId > 0 ? parsedRoomId : null
+
+    if (isPlacementModalOpen) {
+      setPlacementDraft((current) => current ? { ...current, auditoriya: auditorium.value, roomId: nextRoomId } : current)
+      setIsAuditoriumModalOpen(false)
+      return
+    }
+
     if (modalContext) {
-      const parsedRoomId = auditorium.id == null ? NaN : Number(auditorium.id)
-      toggleSlot(
-        modalContext.day,
-        modalContext.slot,
-        auditorium.value,
-        Number.isFinite(parsedRoomId) && parsedRoomId > 0 ? parsedRoomId : null
-      )
-      setIsAuditoriumModalOpen(false);
-      setModalContext(null);
+      toggleSlot(modalContext.day, modalContext.slot, auditorium.value, nextRoomId)
+      setIsAuditoriumModalOpen(false)
+      setModalContext(null)
     }
   };
 
   // Обработчик закрытия модального окна
   const handleAuditoriumModalClose = () => {
     setIsAuditoriumModalOpen(false);
-    setModalContext(null);
+  }
+
+  const closePlacementModal = () => {
+    setIsPlacementModalOpen(false)
+    setPlacementDraft(null)
+    setModalContext(null)
+    setIsAuditoriumModalOpen(false)
+  }
+
+  const savePlacementDraft = () => {
+    if (!placementDraft) return
+
+    if (!placementDraft.auditoriya.trim()) {
+      setOperationMessage('Выберите аудиторию для занятия в расписании')
+      return
+    }
+
+    const startWeek = normalizeStartWeek(placementDraft.startWeek, formData.weeks)
+    const endWeek = normalizeStartWeek(placementDraft.endWeek, formData.weeks)
+    if (endWeek < startWeek) {
+      setOperationMessage('Неделя окончания должна быть не меньше недели начала')
+      return
+    }
+
+    const nextTemplate = weekTemplate.map((row) => row.map((slot) => ({ ...slot })))
+    const targetSlot = nextTemplate[placementDraft.day]?.[placementDraft.slot]
+    if (!targetSlot) return
+
+    targetSlot.isSelected = true
+    targetSlot.auditoriya = placementDraft.auditoriya
+    targetSlot.roomId = placementDraft.roomId
+    targetSlot.startWeek = startWeek
+    targetSlot.endWeek = endWeek
+    targetSlot.skipWeeks = normalizeSkipWeeks(placementDraft.skipWeeks)
+    targetSlot.comment = placementDraft.comment
+
+    setWeekTemplate(nextTemplate)
+    const { series, records } = buildLessonsFromTemplate(lessonRecords, nextTemplate)
+    setSeriesLessons(series)
+    setLessonRecords(records)
+    closePlacementModal()
   }
 
   const handleInputChange = (field: keyof ScheduleFormData, value: string | number) => {
@@ -1132,8 +1231,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
   const selectSubject = (subject: string, hours?: { lect: number; sem: number; lab: number; pract: number }, subjectId?: number, details?: SubjectSelectionDetails) => {
     console.log('selectSubject вызван:', { subject, hours, subjectId });
-    const nextLessonType = details?.activityType || formData.lessonType
-    const currentHours = details?.hours ?? (hours ? getHoursForLessonType(nextLessonType, hours) : 0);
+    const nextLessonType = details?.activityType ?? formData.lessonType
+    const currentHours = details?.hours ?? 0
     const totalHours = details?.totalHours ?? (currentHours > 0 ? currentHours * formData.weeks : 0)
     const subjectChanged = subject !== formData.subject
 
@@ -1184,6 +1283,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       ...prev,
       subject: '',
       subjectId: undefined,
+      lessonType: '',
       expectedStudentCount: null,
       hoursData: { ...EMPTY_HOURS_DATA },
       hours: '0',
@@ -1273,7 +1373,13 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     }))
   }
 
-  const toggleSlot = (day: number, slot: number, auditoriya?: string, roomId?: number | null) => {
+  const toggleSlot = (
+    day: number,
+    slot: number,
+    auditoriya?: string,
+    roomId?: number | null,
+    placement?: Pick<ScheduleSlot, 'startWeek' | 'endWeek' | 'skipWeeks' | 'comment'>
+  ) => {
     setWeekTemplate(prev => {
       const newTemplate = [...prev]
       if (newTemplate[day][slot].isSelected && !auditoriya) {
@@ -1281,18 +1387,29 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         newTemplate[day][slot].isSelected = false
         newTemplate[day][slot].auditoriya = undefined
         newTemplate[day][slot].roomId = null
+        newTemplate[day][slot].startWeek = null
+        newTemplate[day][slot].endWeek = null
+        newTemplate[day][slot].skipWeeks = null
+        newTemplate[day][slot].comment = ''
       } else if (auditoriya) {
         // Если передана аудитория, устанавливаем ее
         newTemplate[day][slot].isSelected = true
         newTemplate[day][slot].auditoriya = auditoriya
         newTemplate[day][slot].roomId = roomId ?? null
+        newTemplate[day][slot].startWeek = placement?.startWeek ?? formData.startWeek
+        newTemplate[day][slot].endWeek = placement?.endWeek ?? formData.weeks
+        newTemplate[day][slot].skipWeeks = placement?.skipWeeks ?? formData.skipWeeks
+        newTemplate[day][slot].comment = placement?.comment ?? ''
       }
       return newTemplate
     })
   }
 
-  const buildLessonsFromTemplate = (existingRecords: LessonRecord[] = []): { series: SeriesLesson[]; records: LessonRecord[] } => {
-    const selectedSlots = weekTemplate.flat().filter((slot) => slot.isSelected)
+  const buildLessonsFromTemplate = (
+    existingRecords: LessonRecord[] = [],
+    template: ScheduleSlot[][] = weekTemplate
+  ): { series: SeriesLesson[]; records: LessonRecord[] } => {
+    const selectedSlots = template.flat().filter((slot) => slot.isSelected)
     const currentTimeSlots = getCurrentTimeSlots()
     const generatedSeries: SeriesLesson[] = []
 
@@ -1300,7 +1417,10 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       const slotTimes = currentTimeSlots[slot.slot]
       if (!slotTimes) return
 
-      const dates = calculateLessonDates(slot.day, formData.weeks, formData.startWeek, formData.skipWeeks)
+      const slotStartWeek = normalizeStartWeek(slot.startWeek ?? formData.startWeek, formData.weeks)
+      const slotEndWeek = normalizeStartWeek(slot.endWeek ?? formData.weeks, formData.weeks)
+      const slotSkipWeeks = normalizeSkipWeeks(slot.skipWeeks ?? formData.skipWeeks)
+      const dates = calculateLessonDates(slot.day, formData.weeks, slotStartWeek, slotSkipWeeks, slotEndWeek)
       dates.forEach(({ date, weekNumber }) => {
         generatedSeries.push({
           day: slot.day,
@@ -1524,6 +1644,9 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   }
 
   const goToLessonsList = () => {
+    const { series, records } = buildLessonsFromTemplate(lessonRecords)
+    setSeriesLessons(series)
+    setLessonRecords(records)
     setCurrentStep('list')
     setOperationMessage('')
     setValidationState(null)
@@ -1627,7 +1750,11 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         startTime: currentTimeSlots[slot.slot]?.startTime || '',
         endTime: currentTimeSlots[slot.slot]?.endTime || '',
         auditoriya: slot.auditoriya || '',
-        roomId: slot.roomId ?? null
+        roomId: slot.roomId ?? null,
+        startWeek: slot.startWeek ?? formData.startWeek,
+        endWeek: slot.endWeek ?? formData.weeks,
+        skipWeeks: slot.skipWeeks ?? formData.skipWeeks,
+        comment: slot.comment ?? ''
       }))
 
     return {
@@ -1687,6 +1814,12 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     seriesCtx.academicYearStart == null ||
     seriesCtx.semestr == null ||
     seriesCtx.kurs == null
+  const selectedTemplateSlots = weekTemplate.flat().filter((slot) => slot.isSelected)
+  const plannedWeeklyHours = Number(formData.hours) || 0
+  const plannedSemesterHours = Number(formData.totalHours) || (plannedWeeklyHours > 0 ? plannedWeeklyHours * formData.weeks : 0)
+  const placedHours = calcPlacedHours(selectedTemplateSlots, formData.weeks, formData.startWeek, formData.skipWeeks)
+  const remainingHours = Math.max(0, plannedSemesterHours - placedHours)
+  const overPlannedHours = Math.max(0, placedHours - plannedSemesterHours)
 
   return (
     <div className="flex min-h-screen flex-col bg-white text-[#020817]">
@@ -1846,45 +1979,9 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
               </button>
             </div>
 
-            {/* Тип занятия */}
-            <div className="relative" ref={lessonTypeDropdownRef}>
-              <button
-                type="button"
-                onClick={() => !formData.subject || setIsLessonTypeDropdownOpen((prev) => !prev)}
-                disabled={!formData.subject}
-                className={`flex w-full items-center justify-between rounded-md border px-2 py-1.5 text-left text-sm focus:outline-none ${
-                  !formData.subject
-                    ? 'cursor-not-allowed border-[#e2e8f0] bg-[#f8fafc] text-[#94a3b8]'
-                    : 'cursor-pointer border-[#cbd5e1] bg-white focus:border-[#3b82b6] focus:ring-2 focus:ring-[#3b82b6]/25'
-                }`}
-                aria-haspopup="listbox"
-                aria-expanded={isLessonTypeDropdownOpen}
-                title={!formData.subject ? 'Сначала выберите предмет' : undefined}
-              >
-                <span className="truncate">{formData.lessonType}</span>
-                <span className="text-gray-400">▾</span>
-              </button>
-
-              {isLessonTypeDropdownOpen ? (
-                <div className="absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-md border border-[#cbd5e1] bg-white py-1 shadow-lg" role="listbox">
-                  {LESSON_TYPE_OPTIONS.map((lessonType) => {
-                    const isSelected = lessonType === formData.lessonType
-
-                    return (
-                      <button
-                        key={lessonType}
-                        type="button"
-                        onClick={() => updateHoursForLessonType('lessonType', lessonType)}
-                        className={`block w-full cursor-pointer px-3 py-2 text-left text-sm ${isSelected ? 'bg-[#3b7fb3]/12 text-[#2f6f9f]' : 'text-[#020817] hover:bg-[#f8fafc]'}`}
-                        role="option"
-                        aria-selected={isSelected}
-                      >
-                        {getLessonTypeOptionLabel(lessonType)}
-                      </button>
-                    )
-                  })}
-                </div>
-              ) : null}
+            {/* Тип задаётся выбранной строкой нагрузки. */}
+            <div className="flex min-h-[38px] items-center rounded-md border border-[#e2e8f0] bg-[#f8fafc] px-2 text-sm text-[#334155]" title="Тип занятия задаётся при выборе строки нагрузки">
+              {formData.lessonType || <span className="text-[#94a3b8]">Выберите строку нагрузки</span>}
             </div>
 
             {/* Нагрузка в часах */}
@@ -2026,33 +2123,12 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                   selectedSchedule={selectedBellSchedule}
                   onScheduleChange={setSelectedBellSchedule}
                 />
-                <label className="flex items-center gap-2 text-sm text-[#020817]">
-                  <span className="font-semibold leading-4">Стартовая<br />неделя</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={Math.max(1, formData.weeks)}
-                    value={formData.startWeek}
-                    onChange={(e) => handleStartWeekChange(e.target.value)}
-                    className="h-[34px] w-[52px] rounded-md border border-[#cbd5e1] bg-white px-2 text-sm shadow-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
-                    aria-label="Стартовая неделя"
-                  />
-                </label>
-                <label className="flex items-center gap-2 text-sm text-[#020817]">
-                  <span className="font-semibold leading-4">Пропуск</span>
-                  <select
-                    value={formData.skipWeeks}
-                    onChange={(e) => handleSkipWeeksChange(e.target.value)}
-                    className="h-[34px] w-[154px] cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-2 text-sm shadow-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
-                    aria-label="Количество пропускаемых недель"
-                  >
-                    {SKIP_WEEKS_OPTIONS.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border border-[#dbeafe] bg-[#f8fbff] px-3 py-2 text-sm text-[#020817]">
+                  <span>Размещено: <strong>{placedHours}</strong> ч</span>
+                  <span className={overPlannedHours > 0 ? 'font-semibold text-red-700' : 'font-semibold text-[#2f6f9f]'}>
+                    {overPlannedHours > 0 ? `Сверх плана: ${overPlannedHours} ч` : `Осталось: ${remainingHours} ч`}
+                  </span>
+                </div>
               </div>
               <div className="flex shrink-0 gap-2">
                 {isEditMode ? (
@@ -2101,6 +2177,57 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
             onBackToTemplate={() => setCurrentStep('template')}
           />
         )}
+
+        {isPlacementModalOpen && placementDraft ? (
+          <div className="fixed inset-0 z-40 flex items-start justify-center bg-black/10 px-4 py-20">
+            <div className="w-full max-w-[720px] overflow-hidden rounded-lg border border-[#e2e8f0] bg-white shadow-xl">
+              <div className="flex items-center justify-between border-b border-[#e2e8f0] bg-[#f8fafc] px-4 py-3">
+                <h2 className="text-lg font-semibold text-[#020817]">Занятие в расписании</h2>
+                <button type="button" onClick={closePlacementModal} className="text-xl font-semibold text-[#64748b] hover:text-[#020817]">×</button>
+              </div>
+              <div className="space-y-4 p-4">
+                <div className="grid grid-cols-2 gap-2 text-sm md:grid-cols-4">
+                  <div className="rounded-md bg-[#f8fafc] px-2 py-1"><span className="text-[#64748b]">Предмет:</span> <strong>{formData.subject || '—'}</strong></div>
+                  <div className="rounded-md bg-[#f8fafc] px-2 py-1"><span className="text-[#64748b]">Тип:</span> <strong>{formData.lessonType || '—'}</strong></div>
+                  <div className="rounded-md bg-[#f8fafc] px-2 py-1"><span className="text-[#64748b]">День:</span> <strong>{['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'][placementDraft.day]}</strong></div>
+                  <div className="rounded-md bg-[#f8fafc] px-2 py-1"><span className="text-[#64748b]">Пара:</span> <strong>{placementDraft.slot + 1}</strong></div>
+                </div>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                  <label className="text-sm font-semibold text-[#020817]">Неделя начала
+                    <input type="number" min={1} max={formData.weeks} value={placementDraft.startWeek} onChange={(event) => setPlacementDraft((current) => current ? { ...current, startWeek: normalizeStartWeek(event.target.value, formData.weeks) } : current)} className="mt-1 h-9 w-full rounded-md border border-[#cbd5e1] px-2 font-normal" />
+                  </label>
+                  <label className="text-sm font-semibold text-[#020817]">Неделя окончания
+                    <input type="number" min={placementDraft.startWeek} max={formData.weeks} value={placementDraft.endWeek} onChange={(event) => setPlacementDraft((current) => current ? { ...current, endWeek: normalizeStartWeek(event.target.value, formData.weeks) } : current)} className="mt-1 h-9 w-full rounded-md border border-[#cbd5e1] px-2 font-normal" />
+                  </label>
+                  <label className="text-sm font-semibold text-[#020817]">Периодичность
+                    <select value={placementDraft.skipWeeks} onChange={(event) => setPlacementDraft((current) => current ? { ...current, skipWeeks: normalizeSkipWeeks(event.target.value) } : current)} className="mt-1 h-9 w-full rounded-md border border-[#cbd5e1] px-2 font-normal">
+                      <option value={0}>каждую неделю</option>
+                      <option value={1}>через неделю</option>
+                      <option value={2}>раз в 3 недели</option>
+                      <option value={3}>раз в 4 недели</option>
+                      <option value={4}>раз в 5 недель</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
+                  <label className="text-sm font-semibold text-[#020817]">Аудитория
+                    <div className="mt-1 flex h-9 items-center rounded-md border border-[#cbd5e1] bg-[#f8fafc] px-2 font-normal">
+                      {placementDraft.auditoriya || <span className="text-[#94a3b8]">Выберите аудиторию</span>}
+                    </div>
+                  </label>
+                  <button type="button" onClick={() => setIsAuditoriumModalOpen(true)} className={`${secondaryButtonClassName} self-end`}>Выбрать аудиторию</button>
+                </div>
+                <label className="block text-sm font-semibold text-[#020817]">Комментарий
+                  <textarea value={placementDraft.comment} onChange={(event) => setPlacementDraft((current) => current ? { ...current, comment: event.target.value } : current)} className="mt-1 min-h-[72px] w-full rounded-md border border-[#cbd5e1] px-2 py-1.5 font-normal" />
+                </label>
+              </div>
+              <div className="flex justify-end gap-2 border-t border-[#e2e8f0] bg-[#f8fafc] px-4 py-3">
+                <button type="button" onClick={closePlacementModal} className={secondaryButtonClassName}>Отмена</button>
+                <button type="button" onClick={savePlacementDraft} className={primaryButtonClassName}>Сохранить размещение</button>
+              </div>
+            </div>
+          </div>
+        ) : null}
 
         {/* SubjectPicker */}
         <SubjectPicker

@@ -12,6 +12,7 @@ import type {
   AudienceOption,
   AudiencePartSummary,
   AudienceSeverity,
+  AudienceScopeType,
   AudienceSourceSummary,
   AudienceSummary,
   AudienceType,
@@ -27,6 +28,7 @@ const MSU_SCHED = 'msu_sched.dbo'
 const SERIES_AUDIENCE_TABLE = `${MSU_SCHED}.x_Series_Audience`
 const SERIES_AUDIENCE_CHECK_TABLE = `${MSU_SCHED}.SeriesAudienceCheck`
 const AUDIENCE_TYPES: AudienceType[] = ['group', 'subgroup', 'stream', 'virtual']
+const AUDIENCE_SCOPE_TYPES: AudienceScopeType[] = ['faculty', 'plan', 'subject', 'timetable', 'series']
 
 type Pool = Awaited<ReturnType<typeof getDbPool>>
 type DbExecutor = Pool | sql.Transaction
@@ -54,6 +56,21 @@ function isAudienceType(value: unknown): value is AudienceType {
 function normalizeAudienceType(value: unknown): AudienceType {
   const normalized = String(value ?? '').trim() as AudienceType
   return isAudienceType(normalized) ? normalized : 'virtual'
+}
+
+function normalizeScopeType(value: unknown): AudienceScopeType | null {
+  const normalized = String(value ?? '').trim() as AudienceScopeType
+  return AUDIENCE_SCOPE_TYPES.includes(normalized) ? normalized : null
+}
+
+function normalizeOptionalId(value: unknown): number | null {
+  const normalized = Number(value)
+  return Number.isFinite(normalized) && normalized > 0 ? Math.trunc(normalized) : null
+}
+
+function normalizeExpectedCount(value: unknown): number | null {
+  const normalized = Number(value)
+  return Number.isFinite(normalized) && normalized > 0 ? Math.trunc(normalized) : null
 }
 
 function toIsoDateTime(value: unknown): string | null {
@@ -226,7 +243,9 @@ async function mapAudienceSummary(executor: DbExecutor, row: any): Promise<Audie
   const id = Number(row.id)
   const groups = await getAudienceGroupBindings(executor, id)
   const sources = await getAudienceSources(executor, id)
-  const memberCount = await getAudienceMemberCount(executor, id)
+  const actualMemberCount = await getAudienceMemberCount(executor, id)
+  const expectedCount = normalizeExpectedCount(row.expected_count)
+  const effectiveMemberCount = actualMemberCount > 0 ? actualMemberCount : (expectedCount ?? 0)
   const sourceGroup = groups[0] ?? null
   const sourceSystem = typeof row.source_system === 'string' && row.source_system.trim() ? row.source_system.trim() : null
   const comment = typeof row.comment === 'string' && row.comment.trim() ? row.comment.trim() : null
@@ -252,7 +271,18 @@ async function mapAudienceSummary(executor: DbExecutor, row: any): Promise<Audie
     sourceGroupId: sourceGroup?.groupId ?? (row.base_group_id == null ? null : Number(row.base_group_id)),
     sourceGroupName: sourceGroup?.groupName ?? null,
     baseGroupId: row.base_group_id == null ? null : Number(row.base_group_id),
-    memberCount,
+    memberCount: effectiveMemberCount,
+    expectedCount,
+    actualMemberCount,
+    effectiveMemberCount,
+    scopeType: normalizeScopeType(row.scope_type),
+    timetableId: normalizeOptionalId(row.timetable_id),
+    educPlanId: normalizeOptionalId(row.educplan_id),
+    subPlanId: normalizeOptionalId(row.subplan_id),
+    subjectId: normalizeOptionalId(row.subject_id),
+    numTerm: normalizeOptionalId(row.num_term),
+    yearEnter: normalizeOptionalId(row.year_enter),
+    parentAudienceId: normalizeOptionalId(row.parent_audience_id),
     groups,
     sources,
     note: comment,
@@ -276,6 +306,15 @@ async function getAudienceSummaryRows(executor: DbExecutor, filtersSql: string, 
       a.education_form_id,
       a.education_level_id,
       a.base_group_id,
+      a.expected_count,
+      a.scope_type,
+      a.timetable_id,
+      a.educplan_id,
+      a.subplan_id,
+      a.subject_id,
+      a.num_term,
+      a.year_enter,
+      a.parent_audience_id,
       a.source_system,
       a.external_id,
       a.is_active,
@@ -315,7 +354,7 @@ async function validateAudienceParts(executor: DbExecutor, audienceId: number | 
     `)
 
   if (nested.recordset?.length) {
-    throw new Error('Поддерживается только один уровень вложенности audience')
+    throw new Error('Поддерживается только один уровень вложенности составов')
   }
 }
 
@@ -455,6 +494,15 @@ async function getAudienceByIdFromExecutor(executor: DbExecutor, audienceId: num
         a.education_form_id,
         a.education_level_id,
         a.base_group_id,
+        a.expected_count,
+        a.scope_type,
+        a.timetable_id,
+        a.educplan_id,
+        a.subplan_id,
+        a.subject_id,
+        a.num_term,
+        a.year_enter,
+        a.parent_audience_id,
         a.source_system,
         a.external_id,
         a.is_active,
@@ -552,25 +600,25 @@ function buildPassiveChecks(audience: AudienceSummary): Omit<AudienceCheckSummar
     checks.push({
       checkType: 'audience_inactive',
       severity: 'warning',
-      message: 'Audience помечен как неактивный',
+      message: 'Состав помечен как неактивный',
       detailsJson: null
     })
   }
 
-  if ((audience.memberCount ?? 0) <= 0) {
+  if ((audience.effectiveMemberCount ?? 0) <= 0) {
     checks.push({
       checkType: 'audience_empty',
       severity: 'error',
-      message: 'Audience не содержит студентов',
+      message: 'Состав слушателей не содержит студентов и не имеет ожидаемой численности',
       detailsJson: null
     })
   }
 
-  if ((audience.type === 'stream' || audience.type === 'virtual') && !audience.groups.length) {
+  if ((audience.type === 'stream' || audience.type === 'virtual') && !audience.groups.length && (audience.effectiveMemberCount ?? 0) <= 0) {
     checks.push({
       checkType: 'audience_without_parts',
       severity: 'warning',
-      message: 'Состав не связан ни с одной базовой группой',
+      message: 'Состав не содержит дочерних составов, студентов или ожидаемой численности',
       detailsJson: null
     })
   }
@@ -712,7 +760,7 @@ export async function getAudienceById(audienceId: number): Promise<AudienceDetai
 
 export async function saveAudience(input: AudienceUpsertInput): Promise<AudienceDetail> {
   if (!(await hasAudienceTables())) {
-    throw new Error('Audience schema не создана. Сначала выполните sql/create_audience_tables.sql')
+    throw new Error('Схема составов слушателей не создана. Сначала выполните sql/create_audience_tables.sql')
   }
 
   const name = String(input.name ?? '').trim()
@@ -727,9 +775,27 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
   const normalizedBaseGroupId = Number.isFinite(baseGroupId) && baseGroupId > 0 ? baseGroupId : null
   const partAudienceIds = parseNumericArray(input.partAudienceIds)
   let memberIds = parseNumericArray(input.memberIds)
+  const expectedCount = normalizeExpectedCount(input.expectedCount)
+  const scopeType = normalizeScopeType(input.scopeType)
+  const timetableId = normalizeOptionalId(input.timetableId)
+  const educPlanId = normalizeOptionalId(input.educPlanId)
+  const subPlanId = normalizeOptionalId(input.subPlanId)
+  const subjectId = normalizeOptionalId(input.subjectId)
+  const numTerm = normalizeOptionalId(input.numTerm)
+  const yearEnter = normalizeOptionalId(input.yearEnter)
+  const parentAudienceId = normalizeOptionalId(input.parentAudienceId)
 
   if (type === 'group' && normalizedBaseGroupId == null) {
-    throw new Error('Для audience типа group нужно выбрать базовую группу')
+    throw new Error('Для академической группы нужно выбрать базовую группу')
+  }
+  if (type === 'subgroup' && (normalizedBaseGroupId == null || memberIds.length === 0)) {
+    throw new Error('Для подгруппы нужно выбрать базовую академическую группу и хотя бы одного студента')
+  }
+  if (type === 'stream' && partAudienceIds.length === 0 && expectedCount == null) {
+    throw new Error('Для потока добавьте дочерний состав или укажите ожидаемую численность')
+  }
+  if (type === 'virtual' && memberIds.length === 0 && partAudienceIds.length === 0 && expectedCount == null) {
+    throw new Error('Для произвольного состава добавьте студентов, дочерний состав или ожидаемую численность')
   }
 
   const pool = await getDbPool()
@@ -764,6 +830,15 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
         .input('education_form_id', sql.Int, Number.isFinite(Number(input.educationFormId)) ? Number(input.educationFormId) : null)
         .input('education_level_id', sql.Int, Number.isFinite(Number(input.educationLevelId)) ? Number(input.educationLevelId) : null)
         .input('base_group_id', sql.Int, normalizedBaseGroupId)
+        .input('expected_count', sql.Int, expectedCount)
+        .input('scope_type', sql.NVarChar(30), scopeType)
+        .input('timetable_id', sql.Int, timetableId)
+        .input('educplan_id', sql.Int, educPlanId)
+        .input('subplan_id', sql.Int, subPlanId)
+        .input('subject_id', sql.Int, subjectId)
+        .input('num_term', sql.Int, numTerm)
+        .input('year_enter', sql.Int, yearEnter)
+        .input('parent_audience_id', sql.Int, parentAudienceId)
         .input('source_system', sql.NVarChar(40), sourceSystem)
         .input('external_id', sql.NVarChar(120), externalId)
         .input('is_active', sql.Bit, isActive ? 1 : 0)
@@ -773,13 +848,15 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
         .query(`
           INSERT INTO ${MSU_SCHED}.Audience (
             [Name], [ShortName], [Code], [AudienceType], faculty_id, course_no,
-            education_form_id, education_level_id, base_group_id, source_system,
+            education_form_id, education_level_id, base_group_id, expected_count, scope_type,
+            timetable_id, educplan_id, subplan_id, subject_id, num_term, year_enter, parent_audience_id, source_system,
             external_id, is_active, valid_from, valid_to, [Comment]
           )
           OUTPUT INSERTED.id
           VALUES (
             @name, @short_name, @code, @audience_type, @faculty_id, @course_no,
-            @education_form_id, @education_level_id, @base_group_id, @source_system,
+            @education_form_id, @education_level_id, @base_group_id, @expected_count, @scope_type,
+            @timetable_id, @educplan_id, @subplan_id, @subject_id, @num_term, @year_enter, @parent_audience_id, @source_system,
             @external_id, @is_active, @valid_from, @valid_to, @comment
           )
         `)
@@ -796,6 +873,15 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
         .input('education_form_id', sql.Int, Number.isFinite(Number(input.educationFormId)) ? Number(input.educationFormId) : null)
         .input('education_level_id', sql.Int, Number.isFinite(Number(input.educationLevelId)) ? Number(input.educationLevelId) : null)
         .input('base_group_id', sql.Int, normalizedBaseGroupId)
+        .input('expected_count', sql.Int, expectedCount)
+        .input('scope_type', sql.NVarChar(30), scopeType)
+        .input('timetable_id', sql.Int, timetableId)
+        .input('educplan_id', sql.Int, educPlanId)
+        .input('subplan_id', sql.Int, subPlanId)
+        .input('subject_id', sql.Int, subjectId)
+        .input('num_term', sql.Int, numTerm)
+        .input('year_enter', sql.Int, yearEnter)
+        .input('parent_audience_id', sql.Int, parentAudienceId)
         .input('source_system', sql.NVarChar(40), sourceSystem)
         .input('external_id', sql.NVarChar(120), externalId)
         .input('is_active', sql.Bit, isActive ? 1 : 0)
@@ -813,6 +899,15 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
               education_form_id = @education_form_id,
               education_level_id = @education_level_id,
               base_group_id = @base_group_id,
+              expected_count = @expected_count,
+              scope_type = @scope_type,
+              timetable_id = @timetable_id,
+              educplan_id = @educplan_id,
+              subplan_id = @subplan_id,
+              subject_id = @subject_id,
+              num_term = @num_term,
+              year_enter = @year_enter,
+              parent_audience_id = @parent_audience_id,
               source_system = @source_system,
               external_id = @external_id,
               is_active = @is_active,
@@ -825,7 +920,7 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
     }
 
     if (!persistedId) {
-      throw new Error('Не удалось сохранить audience')
+      throw new Error('Не удалось сохранить состав слушателей')
     }
 
     await replaceAudienceMembers(
@@ -840,7 +935,7 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
     await transaction.commit()
 
     const detail = await getAudienceById(persistedId)
-    if (!detail) throw new Error('Не удалось загрузить сохраненный audience')
+    if (!detail) throw new Error('Не удалось загрузить сохраненный состав слушателей')
     return detail
   } catch (error) {
     await transaction.rollback()
@@ -869,7 +964,7 @@ export async function ensureGroupAudience(args: {
   const groupId = Number(args.groupId)
   const groupName = String(args.groupName ?? '').trim()
   if (!Number.isFinite(facultyId) || facultyId <= 0 || !Number.isFinite(groupId) || groupId <= 0 || !groupName) {
-    throw new Error('Некорректные параметры группы для создания audience')
+    throw new Error('Некорректные параметры группы для создания состава')
   }
 
   const existing = (await listAudiences({ facultyId, type: 'group', query: groupName }))
@@ -1016,8 +1111,7 @@ export async function createAudienceFromGroups(input: CreateAudienceFromGroupsIn
   const aggregatedCount = ensuredGroups.reduce((sum, group) => sum + (group.memberCount ?? 0), 0)
   const noteParts = [
     String(input.note ?? '').trim() || null,
-    `Собран из групп: ${normalizedGroups.map((group) => group.groupName).join(', ')}`,
-    aggregatedCount > 0 ? `Ожидаемая численность: ${aggregatedCount}` : null
+    `Собран из групп: ${normalizedGroups.map((group) => group.groupName).join(', ')}`
   ].filter(Boolean)
 
   const detail = await saveAudience({
@@ -1027,6 +1121,7 @@ export async function createAudienceFromGroups(input: CreateAudienceFromGroupsIn
     facultyId,
     note: noteParts.join('. '),
     sourceSystem: 'manual',
+    expectedCount: aggregatedCount > 0 ? aggregatedCount : null,
     memberIds: [],
     partAudienceIds: uniqueChildren
   })
@@ -1044,18 +1139,14 @@ export async function createAudienceManual(input: CreateAudienceManualInput): Pr
   }
 
   const expectedCount = Number(input.expectedCount)
-  const noteParts = [
-    String(input.note ?? '').trim() || null,
-    Number.isFinite(expectedCount) && expectedCount > 0 ? `Ожидаемая численность: ${Math.trunc(expectedCount)}` : null
-  ].filter(Boolean)
-
   const detail = await saveAudience({
     name,
     shortName: name,
     type,
     facultyId,
-    note: noteParts.join('. ') || null,
+    note: String(input.note ?? '').trim() || null,
     sourceSystem: 'manual',
+    expectedCount,
     memberIds: [],
     partAudienceIds: []
   })
@@ -1111,6 +1202,17 @@ export async function searchAudienceOptions(args: {
         sourceGroupName: suggestion.groupName,
         baseGroupId: suggestion.groupId,
         memberCount: suggestion.memberCount,
+        expectedCount: null,
+        actualMemberCount: suggestion.memberCount,
+        effectiveMemberCount: suggestion.memberCount ?? 0,
+        scopeType: null,
+        timetableId: null,
+        educPlanId: suggestion.planId,
+        subPlanId: suggestion.subPlanId,
+        subjectId: null,
+        numTerm: suggestion.numTerm,
+        yearEnter: suggestion.yearEnter,
+        parentAudienceId: null,
         groups: [{ groupId: suggestion.groupId, groupName: suggestion.groupName, studentCount: suggestion.memberCount }],
         sources: [],
         note: 'Рекомендация из плана',
@@ -1143,6 +1245,15 @@ export async function getSeriesAudiences(seriesId: number): Promise<AudienceSumm
         a.education_form_id,
         a.education_level_id,
         a.base_group_id,
+        a.expected_count,
+        a.scope_type,
+        a.timetable_id,
+        a.educplan_id,
+        a.subplan_id,
+        a.subject_id,
+        a.num_term,
+        a.year_enter,
+        a.parent_audience_id,
         a.source_system,
         a.external_id,
         a.is_active,

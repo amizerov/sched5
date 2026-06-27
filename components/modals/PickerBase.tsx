@@ -34,6 +34,8 @@ export interface PickerBaseProps {
   error?: string;
   emptyText?: string;
   listHeader?: ReactNode;
+  statusText?: ReactNode;
+  hideSearch?: boolean;
   renderItem?: (item: PickerItem, isSelected: boolean) => ReactNode;
 }
 
@@ -61,6 +63,8 @@ export default function PickerBase({
   error = '',
   emptyText = 'Ничего не найдено',
   listHeader,
+  statusText,
+  hideSearch = false,
   renderItem
 }: PickerBaseProps) {
   const [windowState, setWindowState] = useState<WindowState>({
@@ -78,11 +82,18 @@ export default function PickerBase({
   const headerRef = useRef<HTMLDivElement>(null);
 
   // Фильтрация элементов по поисковому запросу
-  const filteredItems = items.filter(item =>
-    item.label.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    (item.subtitle && item.subtitle.toLowerCase().includes(searchQuery.toLowerCase())) ||
-    item.value.toString().toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const filteredItems = hideSearch
+    ? items
+    : items.filter(item =>
+      item.label.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (item.subtitle && item.subtitle.toLowerCase().includes(searchQuery.toLowerCase())) ||
+      item.value.toString().toLowerCase().includes(searchQuery.toLowerCase())
+    );
+  const isSubjectPicker = storageKey === 'subjectPickerModal';
+  const subjectStatusText = isSubjectPicker
+    ? `Дисциплин: ${new Set(filteredItems.map((item) => item.label.trim())).size} • Строк нагрузки: ${filteredItems.length}`
+    : null;
+  const showsCommonPlanPart = isSubjectPicker && items.length > 0 && items.every((item) => item.subtitle?.toLocaleLowerCase('ru').includes('общая часть'));
 
   // Загружаем сохраненное состояние окна
   useEffect(() => {
@@ -255,7 +266,7 @@ export default function PickerBase({
         </div>
 
         {/* Поиск */}
-        <div className="px-4 py-3 border-b border-gray-200">
+        {!hideSearch ? <div className="px-4 py-3 border-b border-gray-200">
           <input
             type="text"
             value={searchQuery}
@@ -263,7 +274,7 @@ export default function PickerBase({
             placeholder={searchPlaceholder}
             className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
           />
-        </div>
+        </div> : null}
 
         {/* Список элементов */}
         <div className="flex-1 overflow-y-auto p-2">
@@ -281,6 +292,7 @@ export default function PickerBase({
           ) : (
             <div className="space-y-1">
               {listHeader}
+              {showsCommonPlanPart ? <div className="rounded-md border border-[#dbe4ee] bg-[#f8fafc] px-3 py-2 text-xs text-[#64748b]">Показана только общая часть плана. Предметы специализаций находятся в других подпланах.</div> : null}
               {filteredItems.map((item) => {
                 const isSelected = selectedValue === item.value || selectedValue === item.label;
                 return (
@@ -317,7 +329,7 @@ export default function PickerBase({
 
         {/* Статусная строка */}
         <div className="px-4 py-2 bg-gray-50 border-t border-gray-200 text-xs text-gray-600 flex justify-between rounded-b-lg">
-          <span>Найдено: {filteredItems.length}</span>
+          <span>{statusText ?? subjectStatusText ?? `Найдено: ${filteredItems.length}`}</span>
           <span>{windowState.width}×{windowState.height}</span>
         </div>
 

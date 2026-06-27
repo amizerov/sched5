@@ -227,6 +227,7 @@ export default function SubjectPicker({
       storageKey="subjectPickerModal"
       defaultSize={{ width: 600, height: 500 }}
       allowCustomInput={false}
+      hideSearch
       loading={loading}
       error={error}
     />

@@ -177,6 +177,7 @@ SELECT
     cr.Hours_Per_Week AS Hours_Per_Week,
     cr.Hours_Per_Week AS hoursPerWeek,
     cr.PrK_Sub_Plan AS Sub_Plan_ID,
+    cr.Sub_Plan_Num AS Sub_Plan_Num,
     cr.Sub_Plan_Name AS Sub_Plan_Name,
     specNames.Specialization_Names AS Specialization_Names,
     CASE

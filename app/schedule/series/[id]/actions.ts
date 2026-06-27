@@ -463,7 +463,11 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
             COALESCE(bp.endTime, ss.end_time) AS end_time,
             ss.room_id,
             ss.room_name,
-            ss.bellSchema_id
+            ss.bellSchema_id,
+            ss.start_week,
+            ss.end_week,
+            ss.skip_weeks,
+            ss.[comment] AS slot_comment
           FROM ${MSU_SCHED}.SeriesSlot ss
           LEFT JOIN ${MSU_SCHED}.ParaNum pn ON pn.id = ss.paraNum_id
           LEFT JOIN ${MSU_SCHED}.x_BellSchema_ParaNum bp
@@ -484,7 +488,11 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
             CAST(NULL AS TIME(0)) AS end_time,
             CAST(NULL AS INT) AS room_id,
             CAST(NULL AS NVARCHAR(200)) AS room_name,
-            CAST(NULL AS INT) AS bellSchema_id
+            CAST(NULL AS INT) AS bellSchema_id,
+            CAST(NULL AS INT) AS start_week,
+            CAST(NULL AS INT) AS end_week,
+            CAST(NULL AS TINYINT) AS skip_weeks,
+            CAST(NULL AS NVARCHAR(500)) AS slot_comment
           WHERE 1 = 0
         END
         `
@@ -632,7 +640,11 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
           : slotRow?.room_id == null
             ? ''
             : `Ауд. #${slotRow.room_id}`,
-        roomId: slotRow?.room_id == null ? null : Number(slotRow.room_id)
+        roomId: slotRow?.room_id == null ? null : Number(slotRow.room_id),
+        startWeek: slotRow?.start_week == null ? null : Number(slotRow.start_week),
+        endWeek: slotRow?.end_week == null ? null : Number(slotRow.end_week),
+        skipWeeks: slotRow?.skip_weeks == null ? null : Number(slotRow.skip_weeks),
+        comment: typeof slotRow?.slot_comment === 'string' ? slotRow.slot_comment : null
       }))
       .filter((slot) => Number.isInteger(slot.day) && slot.day >= 0 && slot.day <= 5 && Number.isInteger(slot.slot) && slot.slot >= 0 && slot.slot <= 5 && slot.startTime && slot.endTime)
 

@@ -6,6 +6,10 @@ export interface ScheduleSlot {
   isSelected: boolean
   auditoriya?: string // Выбранная аудитория для этого слота
   roomId?: number | null
+  startWeek?: number | null
+  endWeek?: number | null
+  skipWeeks?: number | null
+  comment?: string
 }
 
 export interface TimeSlot {
@@ -16,12 +20,26 @@ export interface TimeSlot {
 interface ScheduleGridProps {
   weekTemplate: ScheduleSlot[][]
   timeSlots: TimeSlot[]
-  onToggleSlot: (day: number, slot: number, auditoriya?: string) => void
+  onToggleSlot: (day: number, slot: number, auditoriya?: string, roomId?: number | null) => void
   onOpenAuditoriumModal: (day: number, slot: number) => void
 }
 
 const DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб']
 const SLOTS = ['1', '2', '3', '4', '5', '6']
+
+function formatWeekPattern(skipWeeks?: number | null): string {
+  if (skipWeeks === 1) return 'через нед.'
+  if (skipWeeks && skipWeeks > 1) return `+${skipWeeks} нед.`
+  return 'кажд. нед.'
+}
+
+function formatSlotSummary(slot: ScheduleSlot): string {
+  const room = slot.auditoriya ? slot.auditoriya.replace(/^Ауд\.\s*/i, '') : 'ауд.?'
+  const startWeek = slot.startWeek ?? 1
+  const endWeek = slot.endWeek ?? null
+  const weeks = endWeek && endWeek !== startWeek ? `${startWeek}-${endWeek}` : `${startWeek}+`
+  return `${room} · ${weeks} · ${formatWeekPattern(slot.skipWeeks)}`
+}
 
 export default function ScheduleGrid({
   weekTemplate,
@@ -88,11 +106,11 @@ export default function ScheduleGrid({
                           e.stopPropagation()
                           onOpenAuditoriumModal(dayIndex, slotIndex)
                         }}
-                        className="flex h-full w-full cursor-pointer items-center justify-center rounded border border-[#020817] bg-white text-[#020817] shadow-sm hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]"
-                        title={slotData.auditoriya ? `Аудитория: ${slotData.auditoriya}` : 'Выберите аудиторию'}
+                        className="flex h-full w-full cursor-pointer items-center justify-center rounded border border-[#020817] bg-white px-1 text-[#020817] shadow-sm hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]"
+                        title={formatSlotSummary(slotData)}
                       >
-                        <span className="truncate px-1 text-xs font-semibold">
-                          {slotData.auditoriya || 'Выбрать аудиторию'}
+                        <span className="line-clamp-2 text-center text-[11px] font-semibold leading-3">
+                          {formatSlotSummary(slotData)}
                         </span>
                       </button>
                     </div>

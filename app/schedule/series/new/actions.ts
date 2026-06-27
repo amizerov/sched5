@@ -307,6 +307,10 @@ export interface SeriesTemplateSlot {
   endTime: string
   auditoriya: string
   roomId?: number | null
+  startWeek?: number | null
+  endWeek?: number | null
+  skipWeeks?: number | null
+  comment?: string | null
 }
 
 export interface SeriesTemplateData {
@@ -664,7 +668,11 @@ function normalizeTemplateSlots(slots: SeriesTemplateSlot[] | null | undefined):
       startTime: String(slot?.startTime ?? '').slice(0, 5),
       endTime: String(slot?.endTime ?? '').slice(0, 5),
       auditoriya: String(slot?.auditoriya ?? '').trim(),
-      roomId: slot?.roomId == null ? null : Number(slot.roomId)
+      roomId: slot?.roomId == null ? null : Number(slot.roomId),
+      startWeek: slot?.startWeek == null ? null : normalizeStartWeek(slot.startWeek),
+      endWeek: slot?.endWeek == null ? null : normalizeStartWeek(slot.endWeek),
+      skipWeeks: slot?.skipWeeks == null ? null : normalizeSkipWeeks(slot.skipWeeks),
+      comment: slot?.comment == null ? null : String(slot.comment).trim()
     }))
     .filter((slot) => {
       if (!Number.isInteger(slot.day) || slot.day < 0 || slot.day > 5) return false
@@ -804,11 +812,14 @@ export async function syncSeriesTemplate(
       .input('room_id', sql.Int, slot.roomId ?? null)
       .input('room_name', sql.NVarChar(200), slot.auditoriya || null)
       .input('bellSchema_id', sql.Int, bellScheduleId)
+      .input('slot_start_week', sql.Int, slot.startWeek ?? weekPattern.startWeek)
+      .input('slot_end_week', sql.Int, slot.endWeek ?? weeksCount)
+      .input('slot_skip_weeks', sql.TinyInt, slot.skipWeeks ?? weekPattern.skipWeeks)
+      .input('slot_comment', sql.NVarChar(500), slot.comment || null)
       .query(`
         IF OBJECT_ID(N'msu_sched.dbo.SeriesSlot', N'U') IS NOT NULL
         BEGIN
-          INSERT INTO msu_sched.dbo.SeriesSlot
-          (
+          DECLARE @columns NVARCHAR(MAX) = N'
             series_id,
             day_of_week,
             slot_index,
@@ -822,9 +833,8 @@ export async function syncSeriesTemplate(
             is_active,
             created_at,
             updated_at
-          )
-          VALUES
-          (
+          ';
+          DECLARE @values NVARCHAR(MAX) = N'
             @series_id,
             @day_of_week,
             @slot_index,
@@ -838,7 +848,50 @@ export async function syncSeriesTemplate(
             1,
             SYSUTCDATETIME(),
             SYSUTCDATETIME()
-          );
+          ';
+
+          IF COL_LENGTH(N'msu_sched.dbo.SeriesSlot', N'start_week') IS NOT NULL
+          BEGIN
+            SET @columns += N', start_week';
+            SET @values += N', @slot_start_week';
+          END
+
+          IF COL_LENGTH(N'msu_sched.dbo.SeriesSlot', N'end_week') IS NOT NULL
+          BEGIN
+            SET @columns += N', end_week';
+            SET @values += N', @slot_end_week';
+          END
+
+          IF COL_LENGTH(N'msu_sched.dbo.SeriesSlot', N'skip_weeks') IS NOT NULL
+          BEGIN
+            SET @columns += N', skip_weeks';
+            SET @values += N', @slot_skip_weeks';
+          END
+
+          IF COL_LENGTH(N'msu_sched.dbo.SeriesSlot', N'comment') IS NOT NULL
+          BEGIN
+            SET @columns += N', [comment]';
+            SET @values += N', @slot_comment';
+          END
+
+          DECLARE @sql NVARCHAR(MAX) = N'INSERT INTO msu_sched.dbo.SeriesSlot (' + @columns + N') VALUES (' + @values + N');';
+          EXEC sp_executesql
+            @sql,
+            N'@series_id INT, @day_of_week TINYINT, @slot_index TINYINT, @paraNum_id INT, @para_num INT, @start_time NVARCHAR(5), @end_time NVARCHAR(5), @room_id INT, @room_name NVARCHAR(200), @bellSchema_id INT, @slot_start_week INT, @slot_end_week INT, @slot_skip_weeks TINYINT, @slot_comment NVARCHAR(500)',
+            @series_id = @series_id,
+            @day_of_week = @day_of_week,
+            @slot_index = @slot_index,
+            @paraNum_id = @paraNum_id,
+            @para_num = @para_num,
+            @start_time = @start_time,
+            @end_time = @end_time,
+            @room_id = @room_id,
+            @room_name = @room_name,
+            @bellSchema_id = @bellSchema_id,
+            @slot_start_week = @slot_start_week,
+            @slot_end_week = @slot_end_week,
+            @slot_skip_weeks = @slot_skip_weeks,
+            @slot_comment = @slot_comment;
         END
       `)
   }

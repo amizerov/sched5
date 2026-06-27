@@ -31,13 +31,13 @@ type SourcePickerMode = 'single-group' | 'multi-group'
 function typeLabel(type: AudienceType): string {
   switch (type) {
     case 'group':
-      return 'Группа'
+      return 'Академическая группа'
     case 'subgroup':
       return 'Подгруппа'
     case 'stream':
       return 'Поток'
     case 'virtual':
-      return 'Виртуальный состав'
+      return 'Произвольный состав'
     default:
       return type
   }
@@ -405,7 +405,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                             <div className="text-base font-semibold text-gray-900">{audience.name}</div>
                             <div className="mt-2 flex flex-wrap gap-2 text-xs text-gray-700">
                               <span className="rounded-full bg-gray-100 px-2.5 py-1">{typeLabel(audience.type)}</span>
-                              <span className="rounded-full bg-gray-100 px-2.5 py-1">{audience.memberCount ?? 0} чел.</span>
+                              <span className="rounded-full bg-gray-100 px-2.5 py-1">{audience.actualMemberCount && audience.actualMemberCount > 0 ? `${audience.actualMemberCount} чел.` : `≈ ${audience.expectedCount ?? audience.memberCount ?? 0} чел.`}</span>
                               {groupsLabel ? <span className="rounded-full bg-gray-100 px-2.5 py-1">{groupsLabel}</span> : null}
                               <span className="rounded-full bg-gray-100 px-2.5 py-1">{originLabel(audience)}</span>
                             </div>
@@ -427,7 +427,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
             {activeTab === 'plan' ? (
               <div className="space-y-4">
                 <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                  Здесь показываются только рекомендации из плана. Это не полноценные составы, пока вы их не материализовали в Audience.
+                  Здесь показываются только рекомендации из плана. Они станут полноценными составами после создания.
                 </div>
 
                 <input
@@ -454,7 +454,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                             <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-900">recommendation</span>
                           </div>
                           <div className="mt-2 flex flex-wrap gap-2 text-xs text-gray-700">
-                            <span className="rounded-full bg-gray-100 px-2.5 py-1">Группа</span>
+                            <span className="rounded-full bg-gray-100 px-2.5 py-1">Академическая группа</span>
                             <span className="rounded-full bg-gray-100 px-2.5 py-1">{suggestion.memberCount ?? 0} чел.</span>
                           </div>
                           <div className="mt-3 text-sm text-gray-600">
@@ -506,7 +506,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                   <div className="space-y-4 rounded-xl border border-gray-200 bg-gray-50 p-4">
                     <div>
                       <div className="text-sm font-medium text-gray-900">Создать из одной группы</div>
-                      <div className="mt-1 text-sm text-gray-600">Будет создан полноценный audience типа group и сразу выбран для текущей серии.</div>
+                      <div className="mt-1 text-sm text-gray-600">Будет создана академическая группа и сразу выбрана для текущей серии.</div>
                     </div>
                     <div className="rounded-md border border-gray-200 bg-white px-4 py-3 text-sm text-gray-700">
                       {selectedGroup ? `${selectedGroup.groupName}${selectedGroup.studentCount != null ? ` • ${selectedGroup.studentCount} чел.` : ''}` : 'Группа пока не выбрана'}
@@ -538,7 +538,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                   <div className="space-y-4 rounded-xl border border-gray-200 bg-gray-50 p-4">
                     <div>
                       <div className="text-sm font-medium text-gray-900">Создать поток из нескольких групп</div>
-                      <div className="mt-1 text-sm text-gray-600">MVP по умолчанию создает audience типа stream.</div>
+                      <div className="mt-1 text-sm text-gray-600">Будет создан поток из выбранных академических групп.</div>
                     </div>
 
                     <label className="block text-sm text-gray-700">
@@ -609,7 +609,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                   <div className="space-y-4 rounded-xl border border-gray-200 bg-gray-50 p-4">
                     <div>
                       <div className="text-sm font-medium text-gray-900">Создать вручную</div>
-                      <div className="mt-1 text-sm text-gray-600">Без подгрупп и без composition из existing audience. Только базовый MVP.</div>
+                      <div className="mt-1 text-sm text-gray-600">Подходит для внешних слушателей и временных наборов с известной численностью.</div>
                     </div>
 
                     <label className="block text-sm text-gray-700">
@@ -631,7 +631,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                           onChange={(event) => setManualType(event.target.value as 'stream' | 'virtual')}
                           className="w-full rounded-md border border-gray-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
                         >
-                          <option value="virtual">Виртуальный состав</option>
+                          <option value="virtual">Произвольный состав</option>
                           <option value="stream">Поток</option>
                         </select>
                       </label>

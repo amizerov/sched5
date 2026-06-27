@@ -277,6 +277,10 @@ BEGIN
         room_id INT NULL,
         room_name NVARCHAR(200) NULL,
         bellSchema_id INT NOT NULL CONSTRAINT DF_SeriesSlot_bellSchema_id DEFAULT (1),
+        start_week INT NULL,
+        end_week INT NULL,
+        skip_weeks TINYINT NULL,
+        [comment] NVARCHAR(500) NULL,
         is_active BIT NOT NULL CONSTRAINT DF_SeriesSlot_is_active DEFAULT (1),
         created_at DATETIME2(0) NOT NULL CONSTRAINT DF_SeriesSlot_created_at DEFAULT (SYSUTCDATETIME()),
         updated_at DATETIME2(0) NOT NULL CONSTRAINT DF_SeriesSlot_updated_at DEFAULT (SYSUTCDATETIME()),
@@ -285,7 +289,51 @@ BEGIN
         CONSTRAINT FK_SeriesSlot_ParaNum FOREIGN KEY (paraNum_id) REFERENCES dbo.ParaNum(id),
         CONSTRAINT FK_SeriesSlot_BellSchema FOREIGN KEY (bellSchema_id) REFERENCES dbo.BellSchema(id),
         CONSTRAINT CK_SeriesSlot_Day CHECK (day_of_week BETWEEN 0 AND 5),
-        CONSTRAINT CK_SeriesSlot_Slot CHECK (slot_index BETWEEN 0 AND 5)
+        CONSTRAINT CK_SeriesSlot_Slot CHECK (slot_index BETWEEN 0 AND 5),
+        CONSTRAINT CK_SeriesSlot_Weeks CHECK (
+            (start_week IS NULL OR start_week >= 1)
+            AND (end_week IS NULL OR end_week >= 1)
+            AND (start_week IS NULL OR end_week IS NULL OR end_week >= start_week)
+            AND (skip_weeks IS NULL OR skip_weeks BETWEEN 0 AND 4)
+        )
+    );
+END
+GO
+
+IF OBJECT_ID(N'dbo.SeriesSlot', N'U') IS NOT NULL
+BEGIN
+    IF COL_LENGTH(N'dbo.SeriesSlot', N'start_week') IS NULL
+    BEGIN
+        ALTER TABLE dbo.SeriesSlot ADD start_week INT NULL;
+    END;
+
+    IF COL_LENGTH(N'dbo.SeriesSlot', N'end_week') IS NULL
+    BEGIN
+        ALTER TABLE dbo.SeriesSlot ADD end_week INT NULL;
+    END;
+
+    IF COL_LENGTH(N'dbo.SeriesSlot', N'skip_weeks') IS NULL
+    BEGIN
+        ALTER TABLE dbo.SeriesSlot ADD skip_weeks TINYINT NULL;
+    END;
+
+    IF COL_LENGTH(N'dbo.SeriesSlot', N'comment') IS NULL
+    BEGIN
+        ALTER TABLE dbo.SeriesSlot ADD [comment] NVARCHAR(500) NULL;
+    END;
+END
+GO
+
+IF OBJECT_ID(N'dbo.SeriesSlot', N'U') IS NOT NULL
+   AND OBJECT_ID(N'dbo.CK_SeriesSlot_Weeks', N'C') IS NULL
+BEGIN
+    ALTER TABLE dbo.SeriesSlot WITH CHECK
+    ADD CONSTRAINT CK_SeriesSlot_Weeks
+    CHECK (
+        (start_week IS NULL OR start_week >= 1)
+        AND (end_week IS NULL OR end_week >= 1)
+        AND (start_week IS NULL OR end_week IS NULL OR end_week >= start_week)
+        AND (skip_weeks IS NULL OR skip_weeks BETWEEN 0 AND 4)
     );
 END
 GO

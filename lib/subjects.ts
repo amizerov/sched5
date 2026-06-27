@@ -21,6 +21,7 @@ export interface Subject {
   Plan_ID?: number
   Plan_Name?: string
   Sub_Plan_ID?: number
+  Sub_Plan_Num?: number
   Sub_Plan_Name?: string
   Specialization_Names?: string
   SubPlanSpecializationText?: string
@@ -141,6 +142,7 @@ export async function getSubjects(
         Component_ID: row.Component_ID == null ? undefined : Number(row.Component_ID),
         Plan_ID: normalizedPlanId,
         Sub_Plan_ID: row.Sub_Plan_ID == null ? undefined : Number(row.Sub_Plan_ID),
+        Sub_Plan_Num: row.Sub_Plan_Num == null ? undefined : Number(row.Sub_Plan_Num),
         Sub_Plan_Name: row.Sub_Plan_Name == null ? undefined : String(row.Sub_Plan_Name).trim(),
         Specialization_Names: row.Specialization_Names == null ? undefined : String(row.Specialization_Names).trim(),
         SubPlanSpecializationText: subPlanText == null ? undefined : String(subPlanText).trim(),

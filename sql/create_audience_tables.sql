@@ -11,6 +11,15 @@ BEGIN
         education_form_id INT NULL,
         education_level_id INT NULL,
         base_group_id INT NULL,
+        expected_count INT NULL,
+        scope_type NVARCHAR(30) NULL,
+        timetable_id INT NULL,
+        educplan_id INT NULL,
+        subplan_id INT NULL,
+        subject_id INT NULL,
+        num_term INT NULL,
+        year_enter INT NULL,
+        parent_audience_id INT NULL,
         source_system NVARCHAR(40) NULL,
         external_id NVARCHAR(120) NULL,
         is_active BIT NOT NULL CONSTRAINT DF_Audience_is_active DEFAULT (1),
@@ -20,6 +29,10 @@ BEGIN
         created_at DATETIME2(0) NOT NULL CONSTRAINT DF_Audience_created_at DEFAULT (SYSUTCDATETIME()),
         updated_at DATETIME2(0) NOT NULL CONSTRAINT DF_Audience_updated_at DEFAULT (SYSUTCDATETIME()),
         CONSTRAINT CK_Audience_AudienceType CHECK ([AudienceType] IN (N'group', N'subgroup', N'stream', N'virtual')),
+        CONSTRAINT CK_Audience_expected_count CHECK (expected_count IS NULL OR expected_count >= 0),
+        CONSTRAINT CK_Audience_scope_type CHECK (scope_type IS NULL OR scope_type IN (N'faculty', N'plan', N'subject', N'timetable', N'series')),
+        CONSTRAINT FK_Audience_parent FOREIGN KEY (parent_audience_id)
+            REFERENCES msu_sched.dbo.Audience(id),
         CONSTRAINT CK_Audience_valid_range CHECK (valid_to IS NULL OR valid_from IS NULL OR valid_to >= valid_from)
     );
 
@@ -28,6 +41,12 @@ BEGIN
 
     CREATE INDEX IX_Audience_base_group
         ON msu_sched.dbo.Audience (base_group_id);
+
+    CREATE INDEX IX_Audience_scope
+        ON msu_sched.dbo.Audience (faculty_id, scope_type, timetable_id, educplan_id, subplan_id, subject_id, num_term, year_enter);
+
+    CREATE INDEX IX_Audience_parent
+        ON msu_sched.dbo.Audience (parent_audience_id);
 
     CREATE UNIQUE INDEX UX_Audience_Code
         ON msu_sched.dbo.Audience ([Code])

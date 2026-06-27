@@ -1,4 +1,5 @@
 export type AudienceType = 'group' | 'subgroup' | 'stream' | 'virtual'
+export type AudienceScopeType = 'faculty' | 'plan' | 'subject' | 'timetable' | 'series'
 
 export type AudienceSeverity = 'info' | 'warning' | 'error'
 
@@ -78,6 +79,17 @@ export interface AudienceSummary {
   sourceGroupName: string | null
   baseGroupId: number | null
   memberCount: number | null
+  expectedCount: number | null
+  actualMemberCount: number | null
+  effectiveMemberCount: number | null
+  scopeType: AudienceScopeType | null
+  timetableId: number | null
+  educPlanId: number | null
+  subPlanId: number | null
+  subjectId: number | null
+  numTerm: number | null
+  yearEnter: number | null
+  parentAudienceId: number | null
   groups: AudienceGroupBinding[]
   sources: AudienceSourceSummary[]
   note: string | null
@@ -174,6 +186,15 @@ export interface AudienceUpsertInput {
   sourceGroupId?: number | null
   sourceGroupName?: string | null
   baseGroupId?: number | null
+  expectedCount?: number | null
+  scopeType?: AudienceScopeType | null
+  timetableId?: number | null
+  educPlanId?: number | null
+  subPlanId?: number | null
+  subjectId?: number | null
+  numTerm?: number | null
+  yearEnter?: number | null
+  parentAudienceId?: number | null
   memberIds?: number[]
   partAudienceIds?: number[]
 }
