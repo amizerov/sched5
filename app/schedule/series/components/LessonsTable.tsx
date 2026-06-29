@@ -14,6 +14,9 @@ export interface LessonRecord {
   auditoriya: string
   roomId?: number | null
   groups: string[]
+  isManualOverride?: boolean
+  manualOverrideMask?: number
+  manualOverrideAt?: string | null
 }
 
 interface LessonsTableProps {
@@ -159,7 +162,14 @@ export default function LessonsTable({
                   className="hover:bg-gray-50 cursor-pointer group transition-colors"
                 >
                   <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-900">
-                    <div className="font-medium">{new Date(lesson.date).toLocaleDateString('ru-RU')}</div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium">{new Date(lesson.date).toLocaleDateString('ru-RU')}</span>
+                      {lesson.isManualOverride ? (
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                          изменено вручную
+                        </span>
+                      ) : null}
+                    </div>
                   </td>
                   <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
                     {lesson.startTime} - {lesson.endTime}

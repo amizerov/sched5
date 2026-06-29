@@ -78,6 +78,16 @@ const SKIP_WEEKS_OPTIONS: Array<{ value: number; label: string }> = [
   { value: 4, label: 'Пропуск 4 недель' }
 ]
 
+type TemplateApplyMode = 'template-safe' | 'template-overwrite' | 'manual-list'
+
+const MANUAL_OVERRIDE_MASK = {
+  TIME: 1,
+  TEACHERS: 2,
+  GROUPS: 4,
+  ROOM: 8,
+  DETAILS: 16
+} as const
+
 function getLessonClassTypeId(lessonType: string): number | null {
   switch (String(lessonType ?? '').trim()) {
     case 'Лекция':
@@ -106,6 +116,41 @@ const EMPTY_HOURS_DATA: SubjectHoursData = {
 
 function hasAnySubjectHours(hoursData?: SubjectHoursData | null): boolean {
   return Boolean(hoursData && [hoursData.lect, hoursData.sem, hoursData.lab, hoursData.pract].some((value) => Number(value) > 0))
+}
+
+function normalizeLessonArray(values: string[] | null | undefined): string[] {
+  return (values ?? []).map((value) => String(value ?? '').trim()).filter(Boolean)
+}
+
+function sameStringArray(left: string[] | null | undefined, right: string[] | null | undefined): boolean {
+  const a = normalizeLessonArray(left)
+  const b = normalizeLessonArray(right)
+  return a.length === b.length && a.every((value, index) => value === b[index])
+}
+
+function getManualOverrideMask(previous: LessonRecord | null | undefined, next: Omit<LessonRecord, 'id'>): number {
+  if (!previous) {
+    return Object.values(MANUAL_OVERRIDE_MASK).reduce((sum, value) => sum | value, 0)
+  }
+
+  let mask = 0
+  if (previous.date !== next.date || previous.startTime !== next.startTime || previous.endTime !== next.endTime) {
+    mask |= MANUAL_OVERRIDE_MASK.TIME
+  }
+  if (!sameStringArray(previous.prepods, next.prepods)) {
+    mask |= MANUAL_OVERRIDE_MASK.TEACHERS
+  }
+  if (!sameStringArray(previous.groups, next.groups)) {
+    mask |= MANUAL_OVERRIDE_MASK.GROUPS
+  }
+  if ((previous.roomId ?? null) !== (next.roomId ?? null) || previous.auditoriya !== next.auditoriya) {
+    mask |= MANUAL_OVERRIDE_MASK.ROOM
+  }
+  if (previous.subject !== next.subject || previous.lessonType !== next.lessonType) {
+    mask |= MANUAL_OVERRIDE_MASK.DETAILS
+  }
+
+  return mask || MANUAL_OVERRIDE_MASK.DETAILS
 }
 
 function formatLocalDate(date: Date): string {
@@ -441,6 +486,17 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   const [modalContext, setModalContext] = useState<{ day: number; slot: number } | null>(null)
   const [isPlacementModalOpen, setIsPlacementModalOpen] = useState(false)
   const [placementDraft, setPlacementDraft] = useState<PlacementDraft | null>(null)
+  const [templateSaveDialog, setTemplateSaveDialog] = useState<{
+    isOpen: boolean
+    manualCount: number
+    totalCount: number
+    confirmOverwrite: boolean
+  }>({
+    isOpen: false,
+    manualCount: 0,
+    totalCount: 0,
+    confirmOverwrite: false
+  })
   
   const [formData, setFormData] = useState<ScheduleFormData>({
     facultet: '',
@@ -1175,7 +1231,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     setFormData((prev) => {
       const nextAudiences = updater(prev.audiences)
       const nextLegacyGroups = deriveLegacyGroupsFromAudiences(nextAudiences)
-      setLessonRecords((current) => current.map((lesson) => ({ ...lesson, groups: [...nextLegacyGroups.groups] })))
 
       return {
         ...prev,
@@ -1194,7 +1249,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       const prepodIndex = prev.prepods.indexOf(prepod);
       const nextPrepods = prev.prepods.filter(p => p !== prepod)
       const nextPrepodIds = prepodIndex >= 0 ? prev.prepodIds.filter((_, index) => index !== prepodIndex) : prev.prepodIds
-      setLessonRecords(current => current.map((lesson) => ({ ...lesson, prepods: [...nextPrepods] })))
       return {
         ...prev,
         prepods: nextPrepods,
@@ -1353,16 +1407,28 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     return templateSlot.roomId ?? null
   }
 
-  const applyTemplateFieldsToRecords = (records: LessonRecord[]): LessonRecord[] => {
-    return records.map((record) => ({
-      ...record,
-      subject: formData.subject,
-      lessonType: formData.lessonType,
-      prepods: [...formData.prepods],
-      groups: [...formData.groups],
-      auditoriya: resolveTemplateAuditoriyaForRecord(record),
-      roomId: resolveTemplateRoomIdForRecord(record) ?? null
-    }))
+  const applyTemplateFieldsToRecords = (
+    records: LessonRecord[],
+    mode: TemplateApplyMode = 'template-safe'
+  ): LessonRecord[] => {
+    return records.map((record) => {
+      const templateAuditoriya = resolveTemplateAuditoriyaForRecord(record)
+      const templateRoomId = resolveTemplateRoomIdForRecord(record)
+      const preserveManual = mode !== 'template-overwrite' && Boolean(record.isManualOverride)
+
+      return {
+        ...record,
+        subject: formData.subject,
+        lessonType: formData.lessonType,
+        prepods: preserveManual ? [...(record.prepods ?? [])] : [...formData.prepods],
+        groups: preserveManual ? [...(record.groups ?? [])] : [...formData.groups],
+        auditoriya: preserveManual ? record.auditoriya : templateAuditoriya,
+        roomId: preserveManual ? (record.roomId ?? null) : (templateRoomId ?? null),
+        isManualOverride: preserveManual,
+        manualOverrideMask: preserveManual ? (record.manualOverrideMask ?? 0) : 0,
+        manualOverrideAt: preserveManual ? (record.manualOverrideAt ?? null) : null
+      }
+    })
   }
 
   const toggleSlot = (
@@ -1399,7 +1465,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
   const buildLessonsFromTemplate = (
     existingRecords: LessonRecord[] = [],
-    template: ScheduleSlot[][] = weekTemplate
+    template: ScheduleSlot[][] = weekTemplate,
+    mode: TemplateApplyMode = 'template-safe'
   ): { series: SeriesLesson[]; records: LessonRecord[] } => {
     const selectedSlots = template.flat().filter((slot) => slot.isSelected)
     const currentTimeSlots = getCurrentTimeSlots()
@@ -1438,6 +1505,9 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       const date = formatLocalDate(lesson.date)
       const key = `${date}|${lesson.startTime}|${lesson.endTime}`
       const existingRecord = existingRecordMap.get(key)
+      const preserveManual = mode !== 'template-overwrite' && Boolean(existingRecord?.isManualOverride)
+      const recordPrepods = preserveManual ? (existingRecord?.prepods ?? []) : formData.prepods
+      const recordGroups = preserveManual ? (existingRecord?.groups ?? []) : formData.groups
 
       return {
         id: existingRecord?.id ?? `${lesson.day}-${lesson.slot}-${index}`,
@@ -1446,10 +1516,13 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         endTime: lesson.endTime,
         subject: formData.subject,
         lessonType: formData.lessonType,
-        prepods: [...formData.prepods],
-        auditoriya: lesson.auditoriya,
-        roomId: lesson.roomId ?? null,
-        groups: [...formData.groups]
+        prepods: [...recordPrepods],
+        auditoriya: preserveManual ? (existingRecord?.auditoriya ?? '') : lesson.auditoriya,
+        roomId: preserveManual ? (existingRecord?.roomId ?? null) : (lesson.roomId ?? null),
+        groups: [...recordGroups],
+        isManualOverride: preserveManual,
+        manualOverrideMask: preserveManual ? (existingRecord?.manualOverrideMask ?? 0) : 0,
+        manualOverrideAt: preserveManual ? (existingRecord?.manualOverrideAt ?? null) : null
       }
     })
 
@@ -1469,13 +1542,15 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     recordsToSave: LessonRecord[],
     options: {
       applyTemplateFields?: boolean
+      templateApplyMode?: TemplateApplyMode
       goToList?: boolean
       reloadAfterEdit?: boolean
       successMessage?: string
     } = {}
   ): Promise<boolean> => {
+    const templateApplyMode = options.templateApplyMode ?? (options.applyTemplateFields ? 'template-safe' : 'manual-list')
     const recordsForSave = options.applyTemplateFields
-      ? applyTemplateFieldsToRecords(recordsToSave)
+      ? applyTemplateFieldsToRecords(recordsToSave, templateApplyMode)
       : recordsToSave
     const templatePayload = buildTemplatePayload()
 
@@ -1521,7 +1596,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
             prepodIds: [...formData.prepodIds]
           },
           lessons: recordsForSave,
-          templateSlots: templatePayload.slots
+          templateSlots: templatePayload.slots,
+          templateApplyMode
         })
 
         if (!result.success) {
@@ -1583,7 +1659,36 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     }
   }
 
-  const generateSchedule = async () => {
+  const getManualOverrideStats = () => {
+    const manualCount = lessonRecords.filter((lesson) => lesson.isManualOverride).length
+    return { manualCount, totalCount: lessonRecords.length }
+  }
+
+  const requestTemplateSave = () => {
+    const { manualCount, totalCount } = getManualOverrideStats()
+    if (isEditMode && manualCount > 0) {
+      setTemplateSaveDialog({
+        isOpen: true,
+        manualCount,
+        totalCount,
+        confirmOverwrite: false
+      })
+      return
+    }
+
+    void generateSchedule('template-safe')
+  }
+
+  const closeTemplateSaveDialog = () => {
+    setTemplateSaveDialog({
+      isOpen: false,
+      manualCount: 0,
+      totalCount: 0,
+      confirmOverwrite: false
+    })
+  }
+
+  const generateSchedule = async (templateApplyMode: TemplateApplyMode = 'template-safe') => {
     startTransition(async () => {
       const activeWeekNumbers = getActiveWeekNumbers(formData.weeks, formData.startWeek, formData.skipWeeks)
       if (!activeWeekNumbers.length) {
@@ -1612,15 +1717,17 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       }
 
       setValidationState(null)
-      const { series: newSeries, records } = buildLessonsFromTemplate(lessonRecords)
+      const { series: newSeries, records } = buildLessonsFromTemplate(lessonRecords, weekTemplate, templateApplyMode)
       setSeriesLessons(newSeries)
 
       await saveSeriesRecords(records, {
         applyTemplateFields: true,
+        templateApplyMode,
         goToList: true,
         reloadAfterEdit: true,
         successMessage: `Серия сохранена. Создано ${records.length} занятий по шаблону.`
       })
+      closeTemplateSaveDialog()
     })
   }
 
@@ -1645,6 +1752,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
     startTransition(async () => {
       const saved = await saveSeriesRecords(nextRecords, {
+        templateApplyMode: 'manual-list',
         reloadAfterEdit: true,
         successMessage
       })
@@ -1658,7 +1766,10 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   const addLessonRecord = (record: Omit<LessonRecord, 'id'>) => {
     const newRecord: LessonRecord = {
       ...record,
-      id: Date.now().toString()
+      id: Date.now().toString(),
+      isManualOverride: true,
+      manualOverrideMask: getManualOverrideMask(null, record),
+      manualOverrideAt: new Date().toISOString()
     }
     persistLessonList([...lessonRecords, newRecord], 'Занятие добавлено')
   }
@@ -1687,8 +1798,18 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   }
 
   const updateLessonRecord = (id: string, record: Omit<LessonRecord, 'id'>) => {
+    const previousRecord = lessonRecords.find((item) => item.id === id)
+    const nextManualMask = (previousRecord?.manualOverrideMask ?? 0) | getManualOverrideMask(previousRecord, record)
     const nextRecords = lessonRecords.map(item =>
-      item.id === id ? { ...record, id } : item
+      item.id === id
+        ? {
+            ...record,
+            id,
+            isManualOverride: true,
+            manualOverrideMask: nextManualMask,
+            manualOverrideAt: new Date().toISOString()
+          }
+        : item
     )
     persistLessonList(nextRecords, 'Занятие обновлено')
     setEditingLesson(null)
@@ -2129,7 +2250,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                 ) : null}
                 <button
                   type="button"
-                  onClick={generateSchedule}
+                  onClick={requestTemplateSave}
                   disabled={isPending}
                   className={`${primaryButtonClassName} min-w-[162px]`}
                 >
@@ -2164,6 +2285,68 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
             onBackToTemplate={() => setCurrentStep('template')}
           />
         )}
+
+        {templateSaveDialog.isOpen ? (
+          <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/20 px-4 py-24">
+            <div className="w-full max-w-[520px] overflow-hidden rounded-lg border border-[#e2e8f0] bg-white shadow-xl">
+              <div className="border-b border-[#e2e8f0] bg-[#f8fafc] px-4 py-3">
+                <h2 className="text-lg font-semibold text-[#020817]">
+                  {templateSaveDialog.confirmOverwrite ? 'Перезаписать занятия шаблоном?' : 'Как сохранить шаблон?'}
+                </h2>
+              </div>
+              <div className="space-y-3 p-4 text-sm text-[#334155]">
+                {templateSaveDialog.confirmOverwrite ? (
+                  <p>
+                    Будут перезаписаны преподаватели, аудитории, составы, даты, время и параметры всех занятий серии.
+                    Ручные изменения будут потеряны.
+                  </p>
+                ) : (
+                  <p>
+                    В серии есть занятия, измененные вручную: <strong>{templateSaveDialog.manualCount}</strong> из{' '}
+                    <strong>{templateSaveDialog.totalCount}</strong>. Как сохранить шаблон?
+                  </p>
+                )}
+              </div>
+              <div className="flex flex-wrap justify-end gap-2 border-t border-[#e2e8f0] bg-[#f8fafc] px-4 py-3">
+                <button
+                  type="button"
+                  onClick={closeTemplateSaveDialog}
+                  className={secondaryButtonClassName}
+                >
+                  Отмена
+                </button>
+                {templateSaveDialog.confirmOverwrite ? (
+                  <button
+                    type="button"
+                    onClick={() => void generateSchedule('template-overwrite')}
+                    disabled={isPending}
+                    className="rounded-md bg-red-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-red-700 disabled:opacity-60"
+                  >
+                    Перезаписать все занятия
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void generateSchedule('template-safe')}
+                      disabled={isPending}
+                      className={primaryButtonClassName}
+                    >
+                      Сохранить, сохранив ручные изменения
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTemplateSaveDialog((current) => ({ ...current, confirmOverwrite: true }))}
+                      className="rounded-md bg-red-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-red-700"
+                    >
+                      Перезаписать все занятия шаблоном
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        ) : null}
 
         {isPlacementModalOpen && placementDraft ? (
           <div className="fixed inset-0 z-40 flex items-start justify-center bg-black/10 px-4 py-20">
@@ -2244,7 +2427,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
               setFormData(prev => {
                 const nextPrepods = [...prev.prepods, prepod]
                 const nextPrepodIds = [...prev.prepodIds, prepodId ?? null]
-                setLessonRecords(current => current.map((lesson) => ({ ...lesson, prepods: [...nextPrepods] })))
                 return {
                   ...prev,
                   prepods: nextPrepods,

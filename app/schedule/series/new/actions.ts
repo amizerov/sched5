@@ -137,6 +137,9 @@ export interface LessonRecord {
   auditoriya: string
   roomId?: number | null
   groups: string[]
+  isManualOverride?: boolean
+  manualOverrideMask?: number
+  manualOverrideAt?: string | null
 }
 
 export type SeriesWeekParity = 'all' | 'odd' | 'even'
@@ -1019,6 +1022,23 @@ export async function saveSeriesToDatabase(
         seriesData.prepods,
         seriesData.prepodIds
       )
+      const lessonTeacherNames = Array.from(
+        new Set(
+          lessons
+            .flatMap((lesson) => lesson.prepods || [])
+            .map((teacherName) => toPrepodName(teacherName))
+            .filter(Boolean)
+        )
+      )
+      const resolvedLessonTeachers = await ensureTeacherRefs(
+        transaction,
+        lessonTeacherNames,
+        null
+      )
+      const teacherIdMap = new Map<string, number>([
+        ...resolvedTeachers.teacherIdMap,
+        ...resolvedLessonTeachers.teacherIdMap
+      ])
       
       // Получаем ID главного преподавателя (берем первого)
       const mainPrepodId = resolvedTeachers.teacherIds[0] ?? null;
@@ -1147,14 +1167,14 @@ export async function saveSeriesToDatabase(
         // Определяем ID преподавателя для этого занятия
         let lessonPrepodId = mainPrepodId; // По умолчанию главный преподаватель серии
         if (lesson.prepods.length > 0) {
-          const mappedTeacherId = resolvedTeachers.teacherIdMap.get(normalizeTeacherName(lesson.prepods[0]))
+          const mappedTeacherId = teacherIdMap.get(normalizeTeacherName(lesson.prepods[0]))
           if (mappedTeacherId) {
             lessonPrepodId = mappedTeacherId;
           }
         }
         
         const lessonTeacherIds = uniquePositiveIds(
-          (lesson.prepods || []).map((teacherName) => resolvedTeachers.teacherIdMap.get(normalizeTeacherName(teacherName)))
+          (lesson.prepods || []).map((teacherName) => teacherIdMap.get(normalizeTeacherName(teacherName)))
         )
         const effectiveLessonTeacherIds = lessonTeacherIds.length ? lessonTeacherIds : templatePrepodIds
         lessonPrepodId = effectiveLessonTeacherIds[0] ?? mainPrepodId

@@ -12,6 +12,7 @@ import sql from 'mssql'
 type Semestr = 1 | 2
 
 export interface SeriesEditorData {
+  templateApplyMode?: 'template-safe' | 'template-overwrite' | 'manual-list'
   series: {
     id: string
     name: string
@@ -445,7 +446,16 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
       .input('series_id', sql.Int, idNum)
       .query(
         `
-        SELECT id, startDt, endDt, paraNum, room_id, prepod_id, classType_id
+        SELECT id,
+               startDt,
+               endDt,
+               paraNum,
+               room_id,
+               prepod_id,
+               classType_id,
+               is_manual_override,
+               manual_override_mask,
+               manual_override_at
         FROM ${MSU_SCHED}.Schedule
         WHERE series_id = @series_id
         ORDER BY startDt
@@ -744,11 +754,14 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         prepods: prepodsBySchedule.get(String(r.id)) ?? [],
         auditoriya: r.room_id == null ? '' : `Ауд. #${r.room_id}`,
         roomId: r.room_id == null ? null : Number(r.room_id),
-        groups: []
+        groups: [],
+        isManualOverride: Boolean(r.is_manual_override),
+        manualOverrideMask: r.manual_override_mask == null ? 0 : Number(r.manual_override_mask),
+        manualOverrideAt: r.manual_override_at ? new Date(r.manual_override_at).toISOString() : null
       }
 
       const templateSlot = findTemplateSlotForLesson(lesson, templateSlots)
-      if (templateSlot?.auditoriya) {
+      if (!lesson.isManualOverride && templateSlot?.auditoriya) {
         lesson.auditoriya = templateSlot.auditoriya
         lesson.roomId = templateSlot.roomId ?? lesson.roomId ?? null
       }
@@ -853,12 +866,26 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
     const metadataColumns = await getSeriesMetadataColumns()
 
     // 1) Обновляем Series (минимально: Name, hoursLoad, classType_id)
+    const templateApplyMode = data.templateApplyMode ?? 'manual-list'
+    const shouldDeleteMissing = templateApplyMode === 'manual-list' || templateApplyMode === 'template-overwrite'
     const classTypeId = getClassTypeId(data.series.lessonType)
     const nextSeriesName = buildSeriesName(data.series.subject, data.series.lessonType, data.series.name)
+    const lessonTeacherNames = Array.from(
+      new Set(
+        (data.lessons || [])
+          .flatMap((lesson) => lesson.prepods || [])
+          .map((teacherName) => normalizeTeacherName(teacherName))
+          .filter(Boolean)
+      )
+    )
     const resolvedTeachers = await ensureTeacherRefs(tx, data.series.prepods, data.series.prepodIds)
+    const resolvedLessonTeachers = await ensureTeacherRefs(tx, lessonTeacherNames, null)
     const normalizedSeriesTeacherIds = resolvedTeachers.teacherIds
     const mainSeriesTeacherId = normalizedSeriesTeacherIds[0] ?? null
-    const teacherIdMap = resolvedTeachers.teacherIdMap
+    const teacherIdMap = new Map<string, number>([
+      ...resolvedTeachers.teacherIdMap,
+      ...resolvedLessonTeachers.teacherIdMap
+    ])
     const updateSeriesReq = tx
       .request()
       .input('id', sql.Int, idNum)
@@ -970,15 +997,24 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
     const existingRes = await tx
       .request()
       .input('series_id', sql.Int, idNum)
-      .query(`SELECT id FROM ${MSU_SCHED}.Schedule WHERE series_id = @series_id`)
+      .query(`SELECT id, is_manual_override FROM ${MSU_SCHED}.Schedule WHERE series_id = @series_id`)
 
     const existingIds = new Set<number>((existingRes.recordset || []).map((r: any) => Number(r.id)))
+    const existingManualOverrideMap = new Map<number, boolean>(
+      (existingRes.recordset || []).map((r: any) => [Number(r.id), Boolean(r.is_manual_override)])
+    )
     const incomingExistingIds = new Set<number>()
 
     for (const lesson of data.lessons || []) {
       const lessonIdNum = Number.parseInt(String(lesson.id), 10)
       const isExisting = Number.isFinite(lessonIdNum) && existingIds.has(lessonIdNum)
       if (isExisting) incomingExistingIds.add(lessonIdNum)
+      const existingIsManualOverride = isExisting ? Boolean(existingManualOverrideMap.get(lessonIdNum)) : false
+      if (templateApplyMode === 'template-safe' && existingIsManualOverride) {
+        continue
+      }
+      const nextIsManualOverride = templateApplyMode === 'manual-list' && Boolean(lesson.isManualOverride)
+      const nextManualOverrideMask = nextIsManualOverride ? Number(lesson.manualOverrideMask ?? 0) : 0
 
       const startDt = toDateTime(lesson.date, lesson.startTime)
       const endDt = toDateTime(lesson.date, lesson.endTime)
@@ -1000,6 +1036,8 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           .input('prepod_id', sql.Int, mainLessonTeacherId)
           .input('room_id', sql.Int, resolvedRoomId)
           .input('paraNum', sql.Int, resolvedParaNum)
+          .input('is_manual_override', sql.Bit, nextIsManualOverride)
+          .input('manual_override_mask', sql.Int, nextManualOverrideMask)
           .query(
             `
             UPDATE ${MSU_SCHED}.Schedule
@@ -1008,7 +1046,10 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
                 classType_id = COALESCE(@classType_id, classType_id),
                 prepod_id = @prepod_id,
                 room_id = @room_id,
-                paraNum = @paraNum
+                paraNum = @paraNum,
+                is_manual_override = @is_manual_override,
+                manual_override_mask = @manual_override_mask,
+                manual_override_at = CASE WHEN @is_manual_override = 1 THEN SYSDATETIME() ELSE NULL END
             WHERE id = @id
             `
           )
@@ -1042,11 +1083,13 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           .input('paraNum', sql.Int, resolvedParaNum)
           .input('startDt', sql.DateTime, startDt)
           .input('endDt', sql.DateTime, endDt)
+          .input('is_manual_override', sql.Bit, nextIsManualOverride)
+          .input('manual_override_mask', sql.Int, nextManualOverrideMask)
           .query(
             `
-            INSERT INTO ${MSU_SCHED}.Schedule (series_id, prepod_id, classType_id, room_id, paraNum, startDt, endDt)
+            INSERT INTO ${MSU_SCHED}.Schedule (series_id, prepod_id, classType_id, room_id, paraNum, startDt, endDt, is_manual_override, manual_override_mask, manual_override_at)
             OUTPUT INSERTED.id AS id
-            VALUES (@series_id, @prepod_id, COALESCE(@classType_id, 1), @room_id, @paraNum, @startDt, @endDt)
+            VALUES (@series_id, @prepod_id, COALESCE(@classType_id, 1), @room_id, @paraNum, @startDt, @endDt, @is_manual_override, @manual_override_mask, CASE WHEN @is_manual_override = 1 THEN SYSDATETIME() ELSE NULL END)
             `
           )
 
@@ -1066,7 +1109,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
     }
 
     // Удаляем записи, которых больше нет в списке
-    for (const existingId of existingIds) {
+    if (shouldDeleteMissing) for (const existingId of existingIds) {
       if (!incomingExistingIds.has(existingId)) {
         await tx.request().input('schedule_id', sql.Int, existingId).query(`
           IF OBJECT_ID(N'${MSU_SCHED}.x_Schedule_Prepod', N'U') IS NOT NULL
