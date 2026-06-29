@@ -1688,6 +1688,19 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     })
   }
 
+  useEffect(() => {
+    if (!templateSaveDialog.isOpen) return
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        closeTemplateSaveDialog()
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [templateSaveDialog.isOpen])
+
   const generateSchedule = async (templateApplyMode: TemplateApplyMode = 'template-safe') => {
     startTransition(async () => {
       const activeWeekNumbers = getActiveWeekNumbers(formData.weeks, formData.startWeek, formData.skipWeeks)
@@ -1926,8 +1939,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   const plannedWeeklyHours = Number(formData.hours) || 0
   const plannedSemesterHours = Number(formData.totalHours) || (plannedWeeklyHours > 0 ? plannedWeeklyHours * formData.weeks : 0)
   const placedHours = calcPlacedHours(selectedTemplateSlots, formData.weeks, formData.startWeek, formData.skipWeeks)
-  const remainingHours = Math.max(0, plannedSemesterHours - placedHours)
-  const overPlannedHours = Math.max(0, placedHours - plannedSemesterHours)
 
   return (
     <div className="flex min-h-screen flex-col bg-white text-[#020817]">
@@ -2233,8 +2244,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                 />
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border border-[#dbeafe] bg-[#f8fbff] px-3 py-2 text-sm text-[#020817]">
                   <span>Размещено: <strong>{placedHours}</strong> ч</span>
-                  <span className={overPlannedHours > 0 ? 'font-semibold text-red-700' : 'font-semibold text-[#2f6f9f]'}>
-                    {overPlannedHours > 0 ? `Сверх плана: ${overPlannedHours} ч` : `Осталось: ${remainingHours} ч`}
+                  <span className="font-semibold text-[#2f6f9f]">
+                    По плану: {plannedSemesterHours} ч
                   </span>
                 </div>
               </div>
@@ -2287,59 +2298,108 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         )}
 
         {templateSaveDialog.isOpen ? (
-          <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/20 px-4 py-24">
-            <div className="w-full max-w-[520px] overflow-hidden rounded-lg border border-[#e2e8f0] bg-white shadow-xl">
-              <div className="border-b border-[#e2e8f0] bg-[#f8fafc] px-4 py-3">
-                <h2 className="text-lg font-semibold text-[#020817]">
-                  {templateSaveDialog.confirmOverwrite ? 'Перезаписать занятия шаблоном?' : 'Как сохранить шаблон?'}
-                </h2>
+          <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-4 pt-[168px]">
+            <div className="relative w-full max-w-[570px] rounded-lg bg-white px-7 pb-7 pt-8 shadow-[0_22px_60px_rgba(15,23,42,0.28)]">
+              <button
+                type="button"
+                onClick={closeTemplateSaveDialog}
+                className="absolute right-5 top-5 flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-2xl leading-none text-[#64748b] transition-colors hover:bg-[#f1f5f9] hover:text-[#020817]"
+                aria-label="Закрыть"
+              >
+                ×
+              </button>
+
+              <div className="flex gap-5">
+                <div className="mt-1 flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#e8f3ff]">
+                  <div className="relative flex h-9 w-9 items-center justify-center rounded-full bg-[#d9edff] text-[#2f82c9]">
+                    <svg
+                      viewBox="0 0 24 24"
+                      className="h-6 w-6"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <rect x="4" y="5" width="16" height="15" rx="2" />
+                      <path d="M8 3v4M16 3v4M4 10h16M8 14h3M8 17h2M14 14h2" />
+                    </svg>
+                    <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border-2 border-white bg-[#48a4f0] text-[10px] font-bold leading-none text-white">
+                      ✓
+                    </span>
+                  </div>
+                </div>
+
+                <div className="min-w-0 flex-1 pr-7">
+                  <h2 className="text-[20px] font-bold leading-7 text-[#111827]">
+                    {templateSaveDialog.confirmOverwrite ? 'Перезаписать занятия шаблоном?' : 'Сохранить изменения в серии?'}
+                  </h2>
+                  <div className="mt-4 text-[14px] leading-6 text-[#475569]">
+                    {templateSaveDialog.confirmOverwrite ? (
+                      <p>
+                        Будут перезаписаны преподаватели, аудитории, составы, даты, время и параметры всех занятий серии.
+                        Ручные изменения будут потеряны.
+                      </p>
+                    ) : (
+                      <p>
+                        В серии есть занятия с индивидуальными правками: <strong className="font-bold text-[#111827]">{templateSaveDialog.manualCount}</strong> из{' '}
+                        <strong className="font-bold text-[#111827]">{templateSaveDialog.totalCount}</strong>.<br />
+                        Выберите, как применить изменения шаблона.
+                      </p>
+                    )}
+                  </div>
+                </div>
               </div>
-              <div className="space-y-3 p-4 text-sm text-[#334155]">
-                {templateSaveDialog.confirmOverwrite ? (
-                  <p>
-                    Будут перезаписаны преподаватели, аудитории, составы, даты, время и параметры всех занятий серии.
-                    Ручные изменения будут потеряны.
-                  </p>
-                ) : (
-                  <p>
-                    В серии есть занятия, измененные вручную: <strong>{templateSaveDialog.manualCount}</strong> из{' '}
-                    <strong>{templateSaveDialog.totalCount}</strong>. Как сохранить шаблон?
-                  </p>
-                )}
-              </div>
-              <div className="flex flex-wrap justify-end gap-2 border-t border-[#e2e8f0] bg-[#f8fafc] px-4 py-3">
+
+              <div className="mt-8 grid grid-cols-[92px_minmax(190px,1fr)_minmax(170px,1fr)] gap-3">
                 <button
                   type="button"
                   onClick={closeTemplateSaveDialog}
-                  className={secondaryButtonClassName}
+                  className="h-12 cursor-pointer rounded-md border border-[#d8e1eb] bg-white px-4 text-[13px] font-semibold text-[#1f2937] shadow-sm transition-colors hover:bg-[#f8fafc]"
                 >
                   Отмена
                 </button>
                 {templateSaveDialog.confirmOverwrite ? (
-                  <button
-                    type="button"
-                    onClick={() => void generateSchedule('template-overwrite')}
-                    disabled={isPending}
-                    className="rounded-md bg-red-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-red-700 disabled:opacity-60"
-                  >
-                    Перезаписать все занятия
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setTemplateSaveDialog((current) => ({ ...current, confirmOverwrite: false }))}
+                      className="h-12 cursor-pointer rounded-md bg-[#3b82b6] px-4 text-[13px] font-bold leading-[18px] text-white shadow-sm transition-colors hover:bg-[#326f9d]"
+                    >
+                      Назад
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void generateSchedule('template-overwrite')}
+                      disabled={isPending}
+                      className="h-12 cursor-pointer rounded-md bg-[#ef2f2f] px-4 text-[13px] font-bold leading-[18px] text-white shadow-sm transition-colors hover:bg-[#dc2626] disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      Перезаписать все
+                      <br />
+                      по шаблону
+                    </button>
+                  </>
                 ) : (
                   <>
                     <button
                       type="button"
                       onClick={() => void generateSchedule('template-safe')}
                       disabled={isPending}
-                      className={primaryButtonClassName}
+                      className="h-12 cursor-pointer rounded-md bg-[#3b82b6] px-4 text-[13px] font-bold leading-[18px] text-white shadow-sm transition-colors hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:opacity-60"
                     >
-                      Сохранить, сохранив ручные изменения
+                      Сохранить и оставить
+                      <br />
+                      индивидуальные правки
                     </button>
                     <button
                       type="button"
                       onClick={() => setTemplateSaveDialog((current) => ({ ...current, confirmOverwrite: true }))}
-                      className="rounded-md bg-red-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-red-700"
+                      className="h-12 cursor-pointer rounded-md bg-[#ef2f2f] px-4 text-[13px] font-bold leading-[18px] text-white shadow-sm transition-colors hover:bg-[#dc2626]"
                     >
-                      Перезаписать все занятия шаблоном
+                      Перезаписать все
+                      <br />
+                      по шаблону
                     </button>
                   </>
                 )}
