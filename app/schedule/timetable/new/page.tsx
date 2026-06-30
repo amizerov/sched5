@@ -5,6 +5,13 @@ import { useEffect, useMemo, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import AppShell from '@/components/AppShell'
+import {
+	ResizeHandles,
+	oneCFooterClassName,
+	oneCHeaderClassName,
+	oneCWindowClassName,
+	useWindowChrome
+} from '@/components/modals/windowChrome'
 import { loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
 import { createTimetable, type Semestr, type TimetableStatus } from '../actions'
 import {
@@ -88,6 +95,11 @@ function buildAutoName(facultyName: string, academicYear: string, semestr: Semes
 	return parts.join(' ')
 }
 
+const NEW_TIMETABLE_WINDOW_WIDTH = 900
+const NEW_TIMETABLE_WINDOW_HEIGHT = 560
+const NEW_TIMETABLE_MIN_WIDTH = 680
+const NEW_TIMETABLE_MIN_HEIGHT = 460
+
 export default function NewTimetablePage() {
 	const router = useRouter()
 	const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
@@ -106,6 +118,17 @@ export default function NewTimetablePage() {
 	})
 	const [nameTouched, setNameTouched] = useState(false)
 	const [datesTouched, setDatesTouched] = useState(false)
+	const newTimetableWindow = useWindowChrome({
+		defaultState: {
+			x: 70,
+			y: 28,
+			width: NEW_TIMETABLE_WINDOW_WIDTH,
+			height: NEW_TIMETABLE_WINDOW_HEIGHT
+		},
+		minWidth: NEW_TIMETABLE_MIN_WIDTH,
+		minHeight: NEW_TIMETABLE_MIN_HEIGHT,
+		storageKey: 'newTimetableWindow'
+	})
 
 	useEffect(() => {
 		const faculty = loadFacultyFromSession()
@@ -221,17 +244,36 @@ export default function NewTimetablePage() {
 
 	return (
 		<AppShell mainClassName="px-4 py-6">
-			<div className="max-w-4xl mx-auto w-full">
-				<div className="mb-4">
-					<Link
-						href="/schedule/timetable"
-						className="text-gray-600 hover:text-gray-900 flex items-center mb-2"
+			<div className="relative min-h-[calc(100vh-190px)]">
+				<div
+					className={`${oneCWindowClassName} absolute flex flex-col overflow-hidden`}
+					style={newTimetableWindow.windowStyle}
+				>
+					<div
+						className={`${oneCHeaderClassName} flex items-start justify-between gap-4`}
+						onMouseDown={newTimetableWindow.handleHeaderMouseDown}
 					>
-						← К списку расписаний
-					</Link>
-				</div>
+						<div className="min-w-0">
+							<div className="text-xl font-bold leading-7 text-black">Новое расписание</div>
+							<div className="mt-1 truncate text-sm text-[#64748b]">
+								<span className="font-semibold uppercase text-[#475569]">{selectedFaculty.name}</span>
+								<span className="ml-2">(NFirm: {selectedFaculty.id})</span>
+							</div>
+						</div>
 
-				<div className="bg-white rounded-lg shadow-md p-6">
+						<div className="flex shrink-0 items-center gap-2" data-no-window-drag>
+							<button
+								type="button"
+								onClick={() => router.push('/schedule/timetable')}
+								className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-xl text-[#64748b] hover:bg-[#ece7cf] hover:text-[#020817]"
+								aria-label="Закрыть"
+							>
+								×
+							</button>
+						</div>
+					</div>
+
+					<div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
 					<NewTimetableDetailsForm
 						facultyName={selectedFaculty.name}
 						nFirm={selectedFaculty.id}
@@ -246,16 +288,27 @@ export default function NewTimetablePage() {
 						}}
 						isPending={isPending}
 						onCreate={handleCreate}
+						showHeader={false}
 					/>
+					</div>
 
-					<div className="mt-6 flex gap-2">
+					<div className={`${oneCFooterClassName} flex justify-between gap-2 px-5 py-4`}>
 						<Link
 							href="/schedule/timetable"
-							className="px-4 py-2 bg-gray-100 text-gray-800 font-medium rounded-md hover:bg-gray-200 transition-colors"
+							className="inline-flex h-10 cursor-pointer items-center justify-center rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#020817] shadow-sm transition-colors hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#d59b00]/30"
 						>
 							Отмена
 						</Link>
+						<button
+							type="button"
+							onClick={handleCreate}
+							disabled={isPending}
+							className="inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#d59b00]/30 disabled:cursor-not-allowed disabled:bg-[#7fb0d4] disabled:opacity-70"
+						>
+							{isPending ? 'Создание...' : 'Создать'}
+						</button>
 					</div>
+					<ResizeHandles onResizeMouseDown={newTimetableWindow.handleResizeMouseDown} />
 				</div>
 			</div>
 		</AppShell>

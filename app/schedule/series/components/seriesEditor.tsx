@@ -598,18 +598,18 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       if (Number.isFinite(tb) && tb > 0) patch.typeBusiness = tb
     }
 
-    if (seriesCtx.subjectId != null) {
+    if (isEditMode && seriesCtx.subjectId != null) {
       patch.subjectId = seriesCtx.subjectId
       if (seriesCtx.subjectName) patch.subject = seriesCtx.subjectName
     }
 
-    if (seriesCtx.lessonTypeName) {
+    if (isEditMode && seriesCtx.lessonTypeName) {
       patch.lessonType = seriesCtx.lessonTypeName
     }
 
     setFormData((prev) => ({ ...prev, ...patch }))
     setIsContextApplied(true)
-  }, [isContextApplied, seriesCtx])
+  }, [isContextApplied, isEditMode, seriesCtx])
 
   useEffect(() => {
     const typeBusinessId = Number(seriesCtx.typeBusinessId)
@@ -960,7 +960,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     ? displayAudience.effectiveMemberCount ?? displayAudience.actualMemberCount ?? displayAudience.memberCount ?? displayAudience.expectedCount ?? totalSelectedStudents
     : totalSelectedStudents
   const displayAudienceLabel = displayAudience
-    ? `${displayAudienceGroups.length ? displayAudienceGroups.join(' + ') : displayAudience.name}${displayAudienceCount > 0 ? ` (${displayAudienceCount})` : ''}`
+    ? `${displayAudienceGroups.length ? displayAudienceGroups.join(' + ') : displayAudience.name}${displayAudienceCount > 0 ? ` (${displayAudienceCount} чел.)` : ''}`
     : ''
   const expectedSubjectStudents = formData.expectedStudentCount
 
@@ -1724,12 +1724,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
   const generateSchedule = async (templateApplyMode: TemplateApplyMode = 'template-safe') => {
     startTransition(async () => {
-      const activeWeekNumbers = getActiveWeekNumbers(formData.weeks, formData.startWeek, formData.skipWeeks)
-      if (!activeWeekNumbers.length) {
-        setValidationState({ isValid: false, errors: ['Выбранный шаблон недель не даёт ни одного занятия'] })
-        return
-      }
-
       const slotsWithoutRoomId = weekTemplate
         .flat()
         .filter((slot) => slot.isSelected && slot.auditoriya && !(Number.isFinite(Number(slot.roomId)) && Number(slot.roomId) > 0))
@@ -1752,6 +1746,10 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
       setValidationState(null)
       const { series: newSeries, records } = buildLessonsFromTemplate(lessonRecords, weekTemplate, templateApplyMode)
+      if (!records.length) {
+        setValidationState({ isValid: false, errors: ['Выбранный шаблон недель не даёт ни одного занятия'] })
+        return
+      }
       setSeriesLessons(newSeries)
 
       await saveSeriesRecords(records, {
@@ -2116,7 +2114,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
             {/* Тип задаётся выбранной строкой нагрузки. */}
             <div className="flex min-h-[38px] items-center rounded-md border border-[#e2e8f0] bg-[#f8fafc] px-2 text-sm text-[#334155]" title="Тип занятия задаётся при выборе строки нагрузки">
-              {formData.lessonType || <span className="text-[#94a3b8]">Выберите строку нагрузки</span>}
+              {formData.lessonType || <span className="text-[#94a3b8]">Тип занятия</span>}
             </div>
 
             {/* Нагрузка в часах */}

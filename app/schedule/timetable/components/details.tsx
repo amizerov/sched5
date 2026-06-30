@@ -296,6 +296,7 @@ export function NewTimetableDetailsForm(props: {
 	setForm: React.Dispatch<React.SetStateAction<TimetableFormState>>
 	isPending: boolean
 	onCreate: () => void
+	showHeader?: boolean
 }) {
 	const academicYearOptions = useMemo(() => {
 		const currentStart = getCurrentAcademicYearStart()
@@ -314,27 +315,29 @@ export function NewTimetableDetailsForm(props: {
 
 	return (
 		<>
-			<div className="flex items-start justify-between gap-4">
-				<div>
-					<h1 className="text-2xl font-bold leading-8 text-black">Новое расписание</h1>
-					<div className="mt-2 text-sm text-[#64748b]">
-						<span className="font-medium">{props.facultyName}</span>
-						<span className="ml-2">(NFirm: {props.nFirm})</span>
+			{props.showHeader !== false ? (
+				<div className="flex items-start justify-between gap-4">
+					<div>
+						<h1 className="text-2xl font-bold leading-8 text-black">Новое расписание</h1>
+						<div className="mt-2 text-sm text-[#64748b]">
+							<span className="font-medium">{props.facultyName}</span>
+							<span className="ml-2">(NFirm: {props.nFirm})</span>
+						</div>
+					</div>
+
+					<div className="flex items-start gap-2">
+						<button
+							onClick={props.onCreate}
+							disabled={props.isPending}
+							className={primaryButtonClassName}
+						>
+							{props.isPending ? 'Сохранение…' : 'Создать'}
+						</button>
 					</div>
 				</div>
+			) : null}
 
-				<div className="flex items-start gap-2">
-					<button
-						onClick={props.onCreate}
-						disabled={props.isPending}
-						className={primaryButtonClassName}
-					>
-						{props.isPending ? 'Сохранение…' : 'Создать'}
-					</button>
-				</div>
-			</div>
-
-			<div className="mt-6 grid grid-cols-1 md:grid-cols-4 gap-3">
+			<div className={`${props.showHeader === false ? '' : 'mt-6 '}grid grid-cols-1 gap-3 md:grid-cols-4`}>
 				<div className="md:col-span-4">
 					<label className={labelClassName}>Название расписания</label>
 					<input
