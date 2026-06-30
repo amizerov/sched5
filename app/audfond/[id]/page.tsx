@@ -1,21 +1,11 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 
-import AppHeader from '@/components/AppHeader'
+import AppShell from '@/components/AppShell'
 import { getBuildingDetails } from '../actions'
 import RoomsTable from './RoomsTable'
 
-const navLinkClassName = 'rounded-md px-3 py-2 text-[#475569] transition-colors hover:bg-[#f1f5f9] hover:text-[#020817] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
-const activeNavLinkClassName = 'rounded-md bg-[#eaf3fb] px-3 py-2 text-[#2f6f9f] shadow-sm focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
 const cardClassName = 'rounded-lg border border-[#e2e8f0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]'
-
-function AppFooter() {
-  return (
-    <footer className="mx-auto w-full max-w-[1120px] px-4 py-6 text-center text-xs leading-5 text-[#64748b]">
-      © 2025 НИВЦ МГУ имени М.В.Ломоносова
-    </footer>
-  )
-}
 
 function parseId(value: string): number {
   const parsed = Number.parseInt(value, 10)
@@ -46,9 +36,7 @@ export default async function BuildingDetailsPage({ params }: { params: Promise<
   const title = building.name || building.name_short || `Здание ${building.building_id}`
 
   return (
-    <div className="flex min-h-screen flex-col bg-white text-[#020817]">
-      <AppHeader />
-      <main className="mx-auto w-full max-w-[1120px] flex-1 px-4 pb-8 pt-4">
+    <AppShell mainClassName="px-4 pb-8 pt-4">
         <section className="mb-3 grid gap-4 lg:grid-cols-[1fr_468px]">
           <div className="min-w-0">
             <div className="flex items-start justify-between gap-4 lg:block">
@@ -117,8 +105,6 @@ export default async function BuildingDetailsPage({ params }: { params: Promise<
             <RoomsTable rooms={building.rooms} />
           )}
         </section>
-      </main>
-      <AppFooter />
-    </div>
+    </AppShell>
   )
 }

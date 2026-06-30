@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import AppHeader from '@/components/AppHeader'
+import AppShell from '@/components/AppShell'
 import { loadFacultyFromSession, SelectedFaculty } from '@/lib/facultySession'
 import { useSeriesContext } from '../../SeriesContext'
 import {
@@ -170,15 +170,6 @@ interface PlanLoadSummary {
   weeksCount: number | null
   totalHours: number | null
 }
-
-function AppFooter() {
-  return (
-    <footer className="mx-auto w-full max-w-[1120px] px-4 py-6 text-center text-xs leading-5 text-[#64748b]">
-      © 2025 НИВЦ МГУ имени М.В.Ломоносова
-    </footer>
-  )
-}
-
 const primaryButtonClassName = 'inline-flex h-10 items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
 const secondaryButtonClassName = 'inline-flex h-10 items-center justify-center rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#020817] shadow-sm transition-colors hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
 
@@ -393,25 +384,19 @@ export default function SeriesList() {
 
   if (isLoading) {
     return (
-      <div className="flex min-h-screen flex-col bg-white text-[#020817]">
-        <AppHeader />
-        <main className="flex flex-1 items-center justify-center px-4 py-12">
+      <AppShell mainClassName="flex items-center justify-center px-4 py-12">
           <div className="text-center">
             <div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-2 border-[#dbeafe] border-b-[#3b7fb3]"></div>
             <p className="text-sm text-[#64748b]">Загрузка...</p>
           </div>
-        </main>
-        <AppFooter />
-      </div>
+      </AppShell>
     )
   }
 
   if (!selectedFaculty) {
     return (
-      <div className="flex min-h-screen flex-col bg-white text-[#020817]">
-        <AppHeader />
-        <main className="mx-auto flex w-full max-w-[1120px] flex-1 items-center justify-center px-4 py-12">
-          <section className="w-full max-w-[448px] rounded-lg border border-[#e2e8f0] bg-white px-6 py-6 text-center shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
+      <AppShell mainClassName="flex items-center justify-center px-4 py-12">
+          <section className="app-card w-full max-w-[448px] px-6 py-6 text-center">
             <div className="text-6xl mb-4">🏛️</div>
             <h2 className="mb-4 text-2xl font-bold text-black">Факультет не выбран</h2>
             <p className="mb-6 text-sm leading-5 text-[#64748b]">Для работы с сериями занятий необходимо сначала выбрать факультет</p>
@@ -422,9 +407,7 @@ export default function SeriesList() {
               Выбрать факультет
             </Link>
           </section>
-        </main>
-        <AppFooter />
-      </div>
+      </AppShell>
     )
   }
 
@@ -495,9 +478,7 @@ export default function SeriesList() {
   const newSeriesHref = '/schedule/series/new'
 
   return (
-    <div className="flex min-h-screen flex-col bg-white text-[#020817]">
-      <AppHeader />
-      <main className="mx-auto w-full max-w-[1120px] flex-1 px-4 pb-8">
+    <AppShell mainClassName="px-4 pb-8">
         <div className="mb-4 flex items-start justify-between gap-4 py-6">
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-2">
             <h1 className="text-2xl font-bold leading-8 text-black">Серии занятий</h1>
@@ -725,8 +706,6 @@ export default function SeriesList() {
             </div>
           )}
         </div>
-      </main>
-      <AppFooter />
-    </div>
+    </AppShell>
   )
 }

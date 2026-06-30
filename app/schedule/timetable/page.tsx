@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import AppHeader from '@/components/AppHeader'
+import AppShell from '@/components/AppShell'
 import FacultyPicker from '@/components/modals/FacultyPicker'
 import { Faculty } from '@/app/groups/actions'
 import { loadFacultyFromSession, saveFacultyToSession, type SelectedFaculty } from '@/lib/facultySession'
@@ -22,15 +22,6 @@ function semestrLabel(s: Semestr): string {
 function uniqueSorted(values: string[]): string[] {
   return Array.from(new Set(values.filter(Boolean))).sort((a, b) => b.localeCompare(a, 'ru'))
 }
-
-function AppFooter() {
-  return (
-    <footer className="mx-auto w-full max-w-[1120px] px-4 py-6 text-center text-xs leading-5 text-[#64748b]">
-      © 2025 НИВЦ МГУ имени М.В.Ломоносова
-    </footer>
-  )
-}
-
 export default function TimetableListPage() {
   const router = useRouter()
   const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
@@ -99,44 +90,35 @@ export default function TimetableListPage() {
 
   if (isLoadingFaculty) {
     return (
-      <div className="flex min-h-screen flex-col bg-white text-[#020817]">
-        <AppHeader />
-        <main className="flex flex-1 items-center justify-center px-4 py-12">
+      <AppShell mainClassName="flex items-center justify-center px-4 py-12">
           <div className="text-center">
             <div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-2 border-[#dbeafe] border-b-[#3b7fb3]"></div>
             <p className="text-sm text-[#64748b]">Загрузка...</p>
           </div>
-        </main>
-        <AppFooter />
-      </div>
+      </AppShell>
     )
   }
 
   if (!selectedFaculty) {
     return (
-      <div className="flex min-h-screen flex-col bg-white text-[#020817]">
-        <AppHeader />
-        <main className="mx-auto flex w-full max-w-[1120px] flex-1 items-center justify-center px-4 py-12">
-          <section className="w-full max-w-[448px] rounded-lg border border-[#e2e8f0] bg-white px-6 py-6 text-center shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
+      <AppShell mainClassName="flex items-center justify-center px-4 py-12">
+          <section className="app-card w-full max-w-[448px] px-6 py-6 text-center">
             <h2 className="text-2xl font-bold leading-8 text-black">Факультет не выбран</h2>
             <p className="mt-2 text-sm leading-5 text-[#64748b]">Для работы с расписаниями нужно выбрать факультет</p>
             <Link
               href="/schedule"
-              className="mt-6 inline-flex h-10 items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
+              className="app-focus-ring mt-6 inline-flex h-10 items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#326f9d]"
             >
               Выбрать факультет
             </Link>
           </section>
-        </main>
-        <AppFooter />
-      </div>
+      </AppShell>
     )
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-white text-[#020817]">
-      <AppHeader />
-      <main className="mx-auto w-full max-w-[1120px] flex-1 px-4 py-8">
+    <>
+      <AppShell mainClassName="px-4 py-8">
         <div className="mb-6 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
           <div>
             <p className="text-sm font-medium leading-5 text-[#3b7fb3]">Расписания факультета</p>
@@ -252,14 +234,13 @@ export default function TimetableListPage() {
             </div>
           )}
         </section>
-      </main>
+      </AppShell>
       <FacultyPicker
         isOpen={isFacultyModalOpen}
         onClose={() => setIsFacultyModalOpen(false)}
         onSelect={handleFacultySelect}
         selectedFacName={selectedFaculty.name}
       />
-      <AppFooter />
-    </div>
+    </>
   )
 }

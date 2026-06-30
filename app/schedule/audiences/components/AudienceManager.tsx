@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import AppHeader from '@/components/AppHeader'
+import AppShell from '@/components/AppShell'
 import {
   deleteAudienceAction,
   getAudienceDetailAction,
@@ -350,9 +350,7 @@ export default function AudienceManager() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-white text-[#020817]">
-      <AppHeader />
-      <main className="mx-auto w-full max-w-[1120px] flex-1 px-4 py-8">
+    <AppShell mainClassName="px-4 py-8">
         <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
           <div className="[&>h1:nth-of-type(2)]:hidden [&>p:nth-of-type(2)]:hidden">
             <h1 className="text-2xl font-bold">Реестр составов</h1>
@@ -615,10 +613,6 @@ export default function AudienceManager() {
             ) : null}
           </section>
         </div>
-      </main>
-      <footer className="mx-auto w-full max-w-[1120px] px-4 py-6 text-center text-xs text-[#64748b]">
-        © 2025 НИВЦ МГУ имени М.В.Ломоносова
-      </footer>
-    </div>
+    </AppShell>
   )
 }

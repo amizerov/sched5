@@ -3,7 +3,7 @@
 import { useState, useTransition, useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import AppHeader from '@/components/AppHeader'
+import AppShell from '@/components/AppShell'
 import { validateScheduleData, saveSeriesToDatabase, SeriesData, getSubjectHours, getTermDates, type SeriesTemplateSlot, type SubjectHoursData, type TermDatesResult } from '../new/actions'
 import { findExistingSeriesForTemplate, getSelectedSubPlanSummary, getTimetablesByFaculty } from '../actions'
 import { fetchActivePlans, fetchSubplans, type SubPlanRow } from '@/app/educplans/actions'
@@ -453,15 +453,6 @@ type PlacementDraft = {
   roomId: number | null
   comment: string
 }
-
-function AppFooter() {
-  return (
-    <footer className="mx-auto w-full max-w-[1120px] px-4 py-6 text-center text-xs leading-5 text-[#64748b]">
-      © 2025 НИВЦ МГУ имени М.В.Ломоносова
-    </footer>
-  )
-}
-
 const primaryButtonClassName = 'inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold leading-4 text-white shadow-sm transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-[#7fb0d4] disabled:opacity-70'
 const secondaryButtonClassName = 'inline-flex h-10 cursor-pointer items-center justify-center rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold leading-4 text-[#020817] shadow-sm transition-colors hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50'
 const dangerButtonClassName = 'inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-red-600 px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50'
@@ -1948,16 +1939,12 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
   if (isLoading) {
     return (
-      <div className="flex min-h-screen flex-col bg-white text-[#020817]">
-        <AppHeader />
-        <main className="flex flex-1 items-center justify-center px-4 py-12">
+      <AppShell mainClassName="flex items-center justify-center px-4 py-12">
           <div className="text-center">
             <div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-2 border-[#dbeafe] border-b-[#3b7fb3]"></div>
             <p className="text-sm text-[#64748b]">Загрузка...</p>
           </div>
-        </main>
-        <AppFooter />
-      </div>
+      </AppShell>
     )
   }
 
@@ -1971,9 +1958,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   const placedHours = calcPlacedHours(selectedTemplateSlots, formData.weeks, formData.startWeek, formData.skipWeeks)
 
   return (
-    <div className="flex min-h-screen flex-col bg-white text-[#020817]">
-      <AppHeader />
-      <main className="mx-auto w-full max-w-[1120px] flex-1 px-5 pb-8">
+    <>
+      <AppShell mainClassName="px-5 pb-8">
         {/* Навигация */}
         <div className="mb-4 flex items-start justify-between gap-4 pt-6 pb-3">
           <div>
@@ -2379,10 +2365,11 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
             onBackToTemplate={() => setCurrentStep('template')}
           />
         )}
+      </AppShell>
 
-        {templateSaveDialog.isOpen ? (
-          <div className="fixed inset-0 z-50 bg-black/55">
-            <div className={`${oneCWindowClassName} absolute z-10 flex flex-col overflow-hidden`} style={templateSaveWindow.windowStyle}>
+      {templateSaveDialog.isOpen ? (
+        <div className="fixed inset-0 z-50 bg-black/55">
+          <div className={`${oneCWindowClassName} absolute z-10 flex flex-col overflow-hidden`} style={templateSaveWindow.windowStyle}>
               <div
                 className={`${oneCHeaderClassName} flex items-center justify-between`}
                 onMouseDown={templateSaveWindow.handleHeaderMouseDown}
@@ -2492,14 +2479,14 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                   </>
                 )}
               </div>
-              <ResizeHandles onResizeMouseDown={templateSaveWindow.handleResizeMouseDown} />
-            </div>
+            <ResizeHandles onResizeMouseDown={templateSaveWindow.handleResizeMouseDown} />
           </div>
-        ) : null}
+        </div>
+      ) : null}
 
-        {isPlacementModalOpen && placementDraft ? (
-          <div className="fixed inset-0 z-40 bg-black/10">
-            <div className={`${oneCWindowClassName} absolute z-10 flex flex-col overflow-hidden`} style={placementWindow.windowStyle}>
+      {isPlacementModalOpen && placementDraft ? (
+        <div className="fixed inset-0 z-40 bg-black/10">
+          <div className={`${oneCWindowClassName} absolute z-10 flex flex-col overflow-hidden`} style={placementWindow.windowStyle}>
               <div
                 className={`${oneCHeaderClassName} flex items-center justify-between`}
                 onMouseDown={placementWindow.handleHeaderMouseDown}
@@ -2561,75 +2548,75 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                 <button type="button" onClick={closePlacementModal} className={secondaryButtonClassName}>Отмена</button>
                 <button type="button" onClick={savePlacementDraft} className={primaryButtonClassName}>Сохранить размещение</button>
               </div>
-              <ResizeHandles onResizeMouseDown={placementWindow.handleResizeMouseDown} />
-            </div>
+            <ResizeHandles onResizeMouseDown={placementWindow.handleResizeMouseDown} />
           </div>
-        ) : null}
+        </div>
+      ) : null}
 
-        {/* SubjectPicker */}
-        <SubjectPicker
-          isOpen={isSubjectPickerOpen}
-          onClose={() => setIsSubjectPickerOpen(false)}
-          onSelect={(subject, hours, subjectId, details) => {
-            selectSubject(subject, hours, subjectId, details);
-          }}
-          facultyId={formData.facultetId}
-          course={formData.course}
-          studyYear={formData.year}
-          semester={formData.semester}
-          typeBusinessId={formData.typeBusiness}
-          formEducId={seriesCtx.formEducId ?? undefined}
-          subPlanId={seriesCtx.subPlanId ?? undefined}
-          planId={formData.educPlanId ?? seriesCtx.educPlanId ?? undefined}
-          selectedValue={formData.subject}
-        />
+      {/* SubjectPicker */}
+      <SubjectPicker
+        isOpen={isSubjectPickerOpen}
+        onClose={() => setIsSubjectPickerOpen(false)}
+        onSelect={(subject, hours, subjectId, details) => {
+          selectSubject(subject, hours, subjectId, details);
+        }}
+        facultyId={formData.facultetId}
+        course={formData.course}
+        studyYear={formData.year}
+        semester={formData.semester}
+        typeBusinessId={formData.typeBusiness}
+        formEducId={seriesCtx.formEducId ?? undefined}
+        subPlanId={seriesCtx.subPlanId ?? undefined}
+        planId={formData.educPlanId ?? seriesCtx.educPlanId ?? undefined}
+        selectedValue={formData.subject}
+      />
 
-        {/* PrepodPicker */}
-        <PrepodPicker
-          isOpen={isPrepodPickerOpen}
-          onClose={() => setIsPrepodPickerOpen(false)}
-          onSelect={(prepod, prepodId) => {
-            // Добавляем сразу в список, если еще нет
-            if (!formData.prepods.includes(prepod)) {
-              setFormData(prev => {
-                const nextPrepods = [...prev.prepods, prepod]
-                const nextPrepodIds = [...prev.prepodIds, prepodId ?? null]
-                return {
-                  ...prev,
-                  prepods: nextPrepods,
-                  prepodIds: nextPrepodIds
-                }
-              });
-            }
-            setIsPrepodPickerOpen(false);
-          }}
-          facultyId={formData.facultetId}
-          subjectName={formData.subject}
-        />
+      {/* PrepodPicker */}
+      <PrepodPicker
+        isOpen={isPrepodPickerOpen}
+        onClose={() => setIsPrepodPickerOpen(false)}
+        onSelect={(prepod, prepodId) => {
+          // Добавляем сразу в список, если еще нет
+          if (!formData.prepods.includes(prepod)) {
+            setFormData(prev => {
+              const nextPrepods = [...prev.prepods, prepod]
+              const nextPrepodIds = [...prev.prepodIds, prepodId ?? null]
+              return {
+                ...prev,
+                prepods: nextPrepods,
+                prepodIds: nextPrepodIds
+              }
+            });
+          }
+          setIsPrepodPickerOpen(false);
+        }}
+        facultyId={formData.facultetId}
+        subjectName={formData.subject}
+      />
 
-        <AudiencePicker
-          isOpen={isAudiencePickerOpen}
-          onClose={() => setIsAudiencePickerOpen(false)}
-          selectedGroupIds={displayAudience?.groups.map((group) => group.groupId) ?? []}
-          selectedGroups={displayAudience?.groups.map((group) => ({
-            groupId: group.groupId,
-            groupName: group.groupName,
-            studentCount: group.studentCount ?? null
-          })) ?? []}
-          facultyId={formData.facultetId}
-          lessonType={formData.lessonType}
-          planId={formData.educPlanId ?? seriesCtx.educPlanId ?? undefined}
-          planName={seriesCtx.educPlanName ?? null}
-          subPlanId={seriesCtx.subPlanId ?? undefined}
-          subPlanName={seriesCtx.subPlanName ?? null}
-          numTerm={term ?? undefined}
-          yearEnter={yearEnter}
-          subjectName={formData.subject}
-          onSelect={(audience) => {
-            applyAudienceSelection(() => [audience])
-            setIsAudiencePickerOpen(false)
-          }}
-        />
+      <AudiencePicker
+        isOpen={isAudiencePickerOpen}
+        onClose={() => setIsAudiencePickerOpen(false)}
+        selectedGroupIds={displayAudience?.groups.map((group) => group.groupId) ?? []}
+        selectedGroups={displayAudience?.groups.map((group) => ({
+          groupId: group.groupId,
+          groupName: group.groupName,
+          studentCount: group.studentCount ?? null
+        })) ?? []}
+        facultyId={formData.facultetId}
+        lessonType={formData.lessonType}
+        planId={formData.educPlanId ?? seriesCtx.educPlanId ?? undefined}
+        planName={seriesCtx.educPlanName ?? null}
+        subPlanId={seriesCtx.subPlanId ?? undefined}
+        subPlanName={seriesCtx.subPlanName ?? null}
+        numTerm={term ?? undefined}
+        yearEnter={yearEnter}
+        subjectName={formData.subject}
+        onSelect={(audience) => {
+          applyAudienceSelection(() => [audience])
+          setIsAudiencePickerOpen(false)
+        }}
+      />
       {/* Модальное окно добавления/редактирования занятия */}
       <LessonPicker
         isOpen={isAddLessonPickerOpen}
@@ -2687,8 +2674,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         message={operationMessage}
         onClose={() => setOperationMessage('')}
       />
-      </main>
-      <AppFooter />
-    </div>
+    </>
   )
 }

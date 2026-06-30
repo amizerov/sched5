@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import Link from 'next/link'
-import AppHeader from '@/components/AppHeader'
+import AppShell from '@/components/AppShell'
 import FacultyPicker from '@/components/modals/FacultyPicker'
 import type { Faculty } from '@/app/groups/actions'
 import { loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
@@ -53,15 +53,6 @@ type PlanModalGeometry = {
 const PLAN_MODAL_GEOMETRY_STORAGE_KEY = 'educplans.planModal.geometry'
 const PLAN_MODAL_MIN_WIDTH = 640
 const PLAN_MODAL_MIN_HEIGHT = 420
-
-function AppFooter() {
-	return (
-		<footer className="mx-auto w-full max-w-[1120px] px-4 py-6 text-center text-xs leading-5 text-[#64748b]">
-			© 2025 НИВЦ МГУ имени М.В.Ломоносова
-		</footer>
-	)
-}
-
 function currentYearStart(): number {
 	const now = new Date()
 	const month = now.getMonth()
@@ -881,23 +872,18 @@ export default function EducPlansPage() {
 
 	if (isLoadingFaculty) {
 		return (
-			<div className="flex min-h-screen flex-col bg-white text-[#020817]">
-				<AppHeader />
-				<main className="flex flex-1 items-center justify-center px-4 py-12">
+			<AppShell mainClassName="flex items-center justify-center px-4 py-12">
 					<div className="text-center">
 						<div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-2 border-[#dbeafe] border-b-[#3b7fb3]"></div>
 						<p className="text-sm text-[#64748b]">Загрузка...</p>
 					</div>
-				</main>
-				<AppFooter />
-			</div>
+			</AppShell>
 		)
 	}
 
 	return (
-		<div className="flex min-h-screen flex-col bg-white text-[#020817]">
-			<AppHeader />
-			<main className="mx-auto w-full max-w-[1120px] flex-1 px-4 pb-8 pt-6">
+		<>
+			<AppShell mainClassName="px-4 pb-8 pt-6">
 				<div className={`${cardClassName} p-6`}>
 					<div className="mb-6 flex flex-wrap justify-between gap-4">
 						<div>
@@ -1073,8 +1059,7 @@ export default function EducPlansPage() {
 
 					</div>
 				</div>
-			</main>
-
+			</AppShell>
 			<FacultyPicker
 				isOpen={isFacultyPickerOpen}
 				onClose={() => setIsFacultyPickerOpen(false)}
@@ -1094,7 +1079,6 @@ export default function EducPlansPage() {
 				onTabChange={setActivePlanModalTab}
 				onClose={() => setIsPlanModalOpen(false)}
 			/>
-			<AppFooter />
-		</div>
+		</>
 	)
 }
