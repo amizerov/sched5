@@ -165,6 +165,11 @@ export interface SourceGroupSummary {
   subPlanId: number | null
   subPlanName: string | null
   studentCount: number | null
+  specialityName?: string | null
+  specialityCount?: number | null
+  specializationName?: string | null
+  specializationCount?: number | null
+  sourceLabel?: string | null
 }
 
 export interface SourceStudentSummary {

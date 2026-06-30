@@ -12,6 +12,11 @@ export interface GroupData {
   Year_Enter: number;
   Num_Term: number;
   Active_Students: number;
+  Speciality_Name?: string | null;
+  Speciality_Count?: number | null;
+  Specialization_Name?: string | null;
+  Specialization_Count?: number | null;
+  Source_Label?: string | null;
 }
 
 export interface GetGroupsParams {

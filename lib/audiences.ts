@@ -779,7 +779,12 @@ export async function searchSourceGroupsForSeries(args: {
       planName: group.Plan_Name ?? null,
       subPlanId: group.Sub_Plan_ID ?? null,
       subPlanName: group.Sub_Plan_Name ?? null,
-      studentCount: group.Active_Students ?? null
+      studentCount: group.Active_Students ?? null,
+      specialityName: group.Speciality_Name ?? null,
+      specialityCount: group.Speciality_Count ?? null,
+      specializationName: group.Specialization_Name ?? null,
+      specializationCount: group.Specialization_Count ?? null,
+      sourceLabel: group.Source_Label ?? null
     }))
     .filter((group) => Number.isFinite(group.groupId) && group.groupId > 0 && group.groupName)
     .sort((left, right) => {

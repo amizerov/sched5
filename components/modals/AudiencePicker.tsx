@@ -6,6 +6,14 @@ import {
   searchSeriesSourceGroupsAction
 } from '@/app/schedule/audiences/actions'
 import type { AudienceSummary, SourceGroupSummary } from '@/lib/audienceTypes'
+import {
+  oneCFooterClassName,
+  oneCHeaderClassName,
+  oneCSelectedRowClassName,
+  oneCWindowClassName,
+  ResizeHandles,
+  useWindowChrome
+} from './windowChrome'
 
 type AudiencePickerProps = {
   isOpen: boolean
@@ -21,6 +29,12 @@ type AudiencePickerProps = {
   numTerm?: number | null
   subjectName?: string | null
 }
+
+const DEFAULT_MODAL_WIDTH = 900
+const DEFAULT_MODAL_HEIGHT = 720
+const MIN_MODAL_WIDTH = 640
+const MIN_MODAL_HEIGHT = 420
+const MODAL_MARGIN = 16
 
 function pluralGroups(value: number): string {
   const abs = Math.abs(value)
@@ -57,6 +71,17 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   const [isLoading, setIsLoading] = useState(false)
   const [isCreating, setIsCreating] = useState(false)
   const [error, setError] = useState('')
+  const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
+    defaultState: {
+      x: MODAL_MARGIN,
+      y: MODAL_MARGIN,
+      width: DEFAULT_MODAL_WIDTH,
+      height: DEFAULT_MODAL_HEIGHT
+    },
+    minWidth: MIN_MODAL_WIDTH,
+    minHeight: MIN_MODAL_HEIGHT,
+    storageKey: 'audiencePickerModal'
+  })
 
   const hasContext = Boolean(
     facultyId &&
@@ -170,8 +195,14 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   return (
     <div className="fixed inset-0 z-50">
       <div className="absolute inset-0 bg-black/25" onClick={onClose} />
-      <div className="absolute left-1/2 top-1/2 z-10 flex h-[min(86vh,720px)] w-[min(96vw,900px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-[#dbe4ee] bg-white shadow-2xl">
-        <div className="flex items-start justify-between gap-4 border-b border-[#e2e8f0] bg-[#f8fafc] px-5 py-4">
+      <div
+        className={`${oneCWindowClassName} absolute z-10 flex flex-col overflow-hidden`}
+        style={windowStyle}
+      >
+        <div
+          className={`${oneCHeaderClassName} flex items-start justify-between gap-4 px-5 py-4`}
+          onMouseDown={handleHeaderMouseDown}
+        >
           <div>
             <h3 className="text-lg font-semibold text-[#020817]">Выбор набора слушателей</h3>
             <div className="mt-3 grid gap-2 text-xs text-[#475569] sm:grid-cols-2">
@@ -185,6 +216,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
           <button
             type="button"
             onClick={onClose}
+            onMouseDown={(event) => event.stopPropagation()}
             className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-xl text-[#64748b] hover:bg-[#e2e8f0] hover:text-[#020817]"
             aria-label="Закрыть"
           >
@@ -214,13 +246,13 @@ export default function AudiencePicker(props: AudiencePickerProps) {
               {!isLoading && filteredGroups.length > 0 ? (
                 <div className="overflow-hidden rounded-lg border border-[#dbe4ee]">
                   <table className="w-full border-collapse text-sm">
-                    <thead className="bg-[#f8fafc] text-left text-xs uppercase tracking-wide text-[#64748b]">
+                    <thead className="bg-[#fffdf2] text-left text-xs uppercase tracking-wide text-[#64748b]">
                       <tr>
                         <th className="w-12 px-3 py-3" />
                         <th className="px-3 py-3">Группа</th>
                         <th className="w-32 px-3 py-3 text-right">Студентов</th>
-                        <th className="px-3 py-3">Подплан</th>
-                        <th className="px-3 py-3">Источник</th>
+                        <th className="px-3 py-3">Специальность / направление</th>
+                        <th className="px-3 py-3">Специализация / профиль</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -229,7 +261,8 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                         return (
                           <tr
                             key={`${group.groupId}-${group.subPlanId ?? 'none'}`}
-                            className={`border-t border-[#e2e8f0] ${checked ? 'bg-[#eaf3fb]' : 'bg-white hover:bg-[#f8fbff]'}`}
+                            title={group.sourceLabel ?? `АИС Студент, Group_Stud #${group.groupId}`}
+                            className={`border-t border-[#e2e8f0] ${checked ? oneCSelectedRowClassName : 'bg-white hover:bg-[#fff8d9]'}`}
                           >
                             <td className="px-3 py-3 align-top">
                               <input
@@ -250,8 +283,8 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                               <div className="mt-1 text-xs text-[#64748b]">Год набора: {group.yearEnter ?? 'не указан'}</div>
                             </td>
                             <td className="px-3 py-3 text-right align-top font-semibold">{group.studentCount ?? 0}</td>
-                            <td className="px-3 py-3 align-top text-[#334155]">{group.subPlanName || 'без подплана'}</td>
-                            <td className="px-3 py-3 align-top text-xs text-[#64748b]">АИС Студент, Group_Stud #{group.groupId}</td>
+                            <td className="px-3 py-3 align-top text-[#334155]">{group.specialityName || '—'}</td>
+                            <td className="px-3 py-3 align-top text-[#334155]">{group.specializationName || '—'}</td>
                           </tr>
                         )
                       })}
@@ -261,7 +294,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
               ) : null}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#e2e8f0] bg-[#f8fafc] px-5 py-4">
+            <div className={`${oneCFooterClassName} flex flex-wrap items-center justify-between gap-3 px-5 py-4`}>
               <div className="text-sm text-[#334155]">
                 Выбрано: <strong>{selectedGroups.length}</strong> {pluralGroups(selectedGroups.length)}, <strong>{selectedStudentCount}</strong> студентов
               </div>
@@ -276,6 +309,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
             </div>
           </>
         )}
+        <ResizeHandles onResizeMouseDown={handleResizeMouseDown} />
       </div>
     </div>
   )

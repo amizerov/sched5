@@ -13,6 +13,14 @@ import SubjectPicker, { type SubjectSelectionDetails } from '@/components/modals
 import PrepodPicker from '@/components/modals/PrepodPicker'
 import AudiencePicker from '@/components/modals/AudiencePicker'
 import LessonPicker, { LessonData } from '@/components/modals/LessonPicker'
+import {
+  oneCFooterClassName,
+  oneCHeaderClassName,
+  oneCPanelClassName,
+  oneCWindowClassName,
+  ResizeHandles,
+  useWindowChrome
+} from '@/components/modals/windowChrome'
 import Alert from '@/components/Alert'
 import { ValidationErrorCloud, OperationMessageCloud } from '@/components/InfoCloud'
 import LessonsTable, { LessonRecord } from './LessonsTable'
@@ -496,6 +504,18 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     manualCount: 0,
     totalCount: 0,
     confirmOverwrite: false
+  })
+  const templateSaveWindow = useWindowChrome({
+    defaultState: { x: 580, y: 250, width: 610, height: 300 },
+    minWidth: 560,
+    minHeight: 260,
+    storageKey: 'seriesTemplateSaveDialog'
+  })
+  const placementWindow = useWindowChrome({
+    defaultState: { x: 560, y: 170, width: 720, height: 560 },
+    minWidth: 620,
+    minHeight: 460,
+    storageKey: 'seriesPlacementDialog'
   })
   
   const [formData, setFormData] = useState<ScheduleFormData>({
@@ -2368,20 +2388,28 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         )}
 
         {templateSaveDialog.isOpen ? (
-          <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-4 pt-[168px]">
-            <div className="relative w-full max-w-[570px] rounded-lg bg-white px-7 pb-7 pt-8 shadow-[0_22px_60px_rgba(15,23,42,0.28)]">
-              <button
-                type="button"
-                onClick={closeTemplateSaveDialog}
-                className="absolute right-5 top-5 flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-2xl leading-none text-[#64748b] transition-colors hover:bg-[#f1f5f9] hover:text-[#020817]"
-                aria-label="Закрыть"
+          <div className="fixed inset-0 z-50 bg-black/55">
+            <div className={`${oneCWindowClassName} absolute z-10 flex flex-col overflow-hidden`} style={templateSaveWindow.windowStyle}>
+              <div
+                className={`${oneCHeaderClassName} flex items-center justify-between`}
+                onMouseDown={templateSaveWindow.handleHeaderMouseDown}
               >
-                ×
-              </button>
+                <h2 className="truncate text-lg font-semibold text-[#111827]">
+                  {templateSaveDialog.confirmOverwrite ? 'Перезаписать занятия шаблоном?' : 'Сохранить изменения в серии?'}
+                </h2>
+                <button
+                  type="button"
+                  onClick={closeTemplateSaveDialog}
+                  className="flex h-7 w-7 cursor-pointer items-center justify-center text-xl font-bold text-[#475569] hover:bg-[#ece7cf] hover:text-[#111827]"
+                  aria-label="Закрыть"
+                >
+                  ×
+                </button>
+              </div>
 
-              <div className="flex gap-5">
-                <div className="mt-1 flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#e8f3ff]">
-                  <div className="relative flex h-9 w-9 items-center justify-center rounded-full bg-[#d9edff] text-[#2f82c9]">
+              <div className="flex min-h-0 flex-1 gap-5 overflow-y-auto px-7 py-6">
+                <div className="mt-1 flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#fff3bd]">
+                  <div className="relative flex h-9 w-9 items-center justify-center rounded-full bg-[#e8f3ff] text-[#2f82c9]">
                     <svg
                       viewBox="0 0 24 24"
                       className="h-6 w-6"
@@ -2401,11 +2429,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                   </div>
                 </div>
 
-                <div className="min-w-0 flex-1 pr-7">
-                  <h2 className="text-[20px] font-bold leading-7 text-[#111827]">
-                    {templateSaveDialog.confirmOverwrite ? 'Перезаписать занятия шаблоном?' : 'Сохранить изменения в серии?'}
-                  </h2>
-                  <div className="mt-4 text-[14px] leading-6 text-[#475569]">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[14px] leading-6 text-[#475569]">
                     {templateSaveDialog.confirmOverwrite ? (
                       <p>
                         Будут перезаписаны преподаватели, аудитории, составы, даты, время и параметры всех занятий серии.
@@ -2422,7 +2447,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                 </div>
               </div>
 
-              <div className="mt-8 grid grid-cols-[92px_minmax(190px,1fr)_minmax(170px,1fr)] gap-3">
+              <div className={`${oneCFooterClassName} grid grid-cols-[92px_minmax(190px,1fr)_minmax(170px,1fr)] gap-3 px-6 py-4`}>
                 <button
                   type="button"
                   onClick={closeTemplateSaveDialog}
@@ -2474,23 +2499,27 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                   </>
                 )}
               </div>
+              <ResizeHandles onResizeMouseDown={templateSaveWindow.handleResizeMouseDown} />
             </div>
           </div>
         ) : null}
 
         {isPlacementModalOpen && placementDraft ? (
-          <div className="fixed inset-0 z-40 flex items-start justify-center bg-black/10 px-4 py-20">
-            <div className="w-full max-w-[720px] overflow-hidden rounded-lg border border-[#e2e8f0] bg-white shadow-xl">
-              <div className="flex items-center justify-between border-b border-[#e2e8f0] bg-[#f8fafc] px-4 py-3">
+          <div className="fixed inset-0 z-40 bg-black/10">
+            <div className={`${oneCWindowClassName} absolute z-10 flex flex-col overflow-hidden`} style={placementWindow.windowStyle}>
+              <div
+                className={`${oneCHeaderClassName} flex items-center justify-between`}
+                onMouseDown={placementWindow.handleHeaderMouseDown}
+              >
                 <h2 className="text-lg font-semibold text-[#020817]">Занятие в расписании</h2>
-                <button type="button" onClick={closePlacementModal} className="text-xl font-semibold text-[#64748b] hover:text-[#020817]">×</button>
+                <button type="button" onClick={closePlacementModal} className="flex h-7 w-7 cursor-pointer items-center justify-center text-xl font-bold text-[#475569] hover:bg-[#ece7cf] hover:text-[#111827]">×</button>
               </div>
-              <div className="space-y-4 p-4">
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
                 <div className="grid grid-cols-2 gap-2 text-sm md:grid-cols-4">
-                  <div className="rounded-md bg-[#f8fafc] px-2 py-1"><span className="text-[#64748b]">Предмет:</span> <strong>{formData.subject || '—'}</strong></div>
-                  <div className="rounded-md bg-[#f8fafc] px-2 py-1"><span className="text-[#64748b]">Тип:</span> <strong>{formData.lessonType || '—'}</strong></div>
-                  <div className="rounded-md bg-[#f8fafc] px-2 py-1"><span className="text-[#64748b]">День:</span> <strong>{['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'][placementDraft.day]}</strong></div>
-                  <div className="rounded-md bg-[#f8fafc] px-2 py-1"><span className="text-[#64748b]">Пара:</span> <strong>{placementDraft.slot + 1}</strong></div>
+                  <div className={`${oneCPanelClassName} rounded-sm px-2 py-1`}><span className="text-[#64748b]">Предмет:</span> <strong>{formData.subject || '—'}</strong></div>
+                  <div className={`${oneCPanelClassName} rounded-sm px-2 py-1`}><span className="text-[#64748b]">Тип:</span> <strong>{formData.lessonType || '—'}</strong></div>
+                  <div className={`${oneCPanelClassName} rounded-sm px-2 py-1`}><span className="text-[#64748b]">День:</span> <strong>{['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'][placementDraft.day]}</strong></div>
+                  <div className={`${oneCPanelClassName} rounded-sm px-2 py-1`}><span className="text-[#64748b]">Пара:</span> <strong>{placementDraft.slot + 1}</strong></div>
                 </div>
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                   <label className="text-sm font-semibold text-[#020817]">Неделя начала
@@ -2521,10 +2550,11 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                   <textarea value={placementDraft.comment} onChange={(event) => setPlacementDraft((current) => current ? { ...current, comment: event.target.value } : current)} className="mt-1 min-h-[72px] w-full rounded-md border border-[#cbd5e1] px-2 py-1.5 font-normal" />
                 </label>
               </div>
-              <div className="flex justify-end gap-2 border-t border-[#e2e8f0] bg-[#f8fafc] px-4 py-3">
+              <div className={`${oneCFooterClassName} flex justify-end gap-2 px-4 py-3`}>
                 <button type="button" onClick={closePlacementModal} className={secondaryButtonClassName}>Отмена</button>
                 <button type="button" onClick={savePlacementDraft} className={primaryButtonClassName}>Сохранить размещение</button>
               </div>
+              <ResizeHandles onResizeMouseDown={placementWindow.handleResizeMouseDown} />
             </div>
           </div>
         ) : null}

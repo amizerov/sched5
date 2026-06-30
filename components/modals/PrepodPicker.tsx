@@ -1,7 +1,15 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useEffect, useState } from 'react';
 import { getTeachers1, getTeachers2, getTeachers3, TeacherDisplay } from '@/lib/teachers';
+import {
+  oneCFooterClassName,
+  oneCHeaderClassName,
+  oneCSelectedRowClassName,
+  oneCWindowClassName,
+  ResizeHandles,
+  useWindowChrome
+} from './windowChrome';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 type SortCol = 'name' | 'years' | 'last'
@@ -56,7 +64,7 @@ function SortHeader({
       col === c ? 'text-blue-600' : 'text-gray-500'
     }`
   return (
-    <div className="grid grid-cols-[1fr_64px_106px] border-b border-gray-200 bg-gray-50 px-1 shrink-0">
+    <div className="grid grid-cols-[1fr_64px_106px] shrink-0 border-b border-[#d6dbe2] bg-[#fffdf2] px-1">
       <button type="button" onClick={() => onSort('name')} className={`${btnCls('name')} px-2 justify-start`}>
         ФИО <SortIcon active={col === 'name'} dir={dir} />
       </button>
@@ -87,8 +95,8 @@ function TeacherRow({
       onClick={onSelect}
       className={`w-full text-left grid grid-cols-[1fr_64px_106px] items-start border-l-4 transition-colors duration-100 ${
         isSelected
-          ? 'bg-blue-50 border-blue-500'
-          : 'hover:bg-gray-50 border-transparent hover:border-gray-200'
+          ? `${oneCSelectedRowClassName} border-[#d8a600]`
+          : 'border-transparent hover:border-[#ead27a] hover:bg-[#fff8d9]'
       }`}
     >
       {/* Колонка ФИО + должность */}
@@ -226,11 +234,12 @@ export default function PrepodPicker({
   facultyId,
   subjectName,
 }: PrepodPickerProps) {
-  const [win, setWin] = useState<WindowState>(DEFAULT_WIN)
-  const [isDragging, setIsDragging] = useState(false)
-  const [isResizing, setIsResizing] = useState(false)
-  const [dragStart, setDragStart] = useState({ x: 0, y: 0 })
-  const [resizeStart, setResizeStart] = useState({ x: 0, y: 0, width: 0, height: 0 })
+  const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
+    defaultState: DEFAULT_WIN,
+    minWidth: 360,
+    minHeight: 250,
+    storageKey: STORAGE_KEY
+  })
   const [search, setSearch] = useState('')
   const [customInput, setCustomInput] = useState('')
   const [sortCol, setSortCol] = useState<SortCol>('name')
@@ -240,24 +249,10 @@ export default function PrepodPicker({
   const [s2, setS2] = useState<SectionState>({ teachers: [], loading: false, loaded: false, open: false })
   const [s3, setS3] = useState<SectionState>({ teachers: [], loading: false, loaded: false, open: false })
 
-  const headerRef = useRef<HTMLDivElement>(null)
-
   const handleSort = (c: SortCol) => {
     if (sortCol === c) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))
     else { setSortCol(c); setSortDir('asc') }
   }
-
-  // Restore window position
-  useEffect(() => {
-    const saved = localStorage.getItem(STORAGE_KEY)
-    if (saved) {
-      try { setWin({ ...DEFAULT_WIN, ...JSON.parse(saved) }) } catch {}
-    }
-  }, [])
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(win))
-  }, [win])
 
   // Load section 1 on open
   useEffect(() => {
@@ -275,45 +270,6 @@ export default function PrepodPicker({
       .then((data) => setS1({ teachers: data, loading: false, loaded: true, open: true }))
       .catch(() => setS1({ teachers: [], loading: false, loaded: true, open: true }))
   }, [isOpen, facultyId, subjectName])
-
-  // Drag
-  const handleHeaderMouseDown = (e: React.MouseEvent) => {
-    if (headerRef.current?.contains(e.target as Node)) {
-      setIsDragging(true)
-      setDragStart({ x: e.clientX - win.x, y: e.clientY - win.y })
-    }
-  }
-
-  // Resize
-  const handleResizeMouseDown = (e: React.MouseEvent) => {
-    e.stopPropagation()
-    setIsResizing(true)
-    setResizeStart({ x: e.clientX, y: e.clientY, width: win.width, height: win.height })
-  }
-
-  useEffect(() => {
-    if (!isDragging && !isResizing) return
-    const onMove = (e: MouseEvent) => {
-      if (isDragging) {
-        setWin((prev) => ({
-          ...prev,
-          x: Math.max(0, Math.min(window.innerWidth - prev.width, e.clientX - dragStart.x)),
-          y: Math.max(0, Math.min(window.innerHeight - prev.height, e.clientY - dragStart.y)),
-        }))
-      }
-      if (isResizing) {
-        setWin((prev) => ({
-          ...prev,
-          width: Math.max(360, resizeStart.width + (e.clientX - resizeStart.x)),
-          height: Math.max(250, resizeStart.height + (e.clientY - resizeStart.y)),
-        }))
-      }
-    }
-    const onUp = () => { setIsDragging(false); setIsResizing(false) }
-    document.addEventListener('mousemove', onMove)
-    document.addEventListener('mouseup', onUp)
-    return () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp) }
-  }, [isDragging, isResizing, dragStart, resizeStart])
 
   // Escape
   useEffect(() => {
@@ -358,35 +314,34 @@ export default function PrepodPicker({
     <div className="fixed inset-0 z-50">
       <div className="absolute inset-0" onClick={onClose} />
       <div
-        className="bg-white rounded-lg shadow-xl border border-gray-200 flex flex-col absolute z-10 select-none"
-        style={{ left: win.x, top: win.y, width: win.width, height: win.height, minWidth: 360, minHeight: 250 }}
+        className={`${oneCWindowClassName} absolute z-10 flex flex-col select-none`}
+        style={windowStyle}
       >
         {/* Заголовок */}
         <div
-          ref={headerRef}
-          className="px-4 py-3 bg-gray-100 border-b border-gray-200 rounded-t-lg cursor-move flex justify-between items-center shrink-0"
+          className={`${oneCHeaderClassName} flex shrink-0 items-center justify-between`}
           onMouseDown={handleHeaderMouseDown}
         >
-          <h3 className="text-base font-medium text-gray-800 truncate">
+          <h3 className="truncate text-base font-semibold text-[#111827]">
             {subjectName ? `Преподаватели по ${subjectName}` : 'Выберите преподавателя'}
           </h3>
           <button
             type="button"
             onClick={onClose}
-            className="text-gray-500 hover:text-gray-700 text-xl font-bold w-6 h-6 flex items-center justify-center cursor-pointer"
+            className="flex h-7 w-7 cursor-pointer items-center justify-center text-xl font-bold text-[#475569] hover:bg-[#ece7cf] hover:text-[#111827]"
           >
             ×
           </button>
         </div>
 
         {/* Поиск */}
-        <div className="px-3 py-2 border-b border-gray-100 shrink-0">
+        <div className="shrink-0 border-b border-[#d6dbe2] bg-[#fffdf2] px-3 py-2">
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Поиск преподавателя..."
-            className="w-full border border-gray-300 rounded px-3 py-1.5 text-sm focus:outline-none focus:border-blue-400"
+            className="w-full rounded-sm border border-[#aeb8c4] px-3 py-1.5 text-sm focus:border-[#d8a600] focus:outline-none focus:ring-1 focus:ring-[#f3d36b]"
           />
         </div>
 
@@ -440,7 +395,7 @@ export default function PrepodPicker({
         </div>
 
         {/* Ручной ввод */}
-        <div className="border-t border-gray-200 px-3 py-2 shrink-0">
+        <div className={`${oneCFooterClassName} shrink-0 px-3 py-2`}>
           <input
             type="text"
             value={customInput}
@@ -452,15 +407,11 @@ export default function PrepodPicker({
               }
             }}
             placeholder="Или введите ФИО преподавателя (Enter)"
-            className="w-full border border-gray-200 rounded px-2 py-1.5 text-sm focus:outline-none focus:border-blue-400 text-gray-600"
+            className="w-full rounded-sm border border-[#cbd5e1] px-2 py-1.5 text-sm text-gray-600 focus:border-[#d8a600] focus:outline-none focus:ring-1 focus:ring-[#f3d36b]"
           />
         </div>
 
-        {/* Ресайз */}
-        <div
-          className="absolute bottom-0 right-0 w-4 h-4 cursor-se-resize"
-          onMouseDown={handleResizeMouseDown}
-        />
+        <ResizeHandles onResizeMouseDown={handleResizeMouseDown} />
       </div>
     </div>
   )
