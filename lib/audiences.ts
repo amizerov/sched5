@@ -1,7 +1,7 @@
 'use server'
 
 import { getDbPool, sql } from './db'
-import { getGroupsBySubject } from './groups'
+import { getGroupsBySubject, getStudentGroupsForSubplan } from './groups'
 import type {
   AudienceCheckSummary,
   AudienceGroupSeed,
@@ -19,6 +19,7 @@ import type {
   AudienceUpsertInput,
   CreateAudienceFromGroupInput,
   CreateAudienceFromGroupsInput,
+  CreateAudienceFromSourceGroupsInput,
   CreateAudienceManualInput,
   SourceGroupSummary,
   SourceStudentSummary
@@ -93,6 +94,17 @@ function parseNumericArray(values: Array<number | string | null | undefined> | n
         .filter((value) => Number.isFinite(value) && value > 0)
     )
   )
+}
+
+function buildStudentLabel(row: any): { label: string; fullName: string | null; studiesNum: string | null } {
+  const fullName = typeof row.full_name === 'string' && row.full_name.trim() ? row.full_name.trim() : null
+  const studiesNum = typeof row.studies_num === 'string' && row.studies_num.trim() ? row.studies_num.trim() : null
+  const baseLabel = fullName ?? `Студент #${row.student_id}`
+  return {
+    label: studiesNum ? `${baseLabel} (${studiesNum})` : baseLabel,
+    fullName,
+    studiesNum
+  }
 }
 
 async function hasAudienceTables(): Promise<boolean> {
@@ -198,10 +210,27 @@ async function getAudienceGroupBindings(executor: DbExecutor, audienceId: number
         WHERE ap.parent_audience_id = @audience_id
           AND child.base_group_id IS NOT NULL
       ),
+      source_groups AS (
+        SELECT
+          TRY_CAST(src.source_key AS INT) AS group_id,
+          COALESCE(gs.Group_Name, src.source_key) AS group_name,
+          a.faculty_id AS faculty_id
+        FROM ${MSU_SCHED}.AudienceSource src
+        JOIN ${MSU_SCHED}.Audience a ON a.id = src.audience_id
+        LEFT JOIN dbo.Group_Stud gs
+          ON gs.PrK_Group_Stud = TRY_CAST(src.source_key AS INT)
+         AND (gs.Nfirm = a.faculty_id OR a.faculty_id IS NULL)
+        WHERE src.audience_id = @audience_id
+          AND src.source_system = N'newstud'
+          AND src.source_entity = N'group'
+          AND TRY_CAST(src.source_key AS INT) IS NOT NULL
+      ),
       all_groups AS (
         SELECT * FROM direct_groups
         UNION ALL
         SELECT * FROM child_groups
+        UNION ALL
+        SELECT * FROM source_groups
       ),
       latest_status AS (
         SELECT
@@ -532,10 +561,17 @@ async function getAudienceByIdFromExecutor(executor: DbExecutor, audienceId: num
         am.valid_to,
         am.created_at,
         am.updated_at,
+        en.Studies_Num AS studies_num,
+        NULLIF(LTRIM(RTRIM(CONCAT(
+          LTRIM(RTRIM(p.Family)), N' ',
+          LTRIM(RTRIM(p.First_Name)), N' ',
+          LTRIM(RTRIM(COALESCE(p.Second_Name, N'')))
+        ))), N'') AS full_name,
         gs.PrK_Group_Stud AS group_id,
         gs.Group_Name AS group_name
       FROM ${MSU_SCHED}.AudienceMember am
       LEFT JOIN dbo.Entrant en ON en.PrK_Entrant = am.student_id
+      LEFT JOIN dbo.Person p ON p.PrK_Person = en.FK_Person
       LEFT JOIN dbo.Group_Stud gs ON gs.PrK_Group_Stud = en.FK_Group_Stud AND gs.Owner = en.Owner_Group AND gs.Nfirm = en.NFirm
       WHERE am.audience_id = @audience_id
       ORDER BY am.id
@@ -559,21 +595,26 @@ async function getAudienceByIdFromExecutor(executor: DbExecutor, audienceId: num
       ORDER BY COALESCE(ap.sort_order, 2147483647), ap.id
     `)
 
-  const members: AudienceMemberSummary[] = (membersResult.recordset || []).map((row: any) => ({
-    id: Number(row.id),
-    audienceId: Number(row.audience_id),
-    studentId: Number(row.student_id),
-    entrantId: Number(row.student_id),
-    label: `Студент #${row.student_id}`,
-    membershipType: typeof row.membership_type === 'string' && row.membership_type.trim() ? row.membership_type.trim() : null,
-    validFrom: toIsoDateTime(row.valid_from),
-    validTo: toIsoDateTime(row.valid_to),
-    createdAt: toIsoDateTime(row.created_at),
-    updatedAt: toIsoDateTime(row.updated_at),
-    sourceGroupId: row.group_id == null ? null : Number(row.group_id),
-    sourceGroupName: typeof row.group_name === 'string' && row.group_name.trim() ? row.group_name.trim() : null,
-    isManual: String(row.membership_type ?? '').trim().toLowerCase() !== 'source_group'
-  }))
+  const members: AudienceMemberSummary[] = (membersResult.recordset || []).map((row: any) => {
+    const studentLabel = buildStudentLabel(row)
+    return {
+      id: Number(row.id),
+      audienceId: Number(row.audience_id),
+      studentId: Number(row.student_id),
+      entrantId: Number(row.student_id),
+      label: studentLabel.label,
+      studiesNum: studentLabel.studiesNum,
+      fullName: studentLabel.fullName,
+      membershipType: typeof row.membership_type === 'string' && row.membership_type.trim() ? row.membership_type.trim() : null,
+      validFrom: toIsoDateTime(row.valid_from),
+      validTo: toIsoDateTime(row.valid_to),
+      createdAt: toIsoDateTime(row.created_at),
+      updatedAt: toIsoDateTime(row.updated_at),
+      sourceGroupId: row.group_id == null ? null : Number(row.group_id),
+      sourceGroupName: typeof row.group_name === 'string' && row.group_name.trim() ? row.group_name.trim() : null,
+      isManual: String(row.membership_type ?? '').trim().toLowerCase() !== 'source_group'
+    }
+  })
 
   const parts: AudiencePartSummary[] = (partsResult.recordset || []).map((row: any) => ({
     id: Number(row.id),
@@ -693,6 +734,61 @@ export async function searchSourceGroups(args: {
   }))
 }
 
+export async function searchSourceGroupsForSeries(args: {
+  facultyId: number
+  planId?: number | null
+  subPlanId?: number | null
+  yearEnter?: number | null
+  numTerm?: number | null
+}): Promise<SourceGroupSummary[]> {
+  const facultyId = Number(args.facultyId)
+  const planId = Number(args.planId)
+  const subPlanId = Number(args.subPlanId)
+  const yearEnter = Number(args.yearEnter)
+
+  if (
+    !Number.isFinite(facultyId) ||
+    facultyId <= 0 ||
+    !Number.isFinite(planId) ||
+    planId <= 0 ||
+    !Number.isFinite(subPlanId) ||
+    subPlanId <= 0 ||
+    !Number.isFinite(yearEnter) ||
+    yearEnter <= 0
+  ) {
+    return []
+  }
+
+  const groupsResult = await getStudentGroupsForSubplan({
+    facultyId,
+    planId,
+    subPlanId,
+    yearEnter,
+    onlyActive: false
+  })
+
+  if (!groupsResult.success || !Array.isArray(groupsResult.groups)) return []
+
+  return groupsResult.groups
+    .map((group) => ({
+      groupId: Number(group.Group_ID),
+      groupName: String(group.Group_Name ?? '').trim(),
+      facultyId,
+      yearEnter: group.Year_Enter ?? null,
+      planId: group.Plan_ID ?? null,
+      planName: group.Plan_Name ?? null,
+      subPlanId: group.Sub_Plan_ID ?? null,
+      subPlanName: group.Sub_Plan_Name ?? null,
+      studentCount: group.Active_Students ?? null
+    }))
+    .filter((group) => Number.isFinite(group.groupId) && group.groupId > 0 && group.groupName)
+    .sort((left, right) => {
+      const nameDelta = left.groupName.localeCompare(right.groupName, 'ru')
+      if (nameDelta !== 0) return nameDelta
+      return (right.studentCount ?? 0) - (left.studentCount ?? 0)
+    })
+}
+
 export async function getSourceGroupStudents(args: {
   facultyId: number
   groupId: number
@@ -720,9 +816,16 @@ export async function getSourceGroupStudents(args: {
       )
       SELECT
         en.PrK_Entrant AS student_id,
+        en.Studies_Num AS studies_num,
+        NULLIF(LTRIM(RTRIM(CONCAT(
+          LTRIM(RTRIM(p.Family)), N' ',
+          LTRIM(RTRIM(p.First_Name)), N' ',
+          LTRIM(RTRIM(COALESCE(p.Second_Name, N'')))
+        ))), N'') AS full_name,
         gs.PrK_Group_Stud AS group_id,
         gs.Group_Name AS group_name
       FROM dbo.Entrant en
+      JOIN dbo.Person p ON p.PrK_Person = en.FK_Person
       JOIN dbo.Group_Stud gs ON gs.PrK_Group_Stud = en.FK_Group_Stud AND gs.Owner = en.Owner_Group AND gs.Nfirm = en.NFirm
       LEFT JOIN latest_status ls ON ls.FK_Entrant = en.PrK_Entrant AND ls.rn = 1
       WHERE en.NFirm = @Nfirm
@@ -731,13 +834,92 @@ export async function getSourceGroupStudents(args: {
       ORDER BY en.PrK_Entrant
     `)
 
-  return (result.recordset || []).map((row: any) => ({
-    studentId: Number(row.student_id),
-    entrantId: Number(row.student_id),
-    label: `Студент #${row.student_id}`,
-    groupId: Number(row.group_id),
-    groupName: String(row.group_name ?? '').trim()
-  }))
+  return (result.recordset || []).map((row: any) => {
+    const studentLabel = buildStudentLabel(row)
+    return {
+      studentId: Number(row.student_id),
+      entrantId: Number(row.student_id),
+      label: studentLabel.label,
+      studiesNum: studentLabel.studiesNum,
+      fullName: studentLabel.fullName,
+      groupId: Number(row.group_id),
+      groupName: String(row.group_name ?? '').trim()
+    }
+  })
+}
+
+export async function searchEligibleStudentsForAudienceSource(args: {
+  facultyId: number
+  query?: string | null
+  groupId?: number | null
+  limit?: number | null
+}): Promise<SourceStudentSummary[]> {
+  const facultyId = Number(args.facultyId)
+  if (!Number.isFinite(facultyId) || facultyId <= 0) return []
+
+  const groupId = normalizeOptionalId(args.groupId)
+  const query = String(args.query ?? '').trim()
+  const limit = Number.isFinite(Number(args.limit)) && Number(args.limit) > 0 ? Math.min(200, Number(args.limit)) : 100
+
+  const pool = await getDbPool()
+  const result = await pool.request()
+    .input('Nfirm', sql.Int, facultyId)
+    .input('Group_ID', sql.Int, groupId)
+    .input('Query', sql.NVarChar(160), query || null)
+    .input('Limit', sql.Int, limit)
+    .query(`
+      WITH latest_status AS (
+        SELECT
+          s.FK_Entrant,
+          s.NFirm,
+          s.FK_Status_Type,
+          ROW_NUMBER() OVER (
+            PARTITION BY s.FK_Entrant
+            ORDER BY s.Status_Date DESC, s.PrK_Status DESC
+          ) AS rn
+        FROM dbo.Status s
+        WHERE s.NFirm = @Nfirm
+      )
+      SELECT TOP (@Limit)
+        en.PrK_Entrant AS student_id,
+        en.Studies_Num AS studies_num,
+        NULLIF(LTRIM(RTRIM(CONCAT(
+          LTRIM(RTRIM(p.Family)), N' ',
+          LTRIM(RTRIM(p.First_Name)), N' ',
+          LTRIM(RTRIM(COALESCE(p.Second_Name, N'')))
+        ))), N'') AS full_name,
+        gs.PrK_Group_Stud AS group_id,
+        gs.Group_Name AS group_name
+      FROM dbo.Entrant en
+      JOIN dbo.Person p ON p.PrK_Person = en.FK_Person
+      JOIN dbo.Group_Stud gs ON gs.PrK_Group_Stud = en.FK_Group_Stud AND gs.Owner = en.Owner_Group AND gs.Nfirm = en.NFirm
+      LEFT JOIN latest_status ls ON ls.FK_Entrant = en.PrK_Entrant AND ls.rn = 1
+      WHERE en.NFirm = @Nfirm
+        AND (@Group_ID IS NULL OR gs.PrK_Group_Stud = @Group_ID)
+        AND (ls.FK_Status_Type IN (1,2,3,4,5,9) OR ls.FK_Status_Type IS NULL)
+        AND (
+          @Query IS NULL
+          OR p.Family LIKE N'%' + @Query + N'%'
+          OR p.First_Name LIKE N'%' + @Query + N'%'
+          OR p.Second_Name LIKE N'%' + @Query + N'%'
+          OR en.Studies_Num LIKE N'%' + @Query + N'%'
+          OR gs.Group_Name LIKE N'%' + @Query + N'%'
+        )
+      ORDER BY p.Family, p.First_Name, p.Second_Name, en.PrK_Entrant
+    `)
+
+  return (result.recordset || []).map((row: any) => {
+    const studentLabel = buildStudentLabel(row)
+    return {
+      studentId: Number(row.student_id),
+      entrantId: Number(row.student_id),
+      label: studentLabel.label,
+      studiesNum: studentLabel.studiesNum,
+      fullName: studentLabel.fullName,
+      groupId: Number(row.group_id),
+      groupName: String(row.group_name ?? '').trim()
+    }
+  })
 }
 
 export async function listAudiences(args?: {
@@ -927,7 +1109,7 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
       transaction,
       persistedId,
       type === 'stream' || type === 'virtual' ? memberIds : memberIds,
-      type === 'group' ? 'source_group' : 'manual'
+      sourceSystem === 'newstud' || type === 'group' ? 'source_group' : 'manual'
     )
     await replaceAudienceParts(transaction, persistedId, partAudienceIds)
     await replaceAudienceSources(transaction, persistedId, input, sourceSystem, externalId)
@@ -1126,6 +1308,147 @@ export async function createAudienceFromGroups(input: CreateAudienceFromGroupsIn
     partAudienceIds: uniqueChildren
   })
 
+  return detail
+}
+
+async function findAudienceByExactSourceGroups(facultyId: number, groupIds: number[]): Promise<number | null> {
+  if (!groupIds.length) return null
+
+  const pool = await getDbPool()
+  const result = await pool.request()
+    .input('faculty_id', sql.Int, facultyId)
+    .input('group_ids', sql.NVarChar(sql.MAX), groupIds.join(','))
+    .input('group_count', sql.Int, groupIds.length)
+    .query(`
+      WITH desired AS (
+        SELECT DISTINCT TRY_CAST([value] AS INT) AS group_id
+        FROM STRING_SPLIT(@group_ids, ',')
+        WHERE TRY_CAST([value] AS INT) IS NOT NULL
+      ),
+      matched AS (
+        SELECT src.audience_id
+        FROM ${MSU_SCHED}.AudienceSource src
+        JOIN ${MSU_SCHED}.Audience a ON a.id = src.audience_id
+        JOIN desired d ON d.group_id = TRY_CAST(src.source_key AS INT)
+        WHERE src.source_system = N'newstud'
+          AND src.source_entity = N'group'
+          AND (a.faculty_id = @faculty_id OR a.faculty_id IS NULL)
+        GROUP BY src.audience_id
+        HAVING COUNT(DISTINCT TRY_CAST(src.source_key AS INT)) = @group_count
+          AND NOT EXISTS (
+            SELECT 1
+            FROM ${MSU_SCHED}.AudienceSource other_src
+            WHERE other_src.audience_id = src.audience_id
+              AND other_src.source_system = N'newstud'
+              AND other_src.source_entity = N'group'
+              AND (
+                TRY_CAST(other_src.source_key AS INT) IS NULL
+                OR TRY_CAST(other_src.source_key AS INT) NOT IN (SELECT group_id FROM desired)
+              )
+          )
+      )
+      SELECT TOP 1 a.id
+      FROM matched m
+      JOIN ${MSU_SCHED}.Audience a ON a.id = m.audience_id
+      ORDER BY a.updated_at DESC, a.id DESC
+    `)
+
+  const id = Number(result.recordset?.[0]?.id)
+  return Number.isFinite(id) && id > 0 ? id : null
+}
+
+async function replaceAudienceGroupSources(audienceId: number, groupIds: number[]): Promise<void> {
+  const uniqueGroupIds = Array.from(new Set(groupIds.filter((id) => Number.isFinite(id) && id > 0)))
+  const pool = await getDbPool()
+  const transaction = new sql.Transaction(pool)
+  await transaction.begin()
+
+  try {
+    await requestOf(transaction)
+      .input('audience_id', sql.Int, audienceId)
+      .query(`DELETE FROM ${MSU_SCHED}.AudienceSource WHERE audience_id = @audience_id`)
+
+    for (const groupId of uniqueGroupIds) {
+      await requestOf(transaction)
+        .input('audience_id', sql.Int, audienceId)
+        .input('source_key', sql.NVarChar(120), String(groupId))
+        .query(`
+          INSERT INTO ${MSU_SCHED}.AudienceSource (audience_id, source_system, source_entity, source_key, last_sync_at)
+          VALUES (@audience_id, N'newstud', N'group', @source_key, SYSUTCDATETIME())
+        `)
+    }
+
+    await transaction.commit()
+  } catch (error) {
+    await transaction.rollback()
+    throw error
+  }
+}
+
+export async function createAudienceFromSourceGroups(input: CreateAudienceFromSourceGroupsInput): Promise<AudienceSummary> {
+  const facultyId = Number(input.facultyId)
+  if (!Number.isFinite(facultyId) || facultyId <= 0) {
+    throw new Error('Некорректный факультет для создания состава слушателей')
+  }
+
+  const normalizedGroups = input.groups
+    .map((group) => normalizeCreateGroupSeed({ ...group, facultyId }))
+    .filter((group): group is CreateAudienceFromGroupInput => group != null)
+
+  const uniqueGroups = Array.from(
+    new Map(normalizedGroups.map((group) => [group.groupId, group])).values()
+  ).sort((left, right) => left.groupName.localeCompare(right.groupName, 'ru'))
+
+  if (!uniqueGroups.length) {
+    throw new Error('Выберите хотя бы одну группу слушателей')
+  }
+
+  const groupIds = uniqueGroups.map((group) => group.groupId)
+  const sourceStudents: SourceStudentSummary[] = []
+  for (const group of uniqueGroups) {
+    sourceStudents.push(...await getSourceGroupStudents({ facultyId, groupId: group.groupId }))
+  }
+
+  const memberIds = Array.from(
+    new Set(
+      sourceStudents
+        .map((student) => Number(student.studentId))
+        .filter((studentId) => Number.isFinite(studentId) && studentId > 0)
+    )
+  )
+  const expectedCount = memberIds.length || uniqueGroups.reduce((sum, group) => sum + Math.max(0, Number(group.studentCount ?? 0)), 0)
+  const existingId = await findAudienceByExactSourceGroups(facultyId, groupIds)
+  const resolvedName = String(input.name ?? '').trim() || uniqueGroups.map((group) => group.groupName).join(' + ')
+  const isSingleGroup = uniqueGroups.length === 1
+
+  if (!isSingleGroup && expectedCount <= 0) {
+    throw new Error('В выбранных группах нет активных студентов')
+  }
+
+  const saved = await saveAudience({
+    id: existingId,
+    name: resolvedName,
+    shortName: resolvedName,
+    code: isSingleGroup ? `group:${groupIds[0]}` : `groups:${groupIds.join('+')}`,
+    type: isSingleGroup ? 'group' : 'stream',
+    facultyId,
+    sourceSystem: 'newstud',
+    externalId: isSingleGroup ? String(groupIds[0]) : `groups:${groupIds.join(',')}`,
+    baseGroupId: isSingleGroup ? groupIds[0] : null,
+    sourceGroupId: isSingleGroup ? groupIds[0] : null,
+    sourceGroupName: isSingleGroup ? uniqueGroups[0].groupName : null,
+    expectedCount: expectedCount > 0 ? expectedCount : null,
+    note: String(input.note ?? '').trim() || `Создано из групп АИС Студент: ${uniqueGroups.map((group) => group.groupName).join(', ')}`,
+    memberIds,
+    partAudienceIds: []
+  })
+
+  await replaceAudienceGroupSources(saved.id, groupIds)
+
+  const detail = await getAudienceById(saved.id)
+  if (!detail) {
+    throw new Error('Не удалось загрузить созданный состав слушателей')
+  }
   return detail
 }
 

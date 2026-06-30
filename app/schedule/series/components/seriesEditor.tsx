@@ -933,10 +933,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   const term = seriesCtx.kurs != null && seriesCtx.semestr != null ? (Number(seriesCtx.kurs) - 1) * 2 + Number(seriesCtx.semestr) : null
   const planId = seriesCtx.educPlanId != null ? Number(seriesCtx.educPlanId) : null
   const yearEnter = (() => {
-    const currentYear = Number.parseInt(formData.year.split('-')[0], 10)
-    const courseNumber = Number.parseInt(formData.course.replace(/\D/g, ''), 10)
-    if (!Number.isFinite(currentYear) || !Number.isFinite(courseNumber) || courseNumber <= 0) return undefined
-    return currentYear - courseNumber + 1
+    if (!yearStudy || !term || !Number.isFinite(yearStudy) || !Number.isFinite(term) || term <= 0) return undefined
+    return yearStudy - Math.floor((term - 1) / 2)
   })()
   const totalSelectedStudents = formData.groupStudentCounts.reduce<number>((sum, count) => {
     return sum + (typeof count === 'number' && count > 0 ? count : 0)
@@ -2180,8 +2178,13 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
             {/* Составы */}
             <div>
-              <div className="flex items-center gap-3">
-                <div className="flex min-h-[38px] flex-1 flex-wrap items-center gap-1 rounded-md border border-[#cbd5e1] bg-[#f8fafc] px-2 py-1.5 focus-within:border-[#3b82b6] focus-within:ring-2 focus-within:ring-[#3b82b6]/25">
+              <div className="flex gap-1">
+                <div
+                  onClick={() => !formData.facultetId || setIsAudiencePickerOpen(true)}
+                  className={`flex min-h-[38px] flex-1 flex-wrap items-center gap-1 rounded-md border border-[#cbd5e1] bg-[#f8fafc] px-2 py-1.5 focus-within:border-[#3b82b6] focus-within:ring-2 focus-within:ring-[#3b82b6]/25 ${
+                    formData.facultetId ? 'cursor-pointer hover:bg-[#eaf3fb]' : 'cursor-not-allowed'
+                  }`}
+                >
                   {formData.audiences.map((audience) => {
                     const countText = audience.memberCount && audience.memberCount > 0 ? ` (${audience.memberCount})` : ''
                     return (
@@ -2193,7 +2196,10 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                         {audience.name}{countText}
                         <button
                           type="button"
-                          onClick={() => removeAudience(audience.id)}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            removeAudience(audience.id)
+                          }}
                           className="ml-2 cursor-pointer text-[#64748b] hover:text-[#020817]"
                         >
                           ×
@@ -2202,16 +2208,16 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                     )
                   })}
                   {formData.audiences.length === 0 && (
-                    <span className="text-sm text-gray-500">Потоки, группы, составы</span>
+                    <span className="text-sm font-semibold text-[#2f6f9f]">Выбрать группы слушателей</span>
                   )}
                   <input
                     type="text"
                     className="flex-1 min-w-[120px] bg-transparent border-none outline-none text-sm"
                     readOnly
                   />
-                  {formData.subject && expectedSubjectStudents != null ? (
+                  {formData.audiences.length > 0 ? (
                     <span className="ml-auto whitespace-nowrap text-sm font-semibold text-[#3b7fb3]">
-                      Всего: {expectedSubjectStudents} чел.
+                      {formData.audiences[0].effectiveMemberCount ?? formData.audiences[0].actualMemberCount ?? formData.audiences[0].memberCount ?? formData.audiences[0].expectedCount ?? 0} студентов
                     </span>
                   ) : null}
                 </div>
@@ -2234,6 +2240,70 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         </div>
 
         {/* Сетка расписания */}
+        <div className="hidden">
+          {formData.audiences.length > 0 ? (
+            <div className="rounded-md border border-[#cbd5e1] bg-[#f8fafc] px-3 py-2">
+              {formData.audiences.slice(0, 1).map((audience) => {
+                const groupsLabel = audience.groups.length > 0
+                  ? audience.groups.map((group) => group.groupName).join(' + ')
+                  : audience.name
+                const count = audience.effectiveMemberCount ?? audience.actualMemberCount ?? audience.memberCount ?? audience.expectedCount ?? 0
+                const prefix = audience.groups.length > 1 || audience.type === 'stream' ? 'Поток' : 'Группа'
+
+                return (
+                  <div key={audience.id} className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-semibold text-[#020817]">{prefix}: {groupsLabel}</div>
+                      <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#64748b]">
+                        <span>Всего: <strong className="text-[#020817]">{count}</strong> студентов</span>
+                        <span>Источник: АИС Студент</span>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setIsAudiencePickerOpen(true)}
+                        className="cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-3 py-1.5 text-sm font-semibold text-[#020817] hover:bg-[#f8fafc]"
+                      >
+                        Изменить
+                      </button>
+                      <a
+                        href="/schedule/audiences"
+                        target="_blank"
+                        className="inline-flex cursor-pointer items-center rounded-md border border-[#cbd5e1] bg-white px-3 py-1.5 text-sm font-semibold text-[#020817] hover:bg-[#f8fafc]"
+                      >
+                        Посмотреть студентов
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => removeAudience(audience.id)}
+                        className="cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-2.5 py-1.5 text-sm font-semibold text-[#64748b] hover:bg-[#f8fafc] hover:text-[#020817]"
+                        aria-label="Убрать состав слушателей"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => !formData.facultetId || setIsAudiencePickerOpen(true)}
+              disabled={!formData.facultetId}
+              className={`min-h-[38px] w-full rounded-md border border-[#cbd5e1] px-3 text-left text-sm font-semibold ${
+                !formData.facultetId
+                  ? 'cursor-not-allowed bg-gray-100 text-gray-400'
+                  : 'cursor-pointer bg-[#f8fafc] text-[#2f6f9f] hover:bg-[#eaf3fb] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25'
+              }`}
+              title={!formData.facultetId ? 'Сначала выберите факультет' : 'Выбрать группы слушателей'}
+            >
+              Выбрать группы слушателей
+            </button>
+          )}
+        </div>
+
           <div className={`${cardClassName} p-3`}>
             {/* Схема звонков и кнопка Далее в одной строке */}
             <div className="mb-3 flex items-start justify-between gap-3">
@@ -2504,17 +2574,16 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
           isOpen={isAudiencePickerOpen}
           onClose={() => setIsAudiencePickerOpen(false)}
           facultyId={formData.facultetId}
-          subjectId={formData.subjectId}
           lessonType={formData.lessonType}
           planId={formData.educPlanId ?? seriesCtx.educPlanId ?? undefined}
+          planName={seriesCtx.educPlanName ?? null}
           subPlanId={seriesCtx.subPlanId ?? undefined}
+          subPlanName={seriesCtx.subPlanName ?? null}
           numTerm={term ?? undefined}
           yearEnter={yearEnter}
+          subjectName={formData.subject}
           onSelect={(audience) => {
-            applyAudienceSelection((current) => {
-              if (current.some((item) => item.id === audience.id)) return current
-              return [...current, audience]
-            })
+            applyAudienceSelection(() => [audience])
             setIsAudiencePickerOpen(false)
           }}
         />

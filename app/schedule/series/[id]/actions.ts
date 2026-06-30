@@ -3,6 +3,7 @@
 import { getDbPool } from '@/lib/db'
 import { getSeriesAudiences, syncSeriesAudiences } from '@/lib/audiences'
 import { getGroupsBySubject } from '@/lib/groups'
+import { resolveRoomLabelById } from '@/lib/rooms'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata'
 import type { AudienceSummary } from '@/lib/audienceTypes'
 import type { LessonRecord } from '../components/LessonsTable'
@@ -451,6 +452,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
                endDt,
                paraNum,
                room_id,
+               room_name,
                prepod_id,
                classType_id,
                is_manual_override,
@@ -687,8 +689,11 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
     const normalizedPlanId = Number.isFinite(educPlanId as number) ? (educPlanId as number) : null
     const normalizedCourseNumber = Number.isFinite(kursNumber as number) ? (kursNumber as number) : null
     const normalizedSemestr = semestr ?? null
-    const sourceYearEnter = academicYearStart != null && normalizedCourseNumber != null
-      ? academicYearStart - normalizedCourseNumber + 1
+    const normalizedNumTerm = normalizedCourseNumber != null && normalizedSemestr != null
+      ? (normalizedCourseNumber - 1) * 2 + normalizedSemestr
+      : null
+    const sourceYearEnter = academicYearStart != null && normalizedNumTerm != null
+      ? academicYearStart - Math.floor((normalizedNumTerm - 1) / 2)
       : null
 
     if (facultyId != null && facultyId > 0 && seriesGroups.length > 0 && (subjectId != null || normalizedPlanId != null)) {
@@ -699,7 +704,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
           yearEnter: sourceYearEnter ?? undefined,
           planId: normalizedPlanId ?? undefined,
           subPlanId: subPlanId ?? undefined,
-          numTerm: normalizedSemestr ?? undefined,
+          numTerm: normalizedNumTerm ?? undefined,
           onlyActive: true
         })
 
@@ -743,7 +748,27 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
     const seriesGroupStudentCounts = seriesGroups.map(groupName => groupStudentCountMap.get(groupName) ?? null)
     const linkedAudiences = await getSeriesAudiences(idNum)
 
+    const roomLabelById = new Map<number, string>()
+    const uniqueRoomIds = Array.from(
+      new Set(
+        (lessonsRes.recordset || [])
+          .map((r: any) => r.room_id == null ? null : Number(r.room_id))
+          .filter((roomId: number | null): roomId is number => Number.isFinite(roomId ?? NaN) && (roomId ?? 0) > 0)
+      )
+    )
+
+    await Promise.all(uniqueRoomIds.map(async (roomId) => {
+      try {
+        const label = await resolveRoomLabelById(roomId, facultyId ?? undefined)
+        if (label) roomLabelById.set(roomId, label)
+      } catch (roomLabelError) {
+        console.warn('Failed to resolve room label', { roomId, roomLabelError })
+      }
+    }))
+
     const lessons: LessonRecord[] = (lessonsRes.recordset || []).map((r: any) => {
+      const roomId = r.room_id == null ? null : Number(r.room_id)
+      const savedRoomName = typeof r.room_name === 'string' ? r.room_name.trim() : ''
       const lesson: LessonRecord = {
         id: String(r.id),
         date: toIsoDate(r.startDt),
@@ -752,8 +777,8 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         subject: subjectName,
         lessonType: classTypeLabel(r.classType_id == null ? classTypeId : Number(r.classType_id)),
         prepods: prepodsBySchedule.get(String(r.id)) ?? [],
-        auditoriya: r.room_id == null ? '' : `Ауд. #${r.room_id}`,
-        roomId: r.room_id == null ? null : Number(r.room_id),
+        auditoriya: savedRoomName || (roomId == null ? '' : (roomLabelById.get(roomId) ?? `Ауд. #${roomId}`)),
+        roomId,
         groups: [],
         isManualOverride: Boolean(r.is_manual_override),
         manualOverrideMask: r.manual_override_mask == null ? 0 : Number(r.manual_override_mask),
@@ -1035,6 +1060,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           .input('classType_id', sql.Int, classTypeId)
           .input('prepod_id', sql.Int, mainLessonTeacherId)
           .input('room_id', sql.Int, resolvedRoomId)
+          .input('room_name', sql.NVarChar(200), lesson.auditoriya || null)
           .input('paraNum', sql.Int, resolvedParaNum)
           .input('is_manual_override', sql.Bit, nextIsManualOverride)
           .input('manual_override_mask', sql.Int, nextManualOverrideMask)
@@ -1046,6 +1072,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
                 classType_id = COALESCE(@classType_id, classType_id),
                 prepod_id = @prepod_id,
                 room_id = @room_id,
+                room_name = @room_name,
                 paraNum = @paraNum,
                 is_manual_override = @is_manual_override,
                 manual_override_mask = @manual_override_mask,
@@ -1080,6 +1107,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           .input('prepod_id', sql.Int, mainLessonTeacherId)
           .input('classType_id', sql.Int, classTypeId)
           .input('room_id', sql.Int, resolvedRoomId)
+          .input('room_name', sql.NVarChar(200), lesson.auditoriya || null)
           .input('paraNum', sql.Int, resolvedParaNum)
           .input('startDt', sql.DateTime, startDt)
           .input('endDt', sql.DateTime, endDt)
@@ -1087,9 +1115,9 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           .input('manual_override_mask', sql.Int, nextManualOverrideMask)
           .query(
             `
-            INSERT INTO ${MSU_SCHED}.Schedule (series_id, prepod_id, classType_id, room_id, paraNum, startDt, endDt, is_manual_override, manual_override_mask, manual_override_at)
+            INSERT INTO ${MSU_SCHED}.Schedule (series_id, prepod_id, classType_id, room_id, room_name, paraNum, startDt, endDt, is_manual_override, manual_override_mask, manual_override_at)
             OUTPUT INSERTED.id AS id
-            VALUES (@series_id, @prepod_id, COALESCE(@classType_id, 1), @room_id, @paraNum, @startDt, @endDt, @is_manual_override, @manual_override_mask, CASE WHEN @is_manual_override = 1 THEN SYSDATETIME() ELSE NULL END)
+            VALUES (@series_id, @prepod_id, COALESCE(@classType_id, 1), @room_id, @room_name, @paraNum, @startDt, @endDt, @is_manual_override, @manual_override_mask, CASE WHEN @is_manual_override = 1 THEN SYSDATETIME() ELSE NULL END)
             `
           )
 

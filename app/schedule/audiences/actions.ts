@@ -3,6 +3,7 @@
 import {
   createAudienceFromGroup,
   createAudienceFromGroups,
+  createAudienceFromSourceGroups,
   createAudienceManual,
   deleteAudience,
   ensureGroupAudience,
@@ -11,7 +12,9 @@ import {
   getSourceGroupStudents,
   listAudiences,
   saveAudience,
+  searchEligibleStudentsForAudienceSource,
   searchAudienceOptions,
+  searchSourceGroupsForSeries,
   suggestAudiencesFromPlan,
   searchSourceGroups
 } from '@/lib/audiences'
@@ -23,6 +26,7 @@ import type {
   AudienceUpsertInput,
   CreateAudienceFromGroupInput,
   CreateAudienceFromGroupsInput,
+  CreateAudienceFromSourceGroupsInput,
   CreateAudienceManualInput,
   SourceGroupSummary,
   SourceStudentSummary
@@ -88,6 +92,10 @@ export async function createAudienceFromGroupsAction(input: CreateAudienceFromGr
   return createAudienceFromGroups(input)
 }
 
+export async function createAudienceFromSourceGroupsAction(input: CreateAudienceFromSourceGroupsInput): Promise<AudienceSummary> {
+  return createAudienceFromSourceGroups(input)
+}
+
 export async function createAudienceManualAction(input: CreateAudienceManualInput): Promise<AudienceSummary> {
   return createAudienceManual(input)
 }
@@ -109,11 +117,30 @@ export async function searchAudienceSourceGroupsAction(args: {
   return searchSourceGroups(args)
 }
 
+export async function searchSeriesSourceGroupsAction(args: {
+  facultyId: number
+  planId?: number | null
+  subPlanId?: number | null
+  yearEnter?: number | null
+  numTerm?: number | null
+}): Promise<SourceGroupSummary[]> {
+  return searchSourceGroupsForSeries(args)
+}
+
 export async function getAudienceSourceGroupStudentsAction(args: {
   facultyId: number
   groupId: number
 }): Promise<SourceStudentSummary[]> {
   return getSourceGroupStudents(args)
+}
+
+export async function searchEligibleStudentsForAudienceSourceAction(args: {
+  facultyId: number
+  query?: string | null
+  groupId?: number | null
+  limit?: number | null
+}): Promise<SourceStudentSummary[]> {
+  return searchEligibleStudentsForAudienceSource(args)
 }
 
 export async function getSeriesAudiencesAction(seriesId: number): Promise<AudienceSummary[]> {

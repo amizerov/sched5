@@ -1187,14 +1187,15 @@ export async function saveSeriesToDatabase(
         scheduleReq.input('prepod_id', sql.Int, lessonPrepodId);
         scheduleReq.input('classType_id', sql.Int, classTypeId); // Используем тот же тип занятия
         scheduleReq.input('room_id', sql.Int, resolvedRoomId);
+        scheduleReq.input('room_name', sql.NVarChar(200), lesson.auditoriya || null);
         scheduleReq.input('paraNum', sql.Int, resolvedParaNum);
         scheduleReq.input('startDt', sql.DateTime, new Date(`${lesson.date}T${lesson.startTime}`));
         scheduleReq.input('endDt', sql.DateTime, new Date(`${lesson.date}T${lesson.endTime}`));
 
         const scheduleInsert = await scheduleReq.query(`
-          INSERT INTO msu_sched.dbo.Schedule (series_id, prepod_id, classType_id, room_id, paraNum, startDt, endDt)
+          INSERT INTO msu_sched.dbo.Schedule (series_id, prepod_id, classType_id, room_id, room_name, paraNum, startDt, endDt)
           OUTPUT INSERTED.id AS schedule_id
-          VALUES (@series_id, @prepod_id, @classType_id, @room_id, @paraNum, @startDt, @endDt)
+          VALUES (@series_id, @prepod_id, @classType_id, @room_id, @room_name, @paraNum, @startDt, @endDt)
         `);
 
         const scheduleId: number | null = scheduleInsert.recordset?.[0]?.schedule_id ?? null

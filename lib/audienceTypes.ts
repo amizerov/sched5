@@ -25,6 +25,8 @@ export interface AudienceMemberSummary {
   studentId: number
   entrantId: number
   label: string
+  studiesNum: string | null
+  fullName: string | null
   membershipType: string | null
   validFrom: string | null
   validTo: string | null
@@ -138,6 +140,13 @@ export interface CreateAudienceFromGroupsInput {
   groups: AudienceGroupSeed[]
 }
 
+export interface CreateAudienceFromSourceGroupsInput {
+  facultyId: number
+  name?: string | null
+  note?: string | null
+  groups: AudienceGroupSeed[]
+}
+
 export interface CreateAudienceManualInput {
   facultyId: number
   name: string
@@ -162,6 +171,8 @@ export interface SourceStudentSummary {
   studentId: number
   entrantId: number
   label: string
+  studiesNum: string | null
+  fullName: string | null
   groupId: number
   groupName: string
 }

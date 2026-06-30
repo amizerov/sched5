@@ -199,3 +199,13 @@ export async function resolveRoomIdByLabel(roomLabel: string, facultyId?: number
   const roomId = Number(matchedRoom.id)
   return Number.isFinite(roomId) && roomId > 0 ? roomId : null
 }
+
+export async function resolveRoomLabelById(roomId: number | string | null | undefined, facultyId?: number): Promise<string | null> {
+  const normalizedRoomId = Number(roomId)
+  if (!Number.isFinite(normalizedRoomId) || normalizedRoomId <= 0) return null
+
+  const roomOptions = await getRoomOptions(facultyId)
+  const matchedRoom = roomOptions.find((room) => Number(room.id) === normalizedRoomId)
+
+  return matchedRoom?.value?.trim() || matchedRoom?.label?.trim() || null
+}

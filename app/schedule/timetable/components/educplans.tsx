@@ -285,6 +285,11 @@ export function EducPlansTable(props: {
 			.finally(() => setIsSubplansLoading(false))
 	}
 
+	useEffect(() => {
+		if (!activePlan || mode !== 'series') return
+		loadPlanSubplans(activePlan)
+	}, [props.academicYearStart, props.kurs, props.semestr])
+
 	return (
 		<div className="mt-6">
 			<div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">

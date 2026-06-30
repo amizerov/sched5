@@ -7,7 +7,7 @@ import { logoutAction } from '@/lib/auth/actions'
 
 const navigation = [
   { href: '/schedule/timetable', label: 'Главная' },
-  { href: '/schedule/audiences', label: 'Группы' },
+  { href: '/schedule/audiences', label: 'Составы' },
   { href: '/audfond', label: 'Аудитории' },
   { href: '/educplans', label: 'Учебные планы' }
 ]
