@@ -44,6 +44,9 @@ export interface SubPlanRow {
   specialtyTypeName: string | null
   specialtyName: string | null
   activeStudents: number
+  subjectCount?: number
+  canSchedule?: boolean
+  reason?: string | null
 }
 
 export interface PlanDisciplineRow {
@@ -272,6 +275,89 @@ export async function fetchSubplans(planId: number, yearStart: number, course: n
     }))
   } catch (error) {
     console.error('fetchSubplans error', error)
+    return []
+  }
+}
+
+export async function fetchSchedulableSubplans(params: {
+  planId: number
+  academicYearStart: number
+  course: number
+  semesterInCourse: SemesterOption
+  planActiveStudents?: number | null
+}): Promise<SubPlanRow[]> {
+  const planId = Number(params.planId)
+  const academicYearStart = Number(params.academicYearStart)
+  const course = Number(params.course)
+  const semesterInCourse = Number(params.semesterInCourse)
+
+  if (!Number.isFinite(planId) || planId <= 0) return []
+  if (!Number.isFinite(academicYearStart) || academicYearStart < 1950) return []
+  if (!Number.isFinite(course) || course < 1) return []
+  if (semesterInCourse !== 1 && semesterInCourse !== 2) return []
+
+  const yearEnter = academicYearStart - course + 1
+  const numTerm = (course - 1) * 2 + semesterInCourse
+  const allSubplans = await fetchSubplans(planId, academicYearStart, course)
+  if (!allSubplans.length) return []
+
+  try {
+    const pool = await getDbPool()
+    const result = await pool
+      .request()
+      .input('PrK_Plan', sql.Int, planId)
+      .input('YearEnter', sql.Int, yearEnter)
+      .input('NumTerm', sql.Int, numTerm)
+      .query(`
+        SELECT
+          sp.PrK_Sub_Plan AS Sub_Plan_ID,
+          COUNT(DISTINCT ct.CodOrderID) AS Subject_Count
+        FROM dbo.Sub_Plan sp
+        LEFT JOIN dbo.Comp_Term ct
+          ON ct.NFirm = sp.NFirm
+         AND ct.FK_Sub_Plan = sp.PrK_Sub_Plan
+         AND ct.Num_Term = @NumTerm
+         AND ct.Beg_Act <= @YearEnter
+         AND (ct.End_Act = 0 OR ct.End_Act >= @YearEnter)
+         AND (
+             ISNULL(ct.Lect_Load, 0)
+           + ISNULL(ct.Sem_Load, 0)
+           + ISNULL(ct.Lab_Load, 0)
+           + ISNULL(ct.Pract_Load, 0)
+         ) > 0
+        WHERE sp.FK_Plan = @PrK_Plan
+          AND ISNULL(sp.IsExt, 0) <> 55
+        GROUP BY sp.PrK_Sub_Plan
+      `)
+
+    const subjectCountBySubplanId = new Map<number, number>(
+      (result.recordset || [])
+        .map((row: any) => [Number(row.Sub_Plan_ID), Number(row.Subject_Count ?? 0)] as const)
+        .filter(([subPlanId]) => Number.isFinite(subPlanId) && subPlanId > 0)
+    )
+
+    const planActiveStudents = Number(params.planActiveStudents)
+
+    return allSubplans
+      .map((subplan) => {
+        const isMainSubplan = String(subplan.subPlanNumber ?? '').trim() === '0'
+        const activeStudents = isMainSubplan && Number.isFinite(planActiveStudents)
+          ? Math.max(0, planActiveStudents)
+          : subplan.activeStudents
+
+        const subjectCount = Math.max(0, subjectCountBySubplanId.get(subplan.subPlanId) ?? 0)
+        const canSchedule = activeStudents > 0 && subjectCount > 0
+        const reason = activeStudents <= 0
+          ? 'Нет активных студентов'
+          : subjectCount <= 0
+            ? 'Нет актуальных предметов для выбранного курса и семестра'
+            : null
+
+        return { ...subplan, activeStudents, subjectCount, canSchedule, reason }
+      })
+      .filter((subplan) => subplan.activeStudents > 0)
+  } catch (error) {
+    console.error('fetchSchedulableSubplans error', error)
     return []
   }
 }

@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { fetchEducPlanDictionaries, fetchSubplans, type EducPlanDictionaryOption, type SubPlanRow } from '@/app/educplans/actions'
+import { fetchEducPlanDictionaries, fetchSchedulableSubplans, type EducPlanDictionaryOption, type SubPlanRow } from '@/app/educplans/actions'
 import { loadFacultyFromSession } from '@/lib/facultySession'
 import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import type { EducPlanListRow, Semestr } from '../actions'
@@ -286,7 +286,13 @@ export function EducPlansTable(props: {
 		setSubplansError('')
 		setIsSubplansLoading(true)
 
-		fetchSubplans(plan.id, props.academicYearStart, props.kurs)
+		fetchSchedulableSubplans({
+			planId: plan.id,
+			academicYearStart: props.academicYearStart,
+			course: props.kurs,
+			semesterInCourse: props.semestr,
+			planActiveStudents: plan.activeStudentsCnt ?? 0
+		})
 			.then((items) => {
 				setSubplans(items || [])
 			})
@@ -296,6 +302,11 @@ export function EducPlansTable(props: {
 				setSubplansError('Не удалось загрузить подпланы.')
 			})
 			.finally(() => setIsSubplansLoading(false))
+	}
+
+	const handleSubplanClick = (plan: EducPlanListRow, subplan: SubPlanRow) => {
+		if (subplan.canSchedule === false) return
+		goToSeriesList(plan, subplan)
 	}
 
 	useEffect(() => {
@@ -434,7 +445,7 @@ export function EducPlansTable(props: {
 														<p className="text-sm text-red-500">{subplansError}</p>
 													) : subplans.length === 0 ? (
 														<div className="rounded-lg border border-dashed border-[#cbd5e1] bg-[#f8fafc] px-4 py-5">
-															<p className="text-sm text-[#475569]">У этого плана нет активных подпланов. Для первого курса это может быть общий план.</p>
+															<p className="text-sm text-[#475569]">Для выбранного курса и семестра нет подпланов с активными студентами.</p>
 															<button
 																type="button"
 																onClick={() => goToSeriesList(activePlan!, null)}
@@ -451,6 +462,8 @@ export function EducPlansTable(props: {
 																		<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Номер</th>
 																		<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Название подплана</th>
 																		<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Активные студенты</th>
+																		<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Предметы</th>
+																		<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Статус</th>
 																	</tr>
 																</thead>
 																<tbody className="divide-y divide-[#e2e8f0]">
@@ -459,16 +472,27 @@ export function EducPlansTable(props: {
 																		const activeStudents = String(subplan.subPlanNumber ?? '').trim() === '0'
 																			? currentActivePlan.activeStudentsCnt ?? 0
 																			: subplan.activeStudents
+																		const canSchedule = subplan.canSchedule !== false
 																		return (
 																			<tr
 																				key={subplan.subPlanId}
-																				className={isSelectedSubPlan ? 'cursor-pointer bg-[#3b7fb3]/10' : 'cursor-pointer transition-colors hover:bg-[#f8fafc]'}
-																					onClick={() => goToSeriesList(currentActivePlan, subplan)}
-																				title="Открыть серии по подплану"
+																				className={canSchedule
+																					? isSelectedSubPlan ? 'cursor-pointer bg-[#3b7fb3]/10' : 'cursor-pointer transition-colors hover:bg-[#f8fafc]'
+																					: 'cursor-not-allowed bg-[#f8fafc] text-[#94a3b8] opacity-75'}
+																				onClick={() => handleSubplanClick(currentActivePlan, subplan)}
+																				title={canSchedule ? 'Открыть серии по подплану' : subplan.reason ?? 'Подплан недоступен для создания серий'}
 																			>
-																				<td className="px-4 py-2 text-sm text-[#020817]">{subplan.subPlanNumber || '—'}</td>
-																				<td className="px-4 py-2 text-sm font-semibold text-[#020817]">{subplan.subPlanName}</td>
-																				<td className="px-4 py-2 text-sm text-[#020817]">{activeStudents}</td>
+																				<td className="px-4 py-2 text-sm">{subplan.subPlanNumber || '—'}</td>
+																				<td className="px-4 py-2 text-sm font-semibold">{subplan.subPlanName}</td>
+																				<td className="px-4 py-2 text-sm">{activeStudents}</td>
+																				<td className="px-4 py-2 text-sm">{subplan.subjectCount ?? 0}</td>
+																				<td className="px-4 py-2 text-sm">
+																					{canSchedule ? (
+																						<span className="text-[#64748b]">Доступен</span>
+																					) : (
+																						<span className="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">{subplan.reason}</span>
+																					)}
+																				</td>
 																			</tr>
 																		)
 																	})}
@@ -507,7 +531,7 @@ export function EducPlansTable(props: {
 							<p className="text-sm text-red-500">{subplansError}</p>
 						) : subplans.length === 0 ? (
 							<div className="rounded-lg border border-dashed border-[#cbd5e1] bg-[#f8fafc] px-4 py-5">
-								<p className="text-sm text-[#475569]">У этого плана нет активных подпланов. Для первого курса это может быть общий план.</p>
+								<p className="text-sm text-[#475569]">Для выбранного курса и семестра нет подпланов с активными студентами.</p>
 								<button
 									type="button"
 									onClick={() => goToSeriesList(activePlanForLegacyBlock, null)}
@@ -524,6 +548,8 @@ export function EducPlansTable(props: {
 											<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Номер</th>
 											<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Название подплана</th>
 											<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Активные студенты</th>
+											<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Предметы</th>
+											<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Статус</th>
 										</tr>
 									</thead>
 									<tbody className="divide-y divide-[#e2e8f0]">
@@ -532,16 +558,27 @@ export function EducPlansTable(props: {
 											const activeStudents = String(subplan.subPlanNumber ?? '').trim() === '0'
 												? activePlanForLegacyBlock.activeStudentsCnt ?? 0
 												: subplan.activeStudents
+											const canSchedule = subplan.canSchedule !== false
 											return (
 												<tr
 													key={subplan.subPlanId}
-													className={isSelectedSubPlan ? 'cursor-pointer bg-[#3b7fb3]/10' : 'cursor-pointer transition-colors hover:bg-[#f8fafc]'}
-													onClick={() => goToSeriesList(activePlanForLegacyBlock, subplan)}
-													title="Открыть серии по подплану"
+													className={canSchedule
+														? isSelectedSubPlan ? 'cursor-pointer bg-[#3b7fb3]/10' : 'cursor-pointer transition-colors hover:bg-[#f8fafc]'
+														: 'cursor-not-allowed bg-[#f8fafc] text-[#94a3b8] opacity-75'}
+													onClick={() => handleSubplanClick(activePlanForLegacyBlock, subplan)}
+													title={canSchedule ? 'Открыть серии по подплану' : subplan.reason ?? 'Подплан недоступен для создания серий'}
 												>
-													<td className="px-4 py-2 text-sm text-[#020817]">{subplan.subPlanNumber || '—'}</td>
-													<td className="px-4 py-2 text-sm font-semibold text-[#020817]">{subplan.subPlanName}</td>
-													<td className="px-4 py-2 text-sm text-[#020817]">{activeStudents}</td>
+													<td className="px-4 py-2 text-sm">{subplan.subPlanNumber || '—'}</td>
+													<td className="px-4 py-2 text-sm font-semibold">{subplan.subPlanName}</td>
+													<td className="px-4 py-2 text-sm">{activeStudents}</td>
+													<td className="px-4 py-2 text-sm">{subplan.subjectCount ?? 0}</td>
+													<td className="px-4 py-2 text-sm">
+														{canSchedule ? (
+															<span className="text-[#64748b]">Доступен</span>
+														) : (
+															<span className="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">{subplan.reason}</span>
+														)}
+													</td>
 												</tr>
 											)
 										})}

@@ -288,8 +288,13 @@ export default function AudiencePicker(props: AudiencePickerProps) {
               <span className="rounded-md bg-white px-2 py-1">Учебный план: <strong>{contextValue(planName ?? planId)}</strong></span>
               <span className="rounded-md bg-white px-2 py-1">Подплан: <strong>{contextValue(subPlanName ?? subPlanId)}</strong></span>
             </div>
-            <div className="mt-2 text-xs text-[#475569]">
-              Год поступления: <strong className="text-[#020817]">{contextValue(yearEnter)}</strong>, Семестр: <strong className="text-[#020817]">{contextValue(numTerm)}</strong>, <strong className="text-[#020817]">{contextValue(subjectName)}</strong>, <strong className="text-[#020817]">{contextValue(lessonType)}</strong>
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-xs text-[#475569]">
+              <div className="min-w-0">
+                Год поступления: <strong className="text-[#020817]">{contextValue(yearEnter)}</strong>, Семестр: <strong className="text-[#020817]">{contextValue(numTerm)}</strong>, <strong className="text-[#020817]">{contextValue(subjectName)}</strong>, <strong className="text-[#020817]">{contextValue(lessonType)}</strong>
+              </div>
+              <div className="min-w-0 text-right">
+                Специальность: <strong className="text-[#020817]">{contextValue(renderGroups.find((group) => group.specialityName)?.specialityName)}</strong>
+              </div>
             </div>
           </div>
           <button
@@ -315,7 +320,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
               </div>
             ) : null}
 
-            <div className="flex-1 overflow-y-auto px-5 py-4">
+            <div className="flex min-h-0 flex-1 flex-col px-5 py-4">
               {isLoading ? <div className="py-12 text-center text-sm text-[#64748b]">Загрузка групп...</div> : null}
               {!isLoading && renderGroups.length === 0 ? (
                 <div className="py-12 text-center text-sm text-[#64748b]">
@@ -323,15 +328,14 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                 </div>
               ) : null}
               {!isLoading && renderGroups.length > 0 ? (
-                <div className="overflow-hidden rounded-lg border border-[#dbe4ee]">
+                <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-[#dbe4ee]">
                   <table className="w-full border-collapse text-sm">
-                    <thead className="bg-[#fffdf2] text-left text-xs uppercase tracking-wide text-[#64748b]">
+                    <thead className="sticky top-0 z-10 bg-[#fffdf2] text-left text-xs uppercase tracking-wide text-[#64748b] shadow-[0_1px_0_#dbe4ee]">
                       <tr>
                         <th className="w-12 px-3 py-3" />
                         <th className="px-3 py-3">Группа</th>
                         <th className="w-32 px-3 py-3 text-right">Студентов</th>
-                        <th className="px-3 py-3">Специальность / направление</th>
-                        <th className="px-3 py-3">Специализация / профиль</th>
+                        <th className="px-3 py-3 text-right">Специализация / профиль</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -365,8 +369,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                               </div>
                             </td>
                             <td className="px-3 py-3 text-right align-top font-semibold">{group.studentCount ?? 0}</td>
-                            <td className="px-3 py-3 align-top text-[#334155]">{group.specialityName || '—'}</td>
-                            <td className="px-3 py-3 align-top text-[#334155]">{group.specializationName || '—'}</td>
+                            <td className="px-3 py-3 text-right align-top text-[#334155]">{group.specializationName || '—'}</td>
                           </tr>
                         )
                       })}
