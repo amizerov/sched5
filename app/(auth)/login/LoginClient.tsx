@@ -20,7 +20,7 @@ export default function LoginClient({ nextPath }: { nextPath: string }) {
             className="mb-5 h-[55px] w-[61px] object-contain"
           />
           <h1 className="text-[26px] font-bold leading-8 tracking-normal text-black">
-            АИС &quot;Распиисание&quot;
+            АИС &quot;Расписание&quot;
           </h1>
           <p className="mt-1 text-sm leading-5 text-[#64748b]">Управление расписанием МГУ</p>
         </header>

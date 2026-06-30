@@ -166,7 +166,7 @@ export function TimetableDetailsForm(props: {
 
 			<div className="mt-6 grid grid-cols-1 md:grid-cols-4 gap-3">
 				<div className="md:col-span-3">
-					<label className={labelClassName}>Название</label>
+					<label className={labelClassName}>Название расписания</label>
 					<input
 						className={fieldClassName}
 						value={props.form.name}
@@ -336,7 +336,7 @@ export function NewTimetableDetailsForm(props: {
 
 			<div className="mt-6 grid grid-cols-1 md:grid-cols-4 gap-3">
 				<div className="md:col-span-4">
-					<label className={labelClassName}>Название</label>
+					<label className={labelClassName}>Название расписания</label>
 					<input
 						className={fieldClassName}
 						value={props.form.name}
