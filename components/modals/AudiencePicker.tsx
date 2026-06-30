@@ -19,6 +19,12 @@ type AudiencePickerProps = {
   isOpen: boolean
   onClose: () => void
   onSelect: (audience: AudienceSummary) => void
+  selectedGroupIds?: number[]
+  selectedGroups?: Array<{
+    groupId: number
+    groupName: string
+    studentCount?: number | null
+  }>
   facultyId?: number
   lessonType?: string
   planId?: number | null
@@ -50,11 +56,17 @@ function contextValue(value: string | number | null | undefined): string {
   return String(value)
 }
 
+function normalizeGroupId(value: number): number | null {
+  return Number.isFinite(value) && value > 0 ? value : null
+}
+
 export default function AudiencePicker(props: AudiencePickerProps) {
   const {
     isOpen,
     onClose,
     onSelect,
+    selectedGroupIds,
+    selectedGroups,
     facultyId,
     lessonType,
     planId,
@@ -71,6 +83,39 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   const [isLoading, setIsLoading] = useState(false)
   const [isCreating, setIsCreating] = useState(false)
   const [error, setError] = useState('')
+  const normalizedSelectedGroupIds = useMemo(
+    () => Array.from(new Set((selectedGroupIds ?? []).map((groupId) => normalizeGroupId(Number(groupId))).filter((groupId): groupId is number => groupId != null))).sort((left, right) => left - right),
+    [selectedGroupIds]
+  )
+  const initialSelectionKey = normalizedSelectedGroupIds.join(',')
+  const normalizedSelectedGroups = useMemo(() => {
+    const selectedGroupMap = new Map<number, SourceGroupSummary>()
+
+    for (const group of selectedGroups ?? []) {
+      const groupId = normalizeGroupId(Number(group.groupId))
+      const groupName = String(group.groupName ?? '').trim()
+      if (groupId == null || !groupName) continue
+
+      selectedGroupMap.set(groupId, {
+        groupId,
+        groupName,
+        facultyId: facultyId ?? 0,
+        yearEnter: yearEnter ?? null,
+        planId: planId ?? null,
+        planName: planName ?? null,
+        subPlanId: subPlanId ?? null,
+        subPlanName: subPlanName ?? null,
+        studentCount: group.studentCount ?? null,
+        specialityName: null,
+        specialityCount: null,
+        specializationName: null,
+        specializationCount: null,
+        sourceLabel: 'Текущий состав серии'
+      })
+    }
+
+    return selectedGroupMap
+  }, [facultyId, planId, planName, selectedGroups, subPlanId, subPlanName, yearEnter])
   const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
     defaultState: {
       x: MODAL_MARGIN,
@@ -107,9 +152,10 @@ export default function AudiencePicker(props: AudiencePickerProps) {
 
   useEffect(() => {
     if (!isOpen) return
-    setSelectedIds(new Set())
+
+    setSelectedIds(new Set(normalizedSelectedGroupIds))
     setError('')
-  }, [isOpen])
+  }, [isOpen, initialSelectionKey, normalizedSelectedGroupIds])
 
   useEffect(() => {
     if (!isOpen || !hasContext || !facultyId || !planId || !subPlanId || !yearEnter) {
@@ -146,16 +192,49 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     }
   }, [facultyId, hasContext, isOpen, numTerm, planId, subPlanId, yearEnter])
 
-  const filteredGroups = useMemo(() => {
-    return groups.filter((group) => (group.studentCount ?? 0) > 0)
-  }, [groups])
+  const renderGroups = useMemo(() => {
+    const mergedGroups = new Map<number, SourceGroupSummary>()
 
-  const selectedGroups = useMemo(
-    () => groups.filter((group) => selectedIds.has(group.groupId)),
-    [groups, selectedIds]
+    for (const group of groups) {
+      if (!Number.isFinite(group.groupId) || group.groupId <= 0 || !group.groupName) continue
+      mergedGroups.set(group.groupId, group)
+    }
+
+    for (const [groupId, group] of normalizedSelectedGroups.entries()) {
+      const existing = mergedGroups.get(groupId)
+      if (!existing) {
+        mergedGroups.set(groupId, group)
+        continue
+      }
+
+      if ((existing.studentCount ?? 0) <= 0) {
+        mergedGroups.set(groupId, {
+          ...existing,
+          studentCount: group.studentCount ?? existing.studentCount,
+          sourceLabel: existing.sourceLabel ?? group.sourceLabel
+        })
+      }
+    }
+
+    return Array.from(mergedGroups.values())
+      .filter((group) => (group.studentCount ?? 0) > 0 || selectedIds.has(group.groupId))
+      .sort((left, right) => {
+        const selectedDelta = Number(selectedIds.has(right.groupId)) - Number(selectedIds.has(left.groupId))
+        if (selectedDelta !== 0) return selectedDelta
+
+        const nameDelta = left.groupName.localeCompare(right.groupName, 'ru')
+        if (nameDelta !== 0) return nameDelta
+
+        return (right.studentCount ?? 0) - (left.studentCount ?? 0)
+      })
+  }, [groups, normalizedSelectedGroups, selectedIds])
+
+  const selectedRows = useMemo(
+    () => renderGroups.filter((group) => selectedIds.has(group.groupId)),
+    [renderGroups, selectedIds]
   )
 
-  const selectedStudentCount = selectedGroups.reduce((sum, group) => sum + Math.max(0, Number(group.studentCount ?? 0)), 0)
+  const selectedStudentCount = selectedRows.reduce((sum, group) => sum + Math.max(0, Number(group.studentCount ?? 0)), 0)
 
   const toggleGroup = (groupId: number, checked: boolean) => {
     setSelectedIds((current) => {
@@ -167,7 +246,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   }
 
   const handleCreate = async () => {
-    if (!facultyId || selectedGroups.length === 0) return
+    if (!facultyId || selectedRows.length === 0) return
 
     setIsCreating(true)
     setError('')
@@ -175,7 +254,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     try {
       const created = await createAudienceFromSourceGroupsAction({
         facultyId,
-        groups: selectedGroups.map((group) => ({
+        groups: selectedRows.map((group) => ({
           groupId: group.groupId,
           groupName: group.groupName,
           studentCount: group.studentCount ?? null
@@ -238,12 +317,12 @@ export default function AudiencePicker(props: AudiencePickerProps) {
 
             <div className="flex-1 overflow-y-auto px-5 py-4">
               {isLoading ? <div className="py-12 text-center text-sm text-[#64748b]">Загрузка групп...</div> : null}
-              {!isLoading && filteredGroups.length === 0 ? (
+              {!isLoading && renderGroups.length === 0 ? (
                 <div className="py-12 text-center text-sm text-[#64748b]">
                   Подходящие группы не найдены.
                 </div>
               ) : null}
-              {!isLoading && filteredGroups.length > 0 ? (
+              {!isLoading && renderGroups.length > 0 ? (
                 <div className="overflow-hidden rounded-lg border border-[#dbe4ee]">
                   <table className="w-full border-collapse text-sm">
                     <thead className="bg-[#fffdf2] text-left text-xs uppercase tracking-wide text-[#64748b]">
@@ -256,7 +335,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredGroups.map((group) => {
+                      {renderGroups.map((group) => {
                         const checked = selectedIds.has(group.groupId)
                         return (
                           <tr
@@ -280,7 +359,10 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                               >
                                 {group.groupName}
                               </button>
-                              <div className="mt-1 text-xs text-[#64748b]">Год набора: {group.yearEnter ?? 'не указан'}</div>
+                              <div className="mt-1 text-xs text-[#64748b]">
+                                Год набора: {group.yearEnter ?? 'не указан'}
+                                {(group.studentCount ?? 0) <= 0 && checked ? ', ранее выбранная группа вне текущей активной выборки' : ''}
+                              </div>
                             </td>
                             <td className="px-3 py-3 text-right align-top font-semibold">{group.studentCount ?? 0}</td>
                             <td className="px-3 py-3 align-top text-[#334155]">{group.specialityName || '—'}</td>
@@ -296,12 +378,12 @@ export default function AudiencePicker(props: AudiencePickerProps) {
 
             <div className={`${oneCFooterClassName} flex flex-wrap items-center justify-between gap-3 px-5 py-4`}>
               <div className="text-sm text-[#334155]">
-                Выбрано: <strong>{selectedGroups.length}</strong> {pluralGroups(selectedGroups.length)}, <strong>{selectedStudentCount}</strong> студентов
+                Выбрано: <strong>{selectedRows.length}</strong> {pluralGroups(selectedRows.length)}, <strong>{selectedStudentCount}</strong> студентов
               </div>
               <button
                 type="button"
                 onClick={handleCreate}
-                disabled={selectedGroups.length === 0 || isCreating}
+                disabled={selectedRows.length === 0 || isCreating}
                 className="inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:bg-[#7fb0d4] disabled:opacity-70"
               >
                 {isCreating ? 'Создание...' : 'Создать состав и выбрать'}

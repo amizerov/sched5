@@ -110,7 +110,7 @@ export default function LessonPicker({
         prepods: editingLesson.prepods,
         auditoriya: editingLesson.auditoriya,
         roomId: editingLesson.roomId ?? null,
-        groups: fixedGroups || editingLesson.groups || []
+        groups: editingLesson.groups?.length ? editingLesson.groups : (fixedGroups || [])
       });
     } else {
       setFormData({

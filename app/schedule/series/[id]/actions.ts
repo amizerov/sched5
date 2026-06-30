@@ -779,7 +779,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         prepods: prepodsBySchedule.get(String(r.id)) ?? [],
         auditoriya: savedRoomName || (roomId == null ? '' : (roomLabelById.get(roomId) ?? `Ауд. #${roomId}`)),
         roomId,
-        groups: [],
+        groups: [...seriesGroups],
         isManualOverride: Boolean(r.is_manual_override),
         manualOverrideMask: r.manual_override_mask == null ? 0 : Number(r.manual_override_mask),
         manualOverrideAt: r.manual_override_at ? new Date(r.manual_override_at).toISOString() : null

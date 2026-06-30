@@ -178,7 +178,7 @@ export default function LessonsTable({
                     {lesson.prepods.join(', ')}
                   </td>
                   <td className="px-4 py-4 text-sm text-gray-500">
-                    {lesson.groups
+                    {(lesson.groups.length ? lesson.groups : selectedGroups)
                       .map((groupName) => {
                         const studentCount = groupCountMap.get(groupName)
                         return typeof studentCount === 'number' && studentCount > 0

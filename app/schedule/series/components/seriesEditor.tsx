@@ -959,6 +959,18 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   const totalSelectedStudents = formData.groupStudentCounts.reduce<number>((sum, count) => {
     return sum + (typeof count === 'number' && count > 0 ? count : 0)
   }, 0)
+  const displayAudience = formData.audiences.find((audience) => audience.type === 'stream' || (audience.groups?.length ?? 0) > 1)
+    ?? formData.audiences[0]
+    ?? null
+  const displayAudienceGroups = displayAudience?.groups?.length
+    ? displayAudience.groups.map((group) => group.groupName).filter(Boolean)
+    : formData.groups
+  const displayAudienceCount = displayAudience
+    ? displayAudience.effectiveMemberCount ?? displayAudience.actualMemberCount ?? displayAudience.memberCount ?? displayAudience.expectedCount ?? totalSelectedStudents
+    : totalSelectedStudents
+  const displayAudienceLabel = displayAudience
+    ? `${displayAudienceGroups.length ? displayAudienceGroups.join(' + ') : displayAudience.name}${displayAudienceCount > 0 ? ` (${displayAudienceCount})` : ''}`
+    : ''
   const expectedSubjectStudents = formData.expectedStudentCount
 
   const formatAcademicYear = (start: number | null): string => {
@@ -2205,28 +2217,14 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                     formData.facultetId ? 'cursor-pointer hover:bg-[#eaf3fb]' : 'cursor-not-allowed'
                   }`}
                 >
-                  {formData.audiences.map((audience) => {
-                    const countText = audience.memberCount && audience.memberCount > 0 ? ` (${audience.memberCount})` : ''
-                    return (
-                      <span
-                        key={audience.id}
-                        className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-gray-100 text-gray-800"
-                        title={audience.type}
-                      >
-                        {audience.name}{countText}
-                        <button
-                          type="button"
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            removeAudience(audience.id)
-                          }}
-                          className="ml-2 cursor-pointer text-[#64748b] hover:text-[#020817]"
-                        >
-                          ×
-                        </button>
-                      </span>
-                    )
-                  })}
+                  {displayAudience ? (
+                    <span
+                      className="inline-flex max-w-full items-center truncate rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-800"
+                      title={displayAudience.name}
+                    >
+                      {displayAudienceLabel}
+                    </span>
+                  ) : null}
                   {formData.audiences.length === 0 && (
                     <span className="text-sm font-semibold text-[#2f6f9f]">Выбрать группы слушателей</span>
                   )}
@@ -2235,11 +2233,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                     className="flex-1 min-w-[120px] bg-transparent border-none outline-none text-sm"
                     readOnly
                   />
-                  {formData.audiences.length > 0 ? (
-                    <span className="ml-auto whitespace-nowrap text-sm font-semibold text-[#3b7fb3]">
-                      {formData.audiences[0].effectiveMemberCount ?? formData.audiences[0].actualMemberCount ?? formData.audiences[0].memberCount ?? formData.audiences[0].expectedCount ?? 0} студентов
-                    </span>
-                  ) : null}
                 </div>
                 <button
                   type="button"
@@ -2515,13 +2508,27 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                 <button type="button" onClick={closePlacementModal} className="flex h-7 w-7 cursor-pointer items-center justify-center text-xl font-bold text-[#475569] hover:bg-[#ece7cf] hover:text-[#111827]">×</button>
               </div>
               <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-                <div className="grid grid-cols-2 gap-2 text-sm md:grid-cols-4">
-                  <div className={`${oneCPanelClassName} rounded-sm px-2 py-1`}><span className="text-[#64748b]">Предмет:</span> <strong>{formData.subject || '—'}</strong></div>
-                  <div className={`${oneCPanelClassName} rounded-sm px-2 py-1`}><span className="text-[#64748b]">Тип:</span> <strong>{formData.lessonType || '—'}</strong></div>
-                  <div className={`${oneCPanelClassName} rounded-sm px-2 py-1`}><span className="text-[#64748b]">День:</span> <strong>{['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'][placementDraft.day]}</strong></div>
-                  <div className={`${oneCPanelClassName} rounded-sm px-2 py-1`}><span className="text-[#64748b]">Пара:</span> <strong>{placementDraft.slot + 1}</strong></div>
+                <div className={`${oneCPanelClassName} flex flex-wrap items-center gap-x-6 gap-y-1 rounded-sm px-3 py-2 text-sm`}>
+                  <span className="min-w-0">
+                    <span className="text-[#64748b]">Предмет:</span>{' '}
+                    <strong className="text-[#020817]">{formData.subject || '—'}</strong>
+                  </span>
+                  <span className="min-w-0">
+                    <span className="text-[#64748b]">Тип:</span>{' '}
+                    <strong className="text-[#020817]">{formData.lessonType || '—'}</strong>
+                  </span>
                 </div>
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-[92px_92px_minmax(120px,1fr)_minmax(120px,1fr)_minmax(170px,1.2fr)]">
+                  <div className="text-sm font-semibold text-[#020817]">День
+                    <div className={`${oneCPanelClassName} mt-1 flex h-9 items-center rounded-sm px-2 font-normal`}>
+                      {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'][placementDraft.day]}
+                    </div>
+                  </div>
+                  <div className="text-sm font-semibold text-[#020817]">Пара
+                    <div className={`${oneCPanelClassName} mt-1 flex h-9 items-center rounded-sm px-2 font-normal`}>
+                      {placementDraft.slot + 1}
+                    </div>
+                  </div>
                   <label className="text-sm font-semibold text-[#020817]">Неделя начала
                     <input type="number" min={1} max={formData.weeks} value={placementDraft.startWeek} onChange={(event) => setPlacementDraft((current) => current ? { ...current, startWeek: normalizeStartWeek(event.target.value, formData.weeks) } : current)} className="mt-1 h-9 w-full rounded-md border border-[#cbd5e1] px-2 font-normal" />
                   </label>
@@ -2603,6 +2610,12 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         <AudiencePicker
           isOpen={isAudiencePickerOpen}
           onClose={() => setIsAudiencePickerOpen(false)}
+          selectedGroupIds={displayAudience?.groups.map((group) => group.groupId) ?? []}
+          selectedGroups={displayAudience?.groups.map((group) => ({
+            groupId: group.groupId,
+            groupName: group.groupName,
+            studentCount: group.studentCount ?? null
+          })) ?? []}
           facultyId={formData.facultetId}
           lessonType={formData.lessonType}
           planId={formData.educPlanId ?? seriesCtx.educPlanId ?? undefined}
