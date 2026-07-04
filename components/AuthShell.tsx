@@ -9,11 +9,11 @@ type AuthShellProps = {
 
 export default function AuthShell({
   children,
-  mainClassName = 'px-4 pb-8 pt-10'
+  mainClassName = 'px-4 py-8'
 }: AuthShellProps) {
   return (
-    <div className="app-page app-auth-page">
-      <main className={`app-main mx-auto w-full max-w-[1120px] flex-1 ${mainClassName}`}>
+    <div className="app-auth-page flex min-h-screen flex-col">
+      <main className={`app-main mx-auto flex w-full max-w-[1120px] flex-1 ${mainClassName}`}>
         {children}
       </main>
       <AppFooter />
