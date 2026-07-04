@@ -23,10 +23,10 @@ type NavigationItem = {
 
 const navigation: NavigationItem[] = [
   { href: '/', label: 'Главная', icon: Home },
-  { href: '/groups', label: 'Группы', icon: Users },
   { href: '/schedule/timetable', label: 'Расписание', icon: CalendarDays },
-  { href: '/audfond', label: 'Аудиторный фонд', icon: Building2 },
   { href: '/educplans', label: 'Учебные планы', icon: BookOpen },
+  { href: '/groups', label: 'Группы', icon: Users },
+  { href: '/audfond', label: 'Аудиторный фонд', icon: Building2 },
   { href: '/reports', label: 'Отчёты', icon: BarChart3, disabled: true },
   { href: '/settings', label: 'Настройки', icon: Settings, disabled: true }
 ]

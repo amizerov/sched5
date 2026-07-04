@@ -295,6 +295,89 @@ button:disabled,
   color: #8f6400;
 }
 
+.app-schedule-steps {
+  display: flex;
+  min-width: 0;
+  align-self: stretch;
+  align-items: stretch;
+  gap: 0;
+}
+
+.app-schedule-step-wrap {
+  display: inline-flex;
+  min-width: 0;
+  align-items: stretch;
+}
+
+.app-schedule-step {
+  position: relative;
+  display: inline-flex;
+  min-width: 136px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 18px;
+  color: #94a3b8;
+  transition: color 0.18s ease, background-color 0.18s ease;
+}
+
+.app-schedule-step-link:hover {
+  color: #2f6f9f;
+  background: rgba(47, 111, 159, 0.04);
+}
+
+.app-schedule-step-active {
+  color: #2f6f9f;
+}
+
+.app-schedule-step-active::after {
+  content: "";
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 0;
+  height: 3px;
+  border-radius: 999px 999px 0 0;
+  background: var(--app-navy);
+}
+
+.app-schedule-step-disabled {
+  pointer-events: none;
+}
+
+.app-schedule-step-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  line-height: 1.1;
+}
+
+.app-schedule-step-title {
+  color: currentColor;
+  font-size: 0.875rem;
+  font-weight: 800;
+}
+
+.app-schedule-step-subtitle {
+  color: #94a3b8;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.app-schedule-step-active .app-schedule-step-subtitle {
+  color: #2f6f9f;
+}
+
+.app-schedule-step-chevron {
+  display: inline-flex;
+  width: 26px;
+  align-items: center;
+  justify-content: center;
+  color: #94a3b8;
+  font-size: 1.75rem;
+  font-weight: 300;
+  line-height: 1;
+}
+
 .app-user-button {
   display: inline-flex;
   align-items: center;
