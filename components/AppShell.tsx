@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 
 import AppFooter from './AppFooter'
 import AppHeader from './AppHeader'
+import AppSidebar from './AppSidebar'
 
 type AppShellWidth = 'default' | 'wide'
 
@@ -26,12 +27,17 @@ export default function AppShell({
   const contentWidthClassName = SHELL_WIDTH_CLASSNAME[width]
 
   return (
-    <div className={`app-page${pageClassName ? ` ${pageClassName}` : ''}`}>
-      <AppHeader contentWidthClassName={contentWidthClassName} />
-      <main className={`app-main mx-auto w-full flex-1 ${contentWidthClassName} ${mainClassName}`}>
-        {children}
-      </main>
-      <AppFooter contentWidthClassName={contentWidthClassName} />
+    <div className={`app-page app-layout${pageClassName ? ` ${pageClassName}` : ''}`}>
+      <AppSidebar />
+      <div className="app-layout-body">
+        <AppHeader contentWidthClassName={contentWidthClassName} />
+        <main className="app-main-shell">
+          <div className={`app-main mx-auto w-full flex-1 ${contentWidthClassName} ${mainClassName}`}>
+            {children}
+          </div>
+        </main>
+        <AppFooter contentWidthClassName={contentWidthClassName} />
+      </div>
     </div>
   )
 }

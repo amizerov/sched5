@@ -1,0 +1,139 @@
+import { redirect } from 'next/navigation'
+import {
+  BadgeCheck,
+  Building2,
+  LogOut,
+  Mail,
+  Phone,
+  Save,
+  ShieldCheck,
+  UserRound
+} from 'lucide-react'
+
+import AppShell from '@/components/AppShell'
+import { logoutAction } from '@/lib/auth/actions'
+import { ensureUserProfile } from '@/lib/auth/profile'
+import { getSessionFromCookies } from '@/lib/auth/session'
+import { saveProfileAction } from './actions'
+import ProfileAvatar from './ProfileAvatar'
+
+function initialsFromLogin(login: string): string {
+  const trimmed = login.trim()
+  return trimmed ? trimmed.slice(0, 1).toUpperCase() : 'П'
+}
+
+export default async function ProfilePage() {
+  const session = await getSessionFromCookies()
+
+  if (!session) {
+    redirect('/login?next=/profile')
+  }
+
+  const displayName = session.unionName && session.unionName !== 'admin'
+    ? session.unionName
+    : session.login
+  const userProfile = await ensureUserProfile(session.login)
+  const profileDisplayName = userProfile.fio || displayName
+  const roleLabel = session.login === 'admin' ? 'Администратор' : 'Пользователь системы'
+  const facultyLabel = typeof session.nfirm === 'number' && session.nfirm > 0
+    ? `NFirm: ${session.nfirm}`
+    : 'Не привязан'
+
+  return (
+    <AppShell mainClassName="px-6 py-10">
+      <section className="mb-8">
+        <h2 className="text-4xl font-bold leading-tight text-[#0b2b50]">Профиль пользователя</h2>
+      </section>
+
+      <div className="grid gap-6 xl:grid-cols-[360px_1fr]">
+        <aside className="rounded-lg border border-[var(--app-border)] bg-white/92 p-6 shadow-[var(--app-shadow-lg)]">
+          <div className="flex flex-col items-center text-center">
+            <ProfileAvatar initials={initialsFromLogin(profileDisplayName)} avatarSrc={userProfile.avatarSrc} />
+            <h3 className="mt-5 text-2xl font-bold leading-8 text-[#0b2b50]">{profileDisplayName}</h3>
+            <p className="mt-1 text-sm font-medium leading-5 text-[#667a96]">{roleLabel}</p>
+          </div>
+
+          <div className="mt-6 rounded-lg border border-[#edf0f4] bg-[#fffaf0] px-4 py-3 text-sm leading-6 text-[#667a96]">
+            Профиль формируется из защищённой сессии. Для изменения прав доступа используйте административные таблицы пользователей.
+          </div>
+
+          <form action={logoutAction} className="mt-6">
+            <button type="submit" className="app-focus-ring inline-flex h-11 w-full items-center justify-center gap-2 rounded-md bg-[#0b2b50] px-4 text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#061f3a]">
+              <LogOut aria-hidden="true" size={18} />
+              Выйти из системы
+            </button>
+          </form>
+        </aside>
+
+        <div className="space-y-6">
+          <section className="rounded-lg border border-[var(--app-border)] bg-white/92 p-6 shadow-[var(--app-shadow-lg)]" aria-labelledby="profile-main-title">
+            <div className="mb-5 flex items-center gap-3">
+              <span className="inline-flex h-10 w-10 items-center justify-center rounded-md bg-[var(--app-gold-soft)] text-[#a06c00]">
+                <UserRound aria-hidden="true" size={23} strokeWidth={1.8} />
+              </span>
+              <h3 id="profile-main-title" className="text-xl font-bold leading-7 text-[#0b2b50]">Основные данные</h3>
+            </div>
+
+            <form action={saveProfileAction} className="space-y-5">
+              <div className="grid gap-4 md:grid-cols-2">
+                <label className="block">
+                  <span className="mb-2 flex items-center gap-2 text-sm font-semibold leading-5 text-[#667a96]">
+                    <UserRound aria-hidden="true" size={17} strokeWidth={1.8} />
+                    ФИО
+                  </span>
+                  <input name="fio" defaultValue={userProfile.fio} maxLength={32} className="h-11 w-full rounded-md border border-[#d7dee8] bg-white px-3 text-sm font-semibold text-[#0b2b50] shadow-sm outline-none transition-colors focus:border-[#3b7fb3] focus:ring-2 focus:ring-[#3b7fb3]/20" />
+                </label>
+
+                <label className="block">
+                  <span className="mb-2 flex items-center gap-2 text-sm font-semibold leading-5 text-[#667a96]">
+                    <Phone aria-hidden="true" size={17} strokeWidth={1.8} />
+                    Телефон
+                  </span>
+                  <input name="phone" defaultValue={userProfile.phone} maxLength={32} className="h-11 w-full rounded-md border border-[#d7dee8] bg-white px-3 text-sm font-semibold text-[#0b2b50] shadow-sm outline-none transition-colors focus:border-[#3b7fb3] focus:ring-2 focus:ring-[#3b7fb3]/20" />
+                </label>
+
+                <label className="block md:col-span-2">
+                  <span className="mb-2 flex items-center gap-2 text-sm font-semibold leading-5 text-[#667a96]">
+                    <Mail aria-hidden="true" size={17} strokeWidth={1.8} />
+                    Email
+                  </span>
+                  <input name="email" type="email" defaultValue={userProfile.email} maxLength={255} className="h-11 w-full rounded-md border border-[#d7dee8] bg-white px-3 text-sm font-semibold text-[#0b2b50] shadow-sm outline-none transition-colors focus:border-[#3b7fb3] focus:ring-2 focus:ring-[#3b7fb3]/20" />
+                </label>
+              </div>
+
+              <div className="grid gap-3 md:grid-cols-3">
+                <div className="rounded-lg border border-[#edf0f4] bg-white px-5 py-4 shadow-sm">
+                  <div className="mb-2 flex items-center gap-2 text-sm font-semibold leading-5 text-[#667a96]">
+                    <ShieldCheck aria-hidden="true" size={17} strokeWidth={1.8} />
+                    Роль
+                  </div>
+                  <div className="break-words text-sm font-bold leading-6 text-[#0b2b50]">{roleLabel}</div>
+                </div>
+                <div className="rounded-lg border border-[#edf0f4] bg-white px-5 py-4 shadow-sm">
+                  <div className="mb-2 flex items-center gap-2 text-sm font-semibold leading-5 text-[#667a96]">
+                    <Building2 aria-hidden="true" size={17} strokeWidth={1.8} />
+                    Подразделение
+                  </div>
+                  <div className="break-words text-sm font-bold leading-6 text-[#0b2b50]">{session.unionName || 'Не указано'}</div>
+                </div>
+                <div className="rounded-lg border border-[#edf0f4] bg-white px-5 py-4 shadow-sm">
+                  <div className="mb-2 flex items-center gap-2 text-sm font-semibold leading-5 text-[#667a96]">
+                    <BadgeCheck aria-hidden="true" size={17} strokeWidth={1.8} />
+                    Факультет
+                  </div>
+                  <div className="break-words text-sm font-bold leading-6 text-[#0b2b50]">{facultyLabel}</div>
+                </div>
+              </div>
+
+              <button type="submit" className="app-focus-ring inline-flex h-11 items-center justify-center gap-2 rounded-md bg-[#0b2b50] px-5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#061f3a]">
+                <Save aria-hidden="true" size={18} />
+                Сохранить изменения
+              </button>
+            </form>
+          </section>
+
+        </div>
+      </div>
+    </AppShell>
+  )
+}

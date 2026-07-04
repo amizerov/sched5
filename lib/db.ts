@@ -14,12 +14,23 @@ const config: sql.config = {
 };
 
 let pool: sql.ConnectionPool | null = null;
+let msuSchedPool: sql.ConnectionPool | null = null;
 
 export async function getDbPool() {
   if (!pool) {
     pool = await sql.connect(config);
   }
   return pool;
+}
+
+export async function getMsuSchedDbPool() {
+  if (!msuSchedPool) {
+    msuSchedPool = await new sql.ConnectionPool({
+      ...config,
+      database: process.env.MSU_SCHED_DB_NAME || 'msu_sched',
+    }).connect();
+  }
+  return msuSchedPool;
 }
 
 export { sql };

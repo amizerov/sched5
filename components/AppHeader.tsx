@@ -1,61 +1,79 @@
-'use client'
+ 'use client'
 
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
-
-import { logoutAction } from '@/lib/auth/actions'
+import { useEffect, useState } from 'react'
+import { Bell, CircleHelp, Settings } from 'lucide-react'
 
 type AppHeaderProps = {
   contentWidthClassName?: string
 }
 
-const navigation = [
-  { href: '/schedule/timetable', label: 'Главная' },
-  { href: '/schedule/audiences', label: 'Составы' },
-  { href: '/audfond', label: 'Аудитории' },
-  { href: '/educplans', label: 'Учебные планы' }
-]
+type HeaderProfile = {
+  authenticated: boolean
+  displayName: string
+  roleLabel: string
+  avatarSrc: string | null
+}
 
-const navLinkClassName = 'app-nav-link app-focus-ring rounded-md px-3 py-2'
-const activeNavLinkClassName = 'app-nav-link app-nav-active app-focus-ring rounded-md px-3 py-2 shadow-sm'
-
-function isActivePath(pathname: string, href: string): boolean {
-  return href === '/schedule/timetable'
-    ? pathname === href || pathname.startsWith(`${href}/`)
-    : pathname === href || pathname.startsWith(`${href}/`)
+function initialsFromName(value: string): string {
+  const trimmed = value.trim()
+  return trimmed ? trimmed.slice(0, 1).toUpperCase() : 'П'
 }
 
 export default function AppHeader({ contentWidthClassName = 'max-w-[1120px]' }: AppHeaderProps) {
-  const pathname = usePathname()
+  const [profile, setProfile] = useState<HeaderProfile | null>(null)
+  const displayName = profile?.displayName || 'Профиль'
+  const roleLabel = profile?.roleLabel || 'Личный кабинет'
+
+  useEffect(() => {
+    let cancelled = false
+
+    fetch('/api/profile', { cache: 'no-store' })
+      .then((response) => response.ok ? response.json() : null)
+      .then((data: HeaderProfile | null) => {
+        if (!cancelled) setProfile(data)
+      })
+      .catch(() => {
+        if (!cancelled) setProfile(null)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   return (
     <header className="app-shell-header">
-      <div className={`mx-auto flex h-16 w-full ${contentWidthClassName} items-center justify-between gap-4 px-4`}>
-        <div className="flex min-w-0 items-center gap-7">
-          <Link href="/schedule/timetable" className="app-focus-ring flex min-w-0 items-center gap-3 rounded-md">
-            <img src="/images/logo/znak-NIVC-110x100.jpg" alt="Логотип НИВЦ МГУ" className="h-10 w-11 object-contain" />
-            <span className="hidden min-w-0 text-sm font-semibold leading-5 text-black sm:block">
-              АИС &quot;Расписание&quot;
-            </span>
+      <div className={`mx-auto flex h-[72px] w-full ${contentWidthClassName} items-center justify-between gap-4 px-6`}>
+        <h1 className="min-w-0 text-lg font-bold leading-6 text-[#0b2b50] sm:text-xl">
+          Система управления расписанием
+        </h1>
+
+        <div className="flex shrink-0 items-center gap-3">
+          <div className="hidden items-center gap-2 sm:flex">
+            <button type="button" className="app-topbar-icon-button" aria-label="Уведомления">
+              <Bell aria-hidden="true" size={19} />
+            </button>
+            <button type="button" className="app-topbar-icon-button" aria-label="Помощь">
+              <CircleHelp aria-hidden="true" size={19} />
+            </button>
+            <button type="button" className="app-topbar-icon-button" aria-label="Настройки">
+              <Settings aria-hidden="true" size={19} />
+            </button>
+          </div>
+
+          <Link href="/profile" className="app-user-button app-focus-ring" title="Открыть профиль">
+              {profile?.avatarSrc ? (
+                <img src={profile.avatarSrc} alt="Аватар пользователя" className="app-user-avatar object-cover" />
+              ) : (
+                <span className="app-user-avatar" aria-hidden="true">{initialsFromName(displayName)}</span>
+              )}
+              <span className="hidden text-left leading-4 md:block">
+                <span className="block max-w-[160px] truncate text-sm font-bold text-[#0b2b50]">{displayName}</span>
+                <span className="block text-xs font-medium text-[#64748b]">{roleLabel}</span>
+              </span>
           </Link>
-
-          <nav aria-label="Основная навигация" className="flex items-center gap-1 text-sm font-medium">
-            {navigation.map(({ href, label }) => {
-              const active = isActivePath(pathname, href)
-              return (
-                <Link key={href} href={href} className={active ? activeNavLinkClassName : navLinkClassName} aria-current={active ? 'page' : undefined}>
-                  {label}
-                </Link>
-              )
-            })}
-          </nav>
         </div>
-
-        <form action={logoutAction}>
-          <button type="submit" className="app-shell-button app-focus-ring inline-flex h-9 shrink-0 cursor-pointer items-center justify-center rounded-md px-4 text-sm font-semibold shadow-sm">
-            Выход
-          </button>
-        </form>
       </div>
     </header>
   )
