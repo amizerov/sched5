@@ -128,7 +128,7 @@ export default function AppHeader({ contentWidthClassName = 'max-w-[1120px]' }: 
 
   return (
     <header className="app-shell-header">
-      <div className={`mx-auto flex h-[72px] w-full ${contentWidthClassName} items-center justify-between gap-4 px-6`}>
+      <div className={`mx-auto flex h-[72px] w-full ${contentWidthClassName} items-center justify-between gap-4 px-4`}>
         <ScheduleHeaderSteps pathname={pathname} seriesTimetableId={seriesTimetableId} />
 
         <div className="flex shrink-0 items-center gap-3">

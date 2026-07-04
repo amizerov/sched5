@@ -314,10 +314,14 @@ button:disabled,
   display: inline-flex;
   min-width: 136px;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   padding: 0 18px;
   color: #94a3b8;
   transition: color 0.18s ease, background-color 0.18s ease;
+}
+
+.app-schedule-step-wrap:first-child .app-schedule-step {
+  padding-left: 0;
 }
 
 .app-schedule-step-link:hover {
@@ -338,6 +342,10 @@ button:disabled,
   height: 3px;
   border-radius: 999px 999px 0 0;
   background: var(--app-navy);
+}
+
+.app-schedule-step-wrap:first-child .app-schedule-step-active::after {
+  left: 0;
 }
 
 .app-schedule-step-disabled {
