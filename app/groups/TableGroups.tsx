@@ -6,9 +6,10 @@ interface TableGroupsProps {
   groups: GroupData[];
   loading: boolean;
   selectedFac: number | null;
+  onEditGroup?: (group: GroupData) => void;
 }
 
-export default function TableGroups({ groups, loading, selectedFac }: TableGroupsProps) {
+export default function TableGroups({ groups, loading, selectedFac, onEditGroup }: TableGroupsProps) {
   if (loading) {
     return (
       <div className="rounded-lg border border-[var(--app-border)] bg-white/92 py-12 text-center shadow-[var(--app-shadow-lg)]">
@@ -59,7 +60,12 @@ export default function TableGroups({ groups, loading, selectedFac }: TableGroup
           </thead>
           <tbody className="divide-y divide-[#edf0f4]">
             {groups.map((group, index) => (
-              <tr key={`${group.Sub_Plan_ID}-${group.Группа}-${index}`} className="transition-colors hover:bg-[var(--app-accent-hover)]">
+              <tr
+                key={`${group.Sub_Plan_ID}-${group.Группа}-${index}`}
+                className="cursor-pointer transition-colors hover:bg-[var(--app-accent-hover)]"
+                onDoubleClick={() => onEditGroup?.(group)}
+                title="Двойной клик - редактировать группу"
+              >
                 <td className="px-5 py-4 text-sm font-bold text-[#0b2b50] whitespace-nowrap">{group.Группа}</td>
                 <td className="px-5 py-4 text-sm font-semibold text-[#0b2b50] whitespace-nowrap">{group.Курс}</td>
                 <td className="px-5 py-4 text-sm text-[#475569] whitespace-nowrap">{group.Форма?.trim()}</td>

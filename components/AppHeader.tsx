@@ -3,6 +3,9 @@
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { usePathname } from 'next/navigation'
+import FacultyPicker from '@/components/modals/FacultyPicker'
+import type { Faculty } from '@/app/groups/actions'
+import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, saveFacultyToSession, type SelectedFaculty } from '@/lib/facultySession'
 
 type AppHeaderProps = {
   contentWidthClassName?: string
@@ -48,14 +51,38 @@ function getHeaderTitle(pathname: string): string {
   return 'Система управления расписанием'
 }
 
-function ScheduleHeaderSteps({ pathname, seriesTimetableId }: { pathname: string; seriesTimetableId: number | null }) {
+function ScheduleHeaderSteps({
+  pathname,
+  seriesTimetableId,
+  selectedFaculty,
+  onOpenFacultyPicker
+}: {
+  pathname: string
+  seriesTimetableId: number | null
+  selectedFaculty: SelectedFaculty | null
+  onOpenFacultyPicker: () => void
+}) {
   const activeStep = getScheduleStep(pathname)
 
   if (activeStep === null) {
+    const title = getHeaderTitle(pathname)
+
     return (
-      <h1 className="min-w-0 text-lg font-bold leading-6 text-[#0b2b50] sm:text-xl">
-        {getHeaderTitle(pathname)}
-      </h1>
+      <div className="flex min-w-0 items-center gap-3">
+        <h1 className="min-w-0 text-lg font-bold leading-6 text-[#0b2b50] sm:text-xl">
+          {title}
+        </h1>
+        {pathname === '/groups' || pathname.startsWith('/groups/') ? (
+          <button
+            type="button"
+            onClick={onOpenFacultyPicker}
+            className="app-focus-ring hidden h-9 max-w-[360px] items-center rounded-md border border-[var(--app-border)] bg-white px-3 text-sm font-bold uppercase text-[#0b2b50] shadow-sm transition-colors hover:bg-[var(--app-gold-soft)] md:inline-flex"
+            title="Сменить факультет"
+          >
+            <span className="truncate">{selectedFaculty?.name || 'Выберите факультет'}</span>
+          </button>
+        ) : null}
+      </div>
     )
   }
 
@@ -102,12 +129,30 @@ export default function AppHeader({ contentWidthClassName = 'max-w-[1120px]' }: 
   const pathname = usePathname()
   const [profile, setProfile] = useState<HeaderProfile | null>(null)
   const [seriesTimetableId, setSeriesTimetableId] = useState<number | null>(null)
+  const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
+  const [isFacultyModalOpen, setIsFacultyModalOpen] = useState(false)
   const displayName = profile?.displayName || 'Профиль'
   const roleLabel = profile?.roleLabel || 'Личный кабинет'
 
   useEffect(() => {
     setSeriesTimetableId(readSeriesTimetableId())
   }, [pathname])
+
+  useEffect(() => {
+    setSelectedFaculty(loadFacultyFromSession())
+
+    const handleFacultyChanged = () => {
+      setSelectedFaculty(loadFacultyFromSession())
+    }
+
+    window.addEventListener(FACULTY_CHANGED_EVENT, handleFacultyChanged)
+    window.addEventListener('storage', handleFacultyChanged)
+
+    return () => {
+      window.removeEventListener(FACULTY_CHANGED_EVENT, handleFacultyChanged)
+      window.removeEventListener('storage', handleFacultyChanged)
+    }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -126,13 +171,25 @@ export default function AppHeader({ contentWidthClassName = 'max-w-[1120px]' }: 
     }
   }, [])
 
-  return (
-    <header className="app-shell-header">
-      <div className={`mx-auto flex h-[72px] w-full ${contentWidthClassName} items-center justify-between gap-4 px-4`}>
-        <ScheduleHeaderSteps pathname={pathname} seriesTimetableId={seriesTimetableId} />
+  const handleFacultySelect = (faculty: Faculty) => {
+    saveFacultyToSession(faculty)
+    setSelectedFaculty({ id: faculty.Nfirm, name: faculty.Firm_Name })
+    setIsFacultyModalOpen(false)
+  }
 
-        <div className="flex shrink-0 items-center gap-3">
-          <Link href="/profile" className="app-user-button app-focus-ring" title="Открыть профиль">
+  return (
+    <>
+      <header className="app-shell-header">
+        <div className={`mx-auto flex h-[72px] w-full ${contentWidthClassName} items-center justify-between gap-4 px-4`}>
+          <ScheduleHeaderSteps
+            pathname={pathname}
+            seriesTimetableId={seriesTimetableId}
+            selectedFaculty={selectedFaculty}
+            onOpenFacultyPicker={() => setIsFacultyModalOpen(true)}
+          />
+
+          <div className="flex shrink-0 items-center gap-3">
+            <Link href="/profile" className="app-user-button app-focus-ring" title="Открыть профиль">
               {profile?.avatarSrc ? (
                 <img src={profile.avatarSrc} alt="Аватар пользователя" className="app-user-avatar object-cover" />
               ) : (
@@ -142,9 +199,16 @@ export default function AppHeader({ contentWidthClassName = 'max-w-[1120px]' }: 
                 <span className="block max-w-[160px] truncate text-sm font-bold text-[#0b2b50]">{displayName}</span>
                 <span className="block text-xs font-medium text-[#64748b]">{roleLabel}</span>
               </span>
-          </Link>
+            </Link>
+          </div>
         </div>
-      </div>
-    </header>
+      </header>
+      <FacultyPicker
+        isOpen={isFacultyModalOpen}
+        onClose={() => setIsFacultyModalOpen(false)}
+        onSelect={handleFacultySelect}
+        selectedFacName={selectedFaculty?.name || ''}
+      />
+    </>
   )
 }

@@ -41,8 +41,12 @@ export interface BuildingDetails extends Building {
   rooms: BuildingRoom[]
 }
 
-export async function getBuildings(): Promise<Building[]> {
+export async function getBuildings(facultyId?: number | null): Promise<Building[]> {
   try {
+    const normalizedFacultyId = Number(facultyId)
+    const hasFacultyFilter = Number.isFinite(normalizedFacultyId) && normalizedFacultyId > 0
+    const params = hasFacultyFilter ? [normalizedFacultyId] : []
+
     const [rows] = await mysql.execute(`
       SELECT 
         b.*,
@@ -51,12 +55,13 @@ export async function getBuildings(): Promise<Building[]> {
         COUNT(DISTINCT r.room_id) as room_count
       FROM building b
       LEFT JOIN campus c ON b.campus_id = c.campus_id
-      LEFT JOIN room r ON b.building_id = r.building_id AND r.is_deleted = 0
+      LEFT JOIN room r ON b.building_id = r.building_id AND r.is_deleted = 0${hasFacultyFilter ? ' AND r.msu_faculty_id = ?' : ''}
       LEFT JOIN msu_faculty mf ON r.msu_faculty_id = mf.msu_faculty_id AND mf.is_deleted = 0
       WHERE b.is_deleted = 0
       GROUP BY b.building_id, b.campus_id, c.name
+      ${hasFacultyFilter ? 'HAVING COUNT(DISTINCT r.room_id) > 0' : ''}
       ORDER BY b.building_id
-    `)
+    `, params)
     
     console.log('Raw data from MySQL:', rows) // Отладочный вывод
     

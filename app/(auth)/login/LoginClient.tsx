@@ -12,7 +12,8 @@ export default function LoginClient({ nextPath }: { nextPath: string }) {
 
   return (
     <AuthShell mainClassName="px-4 py-8 lg:py-10">
-      <div className="grid w-full overflow-hidden rounded-xl border border-[#d9c99d] bg-white shadow-[0_22px_60px_rgba(11,43,80,0.14)] lg:grid-cols-[1.08fr_0.92fr]">
+      <div className="relative w-full">
+        <div className="relative grid w-full overflow-hidden rounded-xl border border-[#d9c99d] bg-white shadow-[0_22px_60px_rgba(11,43,80,0.14)] lg:grid-cols-[1.08fr_0.92fr]">
         <section className="relative hidden min-h-[620px] overflow-hidden bg-[#0b0026] lg:block">
           <img
             src="/images/brandbook/msu-270-promo.jpg"
@@ -30,10 +31,11 @@ export default function LoginClient({ nextPath }: { nextPath: string }) {
             <div className="max-w-[420px]">
               <p className="mb-3 text-sm font-semibold uppercase tracking-[0.18em] text-[#f5d67a]">АИС Расписание</p>
               <h1 className="text-[42px] font-bold leading-[1.05] tracking-normal">
-                Управление учебным расписанием МГУ
+                Управление расписанием МГУ
               </h1>
               <p className="mt-4 text-base leading-7 text-white/82">
-                Единая рабочая среда для расписаний, серий занятий, преподавателей, групп и аудиторного фонда.
+                Планирование занятий на основе Учебного плана с учетом особенностей использования аудиторного фонда.
+                ИИ валидация.
               </p>
             </div>
           </div>
@@ -49,7 +51,7 @@ export default function LoginClient({ nextPath }: { nextPath: string }) {
               />
               <p className="mb-2 text-sm font-semibold uppercase tracking-[0.14em] text-[#a06c00]">Система управления расписанием</p>
               <h2 className="text-[30px] font-bold leading-9 text-[#0b0026]">Вход в систему</h2>
-              <p className="mt-2 text-sm leading-5 text-[#64748b]">Введите учетные данные администратора или сотрудника.</p>
+              <p className="mt-2 text-sm leading-5 text-[#64748b]">Для сотрудников учебной части.</p>
             </header>
 
             {state?.ok === false && state.message && (
@@ -184,6 +186,7 @@ export default function LoginClient({ nextPath }: { nextPath: string }) {
             </form>
           </div>
         </section>
+        </div>
       </div>
     </AuthShell>
   )

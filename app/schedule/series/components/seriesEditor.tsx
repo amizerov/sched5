@@ -1331,7 +1331,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       lessonType: nextLessonType,
       ...(subjectChanged ? { prepods: [], auditoriya: '' } : {})
     })))
-    if (details?.subPlanId && details.subPlanId !== seriesCtx.subPlanId) {
+    if (!isEditMode && details?.subPlanId && details.subPlanId !== seriesCtx.subPlanId) {
       setSeriesCtx({ subPlanId: details.subPlanId })
     }
     setIsSubjectPickerOpen(false)
@@ -1341,6 +1341,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
   // Смена подплана — сбрасываем все поля формы
   const changeSubPlan = (row: SubPlanRow) => {
+    if (isEditMode) return
     if (row.subPlanId === seriesCtx.subPlanId) return
     setSeriesCtx({ subPlanId: row.subPlanId, subPlanName: row.subPlanName })
     setSubPlanStudentCount(null)
@@ -1997,7 +1998,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
               </div>
             <div className="flex min-w-0 flex-1 items-center gap-2">
             <span className="font-semibold text-[#64748b]">Подплан:</span>
-            {availableSubPlans.length > 1 ? (
+            {!isEditMode && availableSubPlans.length > 1 ? (
               <select
                 value={seriesCtx.subPlanId ?? ''}
                 onChange={(e) => {

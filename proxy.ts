@@ -36,7 +36,7 @@ export async function proxy(req: NextRequest) {
 
   // If already authenticated, keep /login and /forgot-password unused.
   if (authenticated && redirectIfAuthedRoutes.includes(pathname)) {
-    return NextResponse.redirect(new URL('/schedule', req.nextUrl))
+    return NextResponse.redirect(new URL('/', req.nextUrl))
   }
 
   // If not authenticated, block everything except public routes.

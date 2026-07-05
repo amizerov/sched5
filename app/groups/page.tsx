@@ -1,23 +1,86 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { getGroups, type Faculty, type GroupData } from './actions';
+import { useMemo, useState, useEffect } from 'react';
+import { getGroups, type GroupData } from './actions';
+import { fetchEducPlanDictionaries, type EducPlanDictionaryOption } from '@/app/educplans/actions';
 import AppShell from '@/components/AppShell';
-import FacultyPicker from '@/components/modals/FacultyPicker';
-import { loadFacultyFromSession, saveFacultyToSession, type SelectedFaculty } from '@/lib/facultySession';
+import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession';
+import GroupEditorModal from './GroupEditorModal';
 import TableGroups from './TableGroups';
+
+function normalizeFilterText(value: string): string {
+  return value.trim().toLocaleLowerCase('ru-RU');
+}
 
 export default function GroupsPage() {
   const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null);
   const [year, setYear] = useState<number>(new Date().getFullYear());
-  const [isFacultyModalOpen, setIsFacultyModalOpen] = useState<boolean>(false);
   const [groups, setGroups] = useState<GroupData[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
+  const [educLevelFilter, setEducLevelFilter] = useState<string>('');
+  const [formEducFilter, setFormEducFilter] = useState<string>('');
+  const [educLevelOptions, setEducLevelOptions] = useState<EducPlanDictionaryOption[]>([]);
+  const [formEducOptions, setFormEducOptions] = useState<EducPlanDictionaryOption[]>([]);
+  const [groupEditorState, setGroupEditorState] = useState<{
+    isOpen: boolean;
+    mode: 'create' | 'edit';
+    group: GroupData | null;
+  }>({
+    isOpen: false,
+    mode: 'create',
+    group: null
+  });
 
   const years = Array.from({ length: 5 }, (_, i) => new Date().getFullYear() - i);
 
+  const selectedEducLevelLabel = educLevelOptions.find((option) => option.value === educLevelFilter)?.label ?? '';
+  const selectedFormEducLabel = formEducOptions.find((option) => option.value === formEducFilter)?.label ?? '';
+
+  const filteredGroups = useMemo(() => {
+    return groups.filter((group) => {
+      const educLevel = normalizeFilterText(group.Тип ?? '');
+      const formEduc = normalizeFilterText(group.Форма ?? '');
+      return (
+        (!selectedEducLevelLabel || educLevel === normalizeFilterText(selectedEducLevelLabel)) &&
+        (!selectedFormEducLabel || formEduc === normalizeFilterText(selectedFormEducLabel))
+      );
+    });
+  }, [groups, selectedEducLevelLabel, selectedFormEducLabel]);
+
   useEffect(() => {
     setSelectedFaculty(loadFacultyFromSession());
+
+    const handleFacultyChanged = () => {
+      setSelectedFaculty(loadFacultyFromSession());
+    };
+
+    window.addEventListener(FACULTY_CHANGED_EVENT, handleFacultyChanged);
+    window.addEventListener('storage', handleFacultyChanged);
+
+    return () => {
+      window.removeEventListener(FACULTY_CHANGED_EVENT, handleFacultyChanged);
+      window.removeEventListener('storage', handleFacultyChanged);
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    fetchEducPlanDictionaries()
+      .then((dictionaries) => {
+        if (cancelled) return;
+        setEducLevelOptions(dictionaries.educLevels);
+        setFormEducOptions(dictionaries.educForms);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setEducLevelOptions([]);
+        setFormEducOptions([]);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -42,48 +105,10 @@ export default function GroupsPage() {
     loadGroups();
   }, [selectedFaculty, year]);
 
-  const handleFacultySelect = (faculty: Faculty) => {
-    saveFacultyToSession(faculty);
-    setSelectedFaculty({ id: faculty.Nfirm, name: faculty.Firm_Name });
-    setIsFacultyModalOpen(false);
-  };
-
   return (
-    <>
-      <AppShell mainClassName="px-6 py-10">
-        <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <h2 className="text-4xl font-bold leading-tight text-[#0b2b50]">Группы студентов</h2>
-            {selectedFaculty && (
-              <div className="mt-3 flex flex-wrap items-center gap-2 text-sm leading-5 text-[#667a96]">
-                <button
-                  type="button"
-                  onClick={() => setIsFacultyModalOpen(true)}
-                  className="app-focus-ring inline-flex h-9 items-center rounded-md border border-[var(--app-border)] bg-white px-3 text-sm font-bold uppercase text-[#0b2b50] shadow-sm transition-colors hover:bg-[var(--app-gold-soft)]"
-                  title="Сменить факультет"
-                >
-                  {selectedFaculty.name}
-                </button>
-                <span>NFirm: {selectedFaculty.id}</span>
-              </div>
-            )}
-          </div>
-        </div>
-
+    <AppShell mainClassName="px-6 py-10">
         <section className="mb-6 rounded-lg border border-[var(--app-border)] bg-white/92 px-6 py-5 shadow-[var(--app-shadow-lg)]">
-          <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-            <div className="min-w-0 flex-1">
-              <label className="mb-2 block text-sm font-bold text-[#0b2b50]">Факультет</label>
-              <button
-                type="button"
-                onClick={() => setIsFacultyModalOpen(true)}
-                className="app-focus-ring flex h-11 w-full max-w-[560px] items-center justify-between rounded-md border border-[#d7dee8] bg-white px-3 text-left text-sm font-semibold text-[#0b2b50] shadow-sm transition-colors hover:bg-[var(--app-gold-soft)]"
-              >
-                <span className="truncate">{selectedFaculty?.name || 'Выберите факультет'}</span>
-                <span className="ml-3 text-xs font-bold text-[#a06c00]">Сменить</span>
-              </button>
-            </div>
-
+          <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-start">
             <div className="w-full md:w-[220px]">
               <label htmlFor="year-select" className="mb-2 block text-sm font-bold text-[#0b2b50]">Год поступления</label>
               <select
@@ -97,18 +122,66 @@ export default function GroupsPage() {
                 ))}
               </select>
             </div>
+
+            <div className="w-full md:w-[260px]">
+              <label htmlFor="educ-level-select" className="mb-2 block text-sm font-bold text-[#0b2b50]">Уровень образования</label>
+              <select
+                id="educ-level-select"
+                value={educLevelFilter}
+                onChange={(e) => setEducLevelFilter(e.target.value)}
+                className="h-11 w-full rounded-md border border-[#d7dee8] bg-white px-3 text-sm font-semibold text-[#0b2b50] shadow-sm outline-none transition-colors focus:border-[#3b7fb3] focus:ring-2 focus:ring-[#3b7fb3]/20"
+              >
+                <option value="">Все</option>
+                {educLevelOptions.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="w-full md:w-[240px]">
+              <label htmlFor="form-educ-select" className="mb-2 block text-sm font-bold text-[#0b2b50]">Форма обучения</label>
+              <select
+                id="form-educ-select"
+                value={formEducFilter}
+                onChange={(e) => setFormEducFilter(e.target.value)}
+                className="h-11 w-full rounded-md border border-[#d7dee8] bg-white px-3 text-sm font-semibold text-[#0b2b50] shadow-sm outline-none transition-colors focus:border-[#3b7fb3] focus:ring-2 focus:ring-[#3b7fb3]/20"
+              >
+                <option value="">Все</option>
+                {formEducOptions.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              type="button"
+              disabled={!selectedFaculty}
+              onClick={() => setGroupEditorState({ isOpen: true, mode: 'create', group: null })}
+              className="app-focus-ring h-11 w-full rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:bg-[#cbd5e1] disabled:text-white md:ml-auto md:w-auto"
+              title={selectedFaculty ? 'Создать группу' : 'Выберите факультет для создания группы'}
+            >
+              Создать группу
+            </button>
           </div>
         </section>
 
-        <TableGroups groups={groups} loading={loading} selectedFac={selectedFaculty?.id ?? null} />
-      </AppShell>
+        <TableGroups
+          groups={filteredGroups}
+          loading={loading}
+          selectedFac={selectedFaculty?.id ?? null}
+          onEditGroup={(group) => setGroupEditorState({ isOpen: true, mode: 'edit', group })}
+        />
 
-      <FacultyPicker
-        isOpen={isFacultyModalOpen}
-        onClose={() => setIsFacultyModalOpen(false)}
-        onSelect={handleFacultySelect}
-        selectedFacName={selectedFaculty?.name || ''}
-      />
-    </>
+        <GroupEditorModal
+          isOpen={groupEditorState.isOpen}
+          mode={groupEditorState.mode}
+          faculty={selectedFaculty}
+          year={year}
+          group={groupEditorState.group}
+          educLevelOptions={educLevelOptions}
+          formEducOptions={formEducOptions}
+          onClose={() => setGroupEditorState((current) => ({ ...current, isOpen: false }))}
+        />
+      </AppShell>
   );
 }

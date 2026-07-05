@@ -1,0 +1,167 @@
+'use client'
+
+import Link from 'next/link'
+import { useEffect, useMemo, useState } from 'react'
+import { BookOpen, Building2, CalendarDays, GraduationCap, Users } from 'lucide-react'
+
+import type { Faculty } from '@/app/groups/actions'
+import AppShell from '@/components/AppShell'
+import FacultyPicker from '@/components/modals/FacultyPicker'
+import { loadFacultyFromSession, saveFacultyToSession, type SelectedFaculty } from '@/lib/facultySession'
+
+type HomeClientProps = {
+  faculties: Faculty[]
+  user: {
+    login: string
+    nfirm: number
+    unionName: string | null
+  }
+}
+
+const modules = [
+  {
+    href: '/schedule/timetable',
+    title: 'Расписание',
+    description: 'Формирование и ведение расписания',
+    icon: CalendarDays
+  },
+  {
+    href: '/educplans',
+    title: 'Учебные планы',
+    description: 'Просмотр и анализ учебных планов',
+    icon: BookOpen
+  },
+  {
+    href: '/groups',
+    title: 'Группы',
+    description: 'Составы студентов выбранного факультета',
+    icon: Users
+  },
+  {
+    href: '/audfond',
+    title: 'Аудиторный фонд',
+    description: 'Аудитории и корпуса для планирования занятий',
+    icon: Building2
+  }
+]
+
+function toSelectedFaculty(faculty: Faculty): SelectedFaculty {
+  return {
+    id: faculty.Nfirm,
+    name: faculty.Firm_Name
+  }
+}
+
+export default function HomeClient({ faculties, user }: HomeClientProps) {
+  const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
+  const [isFacultyModalOpen, setIsFacultyModalOpen] = useState(false)
+  const isAdmin = user.login === 'admin' || !user.nfirm
+
+  const assignedFaculty = useMemo(() => {
+    if (isAdmin || !user.nfirm) return null
+    return faculties.find((faculty) => Number(faculty.Nfirm) === Number(user.nfirm)) ?? null
+  }, [faculties, isAdmin, user.nfirm])
+
+  useEffect(() => {
+    if (assignedFaculty) {
+      saveFacultyToSession(assignedFaculty)
+      setSelectedFaculty(toSelectedFaculty(assignedFaculty))
+      return
+    }
+
+    setSelectedFaculty(loadFacultyFromSession())
+  }, [assignedFaculty])
+
+  const handleFacultySelect = (faculty: Faculty) => {
+    saveFacultyToSession(faculty)
+    setSelectedFaculty(toSelectedFaculty(faculty))
+    setIsFacultyModalOpen(false)
+  }
+
+  const facultyLabel = selectedFaculty?.name ?? (user.nfirm ? `Факультет #${user.nfirm}` : '')
+
+  return (
+    <>
+      <AppShell mainClassName="px-6 py-10">
+        <section className="mb-8 grid gap-6 lg:grid-cols-[1fr_420px] lg:items-end">
+          <div>
+            <p className="text-sm font-semibold uppercase tracking-[0.16em] text-[#a06c00]">АИС Расписание</p>
+            <h2 className="mt-3 text-4xl font-bold leading-tight text-[#0b2b50]">
+              Система управления расписанием
+            </h2>
+            <p className="mt-3 max-w-3xl text-lg leading-7 text-[#667a96]">
+              Единая точка работы с учебным расписанием МГУ. Перед началом выберите факультет, в контексте которого будут открываться расписания, планы, группы и аудитории.
+            </p>
+          </div>
+
+          <section className="rounded-lg border border-[var(--app-border)] bg-white/92 p-5 shadow-[var(--app-shadow-lg)]" aria-labelledby="faculty-context-title">
+            <div className="mb-4 flex items-center gap-3">
+              <span className="inline-flex h-10 w-10 items-center justify-center rounded-md bg-[var(--app-gold-soft)] text-[#a06c00]">
+                <GraduationCap aria-hidden="true" size={24} strokeWidth={1.8} />
+              </span>
+              <div>
+                <h3 id="faculty-context-title" className="text-lg font-bold leading-6 text-[#0b2b50]">Факультет</h3>
+                <p className="text-sm leading-5 text-[#667a96]">
+                  {isAdmin ? 'Администратор может выбрать рабочий контекст' : 'Закреплен за учетной записью'}
+                </p>
+              </div>
+            </div>
+
+            <label className="mb-2 block text-sm font-semibold text-[#020817]">Текущий факультет</label>
+            {isAdmin ? (
+              <button
+                type="button"
+                onClick={() => setIsFacultyModalOpen(true)}
+                className="app-focus-ring h-11 w-full cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-left text-sm font-semibold text-[#020817] shadow-sm transition-colors hover:bg-[var(--app-accent-hover)] focus:border-[var(--app-focus)]"
+              >
+                {facultyLabel || 'Выберите факультет'}
+              </button>
+            ) : (
+              <div className="flex h-11 w-full items-center rounded-md border border-[#cbd5e1] bg-[#f8fafc] px-3 py-2 text-sm font-semibold text-[#020817] shadow-sm">
+                {facultyLabel || 'Факультет не найден'}
+              </div>
+            )}
+
+            <p className="mt-3 text-xs leading-5 text-[#667a96]">
+              {isAdmin
+                ? 'Выбор сохраняется в текущем браузере и применяется ко всем разделам системы.'
+                : 'Оператор работает только с закрепленным факультетом без права выбора другого.'}
+            </p>
+          </section>
+        </section>
+
+        <section className="grid gap-7 md:grid-cols-2 xl:grid-cols-4" aria-label="Разделы системы">
+          {modules.map(({ href, title, description, icon: Icon }) => {
+            const disabled = !selectedFaculty
+            return disabled ? (
+              <span key={href} className="app-module-card opacity-60" aria-disabled="true">
+                <span className="app-module-card-icon">
+                  <Icon aria-hidden="true" size={32} strokeWidth={1.8} />
+                </span>
+                <span className="mt-8 block text-xl font-bold text-[#0b2b50]">{title}</span>
+                <span className="mt-2 block text-sm leading-6 text-[#667a96]">{description}</span>
+              </span>
+            ) : (
+              <Link key={href} href={href} className="app-module-card app-focus-ring group">
+                <span className="app-module-card-icon">
+                  <Icon aria-hidden="true" size={32} strokeWidth={1.8} />
+                </span>
+                <span className="mt-8 block text-xl font-bold text-[#0b2b50]">{title}</span>
+                <span className="mt-2 block text-sm leading-6 text-[#667a96]">{description}</span>
+                <span className="app-module-card-arrow" aria-hidden="true">→</span>
+              </Link>
+            )
+          })}
+        </section>
+      </AppShell>
+
+      <FacultyPicker
+        isOpen={isFacultyModalOpen}
+        onClose={() => setIsFacultyModalOpen(false)}
+        faculties={faculties}
+        onSelect={handleFacultySelect}
+        selectedFacName={selectedFaculty?.name ?? ''}
+      />
+    </>
+  )
+}

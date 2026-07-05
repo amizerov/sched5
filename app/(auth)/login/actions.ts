@@ -18,17 +18,16 @@ export type LoginState =
     }
 
 function safeNextPath(value: unknown): string {
-  if (typeof value !== 'string') return '/schedule'
+  if (typeof value !== 'string') return '/'
   const trimmed = value.trim()
-  if (!trimmed.startsWith('/')) return '/schedule'
-  if (trimmed.startsWith('//')) return '/schedule'
+  if (!trimmed.startsWith('/')) return '/'
+  if (trimmed.startsWith('//')) return '/'
   return trimmed
 }
 
 export async function loginAction(_prevState: LoginState | null, formData: FormData): Promise<LoginState> {
   const email = String(formData.get('email') ?? '').trim()
   const password = String(formData.get('password') ?? '')
-  const nextPath = safeNextPath(formData.get('next'))
 
   const errors: NonNullable<Exclude<LoginState, { ok: true }>['errors']> = {}
 
@@ -57,5 +56,5 @@ export async function loginAction(_prevState: LoginState | null, formData: FormD
 
   await setSessionCookie(token, maxAgeSeconds)
 
-  redirect(nextPath)
+  redirect('/')
 }

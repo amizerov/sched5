@@ -1,10 +1,10 @@
 import LoginClient from './LoginClient'
 
 function safeNextPath(value: unknown): string {
-  if (typeof value !== 'string') return '/schedule'
+  if (typeof value !== 'string') return '/'
   const trimmed = value.trim()
-  if (!trimmed.startsWith('/')) return '/schedule'
-  if (trimmed.startsWith('//')) return '/schedule'
+  if (!trimmed.startsWith('/')) return '/'
+  if (trimmed.startsWith('//')) return '/'
   return trimmed
 }
 

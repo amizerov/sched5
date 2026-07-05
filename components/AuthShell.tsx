@@ -12,11 +12,19 @@ export default function AuthShell({
   mainClassName = 'px-4 py-8'
 }: AuthShellProps) {
   return (
-    <div className="app-auth-page flex min-h-screen flex-col">
-      <main className={`app-main mx-auto flex w-full max-w-[1120px] flex-1 ${mainClassName}`}>
+    <div className="app-auth-page relative flex min-h-screen flex-col overflow-hidden">
+      <img
+        src="/msu_bg.png"
+        alt=""
+        aria-hidden="true"
+        className="pointer-events-none absolute bottom-[76px] right-0 z-0 w-[760px] max-w-[64vw] opacity-35"
+      />
+      <main className={`app-main relative z-10 mx-auto flex w-full max-w-[1120px] flex-1 ${mainClassName}`}>
         {children}
       </main>
-      <AppFooter />
+      <div className="relative z-10">
+        <AppFooter />
+      </div>
     </div>
   )
 }

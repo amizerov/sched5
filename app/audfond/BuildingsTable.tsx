@@ -2,6 +2,8 @@
 
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
+import FacultyPicker from '@/components/modals/FacultyPicker'
+import { loadFacultyFromSession, saveFacultyToSession, type SelectedFaculty } from '@/lib/facultySession'
 import { 
   useReactTable, 
   getCoreRowModel, 
@@ -17,6 +19,7 @@ import {
   ColumnOrderState
 } from '@tanstack/react-table'
 import { getBuildings, Building } from './actions'
+import type { Faculty } from '@/app/groups/actions'
 
 const TABLE_SETTINGS_KEY = 'buildingsTableSettings'
 
@@ -45,6 +48,8 @@ export default function BuildingsTable() {
   const savedSettings = typeof window === 'undefined' ? {} : loadTableSettings()
   const [isSettingsReady] = useState(true)
   const [buildings, setBuildings] = useState<Building[]>([])
+  const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
+  const [isFacultyModalOpen, setIsFacultyModalOpen] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string>('')
   
@@ -166,13 +171,17 @@ export default function BuildingsTable() {
     }
   })
 
+  useEffect(() => {
+    setSelectedFaculty(loadFacultyFromSession())
+  }, [])
+
   // Загрузка данных
   useEffect(() => {
     const loadBuildings = async () => {
       try {
         setIsLoading(true)
         setError('')
-        const buildingsData = await getBuildings()
+        const buildingsData = await getBuildings(selectedFaculty?.id ?? null)
         setBuildings(buildingsData)
       } catch (err) {
         setError('Ошибка загрузки данных зданий')
@@ -183,7 +192,19 @@ export default function BuildingsTable() {
     }
 
     loadBuildings()
-  }, [])
+  }, [selectedFaculty?.id])
+
+  const handleFacultySelect = (faculty: Faculty) => {
+    saveFacultyToSession(faculty)
+    setSelectedFaculty({ id: faculty.Nfirm, name: faculty.Firm_Name })
+    setPagination((current) => ({ ...current, pageIndex: 0 }))
+    setIsFacultyModalOpen(false)
+  }
+
+  const handleShowAllBuildings = () => {
+    setSelectedFaculty(null)
+    setPagination((current) => ({ ...current, pageIndex: 0 }))
+  }
 
   // Инициализация порядка колонок
   useEffect(() => {
@@ -312,11 +333,30 @@ export default function BuildingsTable() {
   }
 
   return (
+    <>
     <div className="space-y-4">
       {/* Панель управления */}
       <div className="rounded-lg border border-[#e2e8f0] bg-white px-4 py-4 shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <h1 className="text-lg font-bold leading-7 text-black">Учебные здания</h1>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsFacultyModalOpen(true)}
+              className="app-focus-ring inline-flex h-10 min-w-[260px] max-w-full items-center justify-between rounded-md border border-[#cbd5e1] bg-white px-3 text-left text-sm font-semibold text-[#020817] shadow-sm transition-colors hover:bg-[var(--app-accent-hover)] focus:border-[var(--app-focus)]"
+            >
+              <span className="truncate">{selectedFaculty?.name || 'Все факультеты'}</span>
+              <span className="ml-3 text-xs font-bold text-[#a06c00]">Выбрать</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleShowAllBuildings}
+              disabled={!selectedFaculty}
+              className="app-focus-ring inline-flex h-10 items-center justify-center rounded-md border border-[#cbd5e1] bg-white px-3 text-sm font-semibold text-[#0b2b50] shadow-sm transition-colors hover:bg-[var(--app-gold-soft)] disabled:cursor-not-allowed disabled:bg-[#f8fafc] disabled:text-[#94a3b8]"
+            >
+              Все
+            </button>
+          </div>
           <input
             placeholder="Глобальный поиск..."
             className="ml-auto h-10 w-full max-w-[320px] rounded-md border border-[#cbd5e1] bg-white px-3 text-sm text-[#020817] shadow-sm outline-none transition-colors placeholder:text-[#94a3b8] focus:border-[#3b82b6] focus:ring-2 focus:ring-[#3b82b6]/25 sm:w-[320px]"
@@ -507,5 +547,12 @@ export default function BuildingsTable() {
         </div>
       )}
     </div>
+    <FacultyPicker
+      isOpen={isFacultyModalOpen}
+      onClose={() => setIsFacultyModalOpen(false)}
+      onSelect={handleFacultySelect}
+      selectedFacName={selectedFaculty?.name || ''}
+    />
+    </>
   )
 }

@@ -6,6 +6,8 @@ import { Faculty } from '@/app/groups/actions'
 const FACULTY_KEY = 'selectedFaculty'
 const FACULTY_ID_KEY = 'selectedFacultyId'
 
+export const FACULTY_CHANGED_EVENT = 'sched5:faculty-changed'
+
 export interface SelectedFaculty {
   id: number
   name: string
@@ -18,6 +20,9 @@ export function saveFacultyToSession(faculty: Faculty): void {
   if (typeof window !== 'undefined') {
     localStorage.setItem(FACULTY_KEY, faculty.Firm_Name)
     localStorage.setItem(FACULTY_ID_KEY, faculty.Nfirm.toString())
+    window.dispatchEvent(new CustomEvent(FACULTY_CHANGED_EVENT, {
+      detail: { id: faculty.Nfirm, name: faculty.Firm_Name }
+    }))
   }
 }
 
@@ -49,6 +54,7 @@ export function clearFacultyFromSession(): void {
   if (typeof window !== 'undefined') {
     localStorage.removeItem(FACULTY_KEY)
     localStorage.removeItem(FACULTY_ID_KEY)
+    window.dispatchEvent(new CustomEvent(FACULTY_CHANGED_EVENT, { detail: null }))
   }
 }
 
