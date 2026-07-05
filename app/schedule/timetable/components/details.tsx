@@ -58,6 +58,7 @@ const primaryButtonClassName = 'inline-flex h-10 cursor-pointer items-center jus
 const secondaryButtonClassName = 'inline-flex h-10 cursor-pointer items-center justify-center rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#020817] shadow-sm transition-colors hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50'
 const labelClassName = 'mb-1 block text-xs font-semibold text-[#475569]'
 const readonlyFieldClassName = 'flex h-9 w-full items-center rounded-md border border-[#d7dee8] bg-[#f8fafc] px-3 text-sm font-semibold text-[#334155] shadow-sm'
+const readonlyCreateFieldClassName = 'flex h-10 w-full items-center rounded-md border border-[#d7dee8] bg-[#f8fafc] px-3 text-sm font-semibold text-[#334155] shadow-sm'
 
 export function TimetableDetailsForm(props: {
 	timetable: TimetableDetails
@@ -335,22 +336,24 @@ export function NewTimetableDetailsForm(props: {
 
 				<div>
 					<label className={labelClassName}>Дата начала</label>
-					<input
-						type="date"
-						className={fieldClassName}
-						value={props.form.startDate}
-						onChange={(e) => props.setForm((s) => ({ ...s, startDate: e.target.value }))}
-					/>
+					<div className={readonlyCreateFieldClassName}>{props.form.startDate || '—'}</div>
 				</div>
 
 				<div>
 					<label className={labelClassName}>Дата окончания</label>
-					<input
-						type="date"
-						className={fieldClassName}
-						value={props.form.endDate}
-						onChange={(e) => props.setForm((s) => ({ ...s, endDate: e.target.value }))}
-					/>
+					<div className={readonlyCreateFieldClassName}>{props.form.endDate || '—'}</div>
+				</div>
+			</div>
+
+			<div className="mt-4 rounded-md border border-[#dbe4ee] bg-[#f8fbff] px-4 py-3">
+				<div className="flex gap-3">
+					<span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[#b9d7ef] bg-white text-xs font-bold text-[#2f6f9f]">i</span>
+					<div className="min-w-0">
+						<div className="text-sm font-bold leading-5 text-[#0b2b50]">Периоды учебного процесса</div>
+						<p className="mt-1 text-xs leading-5 text-[#64748b]">
+							Внутри выбранного семестра расписание должно учитывать периоды учебного процесса: теоретическое обучение, экзаменационную сессию, практики, каникулы, государственные экзамены и другие этапы. На следующем этапе эти периоды будут определяться по графику учебного плана.
+						</p>
+					</div>
 				</div>
 			</div>
 
