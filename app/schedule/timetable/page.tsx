@@ -119,29 +119,17 @@ export default function TimetableListPage() {
   return (
     <>
       <AppShell mainClassName="px-4 py-8">
-        <div className="mb-6 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <p className="text-sm font-medium leading-5 text-[#3b7fb3]">Расписания факультета</p>
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-sm leading-5 text-[#64748b]">
-              <button
-                type="button"
-                onClick={() => setIsFacultyModalOpen(true)}
-                className="cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-2.5 py-1 text-sm font-semibold text-[#020817] shadow-sm transition-colors hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
-                title="Сменить факультет"
-              >
-                {selectedFaculty.name}
-              </button>
-              <span>NFirm: {selectedFaculty.id}</span>
-            </div>
-          </div>
-
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <p className="text-sm font-medium leading-5 text-[#3b7fb3]">Расписания факультета</p>
           <button
             type="button"
-            onClick={() => router.push('/schedule/timetable/new')}
-            className="inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
+            onClick={() => setIsFacultyModalOpen(true)}
+            className="cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-2.5 py-1 text-sm font-semibold text-[#020817] shadow-sm transition-colors hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
+            title="Сменить факультет"
           >
-            Создать расписание
+            {selectedFaculty.name}
           </button>
+          <span className="text-sm leading-5 text-[#64748b]">NFirm: {selectedFaculty.id}</span>
         </div>
 
         <section className="mb-6 rounded-lg border border-[#e2e8f0] bg-white px-5 py-3 shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
@@ -179,6 +167,14 @@ export default function TimetableListPage() {
                 <option value="2">{SEMESTER_OPTIONS[1]}</option>
               </select>
             </div>
+
+            <button
+              type="button"
+              onClick={() => router.push('/schedule/timetable/new')}
+              className="inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2 md:ml-auto"
+            >
+              Создать расписание
+            </button>
           </div>
         </section>
 

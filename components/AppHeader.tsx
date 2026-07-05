@@ -52,7 +52,10 @@ function getHeaderTitle(pathname: string): string {
 }
 
 function shouldShowFacultyInHeader(pathname: string): boolean {
-  return pathname === '/groups' || pathname.startsWith('/groups/') || pathname === '/educplans' || pathname.startsWith('/educplans/')
+  return pathname === '/groups'
+    || pathname.startsWith('/groups/')
+    || pathname === '/educplans'
+    || pathname.startsWith('/educplans/')
 }
 
 function ScheduleHeaderSteps({
@@ -68,64 +71,64 @@ function ScheduleHeaderSteps({
 }) {
   const activeStep = getScheduleStep(pathname)
 
-  if (activeStep === null) {
-    const title = getHeaderTitle(pathname)
+  if (activeStep !== null) {
+    const steps = [
+      { href: '/schedule/timetable', title: 'Расписания', subtitle: 'список' },
+      { href: seriesTimetableId ? `/schedule/timetable/${seriesTimetableId}` : undefined, title: 'Расписание', subtitle: 'редактор' },
+      { href: '/schedule/series', title: 'Серии', subtitle: 'список' },
+      { href: undefined, title: 'Серия', subtitle: 'редактор' }
+    ]
 
     return (
-      <div className="flex min-w-0 items-center gap-3">
-        <h1 className="min-w-0 text-lg font-bold leading-6 text-[#0b2b50] sm:text-xl">
-          {title}
-        </h1>
-        {shouldShowFacultyInHeader(pathname) ? (
-          <button
-            type="button"
-            onClick={onOpenFacultyPicker}
-            className="app-focus-ring hidden h-9 max-w-[360px] items-center rounded-md border border-[var(--app-border)] bg-white px-3 text-sm font-bold uppercase text-[#0b2b50] shadow-sm transition-colors hover:bg-[var(--app-gold-soft)] md:inline-flex"
-            title="Сменить факультет"
-          >
-            <span className="truncate">{selectedFaculty?.name || 'Выберите факультет'}</span>
-          </button>
-        ) : null}
-      </div>
+      <nav aria-label="Навигация по расписанию" className="app-schedule-steps">
+        {steps.map((step, index) => {
+          const active = index === activeStep
+          const canNavigateBack = index < activeStep && Boolean(step.href)
+          const content = (
+            <span className="app-schedule-step-text">
+              <span className="app-schedule-step-title">{step.title}</span>
+              <span className="app-schedule-step-subtitle">{step.subtitle}</span>
+            </span>
+          )
+
+          return (
+            <span key={`${step.title}-${step.subtitle}`} className="app-schedule-step-wrap">
+              {canNavigateBack && step.href ? (
+                <Link href={step.href} className="app-schedule-step app-schedule-step-link">
+                  {content}
+                </Link>
+              ) : (
+                <span className={active ? 'app-schedule-step app-schedule-step-active' : 'app-schedule-step app-schedule-step-disabled'} aria-current={active ? 'page' : undefined}>
+                  {content}
+                </span>
+              )}
+
+              {index < steps.length - 1 && <span className="app-schedule-step-chevron" aria-hidden="true">›</span>}
+            </span>
+          )
+        })}
+      </nav>
     )
   }
 
-  const steps = [
-    { href: '/schedule/timetable', title: 'Расписания', subtitle: 'список' },
-    { href: seriesTimetableId ? `/schedule/timetable/${seriesTimetableId}` : undefined, title: 'Расписание', subtitle: 'редактор' },
-    { href: '/schedule/series', title: 'Серии', subtitle: 'список' },
-    { href: undefined, title: 'Серия', subtitle: 'редактор' }
-  ]
+  const title = getHeaderTitle(pathname)
 
   return (
-    <nav aria-label="Навигация по расписанию" className="app-schedule-steps">
-      {steps.map((step, index) => {
-        const active = index === activeStep
-        const canNavigateBack = index < activeStep && Boolean(step.href)
-        const content = (
-          <span className="app-schedule-step-text">
-            <span className="app-schedule-step-title">{step.title}</span>
-            <span className="app-schedule-step-subtitle">{step.subtitle}</span>
-          </span>
-        )
-
-        return (
-          <span key={`${step.title}-${step.subtitle}`} className="app-schedule-step-wrap">
-            {canNavigateBack && step.href ? (
-              <Link href={step.href} className="app-schedule-step app-schedule-step-link">
-                {content}
-              </Link>
-            ) : (
-              <span className={active ? 'app-schedule-step app-schedule-step-active' : 'app-schedule-step app-schedule-step-disabled'} aria-current={active ? 'page' : undefined}>
-                {content}
-              </span>
-            )}
-
-            {index < steps.length - 1 && <span className="app-schedule-step-chevron" aria-hidden="true">›</span>}
-          </span>
-        )
-      })}
-    </nav>
+    <div className="flex min-w-0 items-center gap-3">
+      <h1 className="min-w-0 text-lg font-bold leading-6 text-[#0b2b50] sm:text-xl">
+        {title}
+      </h1>
+      {shouldShowFacultyInHeader(pathname) ? (
+        <button
+          type="button"
+          onClick={onOpenFacultyPicker}
+          className="app-focus-ring hidden h-9 max-w-[360px] items-center rounded-md border border-[var(--app-border)] bg-white px-3 text-sm font-bold uppercase text-[#0b2b50] shadow-sm transition-colors hover:bg-[var(--app-gold-soft)] md:inline-flex"
+          title="Сменить факультет"
+        >
+          <span className="truncate">{selectedFaculty?.name || 'Выберите факультет'}</span>
+        </button>
+      ) : null}
+    </div>
   )
 }
 

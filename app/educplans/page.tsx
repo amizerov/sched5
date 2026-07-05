@@ -893,7 +893,7 @@ export default function EducPlansPage() {
 						>
 							{yearOptions.map((year) => (
 								<option key={year} value={year}>
-									{year}
+									{year} - {year + 1}
 								</option>
 							))}
 						</select>
