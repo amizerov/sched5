@@ -1331,9 +1331,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       lessonType: nextLessonType,
       ...(subjectChanged ? { prepods: [], auditoriya: '' } : {})
     })))
-    if (!isEditMode && details?.subPlanId && details.subPlanId !== seriesCtx.subPlanId) {
-      setSeriesCtx({ subPlanId: details.subPlanId })
-    }
     setIsSubjectPickerOpen(false)
     setValidationState(null)
     setOperationMessage('')
@@ -1971,11 +1968,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                 <span className="text-sm font-semibold text-[#020817]">{timetableName ?? '—'}</span>
               </div>
             </div>
-            <p className="mt-1 text-sm text-[#64748b]">
-              Факультет:{' '}
-              <span className="font-semibold text-[#020817]">{formData.facultet}</span>
-              {formData.facultetId > 0 ? <span className="text-[#64748b]"> (ID: {formData.facultetId})</span> : null}
-            </p>
           </div>
           <Link
             href="/schedule/series"
@@ -1998,29 +1990,11 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
               </div>
             <div className="flex min-w-0 flex-1 items-center gap-2">
             <span className="font-semibold text-[#64748b]">Подплан:</span>
-            {!isEditMode && availableSubPlans.length > 1 ? (
-              <select
-                value={seriesCtx.subPlanId ?? ''}
-                onChange={(e) => {
-                  const id = Number(e.target.value)
-                  const row = availableSubPlans.find((sp) => sp.subPlanId === id)
-                  if (row) changeSubPlan(row)
-                }}
-                className="min-w-[260px] max-w-full flex-1 cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-2 py-1 text-sm text-[#020817] shadow-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
-              >
-                {availableSubPlans.map((sp) => (
-                  <option key={sp.subPlanId} value={sp.subPlanId}>
-                    {sp.subPlanName}{sp.subPlanNumber != null ? ` №${sp.subPlanNumber}` : ''} (ID: {sp.subPlanId})
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <span className="min-w-0 font-semibold text-[#020817]">
-                {seriesCtx.subPlanName ?? '—'}
-                {subPlanNumber != null ? <span className="text-[#64748b]"> №{subPlanNumber}</span> : null}
-                {seriesCtx.subPlanId != null ? <span className="text-[#64748b]"> (ID: {seriesCtx.subPlanId})</span> : null}
-              </span>
-            )}
+            <span className="min-w-0 font-semibold text-[#020817]">
+              {seriesCtx.subPlanName ?? '—'}
+              {subPlanNumber != null ? <span className="text-[#64748b]"> №{subPlanNumber}</span> : null}
+              {seriesCtx.subPlanId != null ? <span className="text-[#64748b]"> (ID: {seriesCtx.subPlanId})</span> : null}
+            </span>
             </div>
             </div>
           </div>

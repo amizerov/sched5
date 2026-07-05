@@ -7,6 +7,7 @@ import path from 'path'
 
 const MSU_SCHED = 'msu_sched.dbo'
 let fetchActiveEducPlansSql: string | null = null
+let getTermDatesSql: string | null = null
 
 async function getFetchActiveEducPlansSql(): Promise<string> {
   if (process.env.NODE_ENV !== 'production') {
@@ -18,6 +19,18 @@ async function getFetchActiveEducPlansSql(): Promise<string> {
   }
 
   return fetchActiveEducPlansSql
+}
+
+async function getTermDatesSqlText(): Promise<string> {
+  if (process.env.NODE_ENV !== 'production') {
+    return readFile(path.join(process.cwd(), 'sql', 'get_term_dates_from_graph.sql'), 'utf8')
+  }
+
+  if (!getTermDatesSql) {
+    getTermDatesSql = await readFile(path.join(process.cwd(), 'sql', 'get_term_dates_from_graph.sql'), 'utf8')
+  }
+
+  return getTermDatesSql
 }
 
 export type TimetableStatus = 'draft' | 'active' | 'archived'
@@ -136,7 +149,7 @@ function toIsoDateOrNull(value: unknown): string | null {
 }
 
 /**
- * Обёртка над dbo.am_GetTermDates для получения дат начала/окончания терма.
+ * Получает даты и длительность терма напрямую из dbo.Graph.
  */
 export async function getTermDates(args: {
   planId: number
@@ -164,10 +177,10 @@ export async function getTermDates(args: {
     req.input('Year_Study', sql.Int, yearStudy)
     req.input('Term', sql.Int, term)
 
-    const res = await req.execute('dbo.am_GetTermDates')
+    const res = await req.query(await getTermDatesSqlText())
     const row = res.recordset?.[0]
     if (!row) {
-      return { success: false, message: 'Процедура не вернула данных' }
+      return { success: false, message: 'Запрос к Graph не вернул данных' }
     }
 
     const startDate = toIsoDateOrNull(row.StartDate)

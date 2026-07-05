@@ -461,7 +461,7 @@ export function EducPlansTable(props: {
 																	<tr>
 																		<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Номер</th>
 																		<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Название подплана</th>
-																		<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Активные студенты</th>
+																		<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Студенты</th>
 																		<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Предметы</th>
 																		<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Статус</th>
 																	</tr>
@@ -547,7 +547,7 @@ export function EducPlansTable(props: {
 										<tr>
 											<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Номер</th>
 											<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Название подплана</th>
-											<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Активные студенты</th>
+											<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Студенты</th>
 											<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Предметы</th>
 											<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Статус</th>
 										</tr>

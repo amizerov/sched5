@@ -4,7 +4,23 @@ import { getDbPool } from '@/lib/db';
 import { syncSeriesAudiences } from '@/lib/audiences'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata';
 import { getSubjects } from '@/lib/subjects';
+import { readFile } from 'fs/promises';
 import sql from 'mssql';
+import path from 'path';
+
+let getTermDatesSql: string | null = null
+
+async function getTermDatesSqlText(): Promise<string> {
+  if (process.env.NODE_ENV !== 'production') {
+    return readFile(path.join(process.cwd(), 'sql', 'get_term_dates_from_graph.sql'), 'utf8')
+  }
+
+  if (!getTermDatesSql) {
+    getTermDatesSql = await readFile(path.join(process.cwd(), 'sql', 'get_term_dates_from_graph.sql'), 'utf8')
+  }
+
+  return getTermDatesSql
+}
 
 export type TermDatesResult =
   |
@@ -33,7 +49,7 @@ function toIsoDate(value: unknown): string | null {
 
 /**
  * Получает даты начала/окончания терма по учебному плану.
- * Обёртка над dbo.am_GetTermDates.
+ * Запрос напрямую читает длительность и даты из dbo.Graph.
  */
 export async function getTermDates(args: {
   planId: number
@@ -61,10 +77,10 @@ export async function getTermDates(args: {
     req.input('Year_Study', sql.Int, yearStudy)
     req.input('Term', sql.Int, term)
 
-    const res = await req.execute('dbo.am_GetTermDates')
+    const res = await req.query(await getTermDatesSqlText())
     const row = res.recordset?.[0]
     if (!row) {
-      return { success: false, message: 'Процедура не вернула данных' }
+      return { success: false, message: 'Запрос к Graph не вернул данных' }
     }
 
     const startDate = toIsoDate(row.StartDate)

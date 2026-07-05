@@ -57,6 +57,7 @@ const textareaClassName = 'w-full rounded-md border border-[#cbd5e1] bg-white px
 const primaryButtonClassName = 'inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-[#7fb0d4] disabled:opacity-70'
 const secondaryButtonClassName = 'inline-flex h-10 cursor-pointer items-center justify-center rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#020817] shadow-sm transition-colors hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50'
 const labelClassName = 'mb-1 block text-xs font-semibold text-[#475569]'
+const readonlyFieldClassName = 'flex h-9 w-full items-center rounded-md border border-[#d7dee8] bg-[#f8fafc] px-3 text-sm font-semibold text-[#334155] shadow-sm'
 
 export function TimetableDetailsForm(props: {
 	timetable: TimetableDetails
@@ -71,21 +72,7 @@ export function TimetableDetailsForm(props: {
 }) {
 	const [isDescriptionOpen, setIsDescriptionOpen] = useState(false)
 	const [descriptionDraft, setDescriptionDraft] = useState('')
-
-	const academicYearOptions = useMemo(() => {
-		const currentStart = getCurrentAcademicYearStart()
-		let minYear = currentStart - 6
-		let maxYear = currentStart + 1
-
-		if (Number.isFinite(props.form.yearStart) && props.form.yearStart > 1900) {
-			minYear = Math.min(minYear, props.form.yearStart)
-			maxYear = Math.max(maxYear, props.form.yearStart)
-		}
-
-		const years: number[] = []
-		for (let y = maxYear; y >= minYear; y--) years.push(y)
-		return years
-	}, [props.form.yearStart])
+	const currentSemesterLabel = SEMESTR_OPTIONS.find((option) => option.value === props.form.semestr)?.label ?? '—'
 
 	useEffect(() => {
 		if (!isDescriptionOpen) return
@@ -111,7 +98,7 @@ export function TimetableDetailsForm(props: {
 			<div className="flex items-start justify-between gap-4">
 				<div>
 					<h1 className="text-2xl font-bold leading-8 text-black">Редактор расписания ID: {props.timetable.id}</h1>
-					<div className="mt-1 text-base font-semibold text-[#020817]">{props.timetable.facultyName ?? '—'} ID: {props.timetable.facultetId ?? '—'}</div>
+					<div className="mt-0.5 text-xs font-medium uppercase tracking-wide text-[#94a3b8]">{props.timetable.facultyName ?? '—'} ID: {props.timetable.facultetId ?? '—'}</div>
 				</div>
 
 				<div className="flex flex-col items-end gap-6">
@@ -121,38 +108,6 @@ export function TimetableDetailsForm(props: {
 					>
 						← Назад
 					</Link>
-
-					<div className="flex flex-wrap items-center justify-end gap-2">
-						<div className="flex items-center gap-3">
-							<label className="block text-xs font-semibold text-[#475569]">Статус</label>
-							<select
-								className={`${fieldClassName} min-w-[160px]`}
-								value={props.form.status}
-								onChange={(e) => props.setForm((s) => ({ ...s, status: e.target.value as TimetableStatus }))}
-							>
-								<option value="draft">{statusLabel('draft')}</option>
-								<option value="active">{statusLabel('active')}</option>
-								<option value="archived">{statusLabel('archived')}</option>
-							</select>
-						</div>
-
-						<div className="flex gap-2">
-							<button
-								onClick={props.onDelete}
-								disabled={props.isPending}
-								className={secondaryButtonClassName}
-							>
-								Удалить
-							</button>
-							<button
-								onClick={props.onSave}
-								disabled={props.isPending || !props.isDirty}
-								className={primaryButtonClassName}
-							>
-								{props.isPending ? 'Сохранение…' : 'Сохранить'}
-							</button>
-						</div>
-					</div>
 				</div>
 			</div>
 
@@ -164,8 +119,8 @@ export function TimetableDetailsForm(props: {
 				autoCloseDelay={15000}
 			/>
 
-			<div className="mt-6 grid grid-cols-1 md:grid-cols-4 gap-3">
-				<div className="md:col-span-3">
+			<div className="mt-6 grid grid-cols-1 gap-3 lg:grid-cols-[minmax(260px,1fr)_180px_160px] lg:items-end">
+				<div>
 					<label className={labelClassName}>Название расписания</label>
 					<input
 						className={fieldClassName}
@@ -174,7 +129,8 @@ export function TimetableDetailsForm(props: {
 					/>
 				</div>
 
-				<div className="md:col-span-1 flex items-end">
+				<div>
+					<label className={labelClassName}>Описание</label>
 					<button
 						type="button"
 						onClick={openDescription}
@@ -185,61 +141,55 @@ export function TimetableDetailsForm(props: {
 				</div>
 
 				<div>
-					<label className={labelClassName}>Учебный год</label>
+					<label className={labelClassName}>Статус</label>
 					<select
 						className={fieldClassName}
-						value={Number.isFinite(props.form.yearStart) ? String(props.form.yearStart) : String(getCurrentAcademicYearStart())}
-						onChange={(e) => {
-							const v = Number.parseInt(e.target.value, 10)
-							props.setForm((s) => ({ ...s, yearStart: Number.isFinite(v) ? v : getCurrentAcademicYearStart() }))
-						}}
+						value={props.form.status}
+						onChange={(e) => props.setForm((s) => ({ ...s, status: e.target.value as TimetableStatus }))}
 					>
-						{academicYearOptions.map((y) => (
-							<option key={y} value={String(y)}>
-								{toAcademicYearString(y)}
-							</option>
-						))}
+						<option value="draft">{statusLabel('draft')}</option>
+						<option value="active">{statusLabel('active')}</option>
+						<option value="archived">{statusLabel('archived')}</option>
 					</select>
+				</div>
+			</div>
+
+			<div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-[150px_170px_150px_150px_auto_auto] md:items-end">
+				<div>
+					<label className={labelClassName}>Семестр</label>
+					<div className={readonlyFieldClassName}>{currentSemesterLabel}</div>
 				</div>
 
 				<div>
-					<label className={labelClassName}>Семестр</label>
-					<select
-						className={fieldClassName}
-						value={String(props.form.semestr)}
-						onChange={(e) => {
-							const v = Number.parseInt(e.target.value, 10)
-							props.setForm((s) => ({ ...s, semestr: v === 1 ? 1 : 2 }))
-						}}
-					>
-						{SEMESTR_OPTIONS.map((opt) => (
-							<option key={opt.value} value={String(opt.value)}>
-								{opt.label}
-							</option>
-						))}
-					</select>
+					<label className={labelClassName}>Учебный год</label>
+					<div className={readonlyFieldClassName}>{toAcademicYearString(props.form.yearStart)}</div>
 				</div>
 
 				<div>
 					<label className={labelClassName}>Дата начала</label>
-					<input
-						type="date"
-						className={fieldClassName}
-						value={props.form.startDate}
-						onChange={(e) => props.setForm((s) => ({ ...s, startDate: e.target.value }))}
-					/>
+					<div className={readonlyFieldClassName}>{props.form.startDate || '—'}</div>
 				</div>
 
 				<div>
 					<label className={labelClassName}>Дата окончания</label>
-					<input
-						type="date"
-						className={fieldClassName}
-						value={props.form.endDate}
-						onChange={(e) => props.setForm((s) => ({ ...s, endDate: e.target.value }))}
-					/>
+					<div className={readonlyFieldClassName}>{props.form.endDate || '—'}</div>
 				</div>
-			</div>
+
+				<button
+					onClick={props.onDelete}
+					disabled={props.isPending}
+					className={`${secondaryButtonClassName} w-full md:w-auto`}
+				>
+					Удалить
+				</button>
+				<button
+					onClick={props.onSave}
+					disabled={props.isPending || !props.isDirty}
+					className={`${primaryButtonClassName} w-full md:w-auto`}
+				>
+					{props.isPending ? 'Сохранение…' : 'Сохранить'}
+				</button>
+				</div>
 
 			{isDescriptionOpen ? (
 				<div

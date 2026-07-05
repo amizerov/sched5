@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import type { TimetableDetails } from '../actions'
-import { deleteTimetable, getTermDates, updateTimetable } from '../actions'
+import { deleteTimetable, updateTimetable } from '../actions'
 import { EducPlansTable } from '../components/educplans'
 import Alert from '@/components/Alert'
 import {
@@ -56,14 +56,13 @@ export default function TimetableEditorClient(props: {
   const [form, setForm] = useState<TimetableFormState>(initialState)
 
   const [kurs, setKurs] = useState<number>(1)
-  const [datesTouched, setDatesTouched] = useState(false)
 
   const academicYearStart = useMemo(() => form.yearStart, [form.yearStart])
   const semestr = useMemo(() => form.semestr, [form.semestr])
   const nFirm = props.timetable.nFirm ?? null
 
   const isDirty = useMemo(() => {
-    return JSON.stringify(form) !== JSON.stringify(initialState)
+    return form.name !== initialState.name || form.description !== initialState.description || form.status !== initialState.status
   }, [form, initialState])
 
   useEffect(() => {
@@ -101,45 +100,17 @@ export default function TimetableEditorClient(props: {
     }
   }, [props.timetable.id, kurs])
 
-  useEffect(() => {
-    const planId = form.educPlanId
-    if (!planId) return
-    if (!Number.isFinite(form.yearStart) || form.yearStart <= 1900) return
-
-    const term = computeNumTerm(kurs, form.semestr)
-    if (!Number.isFinite(term)) return
-    if (datesTouched) return
-
-    let cancelled = false
-    getTermDates({ planId, yearStudy: form.yearStart, term })
-      .then((res) => {
-        if (cancelled) return
-        if (!res.success) return
-        setForm((prev) => {
-          if (prev.startDate === res.startDate && prev.endDate === res.endDate) return prev
-          return { ...prev, startDate: res.startDate, endDate: res.endDate }
-        })
-      })
-      .catch((e) => {
-        console.error('Failed to load term dates', e)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [form.educPlanId, form.yearStart, form.semestr, kurs, datesTouched])
-
   const save = () => {
     setMessage('')
     startTransition(async () => {
       const res = await updateTimetable(props.timetable.id, {
         name: form.name,
         description: form.description,
-        educPlanId: form.educPlanId,
-        academicYear: toAcademicYearString(form.yearStart),
-        semestr: form.semestr,
-        startDate: form.startDate,
-        endDate: form.endDate,
+        educPlanId: initialState.educPlanId,
+        academicYear: toAcademicYearString(initialState.yearStart),
+        semestr: initialState.semestr,
+        startDate: initialState.startDate,
+        endDate: initialState.endDate,
         status: form.status
       })
 
@@ -175,13 +146,7 @@ export default function TimetableEditorClient(props: {
       <TimetableDetailsForm
         timetable={props.timetable}
         form={form}
-        setForm={(updater) => {
-          setForm((prev) => {
-            const next = typeof updater === 'function' ? (updater as any)(prev) : updater
-            if (next.startDate !== prev.startDate || next.endDate !== prev.endDate) setDatesTouched(true)
-            return next
-          })
-        }}
+        setForm={setForm}
         message={message}
         onCloseMessage={() => setMessage('')}
         isPending={isPending}
