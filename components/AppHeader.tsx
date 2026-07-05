@@ -51,6 +51,10 @@ function getHeaderTitle(pathname: string): string {
   return 'Система управления расписанием'
 }
 
+function shouldShowFacultyInHeader(pathname: string): boolean {
+  return pathname === '/groups' || pathname.startsWith('/groups/') || pathname === '/educplans' || pathname.startsWith('/educplans/')
+}
+
 function ScheduleHeaderSteps({
   pathname,
   seriesTimetableId,
@@ -72,7 +76,7 @@ function ScheduleHeaderSteps({
         <h1 className="min-w-0 text-lg font-bold leading-6 text-[#0b2b50] sm:text-xl">
           {title}
         </h1>
-        {pathname === '/groups' || pathname.startsWith('/groups/') ? (
+        {shouldShowFacultyInHeader(pathname) ? (
           <button
             type="button"
             onClick={onOpenFacultyPicker}

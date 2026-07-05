@@ -3,9 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import Link from 'next/link'
 import AppShell from '@/components/AppShell'
-import FacultyPicker from '@/components/modals/FacultyPicker'
-import type { Faculty } from '@/app/groups/actions'
-import { loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
+import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
 import {
 	fetchActivePlans,
 	fetchEducPlanDictionaries,
@@ -682,7 +680,6 @@ function PlanModal({
 export default function EducPlansPage() {
 	const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
 	const [isLoadingFaculty, setIsLoadingFaculty] = useState(true)
-	const [isFacultyPickerOpen, setIsFacultyPickerOpen] = useState(false)
 
 	const [yearStart, setYearStart] = useState<string>('')
 	const [semester, setSemester] = useState<'1' | '2'>(defaultSemester())
@@ -713,9 +710,20 @@ export default function EducPlansPage() {
 	)
 
 	useEffect(() => {
-		const faculty = loadFacultyFromSession()
-		setSelectedFaculty(faculty)
+		setSelectedFaculty(loadFacultyFromSession())
 		setIsLoadingFaculty(false)
+
+		const handleFacultyChanged = () => {
+			setSelectedFaculty(loadFacultyFromSession())
+		}
+
+		window.addEventListener(FACULTY_CHANGED_EVENT, handleFacultyChanged)
+		window.addEventListener('storage', handleFacultyChanged)
+
+		return () => {
+			window.removeEventListener(FACULTY_CHANGED_EVENT, handleFacultyChanged)
+			window.removeEventListener('storage', handleFacultyChanged)
+		}
 	}, [])
 
 	useEffect(() => {
@@ -737,17 +745,6 @@ export default function EducPlansPage() {
 			cancelled = true
 		}
 	}, [])
-
-	const handleFacultySelect = (faculty: Faculty) => {
-		const selected: SelectedFaculty = {
-			id: faculty.Nfirm,
-			name: faculty.Firm_Name
-		}
-		localStorage.setItem('selectedFaculty', faculty.Firm_Name)
-		localStorage.setItem('selectedFacultyId', String(faculty.Nfirm))
-		setSelectedFaculty(selected)
-		setIsFacultyPickerOpen(false)
-	}
 
 	useEffect(() => {
 		if (!yearStart && yearOptions.length) {
@@ -885,30 +882,7 @@ export default function EducPlansPage() {
 		<>
 			<AppShell mainClassName="px-4 pb-8 pt-6">
 				<div className={`${cardClassName} p-6`}>
-					<div className="mb-6 flex flex-wrap justify-between gap-4">
-						<div>
-							{selectedFaculty ? (
-								<button
-									type="button"
-									onClick={() => setIsFacultyPickerOpen(true)}
-									className="mt-2 inline-flex cursor-pointer items-center rounded-md bg-[#eaf3fb] px-3 py-1.5 text-sm text-[#2f6f9f] transition-colors hover:bg-[#dbeafe] hover:text-[#020817]"
-								>
-									<span className="font-medium">{selectedFaculty.name}</span>
-									<span className="ml-2 text-gray-500">(NFirm: {selectedFaculty.id})</span>
-								</button>
-							) : (
-								<button
-									type="button"
-									onClick={() => setIsFacultyPickerOpen(true)}
-									className="mt-2 inline-flex cursor-pointer rounded-md bg-[#eaf3fb] px-3 py-1.5 text-sm text-[#2f6f9f] transition-colors hover:bg-[#dbeafe] hover:text-[#020817]"
-								>
-									Выберите факультет, чтобы увидеть учебные планы
-								</button>
-							)}
-						</div>
-					</div>
-
-<div className="mb-6 grid grid-cols-1 gap-3 md:grid-cols-[130px_110px_160px_minmax(180px,1fr)_minmax(180px,1fr)] md:items-end md:gap-4">
+					<div className="mb-6 grid grid-cols-1 gap-3 md:grid-cols-[130px_110px_160px_minmax(180px,1fr)_minmax(180px,1fr)] md:items-end md:gap-4">
 					<div className="flex flex-col">
 						<label className="mb-1 block text-xs font-medium text-[#475569]">Учебный год</label>
 						<select
@@ -1060,12 +1034,6 @@ export default function EducPlansPage() {
 					</div>
 				</div>
 			</AppShell>
-			<FacultyPicker
-				isOpen={isFacultyPickerOpen}
-				onClose={() => setIsFacultyPickerOpen(false)}
-				onSelect={handleFacultySelect}
-				selectedFacName={selectedFaculty?.name || ''}
-			/>
 			<PlanModal
 				isOpen={isPlanModalOpen}
 				plan={activePlanDetails}
