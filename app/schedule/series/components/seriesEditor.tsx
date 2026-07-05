@@ -1977,55 +1977,46 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
           </Link>
         </div>
 
-        {/* Главный заголовок */}
-        {/* Строка выбора подплана */}
-        <div className="mb-3 flex items-stretch gap-3">
-        <div className={`${cardClassName} min-h-10 flex-1 px-4 py-2`}>
-          <div className="flex min-h-8 flex-wrap items-center gap-3 text-sm text-[#020817]">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-7 gap-y-2">
-              <div className="min-w-0">
+        <div className="mb-3 flex items-end gap-3">
+          <div className={`${cardClassName} flex-1 px-3 py-2`}>
+            <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1 text-sm text-[#020817]">
+              <span className="min-w-0">
+                <span className="font-semibold text-[#64748b]">Год обучения:</span>{' '}
+                <span className="font-medium">{formatAcademicYear(yearStudy)}</span>
+              </span>
+              <span><span className="font-semibold text-[#64748b]">Семестр:</span> <span className="font-medium">{formatSemestr(seriesCtx.semestr)}</span></span>
+              <span><span className="font-semibold text-[#64748b]">Курс:</span> <span className="font-medium">{formData.course}</span></span>
+              <span><span className="font-semibold text-[#64748b]">Уровень:</span> <span className="font-medium">{formatTypeBusiness()}</span></span>
+              <span><span className="font-semibold text-[#64748b]">Форма:</span> <span className="font-medium">{formatFormEduc()}</span></span>
+              <span className="ml-auto rounded-md border border-[#e2e8f0] bg-[#f8fafc] px-2 py-0.5 font-medium">{formData.weeks} недель</span>
+            </div>
+
+            <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1 text-sm text-[#020817]">
+              <span className="min-w-0">
                 <span className="font-semibold text-[#64748b]">Учебный план:</span>{' '}
                 <span className="font-semibold text-[#020817]">{seriesCtx.educPlanName ?? '—'}</span>
                 {seriesCtx.educPlanId != null ? <span className="text-[#64748b]"> (ID: {seriesCtx.educPlanId})</span> : null}
-              </div>
-            <div className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="font-semibold text-[#64748b]">Подплан:</span>
-            <span className="min-w-0 font-semibold text-[#020817]">
-              {seriesCtx.subPlanName ?? '—'}
-              {subPlanNumber != null ? <span className="text-[#64748b]"> №{subPlanNumber}</span> : null}
-              {seriesCtx.subPlanId != null ? <span className="text-[#64748b]"> (ID: {seriesCtx.subPlanId})</span> : null}
-            </span>
-            </div>
-            </div>
-          </div>
-        </div>
-        {isEditMode ? (
-          <button
-            type="button"
-            onClick={handleDeleteSeries}
-            disabled={isDeletePending}
-            className={`${secondaryButtonClassName} min-w-[132px] self-stretch`}
-          >
-            {isDeletePending ? 'Удаление...' : 'Удалить серию'}
-          </button>
-        ) : null}
-        </div>
-
-        {/* Информационная строка */}
-        <div className={`${cardClassName} mb-3 px-4 py-2`}>
-          <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
-            <div className="flex flex-wrap items-center gap-1 text-[#020817]">
-              <span className="rounded-md bg-[#f8fafc] px-2 py-1">Год обучения: <span className="font-medium">{formatAcademicYear(yearStudy)}</span></span>
-              <span className="rounded-md bg-[#f8fafc] px-2 py-1">Семестр: <span className="font-medium">{formatSemestr(seriesCtx.semestr)}</span></span>
-              <span className="rounded-md bg-[#f8fafc] px-2 py-1">Курс: <span className="font-medium">{formData.course}</span></span>
-              <span className="rounded-md bg-[#f8fafc] px-2 py-1">Уровень образования: <span className="font-medium">{formatTypeBusiness()}</span></span>
-              <span className="rounded-md bg-[#f8fafc] px-2 py-1">Форма обучения: <span className="font-medium">{formatFormEduc()}</span></span>
-            </div>
-
-            <div className="ml-auto flex flex-wrap items-center justify-end gap-1 text-right text-[#020817]">
-              <span className="rounded-md border border-[#e2e8f0] bg-[#f8fafc] px-2 py-1">{formData.weeks} недель</span>
+              </span>
+              <span className="min-w-0">
+                <span className="font-semibold text-[#64748b]">Подплан:</span>{' '}
+                <span className="font-semibold text-[#020817]">
+                  {seriesCtx.subPlanName ?? '—'}
+                  {subPlanNumber != null ? <span className="text-[#64748b]"> №{subPlanNumber}</span> : null}
+                  {seriesCtx.subPlanId != null ? <span className="text-[#64748b]"> (ID: {seriesCtx.subPlanId})</span> : null}
+                </span>
+              </span>
             </div>
           </div>
+          {isEditMode ? (
+            <button
+              type="button"
+              onClick={handleDeleteSeries}
+              disabled={isDeletePending}
+              className={`${secondaryButtonClassName} h-9 min-w-[132px] self-end`}
+            >
+              {isDeletePending ? 'Удаление...' : 'Удалить серию'}
+            </button>
+          ) : null}
         </div>
 
         {/* Фолбэк: если контекст не заполнен — даём возможность выбрать параметры вручную */}
