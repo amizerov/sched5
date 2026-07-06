@@ -194,7 +194,7 @@ export default function TimetableListPage() {
               <table className="w-full">
                 <thead className="border-b border-[#e2e8f0] bg-[#f8fafc]">
                   <tr>
-                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-[#64748b]">Название учебного плана</th>
+                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-[#64748b]">Название расписания</th>
                     <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-[#64748b]">Год / семестр</th>
                     <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-[#64748b]">Статус</th>
                     <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-[#64748b]">Создано</th>
