@@ -155,27 +155,14 @@ export function TimetableDetailsForm(props: {
 				</div>
 			</div>
 
-			<div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-[150px_170px_150px_150px_auto_auto] md:items-end">
-				<div>
-					<label className={labelClassName}>Семестр</label>
-					<div className={readonlyFieldClassName}>{currentSemesterLabel}</div>
+			<div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-[#e2e8f0] bg-[#f8fafc] px-3 py-2 text-sm text-[#020817]">
+				<div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1">
+					<span><span className="mr-1 text-xs font-semibold uppercase tracking-wider text-[#64748b]">Учебный год</span><span className="font-semibold">{toAcademicYearString(props.form.yearStart)}</span></span>
+					<span><span className="mr-1 text-xs font-semibold uppercase tracking-wider text-[#64748b]">Семестр</span><span className="font-semibold">{currentSemesterLabel}</span></span>
+					<span><span className="mr-1 text-xs font-semibold uppercase tracking-wider text-[#64748b]">Дата начала</span><span className="font-semibold">{props.form.startDate || '—'}</span></span>
+					<span><span className="mr-1 text-xs font-semibold uppercase tracking-wider text-[#64748b]">Дата окончания</span><span className="font-semibold">{props.form.endDate || '—'}</span></span>
 				</div>
-
-				<div>
-					<label className={labelClassName}>Учебный год</label>
-					<div className={readonlyFieldClassName}>{toAcademicYearString(props.form.yearStart)}</div>
-				</div>
-
-				<div>
-					<label className={labelClassName}>Дата начала</label>
-					<div className={readonlyFieldClassName}>{props.form.startDate || '—'}</div>
-				</div>
-
-				<div>
-					<label className={labelClassName}>Дата окончания</label>
-					<div className={readonlyFieldClassName}>{props.form.endDate || '—'}</div>
-				</div>
-
+				<div className="ml-auto flex shrink-0 gap-2">
 				<button
 					onClick={props.onDelete}
 					disabled={props.isPending}
@@ -191,6 +178,7 @@ export function TimetableDetailsForm(props: {
 					{props.isPending ? 'Сохранение…' : 'Сохранить'}
 				</button>
 				</div>
+			</div>
 
 			{isDescriptionOpen ? (
 				<div
