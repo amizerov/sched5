@@ -49,6 +49,7 @@ interface ScheduleFormData {
   year: string
   semester: string
   weeks: number // Количество недель в семестре
+  componentWeeksCount?: number | null
   startWeek: number
   skipWeeks: number
   groups: string[]
@@ -527,6 +528,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     year: '2025-2026',
     semester: 'Осенний',
     weeks: 18, // По умолчанию 18 недель
+    componentWeeksCount: null,
     startWeek: 1,
     skipWeeks: 0,
     groups: [],
@@ -743,16 +745,19 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
           subject: data.series.subject || prev.subject,
           subjectId: data.series.subjectId ?? prev.subjectId,
           lessonType: data.series.lessonType || prev.lessonType,
-          hours: data.series.hours || prev.hours,
-          totalHours: Number(data.series.hours) > 0 && loadedWeeks > 0
-            ? String(Number(data.series.hours) * loadedWeeks)
-            : prev.totalHours,
+          hours: data.series.componentHoursPerWeek != null ? String(data.series.componentHoursPerWeek) : (data.series.hours || prev.hours),
+          totalHours: data.series.componentTotalHours != null
+            ? String(data.series.componentTotalHours)
+            : Number(data.series.hours) > 0 && (data.series.componentWeeksCount ?? loadedWeeks) > 0
+              ? String(Number(data.series.hours) * (data.series.componentWeeksCount ?? loadedWeeks))
+              : prev.totalHours,
           year: data.series.year || prev.year,
           semester: data.series.semester || prev.semester,
-          weeks: loadedWeeks,
+          weeks: data.series.componentWeeksCount ?? loadedWeeks,
+          componentWeeksCount: data.series.componentWeeksCount ?? null,
           startWeek: normalizeStartWeek(
             data.series.startWeek ?? inferredWeekPattern?.startWeek ?? legacyWeekPattern?.startWeek ?? prev.startWeek,
-            loadedWeeks
+            data.series.componentWeeksCount ?? loadedWeeks
           ),
           skipWeeks: normalizeSkipWeeks(
             data.series.skipWeeks ?? inferredWeekPattern?.skipWeeks ?? legacyWeekPattern?.skipWeeks ?? prev.skipWeeks
@@ -1015,6 +1020,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     const weeks = Number(w)
     if (!Number.isFinite(weeks) || weeks <= 0) return
     setFormData((prev) => {
+      if (prev.componentWeeksCount != null) return prev
       const nextStartWeek = normalizeStartWeek(prev.startWeek, weeks)
       if (prev.weeks === weeks && prev.startWeek === nextStartWeek) return prev
       return { ...prev, weeks, startWeek: nextStartWeek }
@@ -1300,31 +1306,41 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     console.log('selectSubject вызван:', { subject, hours, subjectId });
     const nextLessonType = details?.activityType ?? formData.lessonType
     const currentHours = details?.hours ?? 0
-    const totalHours = details?.totalHours ?? (currentHours > 0 ? currentHours * formData.weeks : 0)
+    const componentWeeks = Number(details?.weeksCount)
+    const hasComponentWeeks = Number.isFinite(componentWeeks) && componentWeeks > 0
     const subjectChanged = subject !== formData.subject
 
-    setFormData(prev => ({
-      ...prev,
-      subject,
-      subjectId,
-      subjectOrderId: details?.subjectOrderId,
-      componentId: details?.componentId,
-      expectedStudentCount: details?.studentCount ?? null,
-      lessonType: nextLessonType,
-      hoursData: hours || { ...EMPTY_HOURS_DATA },
-      hours: currentHours.toString(),
-      totalHours: totalHours > 0 ? totalHours.toString() : '',
-      // Очищаем преподавателей, аудиторию и группы при смене предмета
-      ...(subjectChanged ? {
-        prepods: [],
-        prepodIds: [],
-        audiences: [],
-        groups: [],
-        groupIds: [],
-        groupStudentCounts: [],
-        auditoriya: '',
-      } : {})
-    }))
+    setFormData(prev => {
+      const nextWeeks = hasComponentWeeks ? Math.trunc(componentWeeks) : prev.weeks
+      const nextTotalHours = details?.totalHours ?? (currentHours > 0 ? currentHours * nextWeeks : 0)
+      const nextStartWeek = normalizeStartWeek(prev.startWeek, nextWeeks)
+
+      return {
+        ...prev,
+        subject,
+        subjectId,
+        subjectOrderId: details?.subjectOrderId,
+        componentId: details?.componentId,
+        expectedStudentCount: details?.studentCount ?? null,
+        lessonType: nextLessonType,
+        hoursData: hours || { ...EMPTY_HOURS_DATA },
+        hours: currentHours.toString(),
+        totalHours: nextTotalHours > 0 ? nextTotalHours.toString() : '',
+        weeks: nextWeeks,
+        componentWeeksCount: hasComponentWeeks ? nextWeeks : null,
+        startWeek: nextStartWeek,
+        // Очищаем преподавателей, аудиторию и группы при смене предмета
+        ...(subjectChanged ? {
+          prepods: [],
+          prepodIds: [],
+          audiences: [],
+          groups: [],
+          groupIds: [],
+          groupStudentCounts: [],
+          auditoriya: '',
+        } : {})
+      }
+    })
     setLessonRecords(prev => prev.map((lesson) => ({
       ...lesson,
       subject,
@@ -1353,6 +1369,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       hoursData: { ...EMPTY_HOURS_DATA },
       hours: '0',
       totalHours: '',
+      componentWeeksCount: null,
       prepods: [],
       prepodIds: [],
       audiences: [],

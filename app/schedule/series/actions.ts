@@ -31,6 +31,7 @@ export interface SeriesListItem {
   classTypeId: number | null
   hoursLoad: number | null
   actualPlannedHours: number | null
+  studentCount: number | null
   createdAt: string | null
   lessonsCount: number
   courseNumber: number | null
@@ -52,6 +53,11 @@ export interface SelectedSubPlanSummary {
   studentCount: number | null
   isZeroSubPlan: boolean
   subPlanNumber: string | null
+}
+
+export interface EducStageOption {
+  id: number
+  name: string
 }
 
 export interface PlanLoadItem {
@@ -81,6 +87,33 @@ export interface ExistingSeriesLookupParams {
 export interface ExistingSeriesLookupResult {
   found: boolean
   seriesId: number | null
+}
+
+export async function getEducStageOptions(): Promise<EducStageOption[]> {
+  try {
+    const pool = await getDbPool()
+    const result = await pool.request().query(`
+      SELECT TOP (3)
+        id = PrK_Educ_Stage,
+        name = Educ_Stage_Name
+      FROM dbo.Educ_Stage
+      ORDER BY PrK_Educ_Stage
+    `)
+
+    return (result.recordset || [])
+      .map((row: any) => ({
+        id: Number(row.id),
+        name: String(row.name ?? '').trim()
+      }))
+      .filter((row) => Number.isFinite(row.id) && row.id > 0 && row.name)
+  } catch (error) {
+    console.error('getEducStageOptions error', error)
+    return [
+      { id: 1, name: 'теоретическое обучение' },
+      { id: 2, name: 'экзаменационная сессия' },
+      { id: 3, name: 'каникулы' }
+    ]
+  }
 }
 
 function toIsoDateTime(value: any): string | null {
@@ -422,6 +455,28 @@ export async function getSeriesList(params?: {
       metadataColumns.typeBusinessId ? 's.type_business_id' : null,
       metadataColumns.educYearStart ? 's.educ_year_start' : null
     ].filter(Boolean)
+    const actualPlannedHoursExpression = metadataColumns.weeksCount
+      ? `CAST(COALESCE(
+          CASE
+            WHEN s.hoursLoad IS NOT NULL AND s.weeks_count IS NOT NULL AND s.weeks_count > 0
+              THEN s.hoursLoad * s.weeks_count
+            ELSE SUM(CASE
+              WHEN sc.startDt IS NOT NULL AND sc.endDt IS NOT NULL
+                THEN DATEDIFF(MINUTE, sc.startDt, sc.endDt) / 45.0
+              ELSE 0
+            END)
+          END,
+          0
+        ) AS DECIMAL(10,1))`
+      : `CAST(COALESCE(SUM(CASE
+          WHEN sc.startDt IS NOT NULL AND sc.endDt IS NOT NULL
+            THEN DATEDIFF(MINUTE, sc.startDt, sc.endDt) / 45.0
+          ELSE 0
+        END), 0) AS DECIMAL(10,1))`
+
+    if (metadataColumns.weeksCount) {
+      optionalGroupBy.push('s.weeks_count')
+    }
 
     const res = await req.query(
       `
@@ -432,11 +487,7 @@ export async function getSeriesList(params?: {
         s.subject_id    AS subjectId,
         s.classType_id  AS classTypeId,
         s.hoursLoad     AS hoursLoad,
-        CAST(COALESCE(SUM(CASE
-          WHEN sc.startDt IS NOT NULL AND sc.endDt IS NOT NULL
-            THEN DATEDIFF(MINUTE, sc.startDt, sc.endDt) / 45.0
-          ELSE 0
-        END), 0) AS DECIMAL(10,1)) AS actualPlannedHours,
+        ${actualPlannedHoursExpression} AS actualPlannedHours,
         s.created_at    AS createdAt,
         s.timetable_id  AS timetableId,
         t.facultet_id   AS facultetId,
@@ -465,7 +516,67 @@ export async function getSeriesList(params?: {
       `
     )
 
-    return (res.recordset || []).map((r: any) => ({
+    const rows = res.recordset || []
+    const seriesIds = rows
+      .map((row: any) => Number(row.id))
+      .filter((id: number) => Number.isFinite(id) && id > 0)
+    const studentCountBySeriesId = new Map<number, number>()
+
+    if (seriesIds.length) {
+      try {
+        const studentReq = pool.request()
+        const placeholders = seriesIds.map((id, index) => {
+          const paramName = `series_id_${index}`
+          studentReq.input(paramName, sql.Int, id)
+          return `@${paramName}`
+        })
+
+        const studentRes = await studentReq.query(`
+          IF OBJECT_ID(N'${MSU_SCHED}.x_Series_Group', N'U') IS NOT NULL
+             AND OBJECT_ID(N'${MSU_SCHED}.[Group]', N'U') IS NOT NULL
+             AND OBJECT_ID(N'${MSU_SCHED}.Entrant', N'U') IS NOT NULL
+             AND OBJECT_ID(N'${MSU_SCHED}.Status', N'U') IS NOT NULL
+          BEGIN
+            WITH LatestStatus AS (
+              SELECT
+                s.FK_Entrant,
+                s.NFirm,
+                s.FK_Status_Type,
+                ROW_NUMBER() OVER (
+                  PARTITION BY s.FK_Entrant, s.NFirm
+                  ORDER BY s.Status_Date DESC, s.PrK_Status DESC
+                ) AS rn
+              FROM ${MSU_SCHED}.Status s
+            )
+            SELECT
+              sg.series_id,
+              active_students = COUNT(DISTINCT CASE WHEN ls.FK_Status_Type IN (1,2,3,4,5,9) THEN en.PrK_Entrant END)
+            FROM ${MSU_SCHED}.x_Series_Group sg
+            JOIN ${MSU_SCHED}.[Group] g ON g.id = sg.group_id
+            LEFT JOIN ${MSU_SCHED}.Entrant en ON en.FK_Group_Stud = g.id
+            LEFT JOIN LatestStatus ls ON ls.FK_Entrant = en.PrK_Entrant AND ls.NFirm = en.NFirm AND ls.rn = 1
+            WHERE sg.series_id IN (${placeholders.join(', ')})
+            GROUP BY sg.series_id
+          END
+          ELSE
+          BEGIN
+            SELECT CAST(NULL AS INT) AS series_id, CAST(NULL AS INT) AS active_students WHERE 1 = 0
+          END
+        `)
+
+        for (const row of studentRes.recordset || []) {
+          const seriesId = Number(row.series_id)
+          const studentCount = Number(row.active_students)
+          if (Number.isFinite(seriesId) && seriesId > 0 && Number.isFinite(studentCount)) {
+            studentCountBySeriesId.set(seriesId, Math.max(0, studentCount))
+          }
+        }
+      } catch (studentCountError) {
+        console.error('Failed to load series student counts', studentCountError)
+      }
+    }
+
+    return rows.map((r: any) => ({
       id: String(r.id),
       name: String(r.name ?? ''),
       teacherName: r.teacherName == null ? null : String(r.teacherName),
@@ -474,6 +585,7 @@ export async function getSeriesList(params?: {
       classTypeId: r.classTypeId == null ? null : Number(r.classTypeId),
       hoursLoad: r.hoursLoad == null ? null : Number(r.hoursLoad),
       actualPlannedHours: r.actualPlannedHours == null ? null : Number(r.actualPlannedHours),
+      studentCount: studentCountBySeriesId.get(Number(r.id)) ?? null,
       createdAt: toIsoDateTime(r.createdAt),
       lessonsCount: Number(r.lessonsCount ?? 0),
       courseNumber: r.kursNumber == null ? null : Number(r.kursNumber),

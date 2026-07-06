@@ -37,6 +37,9 @@ export interface SeriesEditorData {
     semestr?: Semestr | null
     subjectId?: number | null
     classTypeId?: number | null
+    componentWeeksCount?: number | null
+    componentTotalHours?: number | null
+    componentHoursPerWeek?: number | null
     prepods?: string[]
     prepodIds?: Array<number | null>
     audiences?: AudienceSummary[]
@@ -266,6 +269,77 @@ function extractSubjectFromSeriesName(seriesName: string, lessonType: string): s
   }
 
   return cleanSeriesName
+}
+
+async function getSeriesComponentLoad(args: {
+  pool: Awaited<ReturnType<typeof getDbPool>>
+  facultyId: number | null
+  educPlanId: number | null
+  subPlanId: number | null
+  subjectId: number | null
+  classTypeId: number | null
+  academicYearStart: number | null
+  kursNumber: number | null
+  semestr: Semestr | null
+}): Promise<{ weeksCount: number | null; totalHours: number | null; hoursPerWeek: number | null } | null> {
+  const { pool, facultyId, educPlanId, subPlanId, subjectId, classTypeId, academicYearStart, kursNumber, semestr } = args
+  if (!facultyId || !educPlanId || !subPlanId || !subjectId || !classTypeId || !academicYearStart || !kursNumber || !semestr) return null
+
+  const loadColumn = (() => {
+    switch (classTypeId) {
+      case 1:
+        return 'ct.Lect_Load'
+      case 2:
+        return 'ct.Sem_Load'
+      case 3:
+        return 'ct.Lab_Load'
+      case 4:
+        return 'ct.Pract_Load'
+      default:
+        return null
+    }
+  })()
+
+  if (!loadColumn) return null
+
+  const numTerm = (kursNumber - 1) * 2 + semestr
+  const yearEnter = academicYearStart - kursNumber + 1
+
+  const result = await pool.request()
+    .input('NFirm', sql.Int, facultyId)
+    .input('PlanID', sql.Int, educPlanId)
+    .input('SubPlanID', sql.Int, subPlanId)
+    .input('SubjectID', sql.Int, subjectId)
+    .input('NumTerm', sql.Int, numTerm)
+    .input('YearEnter', sql.Int, yearEnter)
+    .query(`
+      SELECT TOP 1
+        Weeks_Count = ct.Quan_Week,
+        Hours_Per_Week = ${loadColumn},
+        Total_Hours = CASE WHEN ct.Quan_Week IS NULL THEN NULL ELSE ct.Quan_Week * ${loadColumn} END
+      FROM dbo.Comp_Term ct
+      INNER JOIN dbo.Subject_Name_Order sno
+        ON sno.NFirm = ct.NFirm
+       AND sno.PrK_Subject_Order = ct.CodOrderID
+       AND sno.FK_Plan = @PlanID
+      WHERE ct.NFirm = @NFirm
+        AND ct.FK_Sub_Plan = @SubPlanID
+        AND ct.Num_Term = @NumTerm
+        AND sno.FK_Subject_Name = @SubjectID
+        AND ISNULL(${loadColumn}, 0) > 0
+        AND ct.Beg_Act <= @YearEnter
+        AND (ct.End_Act = 0 OR ct.End_Act >= @YearEnter)
+      ORDER BY ct.PrK_Comp_Term
+    `)
+
+  const row = result.recordset?.[0]
+  if (!row) return null
+
+  return {
+    weeksCount: row.Weeks_Count == null ? null : Number(row.Weeks_Count),
+    totalHours: row.Total_Hours == null ? null : Number(row.Total_Hours),
+    hoursPerWeek: row.Hours_Per_Week == null ? null : Number(row.Hours_Per_Week)
+  }
 }
 
 function normalizeTeacherIds(values: Array<number | string> | null | undefined): number[] {
@@ -695,6 +769,17 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
     const sourceYearEnter = academicYearStart != null && normalizedNumTerm != null
       ? academicYearStart - Math.floor((normalizedNumTerm - 1) / 2)
       : null
+    const componentLoad = await getSeriesComponentLoad({
+      pool,
+      facultyId,
+      educPlanId: normalizedPlanId,
+      subPlanId: Number.isFinite(subPlanId as number) ? (subPlanId as number) : null,
+      subjectId: Number.isFinite(subjectId as number) ? (subjectId as number) : null,
+      classTypeId: Number.isFinite(classTypeId as number) ? (classTypeId as number) : null,
+      academicYearStart,
+      kursNumber: normalizedCourseNumber,
+      semestr: normalizedSemestr
+    })
 
     if (facultyId != null && facultyId > 0 && seriesGroups.length > 0 && (subjectId != null || normalizedPlanId != null)) {
       try {
@@ -817,6 +902,9 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         semestr,
         subjectId: Number.isFinite(subjectId as number) ? (subjectId as number) : null,
         classTypeId: Number.isFinite(classTypeId as number) ? (classTypeId as number) : null,
+        componentWeeksCount: componentLoad?.weeksCount ?? null,
+        componentTotalHours: componentLoad?.totalHours ?? null,
+        componentHoursPerWeek: componentLoad?.hoursPerWeek ?? null,
         prepods: seriesPrepods.map((teacher) => teacher.name),
         prepodIds: seriesPrepods.map((teacher) => teacher.id),
         audiences: linkedAudiences,

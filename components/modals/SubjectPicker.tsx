@@ -10,6 +10,7 @@ export interface SubjectSelectionDetails {
   activityType?: string
   hours?: number
   totalHours?: number
+  weeksCount?: number
   studentCount?: number
   subPlanId?: number
 }
@@ -206,6 +207,7 @@ export default function SubjectPicker({
         activityType: normalizeActivityType(subjectData.Activity_Type),
         hours: subjectData.hoursPerWeek ?? subjectData.Hours_Per_Week,
         totalHours: subjectData.totalHours ?? subjectData.Total_Hours,
+        weeksCount: subjectData.weeksCount ?? subjectData.Weeks_Count,
         studentCount: subjectData.Student_Count,
         subPlanId: subjectData.Sub_Plan_ID
       })

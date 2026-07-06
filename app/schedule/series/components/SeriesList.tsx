@@ -7,11 +7,13 @@ import AppShell from '@/components/AppShell'
 import { loadFacultyFromSession, SelectedFaculty } from '@/lib/facultySession'
 import { useSeriesContext } from '../../SeriesContext'
 import {
+  getEducStageOptions,
   getEducPlanSummary,
   getPlanLoadItems,
   getSelectedSubPlanSummary,
   getSeriesList,
   getTimetablesByFaculty,
+  type EducStageOption,
   type TimetableListItem
 } from '../actions'
 
@@ -26,6 +28,7 @@ interface SeriesSummary {
   lessonType: string
   planHours: number | null
   actualPlannedHours: number | null
+  studentCount: number | null
   createdAt: string
   lessonsCount: number
 }
@@ -192,11 +195,39 @@ export default function SeriesList() {
   const [isEducPlanLoading, setIsEducPlanLoading] = useState(false)
   const [subPlanStudentCount, setSubPlanStudentCount] = useState<number | null>(null)
   const [subPlanNumber, setSubPlanNumber] = useState<string | null>(null)
+  const [educStages, setEducStages] = useState<EducStageOption[]>([])
+  const [selectedEducStageId, setSelectedEducStageId] = useState(1)
 
   useEffect(() => {
     const faculty = loadFacultyFromSession()
     setSelectedFaculty(faculty)
     setIsLoading(false)
+  }, [])
+
+  useEffect(() => {
+    let isCancelled = false
+
+    getEducStageOptions()
+      .then((items) => {
+        if (isCancelled) return
+        setEducStages(items)
+        if (items.some((item) => item.id === 1)) {
+          setSelectedEducStageId(1)
+        } else if (items[0]) {
+          setSelectedEducStageId(items[0].id)
+        }
+      })
+      .catch((error) => {
+        console.error('Failed to load education stages', error)
+        if (!isCancelled) {
+          setEducStages([])
+          setSelectedEducStageId(1)
+        }
+      })
+
+    return () => {
+      isCancelled = true
+    }
   }, [])
 
   useEffect(() => {
@@ -330,6 +361,7 @@ export default function SeriesList() {
             lessonType: classTypeLabel(s.classTypeId),
             planHours: s.hoursLoad ?? null,
             actualPlannedHours: s.actualPlannedHours ?? null,
+            studentCount: s.studentCount ?? null,
             createdAt: s.createdAt || '',
             lessonsCount: s.lessonsCount || 0
           }))
@@ -538,49 +570,54 @@ export default function SeriesList() {
           </div>
         </div>
 
-        <div className="mb-6 rounded-lg border border-[#e2e8f0] bg-white px-5 py-4 shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
-          <div className="flex flex-wrap gap-2">
-            <div className="rounded-md bg-[#f8fafc] px-3 py-2">
-              <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Учебный план</span>
-              <span className="text-sm font-semibold text-[#020817]">{staticPlan}</span>
-            </div>
-            {seriesCtx.subPlanId ? (
-              <>
-                <div className="rounded-md bg-[#f8fafc] px-3 py-2">
+        <div className="mb-6 rounded-lg border border-[#e2e8f0] bg-white px-5 py-3 shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
+          <div className="space-y-1.5 text-sm text-[#020817]">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1">
+              <span className="min-w-0">
+                <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Учебный план</span>
+                <span className="font-semibold">{staticPlan}</span>
+              </span>
+              {seriesCtx.subPlanId ? (
+                <span className="min-w-0">
                   <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">
                     Подплан{staticSubPlanNumber ? ` №${staticSubPlanNumber}` : ''}
                   </span>
-                  <span className="text-sm font-semibold text-[#020817]">{staticSubPlan}</span>
-                  <span className="ml-2 text-xs text-[#64748b]">ID: {seriesCtx.subPlanId}</span>
-                </div>
-              </>
-            ) : null}
-            <div className="rounded-md bg-[#f8fafc] px-3 py-2">
-              <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Учебный год</span>
-              <span className="text-sm font-semibold text-[#020817]">{staticYear}</span>
+                  <span className="font-semibold">{staticSubPlan}</span>
+                  <span className="ml-1 text-xs text-[#64748b]">ID: {seriesCtx.subPlanId}</span>
+                </span>
+              ) : null}
+              <span><span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Учебный год</span><span className="font-semibold">{staticYear}</span></span>
             </div>
-            <div className="rounded-md bg-[#f8fafc] px-3 py-2">
-              <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Семестр</span>
-              <span className="text-sm font-semibold text-[#020817]">{staticSemester}</span>
-            </div>
-            <div className="rounded-md bg-[#f8fafc] px-3 py-2">
-              <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Курс</span>
-              <span className="text-sm font-semibold text-[#020817]">{staticCourse}</span>
-            </div>
-            <div className="rounded-md bg-[#f8fafc] px-3 py-2">
-              <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Уровень образования</span>
-              <span className="text-sm font-semibold text-[#020817]">{staticTypeBusiness}</span>
-            </div>
-            <div className="rounded-md bg-[#f8fafc] px-3 py-2">
-              <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Форма обучения</span>
-              <span className="text-sm font-semibold text-[#020817]">{staticFormEduc}</span>
-            </div>
-            {seriesCtx.subPlanId ? (
-              <div className="rounded-md bg-[#f8fafc] px-3 py-2">
-                <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Студентов</span>
-                <span className="text-sm font-semibold text-[#020817]">{staticStudents}</span>
+
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-5 gap-y-1">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1">
+                <span><span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Семестр</span><span className="font-semibold">{staticSemester}</span></span>
+                <span><span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Курс</span><span className="font-semibold">{staticCourse}</span></span>
+                <span><span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Уровень</span><span className="font-semibold">{staticTypeBusiness}</span></span>
+                <span><span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Форма</span><span className="font-semibold">{staticFormEduc}</span></span>
+                {seriesCtx.subPlanId ? (
+                  <span><span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Студентов</span><span className="font-semibold">{staticStudents}</span></span>
+                ) : null}
               </div>
-            ) : null}
+              <div className="ml-auto flex shrink-0 items-center gap-1">
+                <label htmlFor="educ-stage-select" className="text-xs uppercase tracking-wider text-[#64748b]">Стадия</label>
+                <select
+                  id="educ-stage-select"
+                  value={selectedEducStageId}
+                  onChange={(event) => setSelectedEducStageId(Number(event.target.value))}
+                  className="max-w-[230px] cursor-pointer bg-transparent text-sm font-semibold text-[#020817] outline-none"
+                  title="Информационный выбор стадии учебного процесса. Сейчас не влияет на список серий."
+                >
+                  {(educStages.length ? educStages : [
+                    { id: 1, name: 'теоретическое обучение' },
+                    { id: 2, name: 'экзаменационная сессия' },
+                    { id: 3, name: 'каникулы' }
+                  ]).map((stage) => (
+                    <option key={stage.id} value={stage.id}>{stage.name}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
           </div>
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[#e2e8f0] pt-3">
             <div className="flex min-w-[280px] flex-1 flex-wrap items-center gap-3">
@@ -649,10 +686,10 @@ export default function SeriesList() {
                     <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Предмет</th>
                     <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Тип</th>
                     <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Преподаватель</th>
-                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">По УП</th>
-                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">ПЛАН</th>
+                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">УП</th>
+                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">РАСП</th>
                     <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Занятий</th>
-                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Создано</th>
+                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">СТУД</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#e2e8f0] bg-white">
@@ -681,18 +718,18 @@ export default function SeriesList() {
                       <td className="px-6 py-4 text-sm text-[#020817]">{item.teacherName}</td>
                       <td className="px-6 py-4 text-sm text-[#020817]">
                         <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${getPlanHoursClasses(rowPlanHours)}`}>
-                          {formatHours(rowPlanHours)}
+                          {formatHours(rowPlanHours)}{rowPlanHours == null || !Number.isFinite(rowPlanHours) ? '' : ' ч.'}
                         </span>
                       </td>
                       <td className="px-6 py-4 text-sm text-[#020817]">
                         <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${getActualHoursClasses(rowPlanHours, item.actualPlannedHours)}`}>
-                          {formatHours(item.actualPlannedHours)}
+                          {formatHours(item.actualPlannedHours)}{item.actualPlannedHours == null || !Number.isFinite(item.actualPlannedHours) ? '' : ' ч.'}
                         </span>
                       </td>
                       <td className="px-6 py-4 text-sm text-[#020817]">{item.lessonsCount}</td>
-                      <td className="px-6 py-4 text-sm text-[#64748b]">
+                      <td className="px-6 py-4 text-sm text-[#020817]">
                         <div className="flex items-center justify-between gap-3">
-                          <span>{item.createdAt ? new Date(item.createdAt).toLocaleDateString('ru-RU') : '—'}</span>
+                          <span className="font-semibold">{item.studentCount == null ? '—' : item.studentCount}</span>
                           <span className="text-lg leading-none text-[#7fb0d4] transition-transform group-hover:translate-x-1 group-hover:text-[#3b7fb3]">
                             ›
                           </span>
