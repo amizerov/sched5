@@ -155,12 +155,11 @@ export function TimetableDetailsForm(props: {
 				</div>
 			</div>
 
-			<div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-[#e2e8f0] bg-[#f8fafc] px-3 py-2 text-sm text-[#020817]">
-				<div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1">
+			<div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+				<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-1 rounded-md border border-[#e2e8f0] bg-[#f8fafc] px-3 py-2 text-sm text-[#020817]">
 					<span><span className="mr-1 text-xs font-semibold uppercase tracking-wider text-[#64748b]">Учебный год</span><span className="font-semibold">{toAcademicYearString(props.form.yearStart)}</span></span>
 					<span><span className="mr-1 text-xs font-semibold uppercase tracking-wider text-[#64748b]">Семестр</span><span className="font-semibold">{currentSemesterLabel}</span></span>
-					<span><span className="mr-1 text-xs font-semibold uppercase tracking-wider text-[#64748b]">Дата начала</span><span className="font-semibold">{props.form.startDate || '—'}</span></span>
-					<span><span className="mr-1 text-xs font-semibold uppercase tracking-wider text-[#64748b]">Дата окончания</span><span className="font-semibold">{props.form.endDate || '—'}</span></span>
+					<span><span className="mr-1 text-xs font-semibold uppercase tracking-wider text-[#64748b]">Даты</span><span className="font-semibold">с {props.form.startDate || '—'} по {props.form.endDate || '—'}</span></span>
 				</div>
 				<div className="ml-auto flex shrink-0 gap-2">
 				<button
