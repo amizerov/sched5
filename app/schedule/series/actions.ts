@@ -61,6 +61,7 @@ export interface EducStageOption {
 }
 
 export interface PlanLoadItem {
+  compTermId: number | null
   subjectId: number
   subjectName: string
   classTypeId: number
@@ -68,6 +69,22 @@ export interface PlanLoadItem {
   hours: number
   weeksCount: number | null
   totalHours: number | null
+}
+
+export interface PlannedLoadWithSeriesItem extends PlanLoadItem {
+  studentCount: number | null
+  seriesCount: number
+  coveredStudentsCount: number | null
+  seriesIds: string[]
+  series: Array<{
+    id: string
+    name: string
+    teacherName: string | null
+    studentCount: number | null
+    lessonsCount: number
+    plannedHours: number | null
+    createdAt: string | null
+  }>
 }
 
 export interface ExistingSeriesLookupParams {
@@ -161,6 +178,19 @@ function normalizeSeriesSubjectName(value: unknown, classTypeId?: number | null)
 
   const suffix = ` - ${classTypeName(Number(classTypeId))}`
   return raw.endsWith(suffix) ? raw.slice(0, -suffix.length).trim() : raw
+}
+
+function normalizeSubjectKey(value: unknown): string {
+  return String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+function makePlanLoadKey(subjectId: number | null | undefined, subjectName: string, classTypeId: number | null | undefined): string {
+  const typeKey = Number.isFinite(Number(classTypeId)) && Number(classTypeId) > 0 ? Number(classTypeId) : 0
+  const subjectKey = Number.isFinite(Number(subjectId)) && Number(subjectId) > 0
+    ? `id:${Number(subjectId)}`
+    : `name:${normalizeSubjectKey(subjectName)}`
+
+  return `${subjectKey}|type:${typeKey}`
 }
 
 export async function findExistingSeriesForTemplate(
@@ -602,6 +632,125 @@ export async function getSeriesList(params?: {
   }
 }
 
+export async function fetchPlannedLoadsWithSeries(params: {
+  scheduleId?: number | null
+  timetableId?: number | null
+  academicYear?: number | null
+  academicYearStart?: number | null
+  semester?: number | null
+  semestr?: number | null
+  course?: number | null
+  kurs?: number | null
+  planId?: number | null
+  educPlanId?: number | null
+  subplanId?: number | null
+  subPlanId?: number | null
+  stage?: number | null
+  numTerm?: number | null
+  yearEnter?: number | null
+  facultyId?: number | null
+  formEducId?: number | null
+  typeBusinessId?: number | null
+}): Promise<PlannedLoadWithSeriesItem[]> {
+  const facultyId = Number(params.facultyId)
+  const educPlanId = Number(params.educPlanId ?? params.planId)
+  const subPlanId = Number(params.subPlanId ?? params.subplanId)
+  const academicYearStart = Number(params.academicYearStart ?? params.academicYear)
+  const kurs = Number(params.kurs ?? params.course)
+  const semestr = Number(params.semestr ?? params.semester)
+  const timetableId = Number(params.timetableId ?? params.scheduleId)
+
+  if (!Number.isFinite(facultyId) || facultyId <= 0) return []
+  if (!Number.isFinite(educPlanId) || educPlanId <= 0) return []
+  if (!Number.isFinite(academicYearStart) || academicYearStart < 1950) return []
+  if (!Number.isFinite(kurs) || kurs <= 0) return []
+  if (!Number.isFinite(semestr) || (semestr !== 1 && semestr !== 2)) return []
+
+  const yearEnter = Number.isFinite(Number(params.yearEnter)) && Number(params.yearEnter) > 1900
+    ? Number(params.yearEnter)
+    : academicYearStart - kurs + 1
+
+  const subjectsResult = await getSubjects(
+    facultyId,
+    yearEnter,
+    academicYearStart,
+    semestr,
+    Number.isFinite(Number(params.typeBusinessId)) && Number(params.typeBusinessId) > 0 ? Number(params.typeBusinessId) : 1,
+    params.formEducId ?? undefined,
+    Number.isFinite(subPlanId) && subPlanId > 0 ? subPlanId : undefined,
+    educPlanId
+  )
+
+  if (!subjectsResult.success || !subjectsResult.subjects?.length) return []
+
+  const seriesItems = await getSeriesList({
+    timetableId: Number.isFinite(timetableId) && timetableId > 0 ? timetableId : undefined,
+    educPlanId,
+    subPlanId: Number.isFinite(subPlanId) && subPlanId > 0 ? subPlanId : null,
+    kurs,
+    typeBusinessId: params.typeBusinessId,
+    formEducId: params.formEducId,
+    academicYearStart
+  })
+
+  const seriesByLoadKey = seriesItems.reduce((map, item) => {
+    const key = makePlanLoadKey(item.subjectId, normalizeSeriesSubjectName(item.name, item.classTypeId), item.classTypeId)
+    const list = map.get(key) ?? []
+    list.push(item)
+    map.set(key, list)
+    return map
+  }, new Map<string, SeriesListItem[]>())
+
+  return subjectsResult.subjects
+    .map((subject): PlannedLoadWithSeriesItem | null => {
+      const subjectId = Number(subject.Subject_ID)
+      const subjectName = String(subject.Subject_Name ?? '').trim()
+      if (!Number.isFinite(subjectId) || subjectId <= 0 || !subjectName) return null
+
+      const classLoads = [
+        { classTypeId: 1, hours: Number(subject.Lect_Hours) || 0 },
+        { classTypeId: 2, hours: Number(subject.Sem_Hours) || 0 },
+        { classTypeId: 3, hours: Number(subject.Lab_Hours) || 0 },
+        { classTypeId: 4, hours: Number(subject.Pract_Hours) || 0 }
+      ]
+      const load = classLoads.find((item) => Number.isFinite(item.hours) && item.hours > 0)
+      if (!load) return null
+
+      const weeksCount = subject.Weeks_Count == null && subject.weeksCount == null ? null : Number(subject.Weeks_Count ?? subject.weeksCount)
+      const totalHours = subject.Total_Hours == null && subject.totalHours == null
+        ? (weeksCount != null && Number.isFinite(weeksCount) ? load.hours * weeksCount : null)
+        : Number(subject.Total_Hours ?? subject.totalHours)
+      const key = makePlanLoadKey(subjectId, subjectName, load.classTypeId)
+      const matchingSeries = seriesByLoadKey.get(key) ?? []
+      const coveredStudents = matchingSeries.reduce((sum, item) => sum + (Number.isFinite(Number(item.studentCount)) ? Number(item.studentCount) : 0), 0)
+
+      return {
+        compTermId: subject.Component_ID ?? null,
+        subjectId,
+        subjectName,
+        classTypeId: load.classTypeId,
+        classTypeName: classTypeName(load.classTypeId),
+        hours: load.hours,
+        weeksCount: weeksCount == null || !Number.isFinite(weeksCount) ? null : weeksCount,
+        totalHours: totalHours == null || !Number.isFinite(totalHours) ? null : totalHours,
+        studentCount: subject.Student_Count == null ? null : Number(subject.Student_Count),
+        seriesCount: matchingSeries.length,
+        coveredStudentsCount: matchingSeries.length ? coveredStudents : 0,
+        seriesIds: matchingSeries.map((item) => item.id),
+        series: matchingSeries.map((item) => ({
+          id: item.id,
+          name: normalizeSeriesSubjectName(item.name, item.classTypeId) || item.name,
+          teacherName: item.teacherName,
+          studentCount: item.studentCount,
+          lessonsCount: item.lessonsCount,
+          plannedHours: item.actualPlannedHours,
+          createdAt: item.createdAt
+        }))
+      }
+    })
+    .filter((item): item is PlannedLoadWithSeriesItem => item != null)
+}
+
 export async function getEducPlanSummary(educPlanId: number): Promise<EducPlanSummary | null> {
   try {
     if (!Number.isFinite(educPlanId) || educPlanId <= 0) return null
@@ -737,6 +886,7 @@ export async function getPlanLoadItems(params: {
       for (const { classTypeId, load } of loads) {
         if (!Number.isFinite(load.hours) || load.hours <= 0) continue
         items.push({
+          compTermId: null,
           subjectId: subject.subjectId,
           subjectName: subject.subjectName,
           classTypeId,

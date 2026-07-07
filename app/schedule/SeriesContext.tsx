@@ -21,6 +21,10 @@ export type SeriesContextState = {
 	subjectName: string | null
 	lessonTypeId: number | null
 	lessonTypeName: string | null
+	compTermId: number | null
+	hoursPerWeek: number | null
+	weeksCount: number | null
+	totalHours: number | null
 	timetableId: number | null
 }
 
@@ -43,6 +47,10 @@ const DEFAULT_STATE: SeriesContextState = {
 	subjectName: null,
 	lessonTypeId: null,
 	lessonTypeName: null,
+	compTermId: null,
+	hoursPerWeek: null,
+	weeksCount: null,
+	totalHours: null,
 	timetableId: null
 }
 

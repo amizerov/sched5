@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import AppShell from '@/components/AppShell'
@@ -9,11 +9,13 @@ import { useSeriesContext } from '../../SeriesContext'
 import {
   getEducStageOptions,
   getEducPlanSummary,
+  fetchPlannedLoadsWithSeries,
   getPlanLoadItems,
   getSelectedSubPlanSummary,
   getSeriesList,
   getTimetablesByFaculty,
   type EducStageOption,
+  type PlannedLoadWithSeriesItem,
   type TimetableListItem
 } from '../actions'
 
@@ -185,6 +187,7 @@ export default function SeriesList() {
   const [series, setSeries] = useState<SeriesSummary[]>([])
   const [isSeriesLoading, setIsSeriesLoading] = useState(false)
   const [planLoads, setPlanLoads] = useState<PlanLoadSummary[]>([])
+  const [plannedLoads, setPlannedLoads] = useState<PlannedLoadWithSeriesItem[]>([])
   const [isPlanLoadsLoading, setIsPlanLoadsLoading] = useState(false)
 
   const [timetables, setTimetables] = useState<TimetableListItem[]>([])
@@ -197,6 +200,7 @@ export default function SeriesList() {
   const [subPlanNumber, setSubPlanNumber] = useState<string | null>(null)
   const [educStages, setEducStages] = useState<EducStageOption[]>([])
   const [selectedEducStageId, setSelectedEducStageId] = useState(1)
+  const [expandedLoadKeys, setExpandedLoadKeys] = useState<Set<string>>(() => new Set())
 
   useEffect(() => {
     const faculty = loadFacultyFromSession()
@@ -383,28 +387,49 @@ export default function SeriesList() {
       !seriesCtx.semestr
     ) {
       setPlanLoads([])
+      setPlannedLoads([])
       return
     }
 
     setIsPlanLoadsLoading(true)
-    getPlanLoadItems({
-      facultyId: selectedFaculty.id,
-      educPlanId: seriesCtx.educPlanId,
-      subPlanId: seriesCtx.subPlanId,
-      academicYearStart: seriesCtx.academicYearStart,
-      kurs: seriesCtx.kurs,
-      semestr: seriesCtx.semestr,
-      formEducId: seriesCtx.formEducId,
-      typeBusinessId: seriesCtx.typeBusinessId
-    })
-      .then((items) => setPlanLoads(items || []))
+    Promise.all([
+      getPlanLoadItems({
+        facultyId: selectedFaculty.id,
+        educPlanId: seriesCtx.educPlanId,
+        subPlanId: seriesCtx.subPlanId,
+        academicYearStart: seriesCtx.academicYearStart,
+        kurs: seriesCtx.kurs,
+        semestr: seriesCtx.semestr,
+        formEducId: seriesCtx.formEducId,
+        typeBusinessId: seriesCtx.typeBusinessId
+      }),
+      fetchPlannedLoadsWithSeries({
+        scheduleId: selectedTimetableId,
+        facultyId: selectedFaculty.id,
+        educPlanId: seriesCtx.educPlanId,
+        subPlanId: seriesCtx.subPlanId,
+        academicYearStart: seriesCtx.academicYearStart,
+        kurs: seriesCtx.kurs,
+        semestr: seriesCtx.semestr,
+        formEducId: seriesCtx.formEducId,
+        typeBusinessId: seriesCtx.typeBusinessId,
+        stage: selectedEducStageId
+      })
+    ])
+      .then(([items, loadItems]) => {
+        setPlanLoads(items || [])
+        setPlannedLoads(loadItems || [])
+      })
       .catch((error) => {
         console.error('Failed to load plan loads', error)
         setPlanLoads([])
+        setPlannedLoads([])
       })
       .finally(() => setIsPlanLoadsLoading(false))
   }, [
     selectedFaculty,
+    selectedTimetableId,
+    selectedEducStageId,
     seriesCtx.academicYearStart,
     seriesCtx.educPlanId,
     seriesCtx.formEducId,
@@ -413,6 +438,38 @@ export default function SeriesList() {
     seriesCtx.subPlanId,
     seriesCtx.typeBusinessId
   ])
+
+  const openSeriesEditorForLoad = (load: PlannedLoadWithSeriesItem) => {
+    setSeriesCtx({
+      subjectId: load.subjectId,
+      subjectName: load.subjectName,
+      lessonTypeId: load.classTypeId,
+      lessonTypeName: load.classTypeName,
+      compTermId: load.compTermId,
+      hoursPerWeek: load.hours,
+      weeksCount: load.weeksCount,
+      totalHours: load.totalHours
+    })
+    router.push('/schedule/series/new')
+  }
+
+  const makeLoadRowKey = (load: PlannedLoadWithSeriesItem): string => {
+    return `${load.compTermId ?? load.subjectId}|${load.subjectId}|${load.classTypeId}`
+  }
+
+  const toggleLoadExpanded = (load: PlannedLoadWithSeriesItem) => {
+    if (load.seriesCount <= 0) return
+    const key = makeLoadRowKey(load)
+    setExpandedLoadKeys((current) => {
+      const next = new Set(current)
+      if (next.has(key)) {
+        next.delete(key)
+      } else {
+        next.add(key)
+      }
+      return next
+    })
+  }
 
   if (isLoading) {
     return (
@@ -507,7 +564,7 @@ export default function SeriesList() {
         ? 'нет данных по плану'
         : `${formatHours(totalActualHours)} / ${formatHours(totalPlanHours)} ч (${fillPercent}%)`
 
-  const newSeriesHref = '/schedule/series/new'
+        const isTheoryStage = selectedEducStageId === 1
 
   return (
     <AppShell mainClassName="px-4 pb-8">
@@ -543,12 +600,6 @@ export default function SeriesList() {
           </div>
 
           <div className="flex items-center gap-3">
-            <Link
-              href={newSeriesHref}
-              className="hidden"
-            >
-              Создать серию
-            </Link>
             {activeTimetable ? (
               <Link
                 href={`/schedule/timetable/${activeTimetable.id}`}
@@ -632,12 +683,6 @@ export default function SeriesList() {
                 <div className="h-full rounded-full bg-[#3b7fb3]" style={{ width: `${fillBarPercent}%` }} />
               </div>
             </div>
-            <Link
-              href={newSeriesHref}
-              className={primaryButtonClassName}
-            >
-              Создать серию
-            </Link>
           </div>
         </div>
 
@@ -647,6 +692,14 @@ export default function SeriesList() {
           </div>
         ) : null}
 
+        {!isTheoryStage ? (
+          <div className="rounded-lg border border-[#dbe4ee] bg-[#f8fbff] px-6 py-8 text-center shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
+            <h3 className="text-lg font-bold text-[#0b2b50]">Разовые события</h3>
+            <p className="mt-2 text-sm leading-6 text-[#64748b]">
+              Для этой стадии будут использоваться разовые события. Реализация будет добавлена позже.
+            </p>
+          </div>
+        ) : (
         <div className="overflow-hidden rounded-lg border border-[#e2e8f0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
           {isTimetablesLoading ? (
             <div className="text-center py-12">
@@ -661,81 +714,109 @@ export default function SeriesList() {
                 Для факультета "{selectedFaculty.name}" не найдено расписаний. Добавьте расписание, чтобы продолжить работу с сериями.
               </p>
             </div>
-          ) : isSeriesLoading ? (
+          ) : isSeriesLoading || isPlanLoadsLoading ? (
             <div className="text-center py-12">
               <div className="mx-auto mb-3 h-10 w-10 animate-spin rounded-full border-2 border-[#dbeafe] border-b-[#3b7fb3]"></div>
-              <p className="text-[#64748b]">Загрузка серий...</p>
+              <p className="text-[#64748b]">Загрузка плановых нагрузок...</p>
             </div>
-          ) : series.length === 0 ? (
+          ) : plannedLoads.length === 0 ? (
             <div className="text-center py-12">
               <div className="text-6xl mb-4">📋</div>
-              <h3 className="mb-2 text-xl font-semibold text-black">Нет созданных серий</h3>
-              <p className="mb-6 text-[#64748b]">Создайте первую серию занятий для факультета "{selectedFaculty.name}"</p>
-              <Link
-                href={newSeriesHref}
-                className={primaryButtonClassName}
-              >
-                Создать серию
-              </Link>
+              <h3 className="mb-2 text-xl font-semibold text-black">Нет плановых нагрузок</h3>
+              <p className="text-[#64748b]">Для выбранного плана, подплана, курса и семестра нагрузки не найдены.</p>
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full">
                 <thead className="border-b border-[#e2e8f0] bg-[#f8fafc]">
                   <tr>
-                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Предмет</th>
+                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Дисциплина</th>
                     <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Тип</th>
-                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Преподаватель</th>
-                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">УП</th>
-                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">РАСП</th>
-                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Занятий</th>
-                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">СТУД</th>
+                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">План</th>
+                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Серий</th>
+                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Покрытие</th>
+                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Действие</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#e2e8f0] bg-white">
-                  {series.map((item) => {
-                    const rowPlanKey = makePlanLoadKey(item.subjectId, item.subject, item.classTypeId)
-                    const rowPlanHours = planTotalHoursByKey.get(rowPlanKey) ?? item.planHours
+                  {plannedLoads.map((item) => {
+                    const coverage = item.seriesCount > 0 ? 'не рассчитано' : '—'
+                    const loadKey = makeLoadRowKey(item)
+                    const isExpanded = expandedLoadKeys.has(loadKey)
 
                     return (
+                    <Fragment key={loadKey}>
                     <tr
-                      key={item.id}
-                      className="group cursor-pointer border-l-4 border-l-transparent transition-colors hover:border-l-[#3b7fb3] hover:bg-[#f8fafc] focus-within:bg-[#f8fafc]"
-                      onClick={() => router.push(`/schedule/series/${item.id}`)}
-                      title="Открыть редактор серии"
+                      className="border-l-4 border-l-transparent transition-colors hover:border-l-[#3b7fb3] hover:bg-[#f8fafc]"
                     >
                       <td className="px-6 py-4">
-                        <div className="flex items-center justify-between gap-3">
-                          <div className="text-sm font-semibold text-[#020817] group-hover:text-[#2f6f9f]">{item.subject}</div>
-                          <span className="text-xs text-[#3b7fb3] opacity-0 transition-opacity group-hover:opacity-100">
-                            Открыть
-                          </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => toggleLoadExpanded(item)}
+                            disabled={item.seriesCount <= 0}
+                            className="inline-flex h-6 w-6 items-center justify-center rounded text-[#64748b] transition-colors hover:bg-[#eaf3fb] hover:text-[#2f6f9f] disabled:opacity-30 disabled:hover:bg-transparent"
+                            aria-label={isExpanded ? 'Свернуть серии' : 'Показать серии'}
+                          >
+                            {item.seriesCount > 0 ? (isExpanded ? '⌄' : '›') : '•'}
+                          </button>
+                          <div className="text-sm font-semibold text-[#020817]">{item.subjectName}</div>
                         </div>
+                        {item.compTermId ? <div className="mt-1 text-xs text-[#64748b]">CompTerm ID: {item.compTermId}</div> : null}
                       </td>
                       <td className="px-6 py-4">
-                        <span className="inline-flex rounded-full bg-[#3b7fb3]/12 px-2 py-1 text-xs font-semibold text-[#2f6f9f]">{item.lessonType}</span>
-                      </td>
-                      <td className="px-6 py-4 text-sm text-[#020817]">{item.teacherName}</td>
-                      <td className="px-6 py-4 text-sm text-[#020817]">
-                        <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${getPlanHoursClasses(rowPlanHours)}`}>
-                          {formatHours(rowPlanHours)}{rowPlanHours == null || !Number.isFinite(rowPlanHours) ? '' : ' ч.'}
-                        </span>
+                        <span className="inline-flex rounded-full bg-[#3b7fb3]/12 px-2 py-1 text-xs font-semibold text-[#2f6f9f]">{item.classTypeName}</span>
                       </td>
                       <td className="px-6 py-4 text-sm text-[#020817]">
-                        <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${getActualHoursClasses(rowPlanHours, item.actualPlannedHours)}`}>
-                          {formatHours(item.actualPlannedHours)}{item.actualPlannedHours == null || !Number.isFinite(item.actualPlannedHours) ? '' : ' ч.'}
-                        </span>
+                        <span className="font-semibold">{formatHours(item.hours)} ч/нед</span>
+                        <span className="mx-1 text-[#94a3b8]">,</span>
+                        <span>{item.weeksCount ?? '—'} нед</span>
                       </td>
-                      <td className="px-6 py-4 text-sm text-[#020817]">{item.lessonsCount}</td>
+                      <td className="px-6 py-4 text-sm font-semibold text-[#020817]">{item.seriesCount}</td>
+                      <td className="px-6 py-4 text-sm text-[#020817]">{coverage}</td>
                       <td className="px-6 py-4 text-sm text-[#020817]">
-                        <div className="flex items-center justify-between gap-3">
-                          <span className="font-semibold">{item.studentCount == null ? '—' : item.studentCount}</span>
-                          <span className="text-lg leading-none text-[#7fb0d4] transition-transform group-hover:translate-x-1 group-hover:text-[#3b7fb3]">
-                            ›
-                          </span>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openSeriesEditorForLoad(item)}
+                          className={item.seriesCount > 0 ? secondaryButtonClassName : primaryButtonClassName}
+                        >
+                          {item.seriesCount > 0 ? 'Добавить серию' : 'Создать серию'}
+                        </button>
                       </td>
                     </tr>
+                    {isExpanded ? (
+                      item.series.length > 0 ? item.series.map((seriesItem, index) => (
+                        <tr key={`${loadKey}-series-${seriesItem.id}`} className="bg-[#fbfdff]">
+                          <td className="px-6 py-2 pl-14 text-sm text-[#020817]" colSpan={2}>
+                            <span className="mr-2 rounded-full bg-[#edf4fb] px-2 py-0.5 text-xs font-semibold text-[#2f6f9f]">Серия {index + 1}</span>
+                            <span className="font-semibold">{seriesItem.name}</span>
+                          </td>
+                          <td className="px-6 py-2 text-sm text-[#475569]">
+                            {seriesItem.teacherName || 'Преподаватель не указан'}
+                          </td>
+                          <td className="px-6 py-2 text-sm text-[#475569]">
+                            {seriesItem.plannedHours == null ? '—' : `${formatHours(seriesItem.plannedHours)} ч.`}
+                          </td>
+                          <td className="px-6 py-2 text-sm text-[#475569]">
+                            {seriesItem.lessonsCount} зан.
+                          </td>
+                          <td className="px-6 py-2 text-sm">
+                            <button
+                              type="button"
+                              onClick={() => router.push(`/schedule/series/${seriesItem.id}`)}
+                              className={secondaryButtonClassName}
+                            >
+                              Открыть
+                            </button>
+                          </td>
+                        </tr>
+                      )) : (
+                        <tr key={`${loadKey}-empty`} className="bg-[#fbfdff]">
+                          <td className="px-14 py-3 text-sm text-[#64748b]" colSpan={6}>Серии пока не созданы</td>
+                        </tr>
+                      )
+                    ) : null}
+                    </Fragment>
                     )
                   })}
                 </tbody>
@@ -743,6 +824,7 @@ export default function SeriesList() {
             </div>
           )}
         </div>
+        )}
     </AppShell>
   )
 }

@@ -58,8 +58,6 @@ export default function LessonsTable({
     const hours = (end.getTime() - start.getTime()) / 1000 / 60 / 45
     return sum + (Number.isFinite(hours) && hours > 0 ? hours : 2)
   }, 0)
-  const displaySubject = subject || lessons[0]?.subject || '—'
-  const displayLessonType = lessonType || lessons[0]?.lessonType || '—'
   const [pageIndex, setPageIndex] = useState(0)
   const [pageSize, setPageSize] = useState(10)
   const pageCount = Math.max(1, Math.ceil(lessons.length / pageSize))
@@ -107,11 +105,7 @@ export default function LessonsTable({
   };
   return (
     <div className="bg-white rounded-lg shadow-md p-3">
-      <div className="mb-4 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="rounded-md bg-[#f8fafc] px-2 py-1 text-sm font-semibold text-[#020817]">{displaySubject}</span>
-          <span className="rounded-md bg-[#f8fafc] px-2 py-1 text-sm font-semibold text-[#020817]">{displayLessonType}</span>
-        </div>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="whitespace-nowrap text-sm font-medium text-[#020817]">
           {lessons.length} занятий, {Math.round(actualHours)} часов{hasPlannedHours ? `, по плану ${plannedHoursNumber}` : ''}
         </div>

@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import AppShell from '@/components/AppShell'
 import { validateScheduleData, saveSeriesToDatabase, SeriesData, getSubjectHours, getTermDates, type SeriesTemplateSlot, type SubjectHoursData, type TermDatesResult } from '../new/actions'
-import { findExistingSeriesForTemplate, getSelectedSubPlanSummary, getTimetablesByFaculty } from '../actions'
+import { getSelectedSubPlanSummary, getTimetablesByFaculty } from '../actions'
 import { fetchActivePlans, fetchSubplans, type SubPlanRow } from '@/app/educplans/actions'
 import { deleteSeries, loadSeriesForEdit, saveSeriesEdits } from '../[id]/actions'
 import RoomPicker from '@/components/modals/RoomPicker'
@@ -600,13 +600,33 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       if (Number.isFinite(tb) && tb > 0) patch.typeBusiness = tb
     }
 
-    if (isEditMode && seriesCtx.subjectId != null) {
+    if (seriesCtx.subjectId != null) {
       patch.subjectId = seriesCtx.subjectId
       if (seriesCtx.subjectName) patch.subject = seriesCtx.subjectName
     }
 
-    if (isEditMode && seriesCtx.lessonTypeName) {
+    if (seriesCtx.lessonTypeName) {
       patch.lessonType = seriesCtx.lessonTypeName
+    }
+
+    if (seriesCtx.compTermId != null) {
+      patch.componentId = seriesCtx.compTermId
+    }
+
+    if (seriesCtx.hoursPerWeek != null) {
+      patch.hours = String(seriesCtx.hoursPerWeek)
+    }
+
+    if (seriesCtx.weeksCount != null) {
+      patch.weeks = seriesCtx.weeksCount
+      patch.componentWeeksCount = seriesCtx.weeksCount
+      patch.startWeek = normalizeStartWeek(patch.startWeek ?? 1, seriesCtx.weeksCount)
+    }
+
+    if (seriesCtx.totalHours != null) {
+      patch.totalHours = String(seriesCtx.totalHours)
+    } else if (seriesCtx.hoursPerWeek != null && seriesCtx.weeksCount != null) {
+      patch.totalHours = String(seriesCtx.hoursPerWeek * seriesCtx.weeksCount)
     }
 
     setFormData((prev) => ({ ...prev, ...patch }))
@@ -1652,29 +1672,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         return true
       }
 
-      const classTypeId = getLessonClassTypeId(formData.lessonType)
-      const subjectId = Number(formData.subjectId)
-      if (Number.isFinite(subjectId) && subjectId > 0 && classTypeId) {
-        const existing = await findExistingSeriesForTemplate({
-          timetableId: seriesCtx.timetableId ?? null,
-          educPlanId: formData.educPlanId ?? null,
-          subPlanId: seriesCtx.subPlanId ?? null,
-          subjectId,
-          subjectName: formData.subject,
-          classTypeId,
-          kurs: Number.parseInt(formData.course.replace(/\D/g, ''), 10) || (seriesCtx.kurs ?? null),
-          typeBusinessId: formData.typeBusiness,
-          formEducId: seriesCtx.formEducId ?? null,
-          academicYearStart: Number.parseInt(formData.year.split('-')[0], 10) || (seriesCtx.academicYearStart ?? null)
-        })
-
-        if (existing.found && existing.seriesId) {
-          setOperationMessage('Такая серия уже есть. Открываю существующую серию.')
-          router.push(`/schedule/series/${existing.seriesId}?view=list`)
-          return true
-        }
-      }
-
       const result = await saveSeriesToDatabase(seriesData, recordsForSave, templatePayload)
 
       if (!result.success) {
@@ -1994,8 +1991,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
           </Link>
         </div>
 
-        <div className="mb-3 flex items-end gap-3">
-          <div className={`${cardClassName} flex-1 px-3 py-2`}>
+        <div className={`${cardClassName} mb-3 w-full px-3 py-2`}>
             <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1 text-sm text-[#020817]">
               <span className="min-w-0">
                 <span className="font-semibold text-[#64748b]">Год обучения:</span>{' '}
@@ -2005,7 +2001,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
               <span><span className="font-semibold text-[#64748b]">Курс:</span> <span className="font-medium">{formData.course}</span></span>
               <span><span className="font-semibold text-[#64748b]">Уровень:</span> <span className="font-medium">{formatTypeBusiness()}</span></span>
               <span><span className="font-semibold text-[#64748b]">Форма:</span> <span className="font-medium">{formatFormEduc()}</span></span>
-              <span className="ml-auto rounded-md border border-[#e2e8f0] bg-[#f8fafc] px-2 py-0.5 font-medium">{formData.weeks} недель</span>
+              <span className="ml-auto font-medium"><span className="font-semibold text-[#64748b]">Стадия:</span> Теоретическое обучение</span>
             </div>
 
             <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1 text-sm text-[#020817]">
@@ -2023,17 +2019,21 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                 </span>
               </span>
             </div>
-          </div>
-          {isEditMode ? (
-            <button
-              type="button"
-              onClick={handleDeleteSeries}
-              disabled={isDeletePending}
-              className={`${secondaryButtonClassName} h-9 min-w-[132px] self-end`}
-            >
-              {isDeletePending ? 'Удаление...' : 'Удалить серию'}
-            </button>
-          ) : null}
+
+            <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1 text-sm text-[#020817]">
+              <span className="min-w-0">
+                <span className="font-semibold text-[#64748b]">Предмет:</span>{' '}
+                <span className="font-semibold text-[#020817]">{formData.subject || '—'}</span>
+              </span>
+              <span>
+                <span className="font-semibold text-[#64748b]">Тип:</span>{' '}
+                <span className="font-semibold text-[#020817]">{formData.lessonType || '—'}</span>
+              </span>
+              <span>
+                <span className="font-semibold text-[#64748b]">Нагрузка:</span>{' '}
+                <span className="font-semibold text-[#020817]">{formData.hours || '0'} ч/нед × {formData.weeks} нед = {formData.totalHours || '0'} ч</span>
+              </span>
+            </div>
         </div>
 
         {/* Фолбэк: если контекст не заполнен — даём возможность выбрать параметры вручную */}
@@ -2080,56 +2080,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
         {currentStep === 'template' ? (
           <>
-        {/* Предмет, тип занятия, преподаватели и группы */}
+        {/* Преподаватели и группы */}
         <div className={`${cardClassName} mb-3 p-3`}>
-          {/* Первая строка: Предмет, тип занятия и нагрузка */}
-          <div className="grid grid-cols-1 gap-3 mb-3 md:grid-cols-[minmax(0,1fr)_202px_142px_148px]">
-            {/* Название предмета */}
-            <div className="min-w-0">
-              <button
-                type="button"
-                onClick={() => setIsSubjectPickerOpen(true)}
-                className="w-full cursor-pointer truncate rounded-md border border-[#cbd5e1] bg-white px-2 py-1.5 text-left text-sm shadow-sm hover:bg-[#f8fafc] focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
-              >
-                {formData.subject || <span className="text-gray-400">Выберите предмет</span>}
-              </button>
-            </div>
-
-            {/* Тип задаётся выбранной строкой нагрузки. */}
-            <div className="flex min-h-[38px] items-center rounded-md border border-[#e2e8f0] bg-[#f8fafc] px-2 text-sm text-[#334155]" title="Тип занятия задаётся при выборе строки нагрузки">
-              {formData.lessonType || <span className="text-[#94a3b8]">Тип занятия</span>}
-            </div>
-
-            {/* Нагрузка в часах */}
-            <div>
-              <div className="relative">
-                <input
-                  type="text"
-                  value={formData.hours || '0'}
-                  readOnly
-                  className="w-full cursor-not-allowed rounded-md border border-[#e2e8f0] bg-[#f8fafc] py-1.5 pl-2 pr-14 text-right text-sm"
-                  placeholder="0"
-                  title="Значение устанавливается автоматически при выборе предмета и типа занятия"
-                />
-                <span className="pointer-events-none absolute inset-y-0 right-2 flex items-center whitespace-nowrap text-sm text-[#64748b]">ч/нед</span>
-              </div>
-            </div>
-            <div>
-              <div className="relative">
-                <input
-                  type="text"
-                  value={formData.totalHours || '0'}
-                  readOnly
-                  className="w-full cursor-not-allowed rounded-md border border-[#e2e8f0] bg-[#f8fafc] py-1.5 pl-2 pr-16 text-right text-sm"
-                  placeholder="0"
-                  title="Семестровая нагрузка: часы в неделю * количество недель"
-                />
-                <span className="pointer-events-none absolute inset-y-0 right-2 flex items-center whitespace-nowrap text-sm text-[#64748b]">ч/всего</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Вторая строка: Преподаватели и группы */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {/* Преподаватели */}
             <div>
@@ -2301,13 +2253,23 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
               </div>
               <div className="flex shrink-0 gap-2">
                 {isEditMode ? (
-                  <button
-                    type="button"
-                    onClick={goToLessonsList}
-                    className={`${secondaryButtonClassName} min-w-[148px]`}
-                  >
-                    Список занятий
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={goToLessonsList}
+                      className={`${secondaryButtonClassName} min-w-[148px]`}
+                    >
+                      Список занятий
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDeleteSeries}
+                      disabled={isDeletePending}
+                      className={`${secondaryButtonClassName} min-w-[96px]`}
+                    >
+                      {isDeletePending ? 'Удаление...' : 'Удалить'}
+                    </button>
+                  </>
                 ) : null}
                 <button
                   type="button"
