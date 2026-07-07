@@ -2542,6 +2542,9 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       <AudiencePicker
         isOpen={isAudiencePickerOpen}
         onClose={() => setIsAudiencePickerOpen(false)}
+        selectedAudienceId={displayAudience?.id ?? null}
+        selectedAudienceIds={formData.audiences.map((audience) => audience.id)}
+        selectedAudience={displayAudience}
         selectedGroupIds={displayAudience?.groups.map((group) => group.groupId) ?? []}
         selectedGroups={displayAudience?.groups.map((group) => ({
           groupId: group.groupId,
@@ -2556,6 +2559,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         subPlanName={seriesCtx.subPlanName ?? null}
         numTerm={term ?? undefined}
         yearEnter={yearEnter}
+        subjectId={formData.subjectId ?? seriesCtx.subjectId ?? null}
+        timetableId={seriesCtx.timetableId ?? null}
         subjectName={formData.subject}
         onSelect={(audience) => {
           applyAudienceSelection(() => [audience])

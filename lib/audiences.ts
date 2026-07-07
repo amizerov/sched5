@@ -937,6 +937,63 @@ export async function listAudiences(args?: {
   return listAudiencesFromExecutor(pool, args)
 }
 
+export async function listCompatibleAudiencesForSeries(args: {
+  facultyId: number
+  planId?: number | null
+  subPlanId?: number | null
+  yearEnter?: number | null
+  numTerm?: number | null
+  subjectId?: number | null
+  selectedAudienceId?: number | null
+  includeAllFaculty?: boolean | null
+}): Promise<AudienceSummary[]> {
+  if (!(await hasAudienceTables())) return []
+
+  const facultyId = normalizeOptionalId(args.facultyId)
+  if (!facultyId) return []
+
+  const planId = normalizeOptionalId(args.planId)
+  const subPlanId = normalizeOptionalId(args.subPlanId)
+  const yearEnter = normalizeOptionalId(args.yearEnter)
+  const numTerm = normalizeOptionalId(args.numTerm)
+  const subjectId = normalizeOptionalId(args.subjectId)
+  const selectedAudienceId = normalizeOptionalId(args.selectedAudienceId)
+  const includeAllFaculty = Boolean(args.includeAllFaculty)
+  const pool = await getDbPool()
+  const items = (await listAudiencesFromExecutor(pool, { facultyId, type: 'all', query: null }))
+    .filter((audience) => audience.isActive)
+    .filter((audience) => audience.id === selectedAudienceId || audience.facultyId === facultyId)
+
+  const selectedAudience = selectedAudienceId
+    ? await getAudienceByIdFromExecutor(pool, selectedAudienceId)
+    : null
+
+  const merged = new Map<number, AudienceSummary>()
+  for (const audience of items) {
+    merged.set(audience.id, audience)
+  }
+  if (selectedAudience) {
+    merged.set(selectedAudience.id, selectedAudience)
+  }
+
+  const allItems = Array.from(merged.values())
+  if (includeAllFaculty) {
+    return allItems.sort((left, right) => left.name.localeCompare(right.name, 'ru'))
+  }
+
+  return allItems
+    .filter((audience) => {
+      if (audience.id === selectedAudienceId) return true
+      if (planId && audience.educPlanId !== planId) return false
+      if (subPlanId && audience.subPlanId !== subPlanId) return false
+      if (yearEnter && audience.yearEnter !== yearEnter) return false
+      if (numTerm && audience.numTerm !== numTerm) return false
+      if (subjectId && audience.subjectId && audience.subjectId !== subjectId) return false
+      return true
+    })
+    .sort((left, right) => left.name.localeCompare(right.name, 'ru'))
+}
+
 export async function getAudienceById(audienceId: number): Promise<AudienceDetail | null> {
   if (!(await hasAudienceTables())) return null
   const normalizedId = Number(audienceId)
@@ -1458,6 +1515,13 @@ export async function createAudienceFromSourceGroups(input: CreateAudienceFromSo
   const existingId = await findAudienceByExactSourceGroups(facultyId, groupIds)
   const resolvedName = String(input.name ?? '').trim() || uniqueGroups.map((group) => group.groupName).join(' + ')
   const isSingleGroup = uniqueGroups.length === 1
+  const planId = normalizeOptionalId(input.planId)
+  const subPlanId = normalizeOptionalId(input.subPlanId)
+  const yearEnter = normalizeOptionalId(input.yearEnter)
+  const numTerm = normalizeOptionalId(input.numTerm)
+  const subjectId = normalizeOptionalId(input.subjectId)
+  const timetableId = normalizeOptionalId(input.timetableId)
+  const scopeType = input.scopeType ?? (subjectId ? 'subject' : 'plan')
 
   if (!isSingleGroup && expectedCount <= 0) {
     throw new Error('В выбранных группах нет активных студентов')
@@ -1476,6 +1540,13 @@ export async function createAudienceFromSourceGroups(input: CreateAudienceFromSo
     sourceGroupId: isSingleGroup ? groupIds[0] : null,
     sourceGroupName: isSingleGroup ? uniqueGroups[0].groupName : null,
     expectedCount: expectedCount > 0 ? expectedCount : null,
+    scopeType,
+    timetableId,
+    educPlanId: planId,
+    subPlanId,
+    subjectId,
+    numTerm,
+    yearEnter,
     note: String(input.note ?? '').trim() || `Создано из групп АИС Студент: ${uniqueGroups.map((group) => group.groupName).join(', ')}`,
     memberIds,
     partAudienceIds: []

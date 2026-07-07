@@ -144,6 +144,13 @@ export interface CreateAudienceFromSourceGroupsInput {
   facultyId: number
   name?: string | null
   note?: string | null
+  planId?: number | null
+  subPlanId?: number | null
+  yearEnter?: number | null
+  numTerm?: number | null
+  subjectId?: number | null
+  timetableId?: number | null
+  scopeType?: AudienceScopeType | null
   groups: AudienceGroupSeed[]
 }
 

@@ -10,6 +10,7 @@ import {
   getAudienceById,
   getSeriesAudiences,
   getSourceGroupStudents,
+  listCompatibleAudiencesForSeries,
   listAudiences,
   saveAudience,
   searchEligibleStudentsForAudienceSource,
@@ -71,6 +72,19 @@ export async function listAudiencesAction(args?: {
   query?: string | null
 }): Promise<AudienceSummary[]> {
   return listAudiences(args)
+}
+
+export async function listCompatibleAudiencesForSeriesAction(args: {
+  facultyId: number
+  planId?: number | null
+  subPlanId?: number | null
+  yearEnter?: number | null
+  numTerm?: number | null
+  subjectId?: number | null
+  selectedAudienceId?: number | null
+  includeAllFaculty?: boolean | null
+}): Promise<AudienceSummary[]> {
+  return listCompatibleAudiencesForSeries(args)
 }
 
 export async function suggestAudiencesFromPlanAction(args: {

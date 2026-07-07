@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   createAudienceFromSourceGroupsAction,
-  listAudiencesAction,
+  listCompatibleAudiencesForSeriesAction,
   searchSeriesSourceGroupsAction
 } from '@/app/schedule/audiences/actions'
 import type { AudienceSummary, SourceGroupSummary } from '@/lib/audienceTypes'
@@ -20,6 +20,9 @@ type AudiencePickerProps = {
   isOpen: boolean
   onClose: () => void
   onSelect: (audience: AudienceSummary) => void
+  selectedAudienceId?: number | null
+  selectedAudienceIds?: number[]
+  selectedAudience?: AudienceSummary | null
   selectedGroupIds?: number[]
   selectedGroups?: Array<{
     groupId: number
@@ -34,6 +37,8 @@ type AudiencePickerProps = {
   subPlanName?: string | null
   yearEnter?: number | null
   numTerm?: number | null
+  subjectId?: number | null
+  timetableId?: number | null
   subjectName?: string | null
 }
 
@@ -66,7 +71,7 @@ function audienceTypeLabel(type: AudienceSummary['type']): string {
   if (type === 'group') return 'Группа'
   if (type === 'subgroup') return 'Подгруппа'
   if (type === 'stream') return 'Поток'
-  return 'Состав'
+  return 'Индивидуальный состав'
 }
 
 function audienceStudentCount(audience: AudienceSummary): number {
@@ -90,18 +95,42 @@ function getAudienceCompatibility(
     subPlanId?: number | null
     yearEnter?: number | null
     numTerm?: number | null
+    subjectId?: number | null
+    selectedAudienceIds?: number[]
   }
 ): { compatible: boolean; label: string } {
+  if ((context.selectedAudienceIds ?? []).includes(audience.id)) {
+    return { compatible: true, label: 'текущий выбранный состав' }
+  }
+
   const reasons: string[] = []
+  const missingContext: string[] = []
 
   if (audience.educPlanId && context.planId && audience.educPlanId !== context.planId) reasons.push('другой учебный план')
   if (audience.subPlanId && context.subPlanId && audience.subPlanId !== context.subPlanId) reasons.push('другой подплан')
   if (audience.yearEnter && context.yearEnter && audience.yearEnter !== context.yearEnter) reasons.push('другой год набора')
   if (audience.numTerm && context.numTerm && audience.numTerm !== context.numTerm) reasons.push('другой семестр')
+  if (audience.subjectId && context.subjectId && audience.subjectId !== context.subjectId) reasons.push('другой предмет')
+
+  if (context.planId && !audience.educPlanId) missingContext.push('учебному плану')
+  if (context.subPlanId && !audience.subPlanId) missingContext.push('подплану')
+  if (context.yearEnter && !audience.yearEnter) missingContext.push('году набора')
+  if (context.numTerm && !audience.numTerm) missingContext.push('семестру')
+
+  if (reasons.length > 0) {
+    return { compatible: false, label: reasons.join(', ') }
+  }
+
+  if (missingContext.length > 0) {
+    return {
+      compatible: false,
+      label: missingContext.length >= 3 ? 'старый состав без контекста' : `нет привязки к ${missingContext.join(', ')}`
+    }
+  }
 
   return {
-    compatible: reasons.length === 0,
-    label: reasons.length === 0 ? 'совместим с текущей серией' : reasons.join(', ')
+    compatible: true,
+    label: 'совместим с текущей серией'
   }
 }
 
@@ -110,6 +139,9 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     isOpen,
     onClose,
     onSelect,
+    selectedAudienceId,
+    selectedAudienceIds,
+    selectedAudience,
     selectedGroupIds,
     selectedGroups,
     facultyId,
@@ -120,6 +152,8 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     subPlanName,
     yearEnter,
     numTerm,
+    subjectId,
+    timetableId,
     subjectName
   } = props
 
@@ -141,7 +175,19 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     () => Array.from(new Set((selectedGroupIds ?? []).map((groupId) => normalizeGroupId(Number(groupId))).filter((groupId): groupId is number => groupId != null))).sort((left, right) => left - right),
     [selectedGroupIds]
   )
+  const normalizedSelectedAudienceIds = useMemo(() => {
+    const ids = [
+      selectedAudienceId,
+      ...(selectedAudienceIds ?? []),
+      selectedAudience?.id
+    ]
+      .map((id) => normalizeGroupId(Number(id)))
+      .filter((id): id is number => id != null)
+
+    return Array.from(new Set(ids)).sort((left, right) => left - right)
+  }, [selectedAudience?.id, selectedAudienceId, selectedAudienceIds])
   const initialSelectionKey = normalizedSelectedGroupIds.join(',')
+  const selectedAudienceKey = normalizedSelectedAudienceIds.join(',')
   const normalizedSelectedGroups = useMemo(() => {
     const selectedGroupMap = new Map<number, SourceGroupSummary>()
 
@@ -208,10 +254,10 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     if (!isOpen) return
 
     setSelectedIds(new Set(normalizedSelectedGroupIds))
-    setSelectedSavedAudienceId(null)
-    setActiveTab('plan')
+    setSelectedSavedAudienceId(normalizedSelectedAudienceIds[0] ?? null)
+    setActiveTab(normalizedSelectedAudienceIds.length > 0 ? 'saved' : 'plan')
     setError('')
-  }, [isOpen, initialSelectionKey, normalizedSelectedGroupIds])
+  }, [isOpen, initialSelectionKey, normalizedSelectedAudienceIds, selectedAudienceKey, normalizedSelectedGroupIds])
 
   useEffect(() => {
     if (!isOpen || !hasContext || !facultyId || !planId || !subPlanId || !yearEnter) {
@@ -257,13 +303,27 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     let cancelled = false
     setIsSavedLoading(true)
 
-    listAudiencesAction({
+    listCompatibleAudiencesForSeriesAction({
       facultyId,
-      type: 'all',
-      query: null
+      planId: planId ?? null,
+      subPlanId: subPlanId ?? null,
+      yearEnter: yearEnter ?? null,
+      numTerm: numTerm ?? null,
+      subjectId: subjectId ?? null,
+      selectedAudienceId: normalizedSelectedAudienceIds[0] ?? null,
+      includeAllFaculty: showAllSavedAudiences
     })
       .then((result) => {
-        if (!cancelled) setSavedAudiences(result.filter((audience) => audience.isActive))
+        if (!cancelled) {
+          const merged = new Map<number, AudienceSummary>()
+          for (const audience of result) {
+            merged.set(audience.id, audience)
+          }
+          if (selectedAudience) {
+            merged.set(selectedAudience.id, selectedAudience)
+          }
+          setSavedAudiences(Array.from(merged.values()))
+        }
       })
       .catch((loadError) => {
         if (!cancelled) {
@@ -278,7 +338,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     return () => {
       cancelled = true
     }
-  }, [facultyId, isOpen])
+  }, [facultyId, isOpen, normalizedSelectedAudienceIds, planId, selectedAudience, showAllSavedAudiences, subjectId, subPlanId, numTerm, yearEnter])
 
   const renderGroups = useMemo(() => {
     const mergedGroups = new Map<number, SourceGroupSummary>()
@@ -307,9 +367,6 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     return Array.from(mergedGroups.values())
       .filter((group) => (group.studentCount ?? 0) > 0 || selectedIds.has(group.groupId))
       .sort((left, right) => {
-        const selectedDelta = Number(selectedIds.has(right.groupId)) - Number(selectedIds.has(left.groupId))
-        if (selectedDelta !== 0) return selectedDelta
-
         const nameDelta = left.groupName.localeCompare(right.groupName, 'ru')
         if (nameDelta !== 0) return nameDelta
 
@@ -332,10 +389,16 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     return savedAudiences
       .map((audience) => ({
         audience,
-        compatibility: getAudienceCompatibility(audience, { planId, subPlanId, yearEnter, numTerm })
+        compatibility: getAudienceCompatibility(audience, {
+          planId,
+          subPlanId,
+          yearEnter,
+          numTerm,
+          subjectId,
+          selectedAudienceIds: normalizedSelectedAudienceIds
+        })
       }))
       .filter(({ audience, compatibility }) => {
-        if (!showAllSavedAudiences && !compatibility.compatible) return false
         if (!query) return true
 
         const haystack = [
@@ -357,8 +420,8 @@ export default function AudiencePicker(props: AudiencePickerProps) {
         if (compatibleDelta !== 0) return compatibleDelta
         return left.audience.name.localeCompare(right.audience.name, 'ru')
       })
-  }, [numTerm, planId, savedAudiences, savedSearch, showAllSavedAudiences, subPlanId, yearEnter])
-  const selectedSavedAudience = renderedSavedAudiences.find(({ audience }) => audience.id === selectedSavedAudienceId)?.audience ?? null
+  }, [normalizedSelectedAudienceIds, numTerm, planId, savedAudiences, savedSearch, subjectId, subPlanId, yearEnter])
+  const selectedSavedAudience = savedAudiences.find((audience) => audience.id === selectedSavedAudienceId) ?? null
 
   useEffect(() => {
     if (selectAllRef.current) {
@@ -409,6 +472,13 @@ export default function AudiencePicker(props: AudiencePickerProps) {
       const created = await createAudienceFromSourceGroupsAction({
         facultyId,
         name: audienceName,
+        planId: planId ?? null,
+        subPlanId: subPlanId ?? null,
+        yearEnter: yearEnter ?? null,
+        numTerm: numTerm ?? null,
+        subjectId: subjectId ?? null,
+        timetableId: timetableId ?? null,
+        scopeType: subjectId ? 'subject' : 'plan',
         groups: selectedRows.map((group) => ({
           groupId: group.groupId,
           groupName: group.groupName,
@@ -619,8 +689,11 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                                 </div>
                                 <div className="mt-1 text-xs text-[#64748b]">
                                   {audienceTypeLabel(audience.type)} · {studentCount} студентов
+                                  {audience.educPlanId ? ` · план ID ${audience.educPlanId}` : ''}
+                                  {audience.subPlanId ? ` · подплан ID ${audience.subPlanId}` : ''}
                                   {audience.yearEnter ? ` · год набора ${audience.yearEnter}` : ''}
                                   {audience.numTerm ? ` · семестр ${audience.numTerm}` : ''}
+                                  {audience.subjectId ? ` · предмет ID ${audience.subjectId}` : ''}
                                 </div>
                                 <div className="mt-1 text-xs text-[#475569]">
                                   Исходные группы: <span className="text-[#020817]">{audienceSourceGroupsLabel(audience)}</span>
