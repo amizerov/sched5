@@ -98,6 +98,10 @@ export interface AudienceSummary {
   isSystem: boolean
 }
 
+export interface AudienceRegistryItem extends AudienceSummary {
+  usageCount: number
+}
+
 export interface AudienceDetail extends AudienceSummary {
   members: AudienceMemberSummary[]
   parts: AudiencePartSummary[]

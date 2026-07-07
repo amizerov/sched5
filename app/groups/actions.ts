@@ -2,6 +2,8 @@
 
 import { getDbPool } from '@/lib/db';
 import sql from 'mssql';
+import { listAudienceRegistry, listAudienceRegistryYears } from '@/lib/audiences';
+import type { AudienceRegistryItem, AudienceType } from '@/lib/audienceTypes';
 
 export interface Faculty {
   Nfirm: number;
@@ -66,6 +68,33 @@ export async function getGroups(facu: number, year: number): Promise<GroupData[]
   } catch (error) {
     console.error('Ошибка получения групп:', error);
     console.error(`Параметры запроса: Факультет=${facu}, Год=${year}`);
+    return [];
+  }
+}
+
+export type AudienceRegistryYearFilter = number | 'all' | 'unbound';
+
+export async function listAudienceRegistryAction(args: {
+  facultyId: number;
+  yearEnter?: AudienceRegistryYearFilter | null;
+  type?: AudienceType | 'all' | null;
+  query?: string | null;
+  educationLevelId?: number | null;
+  educationFormId?: number | null;
+}): Promise<AudienceRegistryItem[]> {
+  try {
+    return await listAudienceRegistry(args);
+  } catch (error) {
+    console.error('Ошибка получения составов занятий:', error);
+    return [];
+  }
+}
+
+export async function listAudienceRegistryYearsAction(facultyId: number): Promise<number[]> {
+  try {
+    return await listAudienceRegistryYears(facultyId);
+  } catch (error) {
+    console.error('Ошибка получения годов составов занятий:', error);
     return [];
   }
 }

@@ -8,6 +8,7 @@ import type {
   AudienceDetail,
   AudienceGroupBinding,
   AudiencePlanSuggestion,
+  AudienceRegistryItem,
   AudienceMemberSummary,
   AudienceOption,
   AudiencePartSummary,
@@ -937,6 +938,115 @@ export async function listAudiences(args?: {
   return listAudiencesFromExecutor(pool, args)
 }
 
+export async function listAudienceRegistry(args: {
+  facultyId: number
+  yearEnter?: number | 'all' | 'unbound' | null
+  type?: AudienceType | 'all' | null
+  query?: string | null
+  educationLevelId?: number | null
+  educationFormId?: number | null
+}): Promise<AudienceRegistryItem[]> {
+  if (!(await hasAudienceTables())) return []
+
+  const facultyId = normalizeOptionalId(args.facultyId)
+  if (!facultyId) return []
+
+  const query = String(args.query ?? '').trim().toLocaleLowerCase('ru')
+  const yearEnter = args.yearEnter ?? 'all'
+  const type = args.type ?? 'all'
+  const educationLevelId = normalizeOptionalId(args.educationLevelId)
+  const educationFormId = normalizeOptionalId(args.educationFormId)
+  const pool = await getDbPool()
+  const audiences = await listAudiencesFromExecutor(pool, {
+    facultyId,
+    type,
+    query: null
+  })
+
+  const usageResult = await pool.request()
+    .input('faculty_id', sql.Int, facultyId)
+    .query(`
+      SELECT
+        a.id AS audience_id,
+        COUNT(DISTINCT xsa.series_id) AS usage_count
+      FROM ${MSU_SCHED}.Audience a
+      LEFT JOIN ${SERIES_AUDIENCE_TABLE} xsa ON xsa.audience_id = a.id
+      WHERE a.faculty_id = @faculty_id
+      GROUP BY a.id
+    `)
+
+  const usageByAudienceId = new Map<number, number>(
+    (usageResult.recordset || []).map((row: any) => [
+      Number(row.audience_id),
+      Number(row.usage_count) || 0
+    ])
+  )
+
+  return audiences
+    .filter((audience) => audience.isActive)
+    .filter((audience) => {
+      if (yearEnter === 'unbound') return audience.yearEnter == null
+      if (yearEnter !== 'all' && yearEnter != null) return audience.yearEnter === Number(yearEnter)
+      return true
+    })
+    .filter((audience) => {
+      if (educationLevelId && audience.educationLevelId && audience.educationLevelId !== educationLevelId) return false
+      if (educationFormId && audience.educationFormId && audience.educationFormId !== educationFormId) return false
+      return true
+    })
+    .filter((audience) => {
+      if (!query) return true
+      const sourceGroups = audience.groups.map((group) => group.groupName).join(' ')
+      const haystack = [
+        audience.name,
+        audience.shortName,
+        audience.code,
+        audience.comment,
+        audience.note,
+        audience.sourceGroupName,
+        sourceGroups,
+        ...audience.sources.map((source) => source.sourceKey)
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLocaleLowerCase('ru')
+
+      return haystack.includes(query)
+    })
+    .map((audience) => ({
+      ...audience,
+      usageCount: usageByAudienceId.get(audience.id) ?? 0
+    }))
+    .sort((left, right) => {
+      const usageDelta = right.usageCount - left.usageCount
+      if (usageDelta !== 0) return usageDelta
+      return left.name.localeCompare(right.name, 'ru')
+    })
+}
+
+export async function listAudienceRegistryYears(facultyId: number): Promise<number[]> {
+  if (!(await hasAudienceTables())) return []
+
+  const normalizedFacultyId = normalizeOptionalId(facultyId)
+  if (!normalizedFacultyId) return []
+
+  const pool = await getDbPool()
+  const result = await pool.request()
+    .input('faculty_id', sql.Int, normalizedFacultyId)
+    .query(`
+      SELECT DISTINCT a.year_enter
+      FROM ${MSU_SCHED}.Audience a
+      WHERE a.faculty_id = @faculty_id
+        AND a.year_enter IS NOT NULL
+        AND COALESCE(a.is_active, 1) = 1
+      ORDER BY a.year_enter DESC
+    `)
+
+  return (result.recordset || [])
+    .map((row: any) => Number(row.year_enter))
+    .filter((year) => Number.isFinite(year) && year > 0)
+}
+
 export async function listCompatibleAudiencesForSeries(args: {
   facultyId: number
   planId?: number | null
@@ -1391,11 +1501,36 @@ export async function createAudienceFromGroups(input: CreateAudienceFromGroupsIn
   return detail
 }
 
-async function findAudienceByExactSourceGroups(facultyId: number, groupIds: number[]): Promise<number | null> {
+type AudienceContextKey = {
+  planId: number | null
+  subPlanId: number | null
+  yearEnter: number | null
+  numTerm: number | null
+  subjectId: number | null
+}
+
+function buildSourceGroupsAudienceCode(groupIds: number[], context: AudienceContextKey): string {
+  const baseCode = groupIds.length === 1 ? `group:${groupIds[0]}` : `groups:${groupIds.join('+')}`
+  const contextParts = [
+    context.planId ? `p${context.planId}` : null,
+    context.subPlanId ? `sp${context.subPlanId}` : null,
+    context.yearEnter ? `y${context.yearEnter}` : null,
+    context.numTerm ? `t${context.numTerm}` : null,
+    context.subjectId ? `s${context.subjectId}` : null
+  ].filter(Boolean)
+
+  return contextParts.length ? `${baseCode}:${contextParts.join(':')}` : baseCode
+}
+
+async function findAudienceByExactSourceGroups(
+  facultyId: number,
+  groupIds: number[],
+  context: AudienceContextKey
+): Promise<number | null> {
   if (!groupIds.length) return null
 
   const pool = await getDbPool()
-  const code = groupIds.length === 1 ? `group:${groupIds[0]}` : `groups:${groupIds.join('+')}`
+  const code = buildSourceGroupsAudienceCode(groupIds, context)
   const byCodeResult = await pool.request()
     .input('faculty_id', sql.Int, facultyId)
     .input('code', sql.NVarChar(80), code)
@@ -1414,6 +1549,11 @@ async function findAudienceByExactSourceGroups(facultyId: number, groupIds: numb
     .input('faculty_id', sql.Int, facultyId)
     .input('group_ids', sql.NVarChar(sql.MAX), groupIds.join(','))
     .input('group_count', sql.Int, groupIds.length)
+    .input('educplan_id', sql.Int, context.planId)
+    .input('subplan_id', sql.Int, context.subPlanId)
+    .input('year_enter', sql.Int, context.yearEnter)
+    .input('num_term', sql.Int, context.numTerm)
+    .input('subject_id', sql.Int, context.subjectId)
     .query(`
       WITH desired AS (
         SELECT DISTINCT TRY_CAST([value] AS INT) AS group_id
@@ -1428,6 +1568,11 @@ async function findAudienceByExactSourceGroups(facultyId: number, groupIds: numb
         WHERE src.source_system = N'newstud'
           AND src.source_entity = N'group'
           AND (a.faculty_id = @faculty_id OR a.faculty_id IS NULL)
+          AND (@educplan_id IS NULL OR a.educplan_id = @educplan_id)
+          AND (@subplan_id IS NULL OR a.subplan_id = @subplan_id)
+          AND (@year_enter IS NULL OR a.year_enter = @year_enter)
+          AND (@num_term IS NULL OR a.num_term = @num_term)
+          AND (@subject_id IS NULL OR a.subject_id = @subject_id)
         GROUP BY src.audience_id
         HAVING COUNT(DISTINCT TRY_CAST(src.source_key AS INT)) = @group_count
           AND NOT EXISTS (
@@ -1512,7 +1657,6 @@ export async function createAudienceFromSourceGroups(input: CreateAudienceFromSo
     )
   )
   const expectedCount = memberIds.length || uniqueGroups.reduce((sum, group) => sum + Math.max(0, Number(group.studentCount ?? 0)), 0)
-  const existingId = await findAudienceByExactSourceGroups(facultyId, groupIds)
   const resolvedName = String(input.name ?? '').trim() || uniqueGroups.map((group) => group.groupName).join(' + ')
   const isSingleGroup = uniqueGroups.length === 1
   const planId = normalizeOptionalId(input.planId)
@@ -1522,6 +1666,8 @@ export async function createAudienceFromSourceGroups(input: CreateAudienceFromSo
   const subjectId = normalizeOptionalId(input.subjectId)
   const timetableId = normalizeOptionalId(input.timetableId)
   const scopeType = input.scopeType ?? (subjectId ? 'subject' : 'plan')
+  const audienceContext = { planId, subPlanId, yearEnter, numTerm, subjectId }
+  const existingId = await findAudienceByExactSourceGroups(facultyId, groupIds, audienceContext)
 
   if (!isSingleGroup && expectedCount <= 0) {
     throw new Error('В выбранных группах нет активных студентов')
@@ -1531,7 +1677,7 @@ export async function createAudienceFromSourceGroups(input: CreateAudienceFromSo
     id: existingId,
     name: resolvedName,
     shortName: resolvedName,
-    code: isSingleGroup ? `group:${groupIds[0]}` : `groups:${groupIds.join('+')}`,
+    code: buildSourceGroupsAudienceCode(groupIds, audienceContext),
     type: isSingleGroup ? 'group' : 'stream',
     facultyId,
     sourceSystem: 'newstud',
