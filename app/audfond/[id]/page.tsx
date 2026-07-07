@@ -36,12 +36,12 @@ export default async function BuildingDetailsPage({ params }: { params: Promise<
   const title = building.name || building.name_short || `Здание ${building.building_id}`
 
   return (
-    <AppShell mainClassName="px-4 pb-8 pt-4">
-        <section className="mb-3 grid gap-4 lg:grid-cols-[1fr_468px]">
+    <AppShell mainClassName="px-4 pb-6 pt-3">
+        <section className="mb-2 grid gap-3 lg:grid-cols-[1fr_468px]">
           <div className="min-w-0">
             <div className="flex items-start justify-between gap-4 lg:block">
-              <div className="flex flex-wrap items-baseline gap-x-6 gap-y-2">
-                <h1 className="text-2xl font-bold leading-8 text-black">{title}</h1>
+              <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1.5">
+                <h1 className="text-[23px] font-bold leading-7 text-black">{title}</h1>
                 {building.name_short && building.name_short !== building.name ? (
                   <span className="text-sm font-medium text-[#64748b]">{building.name_short}</span>
                 ) : null}
@@ -57,14 +57,14 @@ export default async function BuildingDetailsPage({ params }: { params: Promise<
               </Link>
             </div>
 
-            <div className="mt-4 flex flex-wrap gap-2 text-sm text-[#020817]">
-              <span className="rounded-md bg-[#f8fafc] px-3 py-1.5">
+            <div className="mt-3 flex flex-wrap gap-2 text-sm text-[#020817]">
+              <span className="rounded-md bg-[#f8fafc] px-3 py-1">
                 Кампус: <span className="font-semibold">{building.campus_name || 'Не указан'}</span>
               </span>
-              <span className="rounded-md bg-[#f8fafc] px-3 py-1.5">
+              <span className="rounded-md bg-[#f8fafc] px-3 py-1">
                 Аудиторий: <span className="font-semibold">{building.room_count ?? 0}</span>
               </span>
-              <span className="rounded-md bg-[#f8fafc] px-3 py-1.5">
+              <span className="rounded-md bg-[#f8fafc] px-3 py-1">
                 Доступных: <span className="font-semibold">{building.accessible_room_count}</span>
               </span>
             </div>
@@ -80,10 +80,10 @@ export default async function BuildingDetailsPage({ params }: { params: Promise<
                 ← Назад
               </Link>
             </div>
-            <div className="rounded-lg border border-[#bfdbfe] bg-[#eff6ff] px-4 py-3">
-              <div className="flex min-w-0 items-center gap-3">
+            <div className="rounded-lg border border-[#bfdbfe] bg-[#eff6ff] px-4 py-2.5">
+              <div className="flex min-w-0 items-center gap-2.5">
                 <span className="shrink-0 text-xs font-semibold uppercase tracking-wider text-[#2f6f9f]">Адрес</span>
-                <span className="min-w-0 truncate text-sm font-semibold leading-6 text-[#020817]" title={building.address || 'Не указан'}>
+                <span className="min-w-0 truncate text-sm font-semibold leading-5 text-[#020817]" title={building.address || 'Не указан'}>
                   {building.address || 'Не указан'}
                 </span>
               </div>
@@ -94,10 +94,10 @@ export default async function BuildingDetailsPage({ params }: { params: Promise<
         <section className={`${cardClassName} overflow-hidden`}>
           {building.rooms.length === 0 ? (
             <>
-              <div className="border-b border-[#e2e8f0] px-5 py-4">
-                <h2 className="text-lg font-bold leading-7 text-black">Аудитории здания</h2>
+              <div className="border-b border-[#e2e8f0] px-5 py-3">
+                <h2 className="text-lg font-bold leading-6 text-black">Аудитории здания</h2>
               </div>
-              <div className="px-5 py-10 text-center text-sm text-[#64748b]">
+              <div className="px-5 py-8 text-center text-sm text-[#64748b]">
                 Для этого здания аудитории не найдены.
               </div>
             </>

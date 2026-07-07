@@ -123,7 +123,7 @@ export default function RoomsTable({ rooms }: { rooms: BuildingRoom[] }) {
   }
 
   const SortHeader = ({ sort, children }: { sort: SortKey; children: ReactNode }) => (
-    <th className="border-b border-[#e2e8f0] px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#475569]">
+    <th className="border-b border-[#e2e8f0] px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wider text-[#475569]">
       <button
         type="button"
         onClick={() => changeSort(sort)}
@@ -137,15 +137,15 @@ export default function RoomsTable({ rooms }: { rooms: BuildingRoom[] }) {
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#e2e8f0] bg-white px-5 py-4">
-        <h2 className="text-lg font-bold leading-7 text-black">Аудитории здания</h2>
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e2e8f0] bg-white px-5 py-3">
+        <h2 className="text-lg font-bold leading-6 text-black">Аудитории здания</h2>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           <input
             type="search"
             value={searchQuery}
             onChange={(event) => changeSearchQuery(event.target.value)}
             placeholder="Поиск по аудиториям..."
-            className="h-10 w-full min-w-[260px] max-w-[320px] rounded-md border border-[#cbd5e1] bg-white px-3 text-sm text-[#020817] shadow-sm placeholder:text-[#94a3b8] focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
+            className="h-9 w-full min-w-[260px] max-w-[320px] rounded-md border border-[#cbd5e1] bg-white px-3 text-sm text-[#020817] shadow-sm placeholder:text-[#94a3b8] focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
           />
         </div>
       </div>
@@ -169,19 +169,19 @@ export default function RoomsTable({ rooms }: { rooms: BuildingRoom[] }) {
 
               return (
                 <tr key={room.room_id} className={index % 2 === 0 ? 'bg-white' : 'bg-[#fbfdff]'}>
-                  <td className="px-4 py-3 text-sm text-[#020817]">
+                  <td className="px-4 py-2.5 text-sm text-[#020817]">
                     <div className="font-semibold">{roomLabel}</div>
                     {room.room_name && room.room_name !== room.room_number ? (
                       <div className="text-xs text-[#64748b]">{room.room_name}</div>
                     ) : null}
                   </td>
-                  <td className="px-4 py-3 text-sm text-[#475569]">{formatRoomFloor(room.floor_min, room.floor_max)}</td>
-                  <td className="px-4 py-3 text-sm text-[#475569]">{room.capacity ?? '-'}</td>
-                  <td className="px-4 py-3 text-sm text-[#475569]">{room.capacity_types || '-'}</td>
-                  <td className="px-4 py-3 text-sm text-[#475569]">{room.area != null ? `${room.area.toFixed(2)} м²` : '-'}</td>
-                  <td className="px-4 py-3 text-sm text-[#475569]">{room.faculty_name || '-'}</td>
-                  <td className="px-4 py-3 text-sm">
-                    <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${room.is_fit_for_disabled ? 'bg-emerald-100 text-emerald-700' : 'bg-[#f1f5f9] text-[#475569]'}`}>
+                  <td className="px-4 py-2.5 text-sm text-[#475569]">{formatRoomFloor(room.floor_min, room.floor_max)}</td>
+                  <td className="px-4 py-2.5 text-sm text-[#475569]">{room.capacity ?? '-'}</td>
+                  <td className="px-4 py-2.5 text-sm text-[#475569]">{room.capacity_types || '-'}</td>
+                  <td className="px-4 py-2.5 text-sm text-[#475569]">{room.area != null ? `${room.area.toFixed(2)} м²` : '-'}</td>
+                  <td className="px-4 py-2.5 text-sm text-[#475569]">{room.faculty_name || '-'}</td>
+                  <td className="px-4 py-2.5 text-sm">
+                    <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${room.is_fit_for_disabled ? 'bg-emerald-100 text-emerald-700' : 'bg-[#f1f5f9] text-[#475569]'}`}>
                       {room.is_fit_for_disabled ? 'Доступная' : 'Обычная'}
                     </span>
                   </td>
@@ -190,7 +190,7 @@ export default function RoomsTable({ rooms }: { rooms: BuildingRoom[] }) {
             })}
             {currentRows.length === 0 ? (
               <tr>
-                <td colSpan={7} className="px-4 py-10 text-center text-sm text-[#64748b]">
+                <td colSpan={7} className="px-4 py-8 text-center text-sm text-[#64748b]">
                   По вашему запросу аудитории не найдены.
                 </td>
               </tr>
@@ -199,7 +199,7 @@ export default function RoomsTable({ rooms }: { rooms: BuildingRoom[] }) {
         </table>
       </div>
 
-      <div className="flex items-center justify-between border-t border-[#e2e8f0] bg-white px-4 py-4">
+      <div className="flex items-center justify-between border-t border-[#e2e8f0] bg-white px-4 py-3">
         <div className="flex items-center gap-2">
           <button
             type="button"
