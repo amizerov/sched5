@@ -75,7 +75,7 @@ function ScheduleHeaderSteps({
     const steps = [
       { href: '/schedule/timetable', title: 'Расписания', subtitle: 'список' },
       { href: seriesTimetableId ? `/schedule/timetable/${seriesTimetableId}` : undefined, title: 'Расписание', subtitle: 'редактор' },
-      { href: '/schedule/series', title: 'Серии', subtitle: 'список' },
+      { href: '/schedule/series', title: 'Плановые', subtitle: 'нагрузки' },
       { href: undefined, title: 'Серия', subtitle: 'редактор' }
     ]
 
@@ -85,10 +85,10 @@ function ScheduleHeaderSteps({
           const active = index === activeStep
           const canNavigateBack = index < activeStep && Boolean(step.href)
           const content = (
-            <span className="app-schedule-step-text">
-              <span className="app-schedule-step-title">{step.title}</span>
-              <span className="app-schedule-step-subtitle">{step.subtitle}</span>
-            </span>
+              <span className="app-schedule-step-text">
+                <span className="app-schedule-step-title">{step.title}</span>
+                {step.subtitle ? <span className="app-schedule-step-subtitle">{step.subtitle}</span> : null}
+              </span>
           )
 
           return (

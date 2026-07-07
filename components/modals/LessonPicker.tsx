@@ -34,6 +34,7 @@ export interface LessonPickerProps {
   fixedSubject?: string;
   fixedLessonType?: string;
   fixedGroups?: string[];
+  fixedAudienceLabel?: string;
   // Параметры для загрузки предметов из БД
   facultyId?: number;  // Изменено на ID факультета
   course?: string;
@@ -67,6 +68,7 @@ export default function LessonPicker({
   fixedSubject,
   fixedLessonType,
   fixedGroups,
+  fixedAudienceLabel,
   facultyId,
   course,
   studyYear,
@@ -334,13 +336,17 @@ export default function LessonPicker({
               </div>
             </div>
 
-            {/* Группы */}
+            {/* Состав слушателей */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
-                Группы
+                Состав слушателей
               </label>
               <div className={`${oneCPanelClassName} flex min-h-[38px] flex-wrap items-center gap-1 rounded-sm px-2 py-1.5`}>
-                {formData.groups.map((group, index) => (
+                {fixedAudienceLabel ? (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-blue-100 text-blue-800">
+                    {fixedAudienceLabel}
+                  </span>
+                ) : formData.groups.map((group, index) => (
                   <span
                     key={index}
                     className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-blue-100 text-blue-800"
@@ -348,8 +354,8 @@ export default function LessonPicker({
                     {group}
                   </span>
                 ))}
-                {formData.groups.length === 0 && (
-                  <span className="text-sm text-gray-500">Группы серии не заданы</span>
+                {!fixedAudienceLabel && formData.groups.length === 0 && (
+                  <span className="text-sm text-gray-500">Состав слушателей не задан</span>
                 )}
               </div>
             </div>

@@ -22,6 +22,7 @@ export interface LessonRecord {
 interface LessonsTableProps {
   lessons: LessonRecord[]
   selectedGroups?: string[]
+  selectedAudienceLabel?: string
   groupStudentCounts?: Array<number | null>
   plannedHours?: number | string | null
   subject?: string
@@ -35,6 +36,7 @@ interface LessonsTableProps {
 export default function LessonsTable({
   lessons,
   selectedGroups = [],
+  selectedAudienceLabel,
   groupStudentCounts = [],
   plannedHours = null,
   subject,
@@ -172,7 +174,7 @@ export default function LessonsTable({
                     {lesson.prepods.join(', ')}
                   </td>
                   <td className="px-4 py-4 text-sm text-gray-500">
-                    {(lesson.groups.length ? lesson.groups : selectedGroups)
+                    {selectedAudienceLabel || (lesson.groups.length ? lesson.groups : selectedGroups)
                       .map((groupName) => {
                         const studentCount = groupCountMap.get(groupName)
                         return typeof studentCount === 'number' && studentCount > 0

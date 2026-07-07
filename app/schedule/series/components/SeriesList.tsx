@@ -162,6 +162,30 @@ function getPlanLoadTotalHours(item: PlanLoadSummary): number {
   return Number.isFinite(hours) && hours > 0 ? hours : 0
 }
 
+function getPlannedLoadCoverage(item: PlannedLoadWithSeriesItem): string {
+  if (item.seriesCount <= 0) return '—'
+
+  const expectedStudents = Number(item.studentCount)
+  const coveredStudents = Number(item.coveredStudentsCount)
+  if (!Number.isFinite(coveredStudents) || coveredStudents <= 0) return '0'
+
+  const planHours = getPlanLoadTotalHours(item)
+  const coveredHours = item.series.reduce((sum, seriesItem) => {
+    const plannedHours = Number(seriesItem.plannedHours)
+    return sum + (Number.isFinite(plannedHours) && plannedHours > 0 ? plannedHours : 0)
+  }, 0)
+
+  if (!Number.isFinite(planHours) || planHours <= 0 || !Number.isFinite(expectedStudents) || expectedStudents <= 0) {
+    return 'не рассчитано'
+  }
+
+  const hoursRatio = coveredHours / planHours
+  const studentsRatio = coveredStudents / expectedStudents
+  const coveragePercent = Math.min(100, Math.round(Math.min(hoursRatio, studentsRatio) * 100))
+
+  return `${Math.max(0, coveragePercent)}%`
+}
+
 function getKursStorageKey(timetableId: number): string {
   return `sched5.timetable.${timetableId}.kurs.v1`
 }
@@ -568,13 +592,19 @@ export default function SeriesList() {
 
   return (
     <AppShell mainClassName="px-4 pb-8">
-        <div className="mb-4 flex items-start justify-between gap-4 py-6">
-          <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-2">
-            <h1 className="text-2xl font-bold leading-8 text-black">Серии занятий</h1>
-            <div className="flex flex-wrap items-center gap-2 text-sm">
-              <span className="text-xs uppercase tracking-wider text-[#64748b]">Расписание</span>
-              <span className="text-sm font-semibold text-[#020817]">{activeTimetable?.name ?? timetableTitle}</span>
+        <div className="mb-3 flex items-start justify-between gap-4 pb-3 pt-6">
+          <div className="flex min-w-0 flex-col gap-1">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-2">
+              <h1 className="text-2xl font-bold leading-8 text-black">Плановые нагрузки</h1>
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="text-xs uppercase tracking-wider text-[#64748b]">Расписание</span>
+                <span className="text-sm font-semibold text-[#020817]">{activeTimetable?.name ?? timetableTitle}</span>
+              </div>
             </div>
+            <p className="text-sm font-medium text-[#64748b]">
+              Серии занятий по компонентам учебного плана
+              {selectedFaculty?.name ? <span> · {selectedFaculty.name}</span> : null}
+            </p>
             <div className="hidden">
               {activeTimetable ? (
                 <Link
@@ -732,7 +762,7 @@ export default function SeriesList() {
                   <tr>
                     <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Дисциплина</th>
                     <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Тип</th>
-                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">План</th>
+                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Нагрузка</th>
                     <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Серий</th>
                     <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Покрытие</th>
                     <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Действие</th>
@@ -740,25 +770,50 @@ export default function SeriesList() {
                 </thead>
                 <tbody className="divide-y divide-[#e2e8f0] bg-white">
                   {plannedLoads.map((item) => {
-                    const coverage = item.seriesCount > 0 ? 'не рассчитано' : '—'
+                    const coverage = getPlannedLoadCoverage(item)
                     const loadKey = makeLoadRowKey(item)
                     const isExpanded = expandedLoadKeys.has(loadKey)
+                    const canExpand = item.seriesCount > 0
 
                     return (
                     <Fragment key={loadKey}>
                     <tr
-                      className="border-l-4 border-l-transparent transition-colors hover:border-l-[#3b7fb3] hover:bg-[#f8fafc]"
+                      className={[
+                        'border-l-4 transition-colors',
+                        canExpand ? 'cursor-pointer' : '',
+                        isExpanded
+                          ? 'border-l-[#3b7fb3] bg-[#edf4fb]'
+                          : 'border-l-transparent hover:border-l-[#3b7fb3] hover:bg-[#f8fafc]'
+                      ].filter(Boolean).join(' ')}
+                      onClick={() => toggleLoadExpanded(item)}
+                      onKeyDown={(event) => {
+                        if (!canExpand) return
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault()
+                          toggleLoadExpanded(item)
+                        }
+                      }}
+                      tabIndex={canExpand ? 0 : undefined}
+                      role={canExpand ? 'button' : undefined}
+                      aria-expanded={canExpand ? isExpanded : undefined}
+                      title={canExpand ? (isExpanded ? 'Свернуть серии' : 'Показать серии') : undefined}
                     >
                       <td className="px-6 py-4">
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => toggleLoadExpanded(item)}
-                            disabled={item.seriesCount <= 0}
-                            className="inline-flex h-6 w-6 items-center justify-center rounded text-[#64748b] transition-colors hover:bg-[#eaf3fb] hover:text-[#2f6f9f] disabled:opacity-30 disabled:hover:bg-transparent"
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              toggleLoadExpanded(item)
+                            }}
+                            disabled={!canExpand}
+                            className={[
+                              'inline-flex h-6 w-6 items-center justify-center rounded text-[#64748b] transition-colors',
+                              canExpand ? 'hover:bg-white hover:text-[#2f6f9f]' : 'opacity-30'
+                            ].join(' ')}
                             aria-label={isExpanded ? 'Свернуть серии' : 'Показать серии'}
                           >
-                            {item.seriesCount > 0 ? (isExpanded ? '⌄' : '›') : '•'}
+                            {canExpand ? (isExpanded ? '⌄' : '›') : '•'}
                           </button>
                           <div className="text-sm font-semibold text-[#020817]">{item.subjectName}</div>
                         </div>
@@ -777,7 +832,10 @@ export default function SeriesList() {
                       <td className="px-6 py-4 text-sm text-[#020817]">
                         <button
                           type="button"
-                          onClick={() => openSeriesEditorForLoad(item)}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            openSeriesEditorForLoad(item)
+                          }}
                           className={item.seriesCount > 0 ? secondaryButtonClassName : primaryButtonClassName}
                         >
                           {item.seriesCount > 0 ? 'Добавить серию' : 'Создать серию'}
@@ -785,36 +843,61 @@ export default function SeriesList() {
                       </td>
                     </tr>
                     {isExpanded ? (
-                      item.series.length > 0 ? item.series.map((seriesItem, index) => (
-                        <tr key={`${loadKey}-series-${seriesItem.id}`} className="bg-[#fbfdff]">
-                          <td className="px-6 py-2 pl-14 text-sm text-[#020817]" colSpan={2}>
-                            <span className="mr-2 rounded-full bg-[#edf4fb] px-2 py-0.5 text-xs font-semibold text-[#2f6f9f]">Серия {index + 1}</span>
-                            <span className="font-semibold">{seriesItem.name}</span>
-                          </td>
-                          <td className="px-6 py-2 text-sm text-[#475569]">
-                            {seriesItem.teacherName || 'Преподаватель не указан'}
-                          </td>
-                          <td className="px-6 py-2 text-sm text-[#475569]">
-                            {seriesItem.plannedHours == null ? '—' : `${formatHours(seriesItem.plannedHours)} ч.`}
-                          </td>
-                          <td className="px-6 py-2 text-sm text-[#475569]">
-                            {seriesItem.lessonsCount} зан.
-                          </td>
-                          <td className="px-6 py-2 text-sm">
-                            <button
-                              type="button"
-                              onClick={() => router.push(`/schedule/series/${seriesItem.id}`)}
-                              className={secondaryButtonClassName}
-                            >
-                              Открыть
-                            </button>
-                          </td>
-                        </tr>
-                      )) : (
-                        <tr key={`${loadKey}-empty`} className="bg-[#fbfdff]">
-                          <td className="px-14 py-3 text-sm text-[#64748b]" colSpan={6}>Серии пока не созданы</td>
-                        </tr>
-                      )
+                      <tr key={`${loadKey}-details`} className="bg-[#fbfdff]">
+                        <td className="px-6 pb-4 pt-0" colSpan={6}>
+                          <div className="ml-10 overflow-hidden rounded-lg border border-[#dbe7f2] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.06)]">
+                            {item.series.length > 0 ? (
+                              <table className="w-full">
+                                <thead className="border-b border-[#e2e8f0] bg-[#f8fafc]">
+                                  <tr>
+                                    <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Серия</th>
+                                    <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Преподаватель</th>
+                                    <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Студенты</th>
+                                    <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Нагрузка</th>
+                                    <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Занятий</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-[#e2e8f0]">
+                                  {item.series.map((seriesItem) => (
+                                    <tr
+                                      key={`${loadKey}-series-${seriesItem.id}`}
+                                      className="cursor-pointer transition-colors hover:bg-[#f8fafc]"
+                                      onClick={() => router.push(`/schedule/series/${seriesItem.id}`)}
+                                      onKeyDown={(event) => {
+                                        if (event.key === 'Enter' || event.key === ' ') {
+                                          event.preventDefault()
+                                          router.push(`/schedule/series/${seriesItem.id}`)
+                                        }
+                                      }}
+                                      tabIndex={0}
+                                      role="button"
+                                      title="Открыть редактор серии"
+                                    >
+                                      <td className="px-4 py-3 text-sm text-[#020817]">
+                                        <span className="font-semibold">{seriesItem.name}</span>
+                                      </td>
+                                      <td className="px-4 py-3 text-sm text-[#475569]">
+                                        {seriesItem.teacherName || 'Преподаватель не указан'}
+                                      </td>
+                                      <td className="px-4 py-3 text-sm text-[#475569]">
+                                        {seriesItem.studentCount == null ? '—' : seriesItem.studentCount}
+                                      </td>
+                                      <td className="px-4 py-3 text-sm text-[#475569]">
+                                        {seriesItem.plannedHours == null ? '—' : `${formatHours(seriesItem.plannedHours)} ч.`}
+                                      </td>
+                                      <td className="px-4 py-3 text-sm text-[#475569]">
+                                        {seriesItem.lessonsCount} зан.
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            ) : (
+                              <div className="px-4 py-3 text-sm text-[#64748b]">Серии пока не созданы</div>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
                     ) : null}
                     </Fragment>
                     )

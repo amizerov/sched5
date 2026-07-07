@@ -2,6 +2,7 @@
 
 import { fetchActivePlans, fetchSubplans } from '@/app/educplans/actions'
 import { getDbPool } from '@/lib/db'
+import { getGroupsBySubject } from '@/lib/groups'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata'
 import { getSubjects } from '@/lib/subjects'
 import sql from 'mssql'
@@ -182,6 +183,18 @@ function normalizeSeriesSubjectName(value: unknown, classTypeId?: number | null)
 
 function normalizeSubjectKey(value: unknown): string {
   return String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+function normalizeGroupKey(value: unknown): string {
+  return String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+function inferSemesterFromPeriodName(value: unknown): number | null {
+  const normalized = String(value ?? '').trim().toLowerCase()
+  if (!normalized) return null
+  if (normalized.includes('вес') || normalized.includes('spring')) return 2
+  if (normalized.includes('осен') || normalized.includes('autumn') || normalized.includes('fall')) return 1
+  return null
 }
 
 function makePlanLoadKey(subjectId: number | null | undefined, subjectName: string, classTypeId: number | null | undefined): string {
@@ -573,7 +586,7 @@ export async function getSeriesList(params?: {
                 s.NFirm,
                 s.FK_Status_Type,
                 ROW_NUMBER() OVER (
-                  PARTITION BY s.FK_Entrant, s.NFirm
+                  PARTITION BY s.FK_Entrant
                   ORDER BY s.Status_Date DESC, s.PrK_Status DESC
                 ) AS rn
               FROM ${MSU_SCHED}.Status s
@@ -582,9 +595,9 @@ export async function getSeriesList(params?: {
               sg.series_id,
               active_students = COUNT(DISTINCT CASE WHEN ls.FK_Status_Type IN (1,2,3,4,5,9) THEN en.PrK_Entrant END)
             FROM ${MSU_SCHED}.x_Series_Group sg
-            JOIN ${MSU_SCHED}.[Group] g ON g.id = sg.group_id
+            JOIN ${MSU_SCHED}.[Group] g ON g.id = sg.group_id OR g.gid = sg.group_id
             LEFT JOIN ${MSU_SCHED}.Entrant en ON en.FK_Group_Stud = g.id
-            LEFT JOIN LatestStatus ls ON ls.FK_Entrant = en.PrK_Entrant AND ls.NFirm = en.NFirm AND ls.rn = 1
+            LEFT JOIN LatestStatus ls ON ls.FK_Entrant = en.PrK_Entrant AND ls.rn = 1
             WHERE sg.series_id IN (${placeholders.join(', ')})
             GROUP BY sg.series_id
           END
@@ -603,6 +616,114 @@ export async function getSeriesList(params?: {
         }
       } catch (studentCountError) {
         console.error('Failed to load series student counts', studentCountError)
+      }
+
+      const seriesMissingStudentCounts = rows.filter((row: any) => {
+        const seriesId = Number(row.id)
+        return Number.isFinite(seriesId) && seriesId > 0 && !studentCountBySeriesId.has(seriesId)
+      })
+
+      if (seriesMissingStudentCounts.length) {
+        try {
+          const groupReq = pool.request()
+          const groupPlaceholders = seriesMissingStudentCounts.map((row: any, index) => {
+            const seriesId = Number(row.id)
+            const paramName = `fallback_series_id_${index}`
+            groupReq.input(paramName, sql.Int, seriesId)
+            return `@${paramName}`
+          })
+
+          const groupRes = await groupReq.query(`
+            IF OBJECT_ID(N'${MSU_SCHED}.x_Series_Group', N'U') IS NOT NULL
+               AND OBJECT_ID(N'${MSU_SCHED}.[Group]', N'U') IS NOT NULL
+            BEGIN
+              SELECT
+                sg.series_id,
+                g.Name AS group_name
+              FROM ${MSU_SCHED}.x_Series_Group sg
+              JOIN ${MSU_SCHED}.[Group] g ON g.id = sg.group_id OR g.gid = sg.group_id
+              WHERE sg.series_id IN (${groupPlaceholders.join(', ')})
+              GROUP BY sg.series_id, g.Name
+            END
+            ELSE
+            BEGIN
+              SELECT CAST(NULL AS INT) AS series_id, CAST(NULL AS NVARCHAR(120)) AS group_name WHERE 1 = 0
+            END
+          `)
+
+          const groupNamesBySeriesId = new Map<number, string[]>()
+          for (const groupRow of groupRes.recordset || []) {
+            const seriesId = Number(groupRow.series_id)
+            const groupName = String(groupRow.group_name ?? '').trim()
+            if (!Number.isFinite(seriesId) || seriesId <= 0 || !groupName) continue
+            const list = groupNamesBySeriesId.get(seriesId) ?? []
+            list.push(groupName)
+            groupNamesBySeriesId.set(seriesId, list)
+          }
+
+          const groupsByContext = new Map<string, Map<string, number>>()
+          for (const row of seriesMissingStudentCounts) {
+            const seriesId = Number(row.id)
+            const groupNames = groupNamesBySeriesId.get(seriesId) ?? []
+            if (!groupNames.length) continue
+
+            const facultyId = Number(row.facultetId)
+            const planId = Number(educPlanId)
+            const resolvedSubPlanId = Number(row.subPlanId ?? subPlanId)
+            const resolvedAcademicYearStart = Number(row.academicYearStart ?? academicYearStart)
+            const resolvedKurs = Number(row.kursNumber ?? kurs)
+            const semester = inferSemesterFromPeriodName(row.periodName)
+            const yearEnter = Number.isFinite(resolvedAcademicYearStart) && resolvedAcademicYearStart > 1900
+              && Number.isFinite(resolvedKurs) && resolvedKurs > 0
+              ? resolvedAcademicYearStart - resolvedKurs + 1
+              : null
+            const numTerm = Number.isFinite(resolvedKurs) && resolvedKurs > 0 && semester
+              ? (resolvedKurs - 1) * 2 + semester
+              : null
+
+            if (!Number.isFinite(facultyId) || facultyId <= 0 || !Number.isFinite(planId) || planId <= 0 || !yearEnter) continue
+
+            const contextKey = [
+              facultyId,
+              planId,
+              Number.isFinite(resolvedSubPlanId) && resolvedSubPlanId > 0 ? resolvedSubPlanId : 0,
+              yearEnter,
+              numTerm ?? 0
+            ].join('|')
+
+            let countsByGroupName = groupsByContext.get(contextKey)
+            if (!countsByGroupName) {
+              const groupsResult = await getGroupsBySubject({
+                facultyId,
+                planId,
+                subPlanId: Number.isFinite(resolvedSubPlanId) && resolvedSubPlanId > 0 ? resolvedSubPlanId : undefined,
+                yearEnter,
+                numTerm: numTerm ?? undefined,
+                onlyActive: true
+              })
+
+              countsByGroupName = new Map<string, number>()
+              for (const group of groupsResult.groups ?? []) {
+                const groupKey = normalizeGroupKey(group.Group_Name)
+                const activeStudents = Number(group.Active_Students)
+                if (groupKey && Number.isFinite(activeStudents)) {
+                  countsByGroupName.set(groupKey, Math.max(0, activeStudents))
+                }
+              }
+              groupsByContext.set(contextKey, countsByGroupName)
+            }
+
+            if (!countsByGroupName.size) continue
+
+            const fallbackStudentCount = groupNames.reduce((sum, groupName) => {
+              return sum + (countsByGroupName.get(normalizeGroupKey(groupName)) ?? 0)
+            }, 0)
+
+            studentCountBySeriesId.set(seriesId, fallbackStudentCount)
+          }
+        } catch (fallbackStudentCountError) {
+          console.error('Failed to load fallback series student counts', fallbackStudentCountError)
+        }
       }
     }
 

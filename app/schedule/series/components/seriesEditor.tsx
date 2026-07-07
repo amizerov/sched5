@@ -978,14 +978,11 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   const displayAudience = formData.audiences.find((audience) => audience.type === 'stream' || (audience.groups?.length ?? 0) > 1)
     ?? formData.audiences[0]
     ?? null
-  const displayAudienceGroups = displayAudience?.groups?.length
-    ? displayAudience.groups.map((group) => group.groupName).filter(Boolean)
-    : formData.groups
   const displayAudienceCount = displayAudience
     ? displayAudience.effectiveMemberCount ?? displayAudience.actualMemberCount ?? displayAudience.memberCount ?? displayAudience.expectedCount ?? totalSelectedStudents
     : totalSelectedStudents
   const displayAudienceLabel = displayAudience
-    ? `${displayAudienceGroups.length ? displayAudienceGroups.join(' + ') : displayAudience.name}${displayAudienceCount > 0 ? ` (${displayAudienceCount} чел.)` : ''}`
+    ? `${displayAudience.name || 'Состав слушателей'}${displayAudienceCount > 0 ? ` (${displayAudienceCount} чел.)` : ''}`
     : ''
   const expectedSubjectStudents = formData.expectedStudentCount
 
@@ -2018,6 +2015,10 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                   {seriesCtx.subPlanId != null ? <span className="text-[#64748b]"> (ID: {seriesCtx.subPlanId})</span> : null}
                 </span>
               </span>
+              <span>
+                <span className="font-semibold text-[#64748b]">Студенты:</span>{' '}
+                <span className="font-semibold text-[#020817]">{subPlanStudentCount ?? '—'}</span>
+              </span>
             </div>
 
             <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1 text-sm text-[#020817]">
@@ -2295,6 +2296,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
           <LessonsTable
             lessons={lessonRecords}
             selectedGroups={formData.groups}
+            selectedAudienceLabel={displayAudienceLabel}
             groupStudentCounts={formData.groupStudentCounts}
             plannedHours={formData.totalHours || ((Number(formData.hours) > 0 && formData.weeks > 0) ? String(Number(formData.hours) * formData.weeks) : formData.hours)}
             subject={formData.subject}
@@ -2577,6 +2579,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         fixedSubject={formData.subject}
         fixedLessonType={formData.lessonType}
         fixedGroups={formData.groups}
+        fixedAudienceLabel={displayAudienceLabel}
         facultyId={formData.facultetId}
         course={formData.course}
         studyYear={formData.year}

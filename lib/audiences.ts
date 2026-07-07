@@ -1158,6 +1158,24 @@ export async function ensureGroupAudience(args: {
     .find((item) => item.baseGroupId === groupId)
   if (existing) return existing
 
+  const pool = await getDbPool()
+  const byCodeResult = await pool.request()
+    .input('faculty_id', sql.Int, facultyId)
+    .input('code', sql.NVarChar(80), `group:${groupId}`)
+    .query(`
+      SELECT TOP 1 a.id
+      FROM ${MSU_SCHED}.Audience a
+      WHERE a.[Code] = @code
+        AND (a.faculty_id = @faculty_id OR a.faculty_id IS NULL)
+      ORDER BY a.updated_at DESC, a.id DESC
+    `)
+
+  const existingByCodeId = Number(byCodeResult.recordset?.[0]?.id)
+  if (Number.isFinite(existingByCodeId) && existingByCodeId > 0) {
+    const existingByCode = await getAudienceById(existingByCodeId)
+    if (existingByCode) return existingByCode
+  }
+
   const detail = await saveAudience({
     name: groupName,
     shortName: groupName,
@@ -1320,6 +1338,21 @@ async function findAudienceByExactSourceGroups(facultyId: number, groupIds: numb
   if (!groupIds.length) return null
 
   const pool = await getDbPool()
+  const code = groupIds.length === 1 ? `group:${groupIds[0]}` : `groups:${groupIds.join('+')}`
+  const byCodeResult = await pool.request()
+    .input('faculty_id', sql.Int, facultyId)
+    .input('code', sql.NVarChar(80), code)
+    .query(`
+      SELECT TOP 1 a.id
+      FROM ${MSU_SCHED}.Audience a
+      WHERE a.[Code] = @code
+        AND (a.faculty_id = @faculty_id OR a.faculty_id IS NULL)
+      ORDER BY a.updated_at DESC, a.id DESC
+    `)
+
+  const byCodeId = Number(byCodeResult.recordset?.[0]?.id)
+  if (Number.isFinite(byCodeId) && byCodeId > 0) return byCodeId
+
   const result = await pool.request()
     .input('faculty_id', sql.Int, facultyId)
     .input('group_ids', sql.NVarChar(sql.MAX), groupIds.join(','))
@@ -1611,7 +1644,7 @@ export async function syncSeriesAudiences(executor: DbExecutor, args: SyncSeries
   if (!Number.isFinite(seriesId) || seriesId <= 0) return
 
   const audienceIds = parseNumericArray(args.audienceIds)
-  const fallbackGroups = (args.fallbackGroups ?? []).filter((group) => {
+  const fallbackGroups = audienceIds.length > 0 ? [] : (args.fallbackGroups ?? []).filter((group) => {
     const groupId = Number(group.groupId)
     const facultyId = Number(group.facultyId)
     return Number.isFinite(groupId) && groupId > 0 && Number.isFinite(facultyId) && facultyId > 0 && String(group.groupName ?? '').trim()
