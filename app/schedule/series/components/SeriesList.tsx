@@ -823,9 +823,8 @@ export default function SeriesList() {
                         <span className="inline-flex rounded-full bg-[#3b7fb3]/12 px-2 py-1 text-xs font-semibold text-[#2f6f9f]">{item.classTypeName}</span>
                       </td>
                       <td className="px-6 py-4 text-sm text-[#020817]">
-                        <span className="font-semibold">{formatHours(item.hours)} ч/нед</span>
-                        <span className="mx-1 text-[#94a3b8]">,</span>
-                        <span>{item.weeksCount ?? '—'} нед</span>
+                        <div className="font-semibold leading-5">{formatHours(item.hours)} ч/нед</div>
+                        <div className="leading-5 text-[#475569]">{item.weeksCount ?? '—'} нед</div>
                       </td>
                       <td className="px-6 py-4 text-sm font-semibold text-[#020817]">{item.seriesCount}</td>
                       <td className="px-6 py-4 text-sm text-[#020817]">{coverage}</td>
