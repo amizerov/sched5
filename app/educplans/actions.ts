@@ -84,44 +84,36 @@ export interface EducPlanDictionaries {
   educForms: EducPlanDictionaryOption[]
 }
 
-let fetchActiveEducPlansSql: string | null = null
-let fetchActiveSubplansSql: string | null = null
+let fetchActiveEducPlansSqlPromise: Promise<string> | null = null
+let fetchActiveSubplansSqlPromise: Promise<string> | null = null
 let fetchPlanDisciplinesSql: string | null = null
 
+function logDevTiming(action: string, stage: string, startedAt: number): void {
+  if (process.env.NODE_ENV === 'development') {
+    console.log(`[${action}] ${stage}: ${(performance.now() - startedAt).toFixed(1)} ms`)
+  }
+}
+
 async function getFetchActiveEducPlansSql(): Promise<string> {
-  if (process.env.NODE_ENV !== 'production') {
-    return readFile(
+  if (!fetchActiveEducPlansSqlPromise) {
+    fetchActiveEducPlansSqlPromise = readFile(
       path.join(process.cwd(), 'sql', 'fetch_active_educ_plans.sql'),
       'utf8'
     )
   }
 
-  if (!fetchActiveEducPlansSql) {
-    fetchActiveEducPlansSql = await readFile(
-      path.join(process.cwd(), 'sql', 'fetch_active_educ_plans.sql'),
-      'utf8'
-    )
-  }
-
-  return fetchActiveEducPlansSql
+  return fetchActiveEducPlansSqlPromise
 }
 
 async function getFetchActiveSubplansSql(): Promise<string> {
-  if (process.env.NODE_ENV !== 'production') {
-    return readFile(
+  if (!fetchActiveSubplansSqlPromise) {
+    fetchActiveSubplansSqlPromise = readFile(
       path.join(process.cwd(), 'sql', 'fetch_active_subplans.sql'),
       'utf8'
     )
   }
 
-  if (!fetchActiveSubplansSql) {
-    fetchActiveSubplansSql = await readFile(
-      path.join(process.cwd(), 'sql', 'fetch_active_subplans.sql'),
-      'utf8'
-    )
-  }
-
-  return fetchActiveSubplansSql
+  return fetchActiveSubplansSqlPromise
 }
 
 async function getFetchPlanDisciplinesSql(): Promise<string> {
@@ -147,6 +139,7 @@ export async function fetchActivePlans(params: FetchPlansParams): Promise<StudyP
   if (!Number.isFinite(nFirm) || nFirm <= 0) return []
   if (!Number.isFinite(yearStart) || yearStart < 1950) return []
   if (!Number.isFinite(numTerm) || numTerm < 1) return []
+  const startedAt = performance.now()
 
   console.log('[fetchActivePlans] Running fetch_active_educ_plans.sql with params:', {
     Nfirm: nFirm,
@@ -157,7 +150,9 @@ export async function fetchActivePlans(params: FetchPlansParams): Promise<StudyP
   })
 
   try {
+    const poolStartedAt = performance.now()
     const pool = await getDbPool()
+    logDevTiming('fetchActivePlans', 'DB connection', poolStartedAt)
     const req = pool.request()
       .input('Nfirm', sql.Int, nFirm)
       .input('Year_Study', sql.Int, yearStart)
@@ -167,7 +162,12 @@ export async function fetchActivePlans(params: FetchPlansParams): Promise<StudyP
     req.input('Fk_Form_Educ', sql.Int, params.fkFormEduc ?? 0)
     req.input('Educ_Level', sql.Int, params.educLevelId ?? params.fkType ?? 0)
 
-    const result = await req.query(await getFetchActiveEducPlansSql())
+    const sqlFileStartedAt = performance.now()
+    const querySql = await getFetchActiveEducPlansSql()
+    logDevTiming('fetchActivePlans', 'read SQL file', sqlFileStartedAt)
+    const queryStartedAt = performance.now()
+    const result = await req.query(querySql)
+    logDevTiming('fetchActivePlans', 'SQL query', queryStartedAt)
 
     console.log('[fetchActivePlans] Received recordset count:', result.recordset?.length || 0)
     if (result.recordset?.length > 0) {
@@ -208,6 +208,8 @@ export async function fetchActivePlans(params: FetchPlansParams): Promise<StudyP
   } catch (error) {
     console.error('fetchActivePlans error', error)
     return []
+  } finally {
+    logDevTiming('fetchActivePlans', 'total', startedAt)
   }
 }
 
@@ -248,17 +250,24 @@ export async function fetchEducPlanDictionaries(): Promise<EducPlanDictionaries>
 export async function fetchSubplans(planId: number, yearStart: number, course: number): Promise<SubPlanRow[]> {
   if (!Number.isFinite(planId) || planId <= 0) return []
   if (!Number.isFinite(yearStart) || !Number.isFinite(course)) return []
+  const startedAt = performance.now()
 
   // Calculate YearEnter = YearStart - Course + 1
   const yearEnter = yearStart - course + 1
 
   try {
+    const poolStartedAt = performance.now()
     const pool = await getDbPool()
-    const result = await pool
-      .request()
+    logDevTiming('fetchSubplans', 'DB connection', poolStartedAt)
+    const request = pool.request()
       .input('PrK_Plan', sql.Int, planId)
       .input('YearEnter', sql.Int, yearEnter)
-      .query(await getFetchActiveSubplansSql())
+    const sqlFileStartedAt = performance.now()
+    const querySql = await getFetchActiveSubplansSql()
+    logDevTiming('fetchSubplans', 'read SQL file', sqlFileStartedAt)
+    const queryStartedAt = performance.now()
+    const result = await request.query(querySql)
+    logDevTiming('fetchSubplans', 'SQL query', queryStartedAt)
 
     return (result.recordset || []).map((row: any) => ({
       subPlanId: Number(row.Sub_Plan_ID),
@@ -276,6 +285,8 @@ export async function fetchSubplans(planId: number, yearStart: number, course: n
   } catch (error) {
     console.error('fetchSubplans error', error)
     return []
+  } finally {
+    logDevTiming('fetchSubplans', 'total', startedAt)
   }
 }
 

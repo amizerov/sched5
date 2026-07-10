@@ -33,10 +33,16 @@ function bufferToDataUrl(value: unknown): string | null {
 }
 
 export async function getUserProfileByLogin(login: string): Promise<UserProfile | null> {
+  const startedAt = performance.now()
+  const poolStartedAt = performance.now()
   const pool = await getMsuSchedDbPool()
+  if (process.env.NODE_ENV === 'development') {
+    console.log(`[getUserProfileByLogin] DB connection: ${(performance.now() - poolStartedAt).toFixed(1)} ms`)
+  }
   const request = pool.request()
   request.input('username', sql.NVarChar(255), login)
 
+  const queryStartedAt = performance.now()
   const result = await request.query<{
     username: string
     fio: string | null
@@ -48,6 +54,10 @@ export async function getUserProfileByLogin(login: string): Promise<UserProfile 
     FROM dbo.Users
     WHERE username = @username
   `)
+  if (process.env.NODE_ENV === 'development') {
+    console.log(`[getUserProfileByLogin] SQL query: ${(performance.now() - queryStartedAt).toFixed(1)} ms`)
+    console.log(`[getUserProfileByLogin] total: ${(performance.now() - startedAt).toFixed(1)} ms`)
+  }
 
   const row = result.recordset?.[0]
   if (!row) return null

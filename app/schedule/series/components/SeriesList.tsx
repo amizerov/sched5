@@ -7,15 +7,12 @@ import AppShell from '@/components/AppShell'
 import { loadFacultyFromSession, SelectedFaculty } from '@/lib/facultySession'
 import { useSeriesContext } from '../../SeriesContext'
 import {
-  getEducStageOptions,
   getEducPlanSummary,
-  fetchPlannedLoadsWithSeries,
-  getPlanLoadItems,
-  getSelectedSubPlanSummary,
-  getSeriesList,
   getTimetablesByFaculty,
+  loadSeriesPageData,
   type EducStageOption,
   type PlannedLoadWithSeriesItem,
+  type SeriesListItem,
   type TimetableListItem
 } from '../actions'
 
@@ -33,6 +30,24 @@ interface SeriesSummary {
   studentCount: number | null
   createdAt: string
   lessonsCount: number
+}
+
+function mapSeriesSummary(item: SeriesListItem): SeriesSummary {
+  return {
+    id: item.id,
+    subjectId: item.subjectId ?? null,
+    subject: stripLessonTypeFromSeriesName(item.name, item.classTypeId),
+    teacherName: formatOptionalName(item.teacherName),
+    year: item.academicYear || '—',
+    semester: formatSemester(item.periodName),
+    classTypeId: item.classTypeId ?? null,
+    lessonType: classTypeLabel(item.classTypeId),
+    planHours: item.hoursLoad ?? null,
+    actualPlannedHours: item.actualPlannedHours ?? null,
+    studentCount: item.studentCount ?? null,
+    createdAt: item.createdAt || '',
+    lessonsCount: item.lessonsCount || 0
+  }
 }
 
 function formatHours(value: number | null | undefined): string {
@@ -201,6 +216,11 @@ interface PlanLoadSummary {
 }
 const primaryButtonClassName = 'inline-flex h-10 items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
 const secondaryButtonClassName = 'inline-flex h-10 items-center justify-center rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#020817] shadow-sm transition-colors hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
+const EDUC_STAGE_OPTIONS: EducStageOption[] = [
+  { id: 1, name: 'теоретическое обучение' },
+  { id: 2, name: 'экзаменационная сессия' },
+  { id: 3, name: 'каникулы' }
+]
 
 export default function SeriesList() {
   const router = useRouter()
@@ -223,7 +243,7 @@ export default function SeriesList() {
   const [isEducPlanLoading, setIsEducPlanLoading] = useState(false)
   const [subPlanStudentCount, setSubPlanStudentCount] = useState<number | null>(null)
   const [subPlanNumber, setSubPlanNumber] = useState<string | null>(null)
-  const [educStages, setEducStages] = useState<EducStageOption[]>([])
+  const educStages = EDUC_STAGE_OPTIONS
   const [selectedEducStageId, setSelectedEducStageId] = useState(1)
   const [expandedLoadKeys, setExpandedLoadKeys] = useState<Set<string>>(() => new Set())
 
@@ -231,32 +251,6 @@ export default function SeriesList() {
     const faculty = loadFacultyFromSession()
     setSelectedFaculty(faculty)
     setIsLoading(false)
-  }, [])
-
-  useEffect(() => {
-    let isCancelled = false
-
-    getEducStageOptions()
-      .then((items) => {
-        if (isCancelled) return
-        setEducStages(items)
-        if (items.some((item) => item.id === 1)) {
-          setSelectedEducStageId(1)
-        } else if (items[0]) {
-          setSelectedEducStageId(items[0].id)
-        }
-      })
-      .catch((error) => {
-        console.error('Failed to load education stages', error)
-        if (!isCancelled) {
-          setEducStages([])
-          setSelectedEducStageId(1)
-        }
-      })
-
-    return () => {
-      isCancelled = true
-    }
   }, [])
 
   useEffect(() => {
@@ -342,114 +336,6 @@ export default function SeriesList() {
   }, [seriesCtx.educPlanId, seriesCtx.educPlanName, setSeriesCtx])
 
   useEffect(() => {
-    const facultyId = selectedFacultyId
-    if (!facultyId || !seriesCtx.educPlanId || !seriesCtx.subPlanId || !seriesCtx.academicYearStart || !seriesCtx.kurs || !seriesCtx.semestr) {
-      setSubPlanStudentCount(null)
-      setSubPlanNumber(null)
-      return
-    }
-
-    let isCancelled = false
-
-    getSelectedSubPlanSummary({
-      facultyId,
-      educPlanId: seriesCtx.educPlanId,
-      subPlanId: seriesCtx.subPlanId,
-      academicYearStart: seriesCtx.academicYearStart,
-      kurs: seriesCtx.kurs,
-      semestr: seriesCtx.semestr,
-      formEducId: seriesCtx.formEducId,
-      typeBusinessId: seriesCtx.typeBusinessId
-    })
-      .then((summary) => {
-        if (!isCancelled) {
-          setSubPlanStudentCount(summary?.studentCount ?? null)
-          setSubPlanNumber(summary?.subPlanNumber ?? null)
-        }
-      })
-      .catch((error) => {
-        console.error('Failed to load subplan student count', error)
-        if (!isCancelled) {
-          setSubPlanStudentCount(null)
-          setSubPlanNumber(null)
-        }
-      })
-
-    return () => {
-      isCancelled = true
-    }
-  }, [
-    selectedFacultyId,
-    seriesCtx.educPlanId,
-    seriesCtx.subPlanId,
-    seriesCtx.academicYearStart,
-    seriesCtx.kurs,
-    seriesCtx.semestr,
-    seriesCtx.formEducId,
-    seriesCtx.typeBusinessId
-  ])
-
-  useEffect(() => {
-    if (!selectedFacultyId) {
-      setSeries([])
-      setIsSeriesLoading(false)
-      return
-    }
-    if (!selectedTimetableId) {
-      setSeries([])
-      setIsSeriesLoading(false)
-      return
-    }
-
-    let isCancelled = false
-    setIsSeriesLoading(true)
-
-    getSeriesList({
-      timetableId: selectedTimetableId,
-      educPlanId: seriesCtx.educPlanId,
-      subPlanId: seriesCtx.subPlanId,
-      kurs: seriesCtx.kurs,
-      typeBusinessId: seriesCtx.typeBusinessId,
-      formEducId: seriesCtx.formEducId,
-      academicYearStart: seriesCtx.academicYearStart
-    })
-      .then((items) => {
-        if (isCancelled) return
-        setSeries(
-          (items || []).map((s) => ({
-            id: s.id,
-            subjectId: s.subjectId ?? null,
-            subject: stripLessonTypeFromSeriesName(s.name, s.classTypeId),
-            teacherName: formatOptionalName(s.teacherName),
-            year: s.academicYear || '—',
-            semester: formatSemester(s.periodName),
-            classTypeId: s.classTypeId ?? null,
-            lessonType: classTypeLabel(s.classTypeId),
-            planHours: s.hoursLoad ?? null,
-            actualPlannedHours: s.actualPlannedHours ?? null,
-            studentCount: s.studentCount ?? null,
-            createdAt: s.createdAt || '',
-            lessonsCount: s.lessonsCount || 0
-          }))
-        )
-      })
-      .catch((e) => {
-        if (isCancelled) return
-        console.error('Failed to load series list', e)
-        setSeries([])
-      })
-      .finally(() => {
-        if (!isCancelled) {
-          setIsSeriesLoading(false)
-        }
-      })
-
-    return () => {
-      isCancelled = true
-    }
-  }, [selectedFacultyId, selectedTimetableId, seriesCtx.educPlanId, seriesCtx.subPlanId, seriesCtx.kurs, seriesCtx.typeBusinessId, seriesCtx.formEducId, seriesCtx.academicYearStart])
-
-  useEffect(() => {
     if (
       !selectedFacultyId ||
       !selectedTimetableId ||
@@ -458,8 +344,12 @@ export default function SeriesList() {
       !seriesCtx.kurs ||
       !seriesCtx.semestr
     ) {
+      setSeries([])
       setPlanLoads([])
       setPlannedLoads([])
+      setSubPlanStudentCount(null)
+      setSubPlanNumber(null)
+      setIsSeriesLoading(false)
       setIsPlanLoadsLoading(false)
       return
     }
@@ -467,9 +357,9 @@ export default function SeriesList() {
     let isCancelled = false
 
     if (process.env.NODE_ENV === 'development') {
-      console.log('[SeriesList] load plan data', {
+      console.log('[SeriesList] load page data', {
         facultyId: selectedFacultyId,
-        timetableId: selectedTimetableId,
+        scheduleId: selectedTimetableId,
         educPlanId: seriesCtx.educPlanId,
         subPlanId: seriesCtx.subPlanId,
         academicYearStart: seriesCtx.academicYearStart,
@@ -478,44 +368,40 @@ export default function SeriesList() {
       })
     }
 
+    setIsSeriesLoading(true)
     setIsPlanLoadsLoading(true)
 
-    Promise.all([
-      getPlanLoadItems({
-        facultyId: selectedFacultyId,
-        educPlanId: seriesCtx.educPlanId,
-        subPlanId: seriesCtx.subPlanId,
-        academicYearStart: seriesCtx.academicYearStart,
-        kurs: seriesCtx.kurs,
-        semestr: seriesCtx.semestr,
-        formEducId: seriesCtx.formEducId,
-        typeBusinessId: seriesCtx.typeBusinessId
-      }),
-      fetchPlannedLoadsWithSeries({
-        scheduleId: selectedTimetableId,
-        facultyId: selectedFacultyId,
-        educPlanId: seriesCtx.educPlanId,
-        subPlanId: seriesCtx.subPlanId,
-        academicYearStart: seriesCtx.academicYearStart,
-        kurs: seriesCtx.kurs,
-        semestr: seriesCtx.semestr,
-        formEducId: seriesCtx.formEducId,
-        typeBusinessId: seriesCtx.typeBusinessId
-      })
-    ])
-      .then(([items, loadItems]) => {
+    loadSeriesPageData({
+      scheduleId: selectedTimetableId,
+      facultyId: selectedFacultyId,
+      educPlanId: seriesCtx.educPlanId,
+      subPlanId: seriesCtx.subPlanId,
+      academicYearStart: seriesCtx.academicYearStart,
+      kurs: seriesCtx.kurs,
+      semestr: seriesCtx.semestr,
+      formEducId: seriesCtx.formEducId,
+      typeBusinessId: seriesCtx.typeBusinessId
+    })
+      .then((data) => {
         if (isCancelled) return
-        setPlanLoads(items || [])
-        setPlannedLoads(loadItems || [])
+        setSeries((data.series ?? []).map(mapSeriesSummary))
+        setPlanLoads(data.planLoads ?? [])
+        setPlannedLoads(data.plannedLoads ?? [])
+        setSubPlanStudentCount(data.subPlanSummary?.studentCount ?? null)
+        setSubPlanNumber(data.subPlanSummary?.subPlanNumber ?? null)
       })
       .catch((error) => {
         if (isCancelled) return
-        console.error('Failed to load plan loads', error)
+        console.error('Failed to load series page data', error)
+        setSeries([])
         setPlanLoads([])
         setPlannedLoads([])
+        setSubPlanStudentCount(null)
+        setSubPlanNumber(null)
       })
       .finally(() => {
         if (!isCancelled) {
+          setIsSeriesLoading(false)
           setIsPlanLoadsLoading(false)
         }
       })
@@ -761,11 +647,7 @@ export default function SeriesList() {
                   className="max-w-[230px] cursor-pointer bg-transparent text-sm font-semibold text-[#020817] outline-none"
                   title="Информационный выбор стадии учебного процесса. Сейчас не влияет на список серий."
                 >
-                  {(educStages.length ? educStages : [
-                    { id: 1, name: 'теоретическое обучение' },
-                    { id: 2, name: 'экзаменационная сессия' },
-                    { id: 3, name: 'каникулы' }
-                  ]).map((stage) => (
+                  {educStages.map((stage) => (
                     <option key={stage.id} value={stage.id}>{stage.name}</option>
                   ))}
                 </select>

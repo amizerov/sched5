@@ -2,7 +2,6 @@ import { redirect } from 'next/navigation'
 import {
   BadgeCheck,
   Building2,
-  LogOut,
   Mail,
   Phone,
   Save,
@@ -11,11 +10,12 @@ import {
 } from 'lucide-react'
 
 import AppShell from '@/components/AppShell'
-import { logoutAction } from '@/lib/auth/actions'
 import { ensureUserProfile } from '@/lib/auth/profile'
 import { getSessionFromCookies } from '@/lib/auth/session'
 import { saveProfileAction } from './actions'
+import LogoutForm from './LogoutForm'
 import ProfileAvatar from './ProfileAvatar'
+import ProfileCacheSync from './ProfileCacheSync'
 
 function initialsFromLogin(login: string): string {
   const trimmed = login.trim()
@@ -35,12 +35,20 @@ export default async function ProfilePage() {
   const userProfile = await ensureUserProfile(session.login)
   const profileDisplayName = userProfile.fio || displayName
   const roleLabel = session.login === 'admin' ? 'Администратор' : 'Пользователь системы'
+  const headerRoleLabel = session.login === 'admin' ? 'Администратор' : 'Личный кабинет'
   const facultyLabel = typeof session.nfirm === 'number' && session.nfirm > 0
     ? `NFirm: ${session.nfirm}`
     : 'Не привязан'
 
   return (
     <AppShell mainClassName="px-6 py-10">
+      <ProfileCacheSync profile={{
+        authenticated: true,
+        login: session.login,
+        displayName: profileDisplayName,
+        roleLabel: headerRoleLabel,
+        avatarSrc: userProfile.avatarSrc
+      }} />
       <section className="mb-8">
         <h2 className="text-4xl font-bold leading-tight text-[#0b2b50]">Профиль пользователя</h2>
       </section>
@@ -57,12 +65,7 @@ export default async function ProfilePage() {
             Профиль формируется из защищённой сессии. Для изменения прав доступа используйте административные таблицы пользователей.
           </div>
 
-          <form action={logoutAction} className="mt-6">
-            <button type="submit" className="app-focus-ring inline-flex h-11 w-full items-center justify-center gap-2 rounded-md bg-[#0b2b50] px-4 text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#061f3a]">
-              <LogOut aria-hidden="true" size={18} />
-              Выйти из системы
-            </button>
-          </form>
+          <LogoutForm />
         </aside>
 
         <div className="space-y-6">

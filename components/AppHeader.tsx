@@ -6,16 +6,15 @@ import { usePathname } from 'next/navigation'
 import FacultyPicker from '@/components/modals/FacultyPicker'
 import type { Faculty } from '@/app/groups/actions'
 import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, saveFacultyToSession, type SelectedFaculty } from '@/lib/facultySession'
+import {
+  HEADER_PROFILE_CACHE_UPDATED_EVENT,
+  loadHeaderProfileCache,
+  saveHeaderProfileCache,
+  type CachedHeaderProfile
+} from '@/lib/headerProfileCache'
 
 type AppHeaderProps = {
   contentWidthClassName?: string
-}
-
-type HeaderProfile = {
-  authenticated: boolean
-  displayName: string
-  roleLabel: string
-  avatarSrc: string | null
 }
 
 function initialsFromName(value: string): string {
@@ -134,7 +133,7 @@ function ScheduleHeaderSteps({
 
 export default function AppHeader({ contentWidthClassName = 'max-w-[1120px]' }: AppHeaderProps) {
   const pathname = usePathname()
-  const [profile, setProfile] = useState<HeaderProfile | null>(null)
+  const [profile, setProfile] = useState<CachedHeaderProfile | null>(null)
   const [seriesTimetableId, setSeriesTimetableId] = useState<number | null>(null)
   const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
   const [isFacultyModalOpen, setIsFacultyModalOpen] = useState(false)
@@ -163,11 +162,30 @@ export default function AppHeader({ contentWidthClassName = 'max-w-[1120px]' }: 
 
   useEffect(() => {
     let cancelled = false
+    const handleProfileCacheUpdated = (event: Event) => {
+      const updatedProfile = event instanceof CustomEvent
+        ? event.detail as CachedHeaderProfile | undefined
+        : undefined
+      setProfile(updatedProfile ?? loadHeaderProfileCache())
+    }
+
+    window.addEventListener(HEADER_PROFILE_CACHE_UPDATED_EVENT, handleProfileCacheUpdated)
+
+    const cachedProfile = loadHeaderProfileCache()
+    if (cachedProfile) {
+      setProfile(cachedProfile)
+      return () => {
+        cancelled = true
+        window.removeEventListener(HEADER_PROFILE_CACHE_UPDATED_EVENT, handleProfileCacheUpdated)
+      }
+    }
 
     fetch('/api/profile', { cache: 'no-store' })
       .then((response) => response.ok ? response.json() : null)
-      .then((data: HeaderProfile | null) => {
-        if (!cancelled) setProfile(data)
+      .then((data: CachedHeaderProfile | null) => {
+        if (cancelled) return
+        setProfile(data)
+        if (data) saveHeaderProfileCache(data)
       })
       .catch(() => {
         if (!cancelled) setProfile(null)
@@ -175,6 +193,7 @@ export default function AppHeader({ contentWidthClassName = 'max-w-[1120px]' }: 
 
     return () => {
       cancelled = true
+      window.removeEventListener(HEADER_PROFILE_CACHE_UPDATED_EVENT, handleProfileCacheUpdated)
     }
   }, [])
 

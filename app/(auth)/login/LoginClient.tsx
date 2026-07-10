@@ -1,12 +1,17 @@
 'use client'
 
-import { useActionState } from 'react'
+import { useActionState, useEffect } from 'react'
 import Link from 'next/link'
 import { loginAction, type LoginState } from './actions'
 import AuthShell from '@/components/AuthShell'
+import { clearHeaderProfileCache } from '@/lib/headerProfileCache'
 
 export default function LoginClient({ nextPath }: { nextPath: string }) {
   const [state, formAction, isPending] = useActionState<LoginState | null, FormData>(loginAction, null)
+
+  useEffect(() => {
+    clearHeaderProfileCache()
+  }, [])
 
   const fieldErrors = state?.ok === false ? state.errors ?? {} : {}
 
