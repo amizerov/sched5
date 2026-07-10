@@ -5,8 +5,9 @@ import { getDbPool, sql } from './db';
 export interface GroupData {
   Plan_ID: number;
   Plan_Name: string;
-  Sub_Plan_ID: number;
-  Sub_Plan_Name: string;
+  Sub_Plan_ID: number | null;
+  Sub_Plan_Name: string | null;
+  Sub_Plan_Num?: number | null;
   Group_ID: number;
   Group_Name: string;
   Year_Enter: number;

@@ -206,6 +206,7 @@ export default function SeriesList() {
   const router = useRouter()
   const { state: seriesCtx, setState: setSeriesCtx } = useSeriesContext()
   const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
+  const selectedFacultyId = selectedFaculty?.id ?? null
   const [isLoading, setIsLoading] = useState(true)
 
   const [series, setSeries] = useState<SeriesSummary[]>([])
@@ -259,30 +260,59 @@ export default function SeriesList() {
   }, [])
 
   useEffect(() => {
-    if (!selectedFaculty) return
+    if (!selectedFacultyId) {
+      setTimetables([])
+      setIsTimetablesLoading(false)
+      return
+    }
+
+    let isCancelled = false
+
+    if (process.env.NODE_ENV === 'development') {
+      console.log('[SeriesList] load timetables', {
+        facultyId: selectedFacultyId
+      })
+    }
 
     setIsTimetablesLoading(true)
-    getTimetablesByFaculty(selectedFaculty.id)
+    getTimetablesByFaculty(selectedFacultyId)
       .then((items) => {
+        if (isCancelled) return
+
         const list = items || []
         setTimetables(list)
-
-        const preferred = seriesCtx.timetableId
-        if (preferred && list.some((t) => t.id === preferred)) {
-          setSelectedTimetableId(preferred)
-        } else {
-          const fallback = list.length ? list[0].id : null
-          setSelectedTimetableId(fallback)
-          if (fallback) setSeriesCtx({ timetableId: fallback })
-        }
       })
       .catch((e) => {
+        if (isCancelled) return
         console.error('Failed to load timetables', e)
         setTimetables([])
-        setSelectedTimetableId(null)
       })
-      .finally(() => setIsTimetablesLoading(false))
-  }, [selectedFaculty, seriesCtx.timetableId, setSeriesCtx])
+      .finally(() => {
+        if (!isCancelled) {
+          setIsTimetablesLoading(false)
+        }
+      })
+
+    return () => {
+      isCancelled = true
+    }
+  }, [selectedFacultyId])
+
+  useEffect(() => {
+    const contextTimetableId = seriesCtx.timetableId
+    const nextTimetableId =
+      contextTimetableId && timetables.some((item) => item.id === contextTimetableId)
+        ? contextTimetableId
+        : timetables[0]?.id ?? null
+
+    setSelectedTimetableId((current) => (
+      current === nextTimetableId ? current : nextTimetableId
+    ))
+
+    if (nextTimetableId !== null && contextTimetableId !== nextTimetableId) {
+      setSeriesCtx({ timetableId: nextTimetableId })
+    }
+  }, [timetables, seriesCtx.timetableId, setSeriesCtx])
 
   useEffect(() => {
     const id = seriesCtx.educPlanId
@@ -312,7 +342,7 @@ export default function SeriesList() {
   }, [seriesCtx.educPlanId, seriesCtx.educPlanName, setSeriesCtx])
 
   useEffect(() => {
-    const facultyId = selectedFaculty?.id
+    const facultyId = selectedFacultyId
     if (!facultyId || !seriesCtx.educPlanId || !seriesCtx.subPlanId || !seriesCtx.academicYearStart || !seriesCtx.kurs || !seriesCtx.semestr) {
       setSubPlanStudentCount(null)
       setSubPlanNumber(null)
@@ -349,7 +379,7 @@ export default function SeriesList() {
       isCancelled = true
     }
   }, [
-    selectedFaculty?.id,
+    selectedFacultyId,
     seriesCtx.educPlanId,
     seriesCtx.subPlanId,
     seriesCtx.academicYearStart,
@@ -360,13 +390,20 @@ export default function SeriesList() {
   ])
 
   useEffect(() => {
-    if (!selectedFaculty) return
+    if (!selectedFacultyId) {
+      setSeries([])
+      setIsSeriesLoading(false)
+      return
+    }
     if (!selectedTimetableId) {
       setSeries([])
+      setIsSeriesLoading(false)
       return
     }
 
+    let isCancelled = false
     setIsSeriesLoading(true)
+
     getSeriesList({
       timetableId: selectedTimetableId,
       educPlanId: seriesCtx.educPlanId,
@@ -377,6 +414,7 @@ export default function SeriesList() {
       academicYearStart: seriesCtx.academicYearStart
     })
       .then((items) => {
+        if (isCancelled) return
         setSeries(
           (items || []).map((s) => ({
             id: s.id,
@@ -396,15 +434,25 @@ export default function SeriesList() {
         )
       })
       .catch((e) => {
+        if (isCancelled) return
         console.error('Failed to load series list', e)
         setSeries([])
       })
-      .finally(() => setIsSeriesLoading(false))
-  }, [selectedFaculty, selectedTimetableId, seriesCtx.educPlanId, seriesCtx.subPlanId, seriesCtx.kurs, seriesCtx.typeBusinessId, seriesCtx.formEducId, seriesCtx.academicYearStart])
+      .finally(() => {
+        if (!isCancelled) {
+          setIsSeriesLoading(false)
+        }
+      })
+
+    return () => {
+      isCancelled = true
+    }
+  }, [selectedFacultyId, selectedTimetableId, seriesCtx.educPlanId, seriesCtx.subPlanId, seriesCtx.kurs, seriesCtx.typeBusinessId, seriesCtx.formEducId, seriesCtx.academicYearStart])
 
   useEffect(() => {
     if (
-      !selectedFaculty ||
+      !selectedFacultyId ||
+      !selectedTimetableId ||
       !seriesCtx.educPlanId ||
       !seriesCtx.academicYearStart ||
       !seriesCtx.kurs ||
@@ -412,13 +460,29 @@ export default function SeriesList() {
     ) {
       setPlanLoads([])
       setPlannedLoads([])
+      setIsPlanLoadsLoading(false)
       return
     }
 
+    let isCancelled = false
+
+    if (process.env.NODE_ENV === 'development') {
+      console.log('[SeriesList] load plan data', {
+        facultyId: selectedFacultyId,
+        timetableId: selectedTimetableId,
+        educPlanId: seriesCtx.educPlanId,
+        subPlanId: seriesCtx.subPlanId,
+        academicYearStart: seriesCtx.academicYearStart,
+        kurs: seriesCtx.kurs,
+        semestr: seriesCtx.semestr
+      })
+    }
+
     setIsPlanLoadsLoading(true)
+
     Promise.all([
       getPlanLoadItems({
-        facultyId: selectedFaculty.id,
+        facultyId: selectedFacultyId,
         educPlanId: seriesCtx.educPlanId,
         subPlanId: seriesCtx.subPlanId,
         academicYearStart: seriesCtx.academicYearStart,
@@ -429,31 +493,39 @@ export default function SeriesList() {
       }),
       fetchPlannedLoadsWithSeries({
         scheduleId: selectedTimetableId,
-        facultyId: selectedFaculty.id,
+        facultyId: selectedFacultyId,
         educPlanId: seriesCtx.educPlanId,
         subPlanId: seriesCtx.subPlanId,
         academicYearStart: seriesCtx.academicYearStart,
         kurs: seriesCtx.kurs,
         semestr: seriesCtx.semestr,
         formEducId: seriesCtx.formEducId,
-        typeBusinessId: seriesCtx.typeBusinessId,
-        stage: selectedEducStageId
+        typeBusinessId: seriesCtx.typeBusinessId
       })
     ])
       .then(([items, loadItems]) => {
+        if (isCancelled) return
         setPlanLoads(items || [])
         setPlannedLoads(loadItems || [])
       })
       .catch((error) => {
+        if (isCancelled) return
         console.error('Failed to load plan loads', error)
         setPlanLoads([])
         setPlannedLoads([])
       })
-      .finally(() => setIsPlanLoadsLoading(false))
+      .finally(() => {
+        if (!isCancelled) {
+          setIsPlanLoadsLoading(false)
+        }
+      })
+
+    return () => {
+      isCancelled = true
+    }
   }, [
-    selectedFaculty,
+    selectedFacultyId,
     selectedTimetableId,
-    selectedEducStageId,
     seriesCtx.academicYearStart,
     seriesCtx.educPlanId,
     seriesCtx.formEducId,

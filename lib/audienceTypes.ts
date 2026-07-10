@@ -1,5 +1,6 @@
 export type AudienceType = 'group' | 'subgroup' | 'stream' | 'virtual'
 export type AudienceScopeType = 'faculty' | 'plan' | 'subject' | 'timetable' | 'series'
+export type AudienceSplitKind = 'lecture_stream' | 'seminar_group' | 'lab_group' | 'subgroup' | 'small_group' | 'elective_group'
 
 export type AudienceSeverity = 'info' | 'warning' | 'error'
 
@@ -175,6 +176,7 @@ export interface SourceGroupSummary {
   planName: string | null
   subPlanId: number | null
   subPlanName: string | null
+  subPlanNum?: number | null
   studentCount: number | null
   specialityName?: string | null
   specialityCount?: number | null
@@ -191,6 +193,41 @@ export interface SourceStudentSummary {
   fullName: string | null
   groupId: number
   groupName: string
+}
+
+export interface AudienceSplitBucketInput {
+  name: string
+  kind: AudienceSplitKind
+  memberIds: number[]
+}
+
+export interface CreateAudienceFromStudentSplitInput {
+  facultyId: number
+  name?: string | null
+  planId?: number | null
+  subPlanId?: number | null
+  yearEnter?: number | null
+  numTerm?: number | null
+  subjectId?: number | null
+  timetableId?: number | null
+  subjectName?: string | null
+  scopeType?: AudienceScopeType | null
+  buckets: AudienceSplitBucketInput[]
+}
+
+export interface CreateSmallAudienceFromStudentsInput {
+  facultyId: number
+  name: string
+  kind?: 'small_group' | 'elective_group'
+  planId?: number | null
+  subPlanId?: number | null
+  yearEnter?: number | null
+  numTerm?: number | null
+  subjectId?: number | null
+  timetableId?: number | null
+  subjectName?: string | null
+  scopeType?: AudienceScopeType | null
+  memberIds: number[]
 }
 
 export interface AudienceUpsertInput {

@@ -15,6 +15,7 @@ DECLARE @NumTerm INT = (@Course - 1) * 2 + @SemesterInCourse;
             ORDER BY s.Status_Date DESC, s.PrK_Status DESC
         ) AS rn
     FROM dbo.Status s
+    WHERE s.NFirm = @NFirm and datediff(Year, Status_Date, getdate()) < 3
 ),
 ActiveEntrants AS
 (

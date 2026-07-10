@@ -4,12 +4,15 @@ import {
   createAudienceFromGroup,
   createAudienceFromGroups,
   createAudienceFromSourceGroups,
+  createAudienceFromStudentSplit,
   createAudienceManual,
+  createSmallAudienceFromStudents,
   deleteAudience,
   ensureGroupAudience,
   getAudienceById,
   getSeriesAudiences,
   getSourceGroupStudents,
+  searchStudentsForSeriesContext,
   listCompatibleAudiencesForSeries,
   listAudiences,
   saveAudience,
@@ -28,7 +31,9 @@ import type {
   CreateAudienceFromGroupInput,
   CreateAudienceFromGroupsInput,
   CreateAudienceFromSourceGroupsInput,
+  CreateAudienceFromStudentSplitInput,
   CreateAudienceManualInput,
+  CreateSmallAudienceFromStudentsInput,
   SourceGroupSummary,
   SourceStudentSummary
 } from '@/lib/audienceTypes'
@@ -110,6 +115,17 @@ export async function createAudienceFromSourceGroupsAction(input: CreateAudience
   return createAudienceFromSourceGroups(input)
 }
 
+export async function createAudienceFromStudentSplitAction(input: CreateAudienceFromStudentSplitInput): Promise<{
+  parent: AudienceSummary
+  children: AudienceSummary[]
+}> {
+  return createAudienceFromStudentSplit(input)
+}
+
+export async function createSmallAudienceFromStudentsAction(input: CreateSmallAudienceFromStudentsInput): Promise<AudienceSummary> {
+  return createSmallAudienceFromStudents(input)
+}
+
 export async function createAudienceManualAction(input: CreateAudienceManualInput): Promise<AudienceSummary> {
   return createAudienceManual(input)
 }
@@ -139,6 +155,16 @@ export async function searchSeriesSourceGroupsAction(args: {
   numTerm?: number | null
 }): Promise<SourceGroupSummary[]> {
   return searchSourceGroupsForSeries(args)
+}
+
+export async function searchSeriesStudentsAction(args: {
+  facultyId: number
+  planId?: number | null
+  subPlanId?: number | null
+  yearEnter?: number | null
+  numTerm?: number | null
+}): Promise<SourceStudentSummary[]> {
+  return searchStudentsForSeriesContext(args)
 }
 
 export async function getAudienceSourceGroupStudentsAction(args: {

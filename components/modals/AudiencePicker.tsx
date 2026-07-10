@@ -3,10 +3,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   createAudienceFromSourceGroupsAction,
+  createAudienceFromStudentSplitAction,
+  createSmallAudienceFromStudentsAction,
   listCompatibleAudiencesForSeriesAction,
-  searchSeriesSourceGroupsAction
+  searchSeriesSourceGroupsAction,
+  searchSeriesStudentsAction
 } from '@/app/schedule/audiences/actions'
-import type { AudienceSummary, SourceGroupSummary } from '@/lib/audienceTypes'
+import type { AudienceSplitKind, AudienceSummary, SourceGroupSummary, SourceStudentSummary } from '@/lib/audienceTypes'
 import {
   oneCFooterClassName,
   oneCHeaderClassName,
@@ -20,6 +23,7 @@ type AudiencePickerProps = {
   isOpen: boolean
   onClose: () => void
   onSelect: (audience: AudienceSummary) => void
+  onSelectMany?: (audiences: AudienceSummary[]) => void
   selectedAudienceId?: number | null
   selectedAudienceIds?: number[]
   selectedAudience?: AudienceSummary | null
@@ -40,6 +44,7 @@ type AudiencePickerProps = {
   subjectId?: number | null
   timetableId?: number | null
   subjectName?: string | null
+  plannedStudentCount?: number | null
 }
 
 const DEFAULT_MODAL_WIDTH = 900
@@ -48,6 +53,14 @@ const MIN_MODAL_WIDTH = 640
 const MIN_MODAL_HEIGHT = 420
 const MODAL_MARGIN = 16
 type AudiencePickerTab = 'plan' | 'saved'
+type SplitMode = 'count' | 'size'
+
+const splitKindOptions: Array<{ value: AudienceSplitKind; label: string }> = [
+  { value: 'lecture_stream', label: 'Лекционный поток' },
+  { value: 'seminar_group', label: 'Семинарская группа' },
+  { value: 'lab_group', label: 'Лабораторная группа' },
+  { value: 'subgroup', label: 'Подгруппа' }
+]
 
 function pluralGroups(value: number): string {
   const abs = Math.abs(value)
@@ -77,6 +90,20 @@ function audienceTypeLabel(type: AudienceSummary['type']): string {
 function audienceStudentCount(audience: AudienceSummary): number {
   const value = audience.effectiveMemberCount ?? audience.actualMemberCount ?? audience.memberCount ?? audience.expectedCount ?? 0
   return Math.max(0, Number(value) || 0)
+}
+
+function groupsSpecialityLabel(groups: SourceGroupSummary[], isLoading: boolean): string {
+  if (isLoading) return 'загрузка...'
+
+  const names = Array.from(new Set(
+    groups
+      .map((group) => String(group.specialityName ?? '').trim())
+      .filter((name) => name && name !== '—')
+  ))
+
+  if (names.length === 1) return names[0]
+  if (names.length > 1) return `Несколько специальностей: ${names.length}`
+  return groups.length > 0 ? 'не определена' : 'не выбрано'
 }
 
 function audienceSourceGroupsLabel(audience: AudienceSummary): string {
@@ -139,6 +166,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     isOpen,
     onClose,
     onSelect,
+    onSelectMany,
     selectedAudienceId,
     selectedAudienceIds,
     selectedAudience,
@@ -154,22 +182,32 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     numTerm,
     subjectId,
     timetableId,
-    subjectName
+    subjectName,
+    plannedStudentCount
   } = props
 
   const [groups, setGroups] = useState<SourceGroupSummary[]>([])
+  const [students, setStudents] = useState<SourceStudentSummary[]>([])
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
   const selectAllRef = useRef<HTMLInputElement | null>(null)
   const [activeTab, setActiveTab] = useState<AudiencePickerTab>('plan')
   const [savedAudiences, setSavedAudiences] = useState<AudienceSummary[]>([])
   const [selectedSavedAudienceId, setSelectedSavedAudienceId] = useState<number | null>(null)
+  const [selectedSavedAudienceIds, setSelectedSavedAudienceIds] = useState<Set<number>>(new Set())
   const [savedSearch, setSavedSearch] = useState('')
   const [showAllSavedAudiences, setShowAllSavedAudiences] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
+  const [isStudentsLoading, setIsStudentsLoading] = useState(false)
   const [isSavedLoading, setIsSavedLoading] = useState(false)
   const [isCreating, setIsCreating] = useState(false)
   const [isNameDialogOpen, setIsNameDialogOpen] = useState(false)
   const [audienceNameDraft, setAudienceNameDraft] = useState('')
+  const [splitKind, setSplitKind] = useState<AudienceSplitKind>('seminar_group')
+  const [splitMode, setSplitMode] = useState<SplitMode>('count')
+  const [splitCountDraft, setSplitCountDraft] = useState('2')
+  const [splitSizeDraft, setSplitSizeDraft] = useState('25')
+  const [splitNameDraft, setSplitNameDraft] = useState('')
+  const [isSmallStudentListOpen, setIsSmallStudentListOpen] = useState(false)
   const [error, setError] = useState('')
   const normalizedSelectedGroupIds = useMemo(
     () => Array.from(new Set((selectedGroupIds ?? []).map((groupId) => normalizeGroupId(Number(groupId))).filter((groupId): groupId is number => groupId != null))).sort((left, right) => left - right),
@@ -255,9 +293,11 @@ export default function AudiencePicker(props: AudiencePickerProps) {
 
     setSelectedIds(new Set(normalizedSelectedGroupIds))
     setSelectedSavedAudienceId(normalizedSelectedAudienceIds[0] ?? null)
+    setSelectedSavedAudienceIds(new Set(normalizedSelectedAudienceIds))
     setActiveTab(normalizedSelectedAudienceIds.length > 0 ? 'saved' : 'plan')
+    setSplitNameDraft(subjectName ? `${subjectName}: расписочные группы` : '')
     setError('')
-  }, [isOpen, initialSelectionKey, normalizedSelectedAudienceIds, selectedAudienceKey, normalizedSelectedGroupIds])
+  }, [isOpen, initialSelectionKey, normalizedSelectedAudienceIds, selectedAudienceKey, normalizedSelectedGroupIds, subjectName])
 
   useEffect(() => {
     if (!isOpen || !hasContext || !facultyId || !planId || !subPlanId || !yearEnter) {
@@ -287,6 +327,37 @@ export default function AudiencePicker(props: AudiencePickerProps) {
       })
       .finally(() => {
         if (!cancelled) setIsLoading(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [facultyId, hasContext, isOpen, numTerm, planId, subPlanId, yearEnter])
+
+  useEffect(() => {
+    if (!isOpen || !hasContext || !facultyId || !planId || !subPlanId || !yearEnter) {
+      setStudents([])
+      return
+    }
+
+    let cancelled = false
+    setIsStudentsLoading(true)
+
+    searchSeriesStudentsAction({
+      facultyId,
+      planId,
+      subPlanId,
+      yearEnter,
+      numTerm: numTerm ?? null
+    })
+      .then((result) => {
+        if (!cancelled) setStudents(result)
+      })
+      .catch(() => {
+        if (!cancelled) setStudents([])
+      })
+      .finally(() => {
+        if (!cancelled) setIsStudentsLoading(false)
       })
 
     return () => {
@@ -383,6 +454,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   const someVisibleSelected = selectedRows.length > 0 && !allVisibleSelected
   const selectedStudentCount = selectedRows.reduce((sum, group) => sum + Math.max(0, Number(group.studentCount ?? 0)), 0)
   const defaultAudienceName = selectedRows.map((group) => group.groupName).join(' + ')
+  const specialityLabel = groupsSpecialityLabel(renderGroups, isLoading)
   const renderedSavedAudiences = useMemo(() => {
     const query = savedSearch.trim().toLocaleLowerCase('ru')
 
@@ -422,6 +494,51 @@ export default function AudiencePicker(props: AudiencePickerProps) {
       })
   }, [normalizedSelectedAudienceIds, numTerm, planId, savedAudiences, savedSearch, subjectId, subPlanId, yearEnter])
   const selectedSavedAudience = savedAudiences.find((audience) => audience.id === selectedSavedAudienceId) ?? null
+  const selectedSavedAudiences = useMemo(
+    () => savedAudiences.filter((audience) => selectedSavedAudienceIds.has(audience.id)),
+    [savedAudiences, selectedSavedAudienceIds]
+  )
+  const splitBaseName = splitNameDraft.trim() || (subjectName ? `${subjectName}: расписочные группы` : 'Расписочные группы')
+  const sortedStudents = useMemo(
+    () => [...students].sort((left, right) => {
+      const leftName = left.fullName || left.label || String(left.studentId)
+      const rightName = right.fullName || right.label || String(right.studentId)
+      const nameDelta = leftName.localeCompare(rightName, 'ru')
+      if (nameDelta !== 0) return nameDelta
+      return left.studentId - right.studentId
+    }),
+    [students]
+  )
+  const splitPreview = useMemo(() => {
+    const total = sortedStudents.length
+    if (total <= 0) return []
+
+    const rawValue = Number(splitMode === 'count' ? splitCountDraft : splitSizeDraft)
+    const safeValue = Number.isFinite(rawValue) && rawValue > 0 ? Math.trunc(rawValue) : 1
+    const bucketCount = splitMode === 'count'
+      ? Math.min(total, safeValue)
+      : Math.max(1, Math.ceil(total / safeValue))
+    const baseSize = Math.floor(total / bucketCount)
+    const remainder = total % bucketCount
+    let offset = 0
+
+    return Array.from({ length: bucketCount }, (_, index) => {
+      const size = baseSize + (index < remainder ? 1 : 0)
+      const bucketStudents = sortedStudents.slice(offset, offset + size)
+      offset += size
+      return {
+        index,
+        name: `${splitKindOptions.find((option) => option.value === splitKind)?.label ?? 'Состав'} ${index + 1}`,
+        students: bucketStudents
+      }
+    })
+  }, [sortedStudents, splitCountDraft, splitKind, splitMode, splitSizeDraft])
+  const hasStudentSplitOption = !isLoading && renderGroups.length === 0 && sortedStudents.length > 0
+  const isSmallStudentSet = hasStudentSplitOption && sortedStudents.length <= 3
+  const smallAudienceName = splitNameDraft.trim() || (subjectName ? subjectName : 'Малый состав')
+  const isGeneralizedSubjectName = /дисциплин[\s\S]*по выбору|по выбору студента/i.test(`${subjectName ?? ''} ${splitNameDraft}`)
+  const smallAudienceKind: Extract<AudienceSplitKind, 'small_group' | 'elective_group'> = isGeneralizedSubjectName ? 'elective_group' : 'small_group'
+  const draftOnlyCount = plannedStudentCount != null && Number(plannedStudentCount) > 0 ? Number(plannedStudentCount) : null
 
   useEffect(() => {
     if (selectAllRef.current) {
@@ -456,9 +573,29 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   }
 
   const handleSelectSavedAudience = () => {
+    if (selectedSavedAudiences.length > 0) {
+      if (onSelectMany) {
+        onSelectMany(selectedSavedAudiences)
+      } else {
+        onSelect(selectedSavedAudiences[0])
+      }
+      onClose()
+      return
+    }
+
     if (!selectedSavedAudience) return
     onSelect(selectedSavedAudience)
     onClose()
+  }
+
+  const toggleSavedAudience = (audienceId: number, checked: boolean) => {
+    setSelectedSavedAudienceIds((current) => {
+      const next = new Set(current)
+      if (checked) next.add(audienceId)
+      else next.delete(audienceId)
+      return next
+    })
+    setSelectedSavedAudienceId(audienceId)
   }
 
   const handleCreate = async () => {
@@ -495,6 +632,75 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     }
   }
 
+  const handleCreateStudentSplit = async () => {
+    if (!facultyId || splitPreview.length === 0) return
+
+    setIsCreating(true)
+    setError('')
+
+    try {
+      const result = await createAudienceFromStudentSplitAction({
+        facultyId,
+        name: splitBaseName,
+        planId: planId ?? null,
+        subPlanId: subPlanId ?? null,
+        yearEnter: yearEnter ?? null,
+        numTerm: numTerm ?? null,
+        subjectId: subjectId ?? null,
+        timetableId: timetableId ?? null,
+        subjectName: subjectName ?? null,
+        scopeType: subjectId ? 'subject' : 'plan',
+        buckets: splitPreview.map((bucket) => ({
+          name: bucket.name,
+          kind: splitKind,
+          memberIds: bucket.students.map((student) => student.studentId)
+        }))
+      })
+
+      if (onSelectMany) {
+        onSelectMany(result.children)
+      } else {
+        onSelect(result.children[0] ?? result.parent)
+      }
+      onClose()
+    } catch (createError) {
+      setError(createError instanceof Error ? createError.message : 'Не удалось создать расписочные группы из студентов')
+    } finally {
+      setIsCreating(false)
+    }
+  }
+
+  const handleCreateSmallAudience = async () => {
+    if (!facultyId || !isSmallStudentSet) return
+
+    setIsCreating(true)
+    setError('')
+
+    try {
+      const created = await createSmallAudienceFromStudentsAction({
+        facultyId,
+        name: smallAudienceName,
+        kind: smallAudienceKind,
+        planId: planId ?? null,
+        subPlanId: subPlanId ?? null,
+        yearEnter: yearEnter ?? null,
+        numTerm: numTerm ?? null,
+        subjectId: subjectId ?? null,
+        timetableId: timetableId ?? null,
+        subjectName: subjectName ?? null,
+        scopeType: subjectId ? 'subject' : 'plan',
+        memberIds: sortedStudents.map((student) => student.studentId)
+      })
+
+      onSelect(created)
+      onClose()
+    } catch (createError) {
+      setError(createError instanceof Error ? createError.message : 'Не удалось создать малый состав из студентов')
+    } finally {
+      setIsCreating(false)
+    }
+  }
+
   if (!isOpen) return null
 
   return (
@@ -516,10 +722,10 @@ export default function AudiencePicker(props: AudiencePickerProps) {
             </div>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-xs text-[#475569]">
               <div className="min-w-0">
-                Год поступления: <strong className="text-[#020817]">{contextValue(yearEnter)}</strong>, Семестр: <strong className="text-[#020817]">{contextValue(numTerm)}</strong>, <strong className="text-[#020817]">{contextValue(subjectName)}</strong>, <strong className="text-[#020817]">{contextValue(lessonType)}</strong>
+                Год поступления: <strong className="text-[#020817]">{contextValue(yearEnter)}</strong>, Семестр: <strong className="text-[#020817]">{contextValue(numTerm)}</strong>
               </div>
               <div className="min-w-0 text-right">
-                Специальность: <strong className="text-[#020817]">{contextValue(renderGroups.find((group) => group.specialityName)?.specialityName)}</strong>
+                Специальность: <strong className="text-[#020817]">{specialityLabel}</strong>
               </div>
             </div>
           </div>
@@ -568,8 +774,183 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                 <>
                   {isLoading ? <div className="py-12 text-center text-sm text-[#64748b]">Загрузка групп...</div> : null}
                   {!isLoading && renderGroups.length === 0 ? (
-                    <div className="py-12 text-center text-sm text-[#64748b]">
-                      Подходящие группы не найдены.
+                    <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-[#dbe4ee] bg-white p-4">
+                      {isStudentsLoading ? (
+                        <div className="py-10 text-center text-sm text-[#64748b]">Загрузка студентов...</div>
+                      ) : hasStudentSplitOption ? (
+                        <div className="space-y-4">
+                          <div className="rounded-md border border-[#dbeafe] bg-[#f8fbff] px-4 py-3">
+                            <div className="text-sm font-semibold text-[#0b2b50]">Группы из АИС Студент не найдены, но найден список студентов</div>
+                            <div className="mt-1 text-sm text-[#64748b]">
+                              Можно создать расписочные составы с конкретными участниками. Такие составы подходят для персонального расписания студентов.
+                            </div>
+                            <div className="mt-2 text-sm text-[#020817]">
+                              Найдено: <strong>{sortedStudents.length}</strong> студентов
+                              {draftOnlyCount ? <span className="text-[#64748b]">, плановая численность: {draftOnlyCount}</span> : null}
+                            </div>
+                          </div>
+
+                          {isSmallStudentSet ? (
+                            <div className="rounded-lg border border-[#dbe4ee] bg-white p-4 shadow-sm">
+                              <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div>
+                                  <div className="text-sm font-semibold uppercase tracking-wide text-[#b07400]">Малый состав</div>
+                                  <h4 className="mt-1 text-lg font-semibold text-[#020817]">{smallAudienceName}</h4>
+                                  <div className="mt-1 text-sm text-[#64748b]">
+                                    Количество студентов: <strong className="text-[#020817]">{sortedStudents.length}</strong>
+                                  </div>
+                                </div>
+                                <div className="rounded-full bg-[#e7f1fb] px-3 py-1 text-xs font-semibold text-[#2f6f9f]">
+                                  {smallAudienceKind === 'elective_group' ? 'elective_group' : 'small_group'}
+                                </div>
+                              </div>
+
+                              {isGeneralizedSubjectName ? (
+                                <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                                  Это обобщенная строка учебного плана. Для расписания желательно указать конкретное название читаемой дисциплины.
+                                </div>
+                              ) : null}
+
+                              <label className="mt-4 block text-sm font-semibold text-[#334155]">
+                                Название состава
+                                <input
+                                  value={splitNameDraft}
+                                  onChange={(event) => setSplitNameDraft(event.target.value)}
+                                  placeholder={subjectName || 'Малый состав'}
+                                  className="mt-1 h-10 w-full rounded-md border border-[#cbd5e1] px-3 text-sm font-normal text-[#020817] shadow-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
+                                />
+                              </label>
+
+                              <div className="mt-4 flex flex-wrap items-center gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => setIsSmallStudentListOpen((current) => !current)}
+                                  className="inline-flex h-10 cursor-pointer items-center justify-center rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#334155] shadow-sm hover:bg-[#f8fafc]"
+                                >
+                                  Показать список студентов
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCreateSmallAudience()}
+                                  disabled={isCreating}
+                                  className="inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:bg-[#7fb0d4] disabled:opacity-70"
+                                >
+                                  {isCreating ? 'Создание...' : 'Создать состав и выбрать'}
+                                </button>
+                              </div>
+
+                              {isSmallStudentListOpen ? (
+                                <div className="mt-4 rounded-md border border-[#e2e8f0] bg-[#f8fafc] p-3">
+                                  <div className="grid gap-1 text-sm text-[#334155] sm:grid-cols-2">
+                                    {sortedStudents.map((student) => (
+                                      <div key={student.studentId} className="truncate">
+                                        {student.fullName || student.label}
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              ) : null}
+                            </div>
+                          ) : (
+                            <>
+                          <div className="grid gap-3 md:grid-cols-2">
+                            <label className="block text-sm font-semibold text-[#334155]">
+                              Название родительского потока
+                              <input
+                                value={splitNameDraft}
+                                onChange={(event) => setSplitNameDraft(event.target.value)}
+                                placeholder={subjectName ? `${subjectName}: расписочные группы` : 'Расписочные группы'}
+                                className="mt-1 h-10 w-full rounded-md border border-[#cbd5e1] px-3 text-sm font-normal text-[#020817] shadow-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
+                              />
+                            </label>
+                            <label className="block text-sm font-semibold text-[#334155]">
+                              Тип разбиения
+                              <select
+                                value={splitKind}
+                                onChange={(event) => setSplitKind(event.target.value as AudienceSplitKind)}
+                                className="mt-1 h-10 w-full cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-3 text-sm font-normal"
+                              >
+                                {splitKindOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                              </select>
+                            </label>
+                          </div>
+
+                          <div className="grid gap-3 md:grid-cols-[180px_1fr_1fr]">
+                            <label className="block text-sm font-semibold text-[#334155]">
+                              Способ
+                              <select
+                                value={splitMode}
+                                onChange={(event) => setSplitMode(event.target.value as SplitMode)}
+                                className="mt-1 h-10 w-full cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-3 text-sm font-normal"
+                              >
+                                <option value="count">Количество составов</option>
+                                <option value="size">Размер состава</option>
+                              </select>
+                            </label>
+                            <label className="block text-sm font-semibold text-[#334155]">
+                              Количество составов
+                              <input
+                                type="number"
+                                min={1}
+                                max={Math.max(1, sortedStudents.length)}
+                                value={splitCountDraft}
+                                disabled={splitMode !== 'count'}
+                                onChange={(event) => setSplitCountDraft(event.target.value)}
+                                className="mt-1 h-10 w-full rounded-md border border-[#cbd5e1] px-3 text-sm font-normal disabled:bg-[#f1f5f9] disabled:text-[#94a3b8]"
+                              />
+                            </label>
+                            <label className="block text-sm font-semibold text-[#334155]">
+                              Размер состава
+                              <input
+                                type="number"
+                                min={1}
+                                max={Math.max(1, sortedStudents.length)}
+                                value={splitSizeDraft}
+                                disabled={splitMode !== 'size'}
+                                onChange={(event) => setSplitSizeDraft(event.target.value)}
+                                className="mt-1 h-10 w-full rounded-md border border-[#cbd5e1] px-3 text-sm font-normal disabled:bg-[#f1f5f9] disabled:text-[#94a3b8]"
+                              />
+                            </label>
+                          </div>
+
+                          <div className="overflow-hidden rounded-lg border border-[#dbe4ee]">
+                            <div className="border-b border-[#e2e8f0] bg-[#fffdf2] px-4 py-2 text-xs font-semibold uppercase tracking-wide text-[#64748b]">
+                              Предпросмотр
+                            </div>
+                            <div className="max-h-64 divide-y divide-[#e2e8f0] overflow-auto">
+                              {splitPreview.map((bucket) => (
+                                <details key={bucket.index} className="group bg-white">
+                                  <summary className="flex cursor-pointer items-center justify-between gap-3 px-4 py-3 text-sm hover:bg-[#fff8d9]">
+                                    <span className="font-semibold text-[#020817]">{bucket.name}</span>
+                                    <span className="text-[#64748b]">{bucket.students.length} студентов</span>
+                                  </summary>
+                                  <div className="grid gap-1 px-4 pb-3 text-xs text-[#475569] sm:grid-cols-2">
+                                    {bucket.students.slice(0, 12).map((student) => (
+                                      <div key={student.studentId} className="truncate">
+                                        {student.fullName || student.label}
+                                      </div>
+                                    ))}
+                                    {bucket.students.length > 12 ? <div className="text-[#64748b]">и еще {bucket.students.length - 12}</div> : null}
+                                  </div>
+                                </details>
+                              ))}
+                            </div>
+                          </div>
+                            </>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="flex h-full min-h-[260px] items-center justify-center px-6 text-center text-sm text-[#64748b]">
+                          <div>
+                            <div>Подходящие группы и активные студенты не найдены.</div>
+                            {draftOnlyCount ? (
+                              <div className="mt-2">
+                                Есть только плановая численность: <strong className="text-[#020817]">{draftOnlyCount}</strong>. Такой черновой состав подойдет для планирования, но персональное расписание студентам будет недоступно.
+                              </div>
+                            ) : null}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   ) : null}
                   {!isLoading && renderGroups.length > 0 ? (
@@ -668,7 +1049,10 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                           <button
                             key={audience.id}
                             type="button"
-                            onClick={() => setSelectedSavedAudienceId(audience.id)}
+                            onClick={() => {
+                              setSelectedSavedAudienceId(audience.id)
+                              toggleSavedAudience(audience.id, !selectedSavedAudienceIds.has(audience.id))
+                            }}
                             onDoubleClick={() => {
                               onSelect(audience)
                               onClose()
@@ -684,11 +1068,21 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                             <div className="flex items-start justify-between gap-4">
                               <div className="min-w-0">
                                 <div className="flex items-center gap-2">
-                                  <span className={`mt-0.5 h-3 w-3 rounded-full border ${selected ? 'border-[#2f6f9f] bg-[#2f6f9f]' : 'border-[#94a3b8] bg-white'}`} />
+                                  <input
+                                    type="checkbox"
+                                    checked={selectedSavedAudienceIds.has(audience.id)}
+                                    onChange={(event) => {
+                                      event.stopPropagation()
+                                      toggleSavedAudience(audience.id, event.target.checked)
+                                    }}
+                                    onClick={(event) => event.stopPropagation()}
+                                    className="mt-0.5 cursor-pointer"
+                                  />
                                   <span className="font-semibold text-[#020817]">{audience.name}</span>
                                 </div>
                                 <div className="mt-1 text-xs text-[#64748b]">
                                   {audienceTypeLabel(audience.type)} · {studentCount} студентов
+                                  {audience.actualMemberCount && audience.actualMemberCount > 0 ? ' · персонализирован' : ' · черновой'}
                                   {audience.educPlanId ? ` · план ID ${audience.educPlanId}` : ''}
                                   {audience.subPlanId ? ` · подплан ID ${audience.subPlanId}` : ''}
                                   {audience.yearEnter ? ` · год набора ${audience.yearEnter}` : ''}
@@ -715,31 +1109,65 @@ export default function AudiencePicker(props: AudiencePickerProps) {
             <div className={`${oneCFooterClassName} flex flex-wrap items-center justify-between gap-3 px-5 py-4`}>
               {activeTab === 'plan' ? (
                 <>
-                  <div className="text-sm text-[#334155]">
-                    Выбрано: <strong>{selectedRows.length}</strong> {pluralGroups(selectedRows.length)}, <strong>{selectedStudentCount}</strong> студентов
-                  </div>
-                  <button
-                    type="button"
-                    onClick={openNameDialog}
-                    disabled={selectedRows.length === 0 || isCreating}
-                    className="inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:bg-[#7fb0d4] disabled:opacity-70"
-                  >
-                    {isCreating ? 'Создание...' : 'Создать состав и выбрать'}
-                  </button>
+                  {hasStudentSplitOption ? (
+                    isSmallStudentSet ? (
+                      <div className="text-sm text-[#334155]">
+                        Малый состав: <strong>{sortedStudents.length}</strong> студентов. Создание доступно в карточке выше.
+                      </div>
+                    ) : (
+                      <>
+                        <div className="text-sm text-[#334155]">
+                          Будет создано: <strong>{splitPreview.length}</strong> составов, <strong>{sortedStudents.length}</strong> студентов
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleCreateStudentSplit()}
+                          disabled={splitPreview.length === 0 || isCreating}
+                          className="inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:bg-[#7fb0d4] disabled:opacity-70"
+                        >
+                          {isCreating ? 'Создание...' : 'Создать составы и выбрать'}
+                        </button>
+                      </>
+                    )
+                  ) : (
+                    <>
+                      <div className="text-sm text-[#334155]">
+                        Выбрано: <strong>{selectedRows.length}</strong> {pluralGroups(selectedRows.length)}, <strong>{selectedStudentCount}</strong> студентов
+                      </div>
+                      <button
+                        type="button"
+                        onClick={openNameDialog}
+                        disabled={selectedRows.length === 0 || isCreating}
+                        className="inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:bg-[#7fb0d4] disabled:opacity-70"
+                      >
+                        {isCreating ? 'Создание...' : 'Создать состав и выбрать'}
+                      </button>
+                    </>
+                  )}
                 </>
               ) : (
                 <>
                   <div className="text-sm text-[#334155]">
-                    Выбрано: <strong>{selectedSavedAudience?.name ?? '—'}</strong>
-                    {selectedSavedAudience ? ` · ${audienceStudentCount(selectedSavedAudience)} студентов` : ''}
+                    {selectedSavedAudiences.length > 0 ? (
+                      <>
+                        Выбрано составов: <strong>{selectedSavedAudiences.length}</strong>
+                        {' · '}
+                        <strong>{selectedSavedAudiences.reduce((sum, audience) => sum + audienceStudentCount(audience), 0)}</strong> студентов
+                      </>
+                    ) : (
+                      <>
+                        Выбрано: <strong>{selectedSavedAudience?.name ?? '—'}</strong>
+                        {selectedSavedAudience ? ` · ${audienceStudentCount(selectedSavedAudience)} студентов` : ''}
+                      </>
+                    )}
                   </div>
                   <button
                     type="button"
                     onClick={handleSelectSavedAudience}
-                    disabled={!selectedSavedAudience}
+                    disabled={selectedSavedAudiences.length === 0 && !selectedSavedAudience}
                     className="inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:bg-[#7fb0d4] disabled:opacity-70"
                   >
-                    Выбрать сохраненный состав
+                    {selectedSavedAudiences.length > 1 ? 'Выбрать составы' : 'Выбрать сохраненный состав'}
                   </button>
                 </>
               )}

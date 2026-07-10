@@ -982,7 +982,9 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     ? displayAudience.effectiveMemberCount ?? displayAudience.actualMemberCount ?? displayAudience.memberCount ?? displayAudience.expectedCount ?? totalSelectedStudents
     : totalSelectedStudents
   const displayAudienceLabel = displayAudience
-    ? `${displayAudience.name || 'Состав слушателей'}${displayAudienceCount > 0 ? ` (${displayAudienceCount} чел.)` : ''}`
+    ? formData.audiences.length > 1
+      ? `${formData.audiences.length} состава (${formData.audiences.reduce((sum, audience) => sum + (audience.effectiveMemberCount ?? audience.actualMemberCount ?? audience.memberCount ?? audience.expectedCount ?? 0), 0)} чел.)`
+      : `${displayAudience.name || 'Состав слушателей'}${displayAudienceCount > 0 ? ` (${displayAudienceCount} чел.)` : ''}`
     : ''
   const expectedSubjectStudents = formData.expectedStudentCount
 
@@ -2562,8 +2564,13 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         subjectId={formData.subjectId ?? seriesCtx.subjectId ?? null}
         timetableId={seriesCtx.timetableId ?? null}
         subjectName={formData.subject}
+        plannedStudentCount={formData.expectedStudentCount ?? null}
         onSelect={(audience) => {
           applyAudienceSelection(() => [audience])
+          setIsAudiencePickerOpen(false)
+        }}
+        onSelectMany={(audiences) => {
+          applyAudienceSelection(() => audiences)
           setIsAudiencePickerOpen(false)
         }}
       />

@@ -1,4 +1,3 @@
-import { getDbPool, sql } from '@/lib/db'
 import mysql from '@/lib/mysql'
 
 interface RoomRow {
@@ -9,11 +8,6 @@ interface RoomRow {
   building_short: string | null
   capacity: number | null
   capacity_types: string | null
-}
-
-interface SeriesSlotRoomRow {
-  room_id: number | null
-  room_name: string | null
 }
 
 export interface RoomOption {
@@ -43,7 +37,7 @@ function isRoomCatalogConnectionError(error: unknown): boolean {
 
 function toRoomCatalogErrorMessage(error: unknown): string {
   if (isRoomCatalogConnectionError(error)) {
-    return 'Каталог аудиторий недоступен: не удалось подключиться к БД аудиторного фонда'
+    return 'Каталог аудиторий недоступен: не удалось подключиться к БД аудиторного фонда. В dev-режиме нужен туннель до сервера с реальной БД lk: ssh -N -L 3307:127.0.0.1:3306 USER@schedule, либо локальный Docker с копией базы.'
   }
 
   if (error instanceof Error && error.message.trim()) {
@@ -136,53 +130,10 @@ async function getMysqlRoomOptions(facultyId?: number): Promise<RoomOption[]> {
   }))
 }
 
-async function getSeriesSlotRoomOptions(facultyId?: number): Promise<RoomOption[]> {
-  const pool = await getDbPool()
-  const request = pool.request()
-  const hasFacultyFilter = Number.isFinite(Number(facultyId)) && Number(facultyId) > 0
-
-  if (hasFacultyFilter) {
-    request.input('faculty_id', sql.Int, Number(facultyId))
-  }
-
-  const result = await request.query(`
-    SELECT DISTINCT
-      ss.room_id,
-      ss.room_name
-    FROM msu_sched.dbo.SeriesSlot ss
-    INNER JOIN msu_sched.dbo.Series s ON s.id = ss.series_id
-    LEFT JOIN msu_sched.dbo.Timetable t ON t.id = s.timetable_id
-    WHERE ss.room_id IS NOT NULL
-      AND ss.room_name IS NOT NULL
-      AND LTRIM(RTRIM(ss.room_name)) <> N''
-      ${hasFacultyFilter ? 'AND t.facultet_id = @faculty_id' : ''}
-    ORDER BY ss.room_name
-  `)
-
-  return dedupeRoomOptions(
-    (result.recordset as SeriesSlotRoomRow[]).map((row) => ({
-      id: Number(row.room_id),
-      label: String(row.room_name ?? '').trim(),
-      value: String(row.room_name ?? '').trim(),
-      subtitle: 'Источник: сохраненные шаблоны'
-    }))
-    .filter((room) => Number.isFinite(Number(room.id)) && Number(room.id) > 0 && room.value)
-  )
-}
-
 export async function getRoomOptions(facultyId?: number): Promise<RoomOption[]> {
   try {
     return dedupeRoomOptions(await getMysqlRoomOptions(facultyId))
   } catch (error) {
-    try {
-      const fallbackRooms = await getSeriesSlotRoomOptions(facultyId)
-      if (fallbackRooms.length > 0) {
-        return fallbackRooms
-      }
-    } catch (fallbackError) {
-      throw new Error(toRoomCatalogErrorMessage(fallbackError))
-    }
-
     throw new Error(toRoomCatalogErrorMessage(error))
   }
 }

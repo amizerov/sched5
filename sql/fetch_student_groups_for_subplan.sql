@@ -52,6 +52,7 @@ CandidateGroups AS (
         ep.Name_Plan AS Plan_Name,
         gs.FK_Sub_Plan AS Sub_Plan_ID,
         sp.Sub_Plan_Name,
+        sp.Sub_Plan_Num,
         gs.PrK_Group_Stud AS Group_ID,
         gs.Owner,
         gs.Group_Name,
@@ -63,7 +64,7 @@ CandidateGroups AS (
     JOIN dbo.Educ_Plan ep
       ON ep.NFirm = pye.NFirm
      AND ep.PrK_Plan = pye.FK_Plan
-    JOIN dbo.Sub_Plan sp
+    LEFT JOIN dbo.Sub_Plan sp
       ON sp.NFirm = gs.NFirm
      AND sp.PrK_Sub_Plan = gs.FK_Sub_Plan
      AND sp.FK_Plan = pye.FK_Plan
@@ -220,6 +221,16 @@ WHERE
     @OnlyActive = 0
     OR ISNULL(gsa.Active_Students, 0) > 0
 ORDER BY
-    CASE WHEN TRY_CONVERT(INT, cg.Group_Name) IS NULL THEN 1 ELSE 0 END,
-    TRY_CONVERT(INT, cg.Group_Name),
+    CASE
+        WHEN LEN(LTRIM(RTRIM(cg.Group_Name))) BETWEEN 1 AND 10
+         AND PATINDEX(N'%[^0-9]%', LTRIM(RTRIM(cg.Group_Name))) = 0
+            THEN 0
+        ELSE 1
+    END,
+    CASE
+        WHEN LEN(LTRIM(RTRIM(cg.Group_Name))) BETWEEN 1 AND 10
+         AND PATINDEX(N'%[^0-9]%', LTRIM(RTRIM(cg.Group_Name))) = 0
+            THEN CAST(LTRIM(RTRIM(cg.Group_Name)) AS INT)
+        ELSE NULL
+    END,
     cg.Group_Name;
