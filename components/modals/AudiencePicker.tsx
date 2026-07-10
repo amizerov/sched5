@@ -191,6 +191,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
   const selectAllRef = useRef<HTMLInputElement | null>(null)
   const [activeTab, setActiveTab] = useState<AudiencePickerTab>('plan')
+  const [isTabReady, setIsTabReady] = useState(false)
   const [savedAudiences, setSavedAudiences] = useState<AudienceSummary[]>([])
   const [selectedSavedAudienceId, setSelectedSavedAudienceId] = useState<number | null>(null)
   const [selectedSavedAudienceIds, setSelectedSavedAudienceIds] = useState<Set<number>>(new Set())
@@ -226,6 +227,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   }, [selectedAudience?.id, selectedAudienceId, selectedAudienceIds])
   const initialSelectionKey = normalizedSelectedGroupIds.join(',')
   const selectedAudienceKey = normalizedSelectedAudienceIds.join(',')
+  const primarySelectedAudienceId = normalizedSelectedAudienceIds[0] ?? null
   const normalizedSelectedGroups = useMemo(() => {
     const selectedGroupMap = new Map<number, SourceGroupSummary>()
 
@@ -278,7 +280,10 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   )
 
   useEffect(() => {
-    if (!isOpen) return
+    if (!isOpen) {
+      setIsTabReady(false)
+      return
+    }
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose()
@@ -295,12 +300,14 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     setSelectedSavedAudienceId(normalizedSelectedAudienceIds[0] ?? null)
     setSelectedSavedAudienceIds(new Set(normalizedSelectedAudienceIds))
     setActiveTab(normalizedSelectedAudienceIds.length > 0 ? 'saved' : 'plan')
+    setIsTabReady(true)
     setSplitNameDraft(subjectName ? `${subjectName}: расписочные группы` : '')
     setError('')
-  }, [isOpen, initialSelectionKey, normalizedSelectedAudienceIds, selectedAudienceKey, normalizedSelectedGroupIds, subjectName])
+  }, [isOpen, initialSelectionKey, selectedAudienceKey, subjectName])
 
   useEffect(() => {
-    if (!isOpen || !hasContext || !facultyId || !planId || !subPlanId || !yearEnter) {
+    if (!isOpen || !isTabReady || activeTab !== 'plan') return
+    if (!hasContext || !facultyId || !planId || !subPlanId || !yearEnter) {
       setGroups([])
       return
     }
@@ -332,10 +339,11 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     return () => {
       cancelled = true
     }
-  }, [facultyId, hasContext, isOpen, numTerm, planId, subPlanId, yearEnter])
+  }, [activeTab, facultyId, hasContext, isOpen, isTabReady, numTerm, planId, subPlanId, yearEnter])
 
   useEffect(() => {
-    if (!isOpen || !hasContext || !facultyId || !planId || !subPlanId || !yearEnter) {
+    if (!isOpen || !isTabReady || activeTab !== 'plan') return
+    if (!hasContext || !facultyId || !planId || !subPlanId || !yearEnter) {
       setStudents([])
       return
     }
@@ -363,16 +371,30 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     return () => {
       cancelled = true
     }
-  }, [facultyId, hasContext, isOpen, numTerm, planId, subPlanId, yearEnter])
+  }, [activeTab, facultyId, hasContext, isOpen, isTabReady, numTerm, planId, subPlanId, yearEnter])
 
   useEffect(() => {
-    if (!isOpen || !facultyId || Number(facultyId) <= 0) {
+    if (!isOpen || !isTabReady || activeTab !== 'saved') return
+    if (!facultyId || Number(facultyId) <= 0) {
       setSavedAudiences([])
       return
     }
 
     let cancelled = false
     setIsSavedLoading(true)
+
+    if (process.env.NODE_ENV === 'development') {
+      console.log('[AudiencePicker] load saved audiences', {
+        facultyId,
+        planId: planId ?? null,
+        subPlanId: subPlanId ?? null,
+        yearEnter: yearEnter ?? null,
+        numTerm: numTerm ?? null,
+        subjectId: subjectId ?? null,
+        selectedAudienceId: primarySelectedAudienceId,
+        includeAllFaculty: showAllSavedAudiences
+      })
+    }
 
     listCompatibleAudiencesForSeriesAction({
       facultyId,
@@ -381,7 +403,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
       yearEnter: yearEnter ?? null,
       numTerm: numTerm ?? null,
       subjectId: subjectId ?? null,
-      selectedAudienceId: normalizedSelectedAudienceIds[0] ?? null,
+      selectedAudienceId: primarySelectedAudienceId,
       includeAllFaculty: showAllSavedAudiences
     })
       .then((result) => {
@@ -389,9 +411,6 @@ export default function AudiencePicker(props: AudiencePickerProps) {
           const merged = new Map<number, AudienceSummary>()
           for (const audience of result) {
             merged.set(audience.id, audience)
-          }
-          if (selectedAudience) {
-            merged.set(selectedAudience.id, selectedAudience)
           }
           setSavedAudiences(Array.from(merged.values()))
         }
@@ -409,7 +428,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     return () => {
       cancelled = true
     }
-  }, [facultyId, isOpen, normalizedSelectedAudienceIds, planId, selectedAudience, showAllSavedAudiences, subjectId, subPlanId, numTerm, yearEnter])
+  }, [activeTab, facultyId, isOpen, isTabReady, numTerm, planId, primarySelectedAudienceId, showAllSavedAudiences, subjectId, subPlanId, yearEnter])
 
   const renderGroups = useMemo(() => {
     const mergedGroups = new Map<number, SourceGroupSummary>()

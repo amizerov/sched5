@@ -82,6 +82,9 @@ export interface PlannedLoadWithSeriesItem extends PlanLoadItem {
   studentCount: number | null
   seriesCount: number
   coveredStudentsCount: number | null
+  plannedStudentHours: number | null
+  coveredStudentHours: number | null
+  coveragePercent: number | null
   seriesIds: string[]
   series: Array<{
     id: string
@@ -92,6 +95,11 @@ export interface PlannedLoadWithSeriesItem extends PlanLoadItem {
     plannedHours: number | null
     createdAt: string | null
   }>
+}
+
+interface SeriesStudentCoverage {
+  studentsBySeriesId: Map<number, Set<number>>
+  audienceLinkedSeriesIds: Set<number>
 }
 
 export interface LoadSeriesPageDataParams {
@@ -324,7 +332,8 @@ function buildPlanLoadItemsFromSubjects(subjects: Subject[]): PlanLoadItem[] {
 
 function buildPlannedLoadsWithSeries(
   subjects: Subject[],
-  seriesItems: SeriesListItem[]
+  seriesItems: SeriesListItem[],
+  seriesStudentCoverage?: SeriesStudentCoverage
 ): PlannedLoadWithSeriesItem[] {
   const seriesByLoadKey = seriesItems.reduce((map, item) => {
     const key = makePlanLoadKey(item.subjectId, normalizeSeriesSubjectName(item.name, item.classTypeId), item.classTypeId)
@@ -356,6 +365,50 @@ function buildPlannedLoadsWithSeries(
       const key = makePlanLoadKey(subjectId, subjectName, load.classTypeId)
       const matchingSeries = seriesByLoadKey.get(key) ?? []
       const coveredStudents = matchingSeries.reduce((sum, item) => sum + (Number.isFinite(Number(item.studentCount)) ? Number(item.studentCount) : 0), 0)
+      const expectedStudents = subject.Student_Count == null ? null : Number(subject.Student_Count)
+      const normalizedPlanHours = totalHours == null || !Number.isFinite(totalHours) ? null : Math.max(0, totalHours)
+      const plannedStudentHours = normalizedPlanHours != null
+        && normalizedPlanHours > 0
+        && expectedStudents != null
+        && Number.isFinite(expectedStudents)
+        && expectedStudents > 0
+        ? normalizedPlanHours * expectedStudents
+        : null
+      const coveredHoursByStudentId = new Map<number, number>()
+      let fallbackCoveredStudentHours = 0
+
+      if (normalizedPlanHours != null && normalizedPlanHours > 0) {
+        for (const seriesItem of matchingSeries) {
+          const seriesId = Number(seriesItem.id)
+          const seriesHoursValue = Number(seriesItem.actualPlannedHours)
+          const seriesHours = Number.isFinite(seriesHoursValue) && seriesHoursValue > 0
+            ? Math.min(normalizedPlanHours, seriesHoursValue)
+            : 0
+          if (seriesHours <= 0) continue
+
+          const isAudienceLinked = seriesStudentCoverage?.audienceLinkedSeriesIds.has(seriesId) ?? false
+          if (isAudienceLinked) {
+            for (const studentId of seriesStudentCoverage?.studentsBySeriesId.get(seriesId) ?? []) {
+              coveredHoursByStudentId.set(studentId, (coveredHoursByStudentId.get(studentId) ?? 0) + seriesHours)
+            }
+            continue
+          }
+
+          const seriesStudents = Number(seriesItem.studentCount)
+          if (Number.isFinite(seriesStudents) && seriesStudents > 0) {
+            fallbackCoveredStudentHours += seriesHours * seriesStudents
+          }
+        }
+      }
+
+      const uniqueCoveredStudentHours = Array.from(coveredHoursByStudentId.values())
+        .reduce((sum, studentHours) => sum + Math.min(normalizedPlanHours ?? 0, studentHours), 0)
+      const coveredStudentHours = plannedStudentHours == null
+        ? null
+        : Math.min(plannedStudentHours, uniqueCoveredStudentHours + fallbackCoveredStudentHours)
+      const coveragePercent = plannedStudentHours != null && plannedStudentHours > 0 && coveredStudentHours != null
+        ? Math.min(100, Math.max(0, Math.round((coveredStudentHours / plannedStudentHours) * 100)))
+        : null
 
       return {
         compTermId: subject.Component_ID ?? null,
@@ -366,9 +419,12 @@ function buildPlannedLoadsWithSeries(
         hours: load.hours,
         weeksCount: weeksCount == null || !Number.isFinite(weeksCount) ? null : weeksCount,
         totalHours: totalHours == null || !Number.isFinite(totalHours) ? null : totalHours,
-        studentCount: subject.Student_Count == null ? null : Number(subject.Student_Count),
+        studentCount: expectedStudents,
         seriesCount: matchingSeries.length,
         coveredStudentsCount: matchingSeries.length ? coveredStudents : 0,
+        plannedStudentHours,
+        coveredStudentHours,
+        coveragePercent,
         seriesIds: matchingSeries.map((item) => item.id),
         series: matchingSeries.map((item) => ({
           id: item.id,
@@ -382,6 +438,79 @@ function buildPlannedLoadsWithSeries(
       }
     })
     .filter((item): item is PlannedLoadWithSeriesItem => item != null)
+}
+
+async function getSeriesStudentCoverage(seriesItems: SeriesListItem[]): Promise<SeriesStudentCoverage> {
+  const seriesIds = Array.from(new Set(
+    seriesItems
+      .map((item) => Number(item.id))
+      .filter((id) => Number.isFinite(id) && id > 0)
+  ))
+  const studentsBySeriesId = new Map<number, Set<number>>()
+  const audienceLinkedSeriesIds = new Set<number>()
+
+  for (const seriesId of seriesIds) {
+    studentsBySeriesId.set(seriesId, new Set())
+  }
+  if (!seriesIds.length) return { studentsBySeriesId, audienceLinkedSeriesIds }
+
+  const valuesSql = seriesIds.map((seriesId) => `(${seriesId})`).join(', ')
+  const pool = await getDbPool()
+  const result = await pool.request().query(`
+    IF OBJECT_ID(N'${MSU_SCHED}.x_Series_Audience', N'U') IS NOT NULL
+       AND OBJECT_ID(N'${MSU_SCHED}.AudienceMember', N'U') IS NOT NULL
+       AND OBJECT_ID(N'${MSU_SCHED}.AudiencePart', N'U') IS NOT NULL
+    BEGIN
+      WITH desired(series_id) AS (
+        SELECT series_id FROM (VALUES ${valuesSql}) AS ids(series_id)
+      ),
+      series_audiences AS (
+        SELECT d.series_id, xsa.audience_id
+        FROM desired d
+        JOIN ${MSU_SCHED}.x_Series_Audience xsa ON xsa.series_id = d.series_id
+
+        UNION ALL
+
+        SELECT d.series_id, ap.child_audience_id
+        FROM desired d
+        JOIN ${MSU_SCHED}.x_Series_Audience xsa ON xsa.series_id = d.series_id
+        JOIN ${MSU_SCHED}.AudiencePart ap ON ap.parent_audience_id = xsa.audience_id
+      )
+      SELECT DISTINCT
+        d.series_id,
+        sa.audience_id,
+        am.student_id
+      FROM desired d
+      LEFT JOIN series_audiences sa ON sa.series_id = d.series_id
+      LEFT JOIN ${MSU_SCHED}.AudienceMember am ON am.audience_id = sa.audience_id
+    END
+    ELSE
+    BEGIN
+      SELECT
+        CAST(NULL AS INT) AS series_id,
+        CAST(NULL AS INT) AS audience_id,
+        CAST(NULL AS INT) AS student_id
+      WHERE 1 = 0
+    END
+  `)
+
+  for (const row of result.recordset || []) {
+    const seriesId = Number(row.series_id)
+    if (!Number.isFinite(seriesId) || seriesId <= 0) continue
+
+    if (row.audience_id != null && Number.isFinite(Number(row.audience_id))) {
+      audienceLinkedSeriesIds.add(seriesId)
+    }
+
+    const studentId = Number(row.student_id)
+    if (Number.isFinite(studentId) && studentId > 0) {
+      const students = studentsBySeriesId.get(seriesId) ?? new Set<number>()
+      students.add(studentId)
+      studentsBySeriesId.set(seriesId, students)
+    }
+  }
+
+  return { studentsBySeriesId, audienceLinkedSeriesIds }
 }
 
 function buildSubPlanSummaryFromSubjects(
@@ -1025,9 +1154,19 @@ export async function loadSeriesPageData(
     }
   })
 
-  const [subjectsResult, seriesItems] = await Promise.all([
+  const seriesStudentsPromise = seriesPromise.then(async (items) => {
+    const seriesStudentsStartedAt = performance.now()
+    const coverage = await getSeriesStudentCoverage(items)
+    if (shouldLogTimings) {
+      console.log(`[loadSeriesPageData] series students: ${(performance.now() - seriesStudentsStartedAt).toFixed(1)} ms`)
+    }
+    return coverage
+  })
+
+  const [subjectsResult, seriesItems, seriesStudentCoverage] = await Promise.all([
     subjectsPromise,
-    seriesPromise
+    seriesPromise,
+    seriesStudentsPromise
   ])
 
   if (!subjectsResult.success) {
@@ -1042,7 +1181,7 @@ export async function loadSeriesPageData(
   }
 
   const plannedLoadsStartedAt = performance.now()
-  const plannedLoads = buildPlannedLoadsWithSeries(subjects, seriesItems)
+  const plannedLoads = buildPlannedLoadsWithSeries(subjects, seriesItems, seriesStudentCoverage)
   const subPlanSummary = buildSubPlanSummaryFromSubjects(subjects, params.subPlanId)
   if (shouldLogTimings) {
     console.log(`[loadSeriesPageData] build planned loads: ${(performance.now() - plannedLoadsStartedAt).toFixed(1)} ms`)

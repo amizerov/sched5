@@ -1178,51 +1178,269 @@ export async function listCompatibleAudiencesForSeries(args: {
   selectedAudienceId?: number | null
   includeAllFaculty?: boolean | null
 }): Promise<AudienceSummary[]> {
-  if (!(await hasAudienceTables())) return []
+  const totalStartedAt = performance.now()
+  try {
+    if (!(await hasAudienceTables())) return []
 
-  const facultyId = normalizeOptionalId(args.facultyId)
-  if (!facultyId) return []
+    const facultyId = normalizeOptionalId(args.facultyId)
+    if (!facultyId) return []
 
-  const planId = normalizeOptionalId(args.planId)
-  const subPlanId = normalizeOptionalId(args.subPlanId)
-  const yearEnter = normalizeOptionalId(args.yearEnter)
-  const numTerm = normalizeOptionalId(args.numTerm)
-  const subjectId = normalizeOptionalId(args.subjectId)
-  const selectedAudienceId = normalizeOptionalId(args.selectedAudienceId)
-  const includeAllFaculty = Boolean(args.includeAllFaculty)
-  const pool = await getDbPool()
-  const items = (await listAudiencesFromExecutor(pool, { facultyId, type: 'all', query: null }))
-    .filter((audience) => audience.isActive)
-    .filter((audience) => audience.id === selectedAudienceId || audience.facultyId === facultyId)
+    const planId = normalizeOptionalId(args.planId)
+    const subPlanId = normalizeOptionalId(args.subPlanId)
+    const yearEnter = normalizeOptionalId(args.yearEnter)
+    const numTerm = normalizeOptionalId(args.numTerm)
+    const subjectId = normalizeOptionalId(args.subjectId)
+    const selectedAudienceId = normalizeOptionalId(args.selectedAudienceId)
+    const includeAllFaculty = Boolean(args.includeAllFaculty)
+    const pool = await getDbPool()
+    const compatibilityFilters: string[] = []
 
-  const selectedAudience = selectedAudienceId
-    ? await getAudienceByIdFromExecutor(pool, selectedAudienceId)
-    : null
+    if (!includeAllFaculty) {
+      if (planId) compatibilityFilters.push('a.educplan_id = @plan_id')
+      if (subPlanId) compatibilityFilters.push('a.subplan_id = @subplan_id')
+      if (yearEnter) compatibilityFilters.push('a.year_enter = @year_enter')
+      if (numTerm) compatibilityFilters.push('a.num_term = @num_term')
+      if (subjectId) compatibilityFilters.push('(a.subject_id IS NULL OR a.subject_id = @subject_id)')
+    }
 
-  const merged = new Map<number, AudienceSummary>()
-  for (const audience of items) {
-    merged.set(audience.id, audience)
+    const mainStartedAt = performance.now()
+    const mainRequest = pool.request().input('faculty_id', sql.Int, facultyId)
+    if (planId) mainRequest.input('plan_id', sql.Int, planId)
+    if (subPlanId) mainRequest.input('subplan_id', sql.Int, subPlanId)
+    if (yearEnter) mainRequest.input('year_enter', sql.Int, yearEnter)
+    if (numTerm) mainRequest.input('num_term', sql.Int, numTerm)
+    if (subjectId) mainRequest.input('subject_id', sql.Int, subjectId)
+    if (selectedAudienceId) mainRequest.input('selected_audience_id', sql.Int, selectedAudienceId)
+
+    const mainResult = await mainRequest.query(`
+      SELECT
+        a.id,
+        a.[Name] AS name,
+        a.[ShortName] AS short_name,
+        a.[Code] AS code,
+        a.[AudienceType] AS audience_type,
+        a.faculty_id,
+        a.course_no,
+        a.education_form_id,
+        a.education_level_id,
+        a.base_group_id,
+        a.expected_count,
+        a.scope_type,
+        a.timetable_id,
+        a.educplan_id,
+        a.subplan_id,
+        a.subject_id,
+        a.num_term,
+        a.year_enter,
+        a.parent_audience_id,
+        a.source_system,
+        a.external_id,
+        a.is_active,
+        a.valid_from,
+        a.valid_to,
+        a.[Comment] AS comment,
+        a.created_at,
+        a.updated_at
+      FROM ${MSU_SCHED}.Audience a
+      WHERE (
+        (
+          a.faculty_id = @faculty_id
+          AND COALESCE(a.is_active, 1) = 1
+          ${compatibilityFilters.length ? `AND ${compatibilityFilters.join('\n          AND ')}` : ''}
+        )
+        ${selectedAudienceId ? 'OR a.id = @selected_audience_id' : ''}
+      )
+      ORDER BY a.[Name]
+    `)
+    const rows = mainResult.recordset || []
+    logCompatibleAudiencesTiming('main audiences SQL', mainStartedAt, { count: rows.length })
+
+    const audienceIds = parseNumericArray(rows.map((row: any) => row.id))
+    if (!audienceIds.length) return []
+    const desiredValues = numericValuesSql(audienceIds)
+
+    const groupsStartedAt = performance.now()
+    const groupsPromise = pool.request().query(`
+      WITH desired(audience_id) AS (
+        SELECT audience_id FROM (VALUES ${desiredValues}) AS ids(audience_id)
+      ),
+      direct_groups AS (
+        SELECT
+          d.audience_id,
+          a.base_group_id AS group_id,
+          COALESCE(gs.Group_Name, CAST(a.base_group_id AS NVARCHAR(30))) AS group_name,
+          a.expected_count AS student_count
+        FROM desired d
+        JOIN ${MSU_SCHED}.Audience a ON a.id = d.audience_id
+        LEFT JOIN dbo.Group_Stud gs ON gs.PrK_Group_Stud = a.base_group_id AND gs.Nfirm = a.faculty_id
+        WHERE a.base_group_id IS NOT NULL
+      ),
+      child_groups AS (
+        SELECT
+          d.audience_id,
+          child.base_group_id AS group_id,
+          COALESCE(gs.Group_Name, CAST(child.base_group_id AS NVARCHAR(30))) AS group_name,
+          child.expected_count AS student_count
+        FROM desired d
+        JOIN ${MSU_SCHED}.AudiencePart ap ON ap.parent_audience_id = d.audience_id
+        JOIN ${MSU_SCHED}.Audience child ON child.id = ap.child_audience_id
+        LEFT JOIN dbo.Group_Stud gs ON gs.PrK_Group_Stud = child.base_group_id AND gs.Nfirm = child.faculty_id
+        WHERE child.base_group_id IS NOT NULL
+      ),
+      source_group_keys AS (
+        SELECT
+          d.audience_id,
+          CASE
+            WHEN LEN(LTRIM(RTRIM(src.source_key))) BETWEEN 1 AND 10
+             AND PATINDEX(N'%[^0-9]%', LTRIM(RTRIM(src.source_key))) = 0
+              THEN CAST(LTRIM(RTRIM(src.source_key)) AS INT)
+            ELSE NULL
+          END AS group_id,
+          src.source_key,
+          a.faculty_id
+        FROM desired d
+        JOIN ${MSU_SCHED}.AudienceSource src ON src.audience_id = d.audience_id
+        JOIN ${MSU_SCHED}.Audience a ON a.id = d.audience_id
+        WHERE src.source_system = N'newstud'
+          AND src.source_entity = N'group'
+      ),
+      source_groups AS (
+        SELECT
+          sgk.audience_id,
+          sgk.group_id,
+          COALESCE(gs.Group_Name, sgk.source_key) AS group_name,
+          CAST(NULL AS INT) AS student_count
+        FROM source_group_keys sgk
+        LEFT JOIN dbo.Group_Stud gs
+          ON gs.PrK_Group_Stud = sgk.group_id
+         AND (gs.Nfirm = sgk.faculty_id OR sgk.faculty_id IS NULL)
+        WHERE sgk.group_id IS NOT NULL
+      ),
+      all_groups AS (
+        SELECT * FROM direct_groups
+        UNION ALL
+        SELECT * FROM child_groups
+        UNION ALL
+        SELECT * FROM source_groups
+      )
+      SELECT
+        audience_id,
+        group_id,
+        group_name,
+        MAX(student_count) AS student_count
+      FROM all_groups
+      GROUP BY audience_id, group_id, group_name
+      ORDER BY audience_id, group_name
+    `).finally(() => logCompatibleAudiencesTiming('groups batch SQL', groupsStartedAt))
+
+    const sourcesStartedAt = performance.now()
+    const sourcesPromise = pool.request().query(`
+      WITH desired(audience_id) AS (
+        SELECT audience_id FROM (VALUES ${desiredValues}) AS ids(audience_id)
+      )
+      SELECT
+        src.id,
+        src.audience_id,
+        src.source_system,
+        src.source_entity,
+        src.source_key,
+        src.last_sync_at,
+        src.sync_hash
+      FROM ${MSU_SCHED}.AudienceSource src
+      JOIN desired d ON d.audience_id = src.audience_id
+      ORDER BY src.audience_id, src.id
+    `).finally(() => logCompatibleAudiencesTiming('sources batch SQL', sourcesStartedAt))
+
+    const countsStartedAt = performance.now()
+    const countsPromise = pool.request().query(`
+      WITH desired(audience_id) AS (
+        SELECT audience_id FROM (VALUES ${desiredValues}) AS ids(audience_id)
+      ),
+      all_members AS (
+        SELECT
+          d.audience_id,
+          am.student_id
+        FROM desired d
+        JOIN ${MSU_SCHED}.AudienceMember am ON am.audience_id = d.audience_id
+
+        UNION ALL
+
+        SELECT
+          d.audience_id,
+          am.student_id
+        FROM desired d
+        JOIN ${MSU_SCHED}.AudiencePart ap ON ap.parent_audience_id = d.audience_id
+        JOIN ${MSU_SCHED}.AudienceMember am ON am.audience_id = ap.child_audience_id
+      )
+      SELECT
+        d.audience_id,
+        COUNT(DISTINCT members.student_id) AS member_count
+      FROM desired d
+      LEFT JOIN all_members members ON members.audience_id = d.audience_id
+      GROUP BY d.audience_id
+    `).finally(() => logCompatibleAudiencesTiming('counts batch SQL', countsStartedAt))
+
+    const [groupsResult, sourcesResult, countsResult] = await Promise.all([
+      groupsPromise,
+      sourcesPromise,
+      countsPromise
+    ])
+
+    const mappingStartedAt = performance.now()
+    const groupsByAudienceId = new Map<number, AudienceGroupBinding[]>()
+    for (const row of groupsResult.recordset || []) {
+      const audienceId = Number(row.audience_id)
+      const groupId = Number(row.group_id)
+      const groupName = String(row.group_name ?? '').trim()
+      if (!Number.isFinite(audienceId) || !Number.isFinite(groupId) || groupId <= 0 || !groupName) continue
+
+      const groups = groupsByAudienceId.get(audienceId) ?? []
+      groups.push({
+        groupId,
+        groupName,
+        studentCount: row.student_count == null ? null : Number(row.student_count)
+      })
+      groupsByAudienceId.set(audienceId, groups)
+    }
+
+    const sourcesByAudienceId = new Map<number, AudienceSourceSummary[]>()
+    for (const row of sourcesResult.recordset || []) {
+      const audienceId = Number(row.audience_id)
+      if (!Number.isFinite(audienceId) || audienceId <= 0) continue
+
+      const sources = sourcesByAudienceId.get(audienceId) ?? []
+      sources.push({
+        id: Number(row.id),
+        audienceId,
+        sourceSystem: String(row.source_system ?? '').trim(),
+        sourceEntity: String(row.source_entity ?? '').trim(),
+        sourceKey: String(row.source_key ?? '').trim(),
+        lastSyncAt: toIsoDateTime(row.last_sync_at),
+        syncHash: typeof row.sync_hash === 'string' && row.sync_hash.trim() ? row.sync_hash.trim() : null
+      })
+      sourcesByAudienceId.set(audienceId, sources)
+    }
+
+    const memberCountByAudienceId = new Map<number, number>()
+    for (const row of countsResult.recordset || []) {
+      const audienceId = Number(row.audience_id)
+      const memberCount = Number(row.member_count)
+      if (Number.isFinite(audienceId) && audienceId > 0) {
+        memberCountByAudienceId.set(audienceId, Number.isFinite(memberCount) ? memberCount : 0)
+      }
+    }
+
+    const items = rows.map((row: any) => mapAudienceSummaryFromBatch(
+      row,
+      groupsByAudienceId,
+      sourcesByAudienceId,
+      memberCountByAudienceId
+    ))
+    logCompatibleAudiencesTiming('mapping', mappingStartedAt, { count: items.length })
+    return items
+  } finally {
+    logCompatibleAudiencesTiming('total', totalStartedAt)
   }
-  if (selectedAudience) {
-    merged.set(selectedAudience.id, selectedAudience)
-  }
-
-  const allItems = Array.from(merged.values())
-  if (includeAllFaculty) {
-    return allItems.sort((left, right) => left.name.localeCompare(right.name, 'ru'))
-  }
-
-  return allItems
-    .filter((audience) => {
-      if (audience.id === selectedAudienceId) return true
-      if (planId && audience.educPlanId !== planId) return false
-      if (subPlanId && audience.subPlanId !== subPlanId) return false
-      if (yearEnter && audience.yearEnter !== yearEnter) return false
-      if (numTerm && audience.numTerm !== numTerm) return false
-      if (subjectId && audience.subjectId && audience.subjectId !== subjectId) return false
-      return true
-    })
-    .sort((left, right) => left.name.localeCompare(right.name, 'ru'))
 }
 
 export async function getAudienceById(audienceId: number): Promise<AudienceDetail | null> {
@@ -1854,6 +2072,71 @@ function splitKindLabel(kind: AudienceSplitKind): string {
     default:
       return 'Расписочный состав'
   }
+}
+
+function mapAudienceSummaryFromBatch(
+  row: any,
+  groupsByAudienceId: Map<number, AudienceGroupBinding[]>,
+  sourcesByAudienceId: Map<number, AudienceSourceSummary[]>,
+  memberCountByAudienceId: Map<number, number>
+): AudienceSummary {
+  const id = Number(row.id)
+  const groups = groupsByAudienceId.get(id) ?? []
+  const sources = sourcesByAudienceId.get(id) ?? []
+  const actualMemberCount = memberCountByAudienceId.get(id) ?? 0
+  const expectedCount = normalizeExpectedCount(row.expected_count)
+  const effectiveMemberCount = actualMemberCount > 0 ? actualMemberCount : (expectedCount ?? 0)
+  const sourceGroup = groups[0] ?? null
+  const sourceSystem = typeof row.source_system === 'string' && row.source_system.trim() ? row.source_system.trim() : null
+  const comment = typeof row.comment === 'string' && row.comment.trim() ? row.comment.trim() : null
+
+  return {
+    id,
+    name: String(row.name ?? '').trim(),
+    shortName: typeof row.short_name === 'string' && row.short_name.trim() ? row.short_name.trim() : null,
+    code: typeof row.code === 'string' && row.code.trim() ? row.code.trim() : null,
+    type: normalizeAudienceType(row.audience_type),
+    facultyId: row.faculty_id == null ? null : Number(row.faculty_id),
+    courseNo: row.course_no == null ? null : Number(row.course_no),
+    educationFormId: row.education_form_id == null ? null : Number(row.education_form_id),
+    educationLevelId: row.education_level_id == null ? null : Number(row.education_level_id),
+    sourceSystem,
+    externalId: typeof row.external_id === 'string' && row.external_id.trim() ? row.external_id.trim() : null,
+    isActive: row.is_active == null ? true : Boolean(row.is_active),
+    validFrom: toIsoDateTime(row.valid_from),
+    validTo: toIsoDateTime(row.valid_to),
+    comment,
+    createdAt: toIsoDateTime(row.created_at),
+    updatedAt: toIsoDateTime(row.updated_at),
+    sourceGroupId: sourceGroup?.groupId ?? (row.base_group_id == null ? null : Number(row.base_group_id)),
+    sourceGroupName: sourceGroup?.groupName ?? null,
+    baseGroupId: row.base_group_id == null ? null : Number(row.base_group_id),
+    memberCount: effectiveMemberCount,
+    expectedCount,
+    actualMemberCount,
+    effectiveMemberCount,
+    scopeType: normalizeScopeType(row.scope_type),
+    timetableId: normalizeOptionalId(row.timetable_id),
+    educPlanId: normalizeOptionalId(row.educplan_id),
+    subPlanId: normalizeOptionalId(row.subplan_id),
+    subjectId: normalizeOptionalId(row.subject_id),
+    numTerm: normalizeOptionalId(row.num_term),
+    yearEnter: normalizeOptionalId(row.year_enter),
+    parentAudienceId: normalizeOptionalId(row.parent_audience_id),
+    groups,
+    sources,
+    note: comment,
+    isSystem: sourceSystem != null && sourceSystem !== 'manual'
+  }
+}
+
+function logCompatibleAudiencesTiming(stage: string, startedAt: number, details?: Record<string, unknown>): void {
+  if (process.env.NODE_ENV !== 'development') return
+
+  console.log(
+    `[listCompatibleAudiencesForSeries] ${stage}: ${(performance.now() - startedAt).toFixed(1)} ms`,
+    details ?? ''
+  )
 }
 
 export async function createAudienceFromStudentSplit(input: CreateAudienceFromStudentSplitInput): Promise<{

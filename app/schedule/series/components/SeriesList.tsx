@@ -179,26 +179,16 @@ function getPlanLoadTotalHours(item: PlanLoadSummary): number {
 
 function getPlannedLoadCoverage(item: PlannedLoadWithSeriesItem): string {
   if (item.seriesCount <= 0) return '—'
+  if (item.coveragePercent == null) return 'не рассчитано'
 
-  const expectedStudents = Number(item.studentCount)
-  const coveredStudents = Number(item.coveredStudentsCount)
-  if (!Number.isFinite(coveredStudents) || coveredStudents <= 0) return '0'
+  const coveragePercent = Number(item.coveragePercent)
+  return Number.isFinite(coveragePercent) ? `${Math.min(100, Math.max(0, coveragePercent))}%` : 'не рассчитано'
+}
 
-  const planHours = getPlanLoadTotalHours(item)
-  const coveredHours = item.series.reduce((sum, seriesItem) => {
-    const plannedHours = Number(seriesItem.plannedHours)
-    return sum + (Number.isFinite(plannedHours) && plannedHours > 0 ? plannedHours : 0)
-  }, 0)
+const studentHoursFormatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
 
-  if (!Number.isFinite(planHours) || planHours <= 0 || !Number.isFinite(expectedStudents) || expectedStudents <= 0) {
-    return 'не рассчитано'
-  }
-
-  const hoursRatio = coveredHours / planHours
-  const studentsRatio = coveredStudents / expectedStudents
-  const coveragePercent = Math.min(100, Math.round(Math.min(hoursRatio, studentsRatio) * 100))
-
-  return `${Math.max(0, coveragePercent)}%`
+function formatStudentHours(value: number): string {
+  return studentHoursFormatter.format(Math.max(0, Math.round(value)))
 }
 
 function getKursStorageKey(timetableId: number): string {
@@ -238,6 +228,8 @@ export default function SeriesList() {
   const [timetables, setTimetables] = useState<TimetableListItem[]>([])
   const [selectedTimetableId, setSelectedTimetableId] = useState<number | null>(null)
   const [isTimetablesLoading, setIsTimetablesLoading] = useState(false)
+  const [hasTimetablesLoaded, setHasTimetablesLoaded] = useState(false)
+  const [loadedPageDataKey, setLoadedPageDataKey] = useState<string | null>(null)
 
   const [educPlanName, setEducPlanName] = useState<string | null>(null)
   const [isEducPlanLoading, setIsEducPlanLoading] = useState(false)
@@ -246,6 +238,24 @@ export default function SeriesList() {
   const educStages = EDUC_STAGE_OPTIONS
   const [selectedEducStageId, setSelectedEducStageId] = useState(1)
   const [expandedLoadKeys, setExpandedLoadKeys] = useState<Set<string>>(() => new Set())
+  const pageDataKey = selectedFacultyId
+    && selectedTimetableId
+    && seriesCtx.educPlanId
+    && seriesCtx.academicYearStart
+    && seriesCtx.kurs
+    && seriesCtx.semestr
+    ? JSON.stringify([
+        selectedFacultyId,
+        selectedTimetableId,
+        seriesCtx.educPlanId,
+        seriesCtx.subPlanId,
+        seriesCtx.academicYearStart,
+        seriesCtx.kurs,
+        seriesCtx.semestr,
+        seriesCtx.formEducId,
+        seriesCtx.typeBusinessId
+      ])
+    : null
 
   useEffect(() => {
     const faculty = loadFacultyFromSession()
@@ -257,6 +267,7 @@ export default function SeriesList() {
     if (!selectedFacultyId) {
       setTimetables([])
       setIsTimetablesLoading(false)
+      setHasTimetablesLoaded(false)
       return
     }
 
@@ -269,6 +280,7 @@ export default function SeriesList() {
     }
 
     setIsTimetablesLoading(true)
+    setHasTimetablesLoaded(false)
     getTimetablesByFaculty(selectedFacultyId)
       .then((items) => {
         if (isCancelled) return
@@ -284,6 +296,7 @@ export default function SeriesList() {
       .finally(() => {
         if (!isCancelled) {
           setIsTimetablesLoading(false)
+          setHasTimetablesLoaded(true)
         }
       })
 
@@ -337,6 +350,7 @@ export default function SeriesList() {
 
   useEffect(() => {
     if (
+      !pageDataKey ||
       !selectedFacultyId ||
       !selectedTimetableId ||
       !seriesCtx.educPlanId ||
@@ -351,10 +365,12 @@ export default function SeriesList() {
       setSubPlanNumber(null)
       setIsSeriesLoading(false)
       setIsPlanLoadsLoading(false)
+      setLoadedPageDataKey(null)
       return
     }
 
     let isCancelled = false
+    const requestKey = pageDataKey
 
     if (process.env.NODE_ENV === 'development') {
       console.log('[SeriesList] load page data', {
@@ -389,6 +405,7 @@ export default function SeriesList() {
         setPlannedLoads(data.plannedLoads ?? [])
         setSubPlanStudentCount(data.subPlanSummary?.studentCount ?? null)
         setSubPlanNumber(data.subPlanSummary?.subPlanNumber ?? null)
+        setLoadedPageDataKey(requestKey)
       })
       .catch((error) => {
         if (isCancelled) return
@@ -398,6 +415,7 @@ export default function SeriesList() {
         setPlannedLoads([])
         setSubPlanStudentCount(null)
         setSubPlanNumber(null)
+        setLoadedPageDataKey(requestKey)
       })
       .finally(() => {
         if (!isCancelled) {
@@ -418,7 +436,8 @@ export default function SeriesList() {
     seriesCtx.kurs,
     seriesCtx.semestr,
     seriesCtx.subPlanId,
-    seriesCtx.typeBusinessId
+    seriesCtx.typeBusinessId,
+    pageDataKey
   ])
 
   const openSeriesEditorForLoad = (load: PlannedLoadWithSeriesItem) => {
@@ -486,7 +505,15 @@ export default function SeriesList() {
     ? timetables.find((item) => item.id === selectedTimetableId) ?? null
     : null
 
-  const timetableTitle = isTimetablesLoading
+  const isPageLoading =
+    !hasTimetablesLoaded ||
+    isTimetablesLoading ||
+    (timetables.length > 0 && !activeTimetable) ||
+    (pageDataKey !== null && loadedPageDataKey !== pageDataKey) ||
+    isSeriesLoading ||
+    isPlanLoadsLoading
+
+  const timetableTitle = isPageLoading
     ? 'Загрузка расписания...'
     : activeTimetable?.name || 'Расписание не найдено'
 
@@ -522,29 +549,39 @@ export default function SeriesList() {
     return map
   }, new Map<string, number>())
 
-  const planTotalHoursByKey = planLoads.reduce((map, item) => {
-    const key = makePlanLoadKey(item.subjectId, item.subjectName, item.classTypeId)
-    map.set(key, getPlanLoadTotalHours(item))
-    return map
-  }, new Map<string, number>())
   const totalPlanHours = planLoads.reduce((sum, item) => sum + getPlanLoadTotalHours(item), 0)
   const totalActualHours = planLoads.reduce((sum, item) => {
     const key = makePlanLoadKey(item.subjectId, item.subjectName, item.classTypeId)
     const actual = seriesActualByPlanKey.get(key) ?? 0
     return sum + Math.min(getPlanLoadTotalHours(item), actual)
   }, 0)
-  const coveredPlanItems = planLoads.reduce((sum, item) => {
-    const key = makePlanLoadKey(item.subjectId, item.subjectName, item.classTypeId)
-    return sum + ((seriesActualByPlanKey.get(key) ?? 0) > 0 ? 1 : 0)
+  const coveredPlanItems = plannedLoads.reduce((sum, item) => {
+    const coveredStudentHours = Number(item.coveredStudentHours)
+    return sum + (Number.isFinite(coveredStudentHours) && coveredStudentHours > 0 ? 1 : 0)
   }, 0)
-  const fillPercent = totalPlanHours > 0 ? Math.round((totalActualHours / totalPlanHours) * 100) : null
+  const totalPlannedStudentHours = plannedLoads.reduce((sum, item) => {
+    const value = Number(item.plannedStudentHours)
+    return sum + (Number.isFinite(value) && value > 0 ? value : 0)
+  }, 0)
+  const totalCoveredStudentHours = plannedLoads.reduce((sum, item) => {
+    const value = Number(item.coveredStudentHours)
+    return sum + (Number.isFinite(value) && value > 0 ? value : 0)
+  }, 0)
+  const fillPercent = totalPlannedStudentHours > 0
+    ? Math.min(100, Math.max(0, Math.round((totalCoveredStudentHours / totalPlannedStudentHours) * 100)))
+    : null
   const fillBarPercent = fillPercent == null ? 0 : Math.max(0, Math.min(100, fillPercent))
   const fillLabel =
-    isPlanLoadsLoading
-      ? 'загрузка плана…'
+    isPageLoading
+      ? 'загрузка…'
       : fillPercent == null
         ? 'нет данных по плану'
-        : `${formatHours(totalActualHours)} / ${formatHours(totalPlanHours)} ч (${fillPercent}%)`
+        : `${fillPercent}%`
+  const coverageTooltip = !isPageLoading && fillPercent != null
+    ? `${formatStudentHours(totalCoveredStudentHours)} из ${formatStudentHours(totalPlannedStudentHours)} студенто-часов · плановый объём: ${formatHours(totalActualHours)} / ${formatHours(totalPlanHours)} ч · позиций: ${coveredPlanItems}/${plannedLoads.length} · серий: ${series.length}`
+    : isPageLoading
+      ? 'Расчёт покрытия нагрузки выполняется'
+      : 'Нет данных для расчёта покрытия нагрузки'
 
         const isTheoryStage = selectedEducStageId === 1
 
@@ -654,14 +691,15 @@ export default function SeriesList() {
               </div>
             </div>
           </div>
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[#e2e8f0] pt-3">
+          <div
+            className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[#e2e8f0] pt-3"
+            title={coverageTooltip}
+            aria-label={coverageTooltip}
+          >
             <div className="flex min-w-[280px] flex-1 flex-wrap items-center gap-3">
               <div>
-                <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Заполнение</span>
+                <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Покрытие нагрузки</span>
                 <span className="text-sm font-semibold text-[#020817]">{fillLabel}</span>
-                <span className="ml-2 text-xs text-[#64748b]">
-                  позиций: {coveredPlanItems}/{planLoads.length} · серий: {series.length}
-                </span>
               </div>
               <div className="h-2 w-full max-w-[220px] overflow-hidden rounded-full bg-[#e2e8f0]">
                 <div className="h-full rounded-full bg-[#3b7fb3]" style={{ width: `${fillBarPercent}%` }} />
@@ -685,10 +723,10 @@ export default function SeriesList() {
           </div>
         ) : (
         <div className="overflow-hidden rounded-lg border border-[#e2e8f0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
-          {isTimetablesLoading ? (
+          {isPageLoading ? (
             <div className="text-center py-12">
               <div className="mx-auto mb-3 h-10 w-10 animate-spin rounded-full border-2 border-[#dbeafe] border-b-[#3b7fb3]"></div>
-              <p className="text-[#64748b]">Загрузка расписаний...</p>
+              <p className="text-[#64748b]">Загрузка данных...</p>
             </div>
           ) : !selectedTimetableId ? (
             <div className="text-center py-12">
@@ -697,11 +735,6 @@ export default function SeriesList() {
               <p className="text-[#64748b]">
                 Для факультета "{selectedFaculty.name}" не найдено расписаний. Добавьте расписание, чтобы продолжить работу с сериями.
               </p>
-            </div>
-          ) : isSeriesLoading || isPlanLoadsLoading ? (
-            <div className="text-center py-12">
-              <div className="mx-auto mb-3 h-10 w-10 animate-spin rounded-full border-2 border-[#dbeafe] border-b-[#3b7fb3]"></div>
-              <p className="text-[#64748b]">Загрузка плановых нагрузок...</p>
             </div>
           ) : plannedLoads.length === 0 ? (
             <div className="text-center py-12">
