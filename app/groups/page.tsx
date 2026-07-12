@@ -319,7 +319,7 @@ export default function GroupsPage() {
   return (
     <AppShell mainClassName="px-6 py-6">
       <section className="mb-4 rounded-lg border border-[var(--app-border)] bg-white/92 p-4 shadow-[var(--app-shadow-lg)]">
-        <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-[7rem_calc(3rem+4px)_7rem_9rem_9rem_minmax(20rem,1fr)]">
+        <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-[7rem_calc(3rem+5px)_7rem_9rem_9rem_minmax(20rem,1fr)]">
           <label className="text-xs font-bold uppercase tracking-wide text-[#667a96]">
             Учебный год
             <select className={`${selectClassName} mt-1`} value={academicYearStart} onChange={(event) => setAcademicYearStart(Number(event.target.value))}>
