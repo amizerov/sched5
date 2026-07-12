@@ -273,6 +273,7 @@ export default function GroupsPage() {
     setCreateSaving(true)
     try {
       const created = await saveAudienceAction({
+        allowEmpty: true,
         name,
         shortName: name,
         type: 'virtual',

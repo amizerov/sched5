@@ -1528,7 +1528,7 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
   if (type === 'stream' && partAudienceIds.length === 0 && expectedCount == null) {
     throw new Error('Для потока добавьте дочерний состав или укажите ожидаемую численность')
   }
-  if (type === 'virtual' && memberIds.length === 0 && partAudienceIds.length === 0 && expectedCount == null) {
+  if (type === 'virtual' && normalizedAudienceId == null && !input.allowEmpty && memberIds.length === 0 && partAudienceIds.length === 0 && expectedCount == null) {
     throw new Error('Для произвольного состава добавьте студентов, дочерний состав или ожидаемую численность')
   }
 

@@ -239,6 +239,7 @@ export interface CreateSmallAudienceFromStudentsInput {
 
 export interface AudienceUpsertInput {
   id?: number | null
+  allowEmpty?: boolean
   name: string
   shortName?: string | null
   code?: string | null
