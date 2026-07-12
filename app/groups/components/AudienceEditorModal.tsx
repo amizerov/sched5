@@ -11,13 +11,17 @@ const MIN_HEIGHT = 480
 
 type AudienceEditorModalProps = {
   open: boolean
+  mode?: 'create' | 'edit'
   audienceId: number | null
+  defaultContext?: AudienceManagerProps['createContext']
   onClose: () => void
   onSaved: () => void
   onDeleted: () => void
 }
 
-export default function AudienceEditorModal({ open, audienceId, onClose, onSaved, onDeleted }: AudienceEditorModalProps) {
+type AudienceManagerProps = Parameters<typeof AudienceManager>[0]
+
+export default function AudienceEditorModal({ open, mode = 'edit', audienceId, defaultContext, onClose, onSaved, onDeleted }: AudienceEditorModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const openerRef = useRef<HTMLElement | null>(null)
   const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
@@ -62,7 +66,7 @@ export default function AudienceEditorModal({ open, audienceId, onClose, onSaved
     }
   }, [onClose, open])
 
-  if (!open || !audienceId) return null
+  if (!open || (mode === 'edit' && !audienceId)) return null
 
   return (
     <div className="fixed inset-0 z-50 bg-black/30">
@@ -78,16 +82,18 @@ export default function AudienceEditorModal({ open, audienceId, onClose, onSaved
           className="flex shrink-0 select-none items-center justify-between border-b border-[#e2e8f0] bg-[#fffdf2] px-5 py-3"
           onMouseDown={handleHeaderMouseDown}
         >
-          <h2 className="text-lg font-bold text-[#0b2b50]">Редактирование состава</h2>
+          <h2 className="text-lg font-bold text-[#0b2b50]">{mode === 'create' ? 'Новый состав слушателей' : 'Редактирование состава'}</h2>
           <button type="button" onClick={onClose} aria-label="Закрыть" className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-xl text-[#64748b] hover:bg-white">×</button>
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        <div className="min-h-0 flex-1 overflow-hidden p-4">
           <AudienceManager
-            key={audienceId}
+            key={`${mode}-${audienceId ?? 'new'}`}
             initialAudienceId={audienceId}
             mode="modal"
+            createContext={defaultContext}
             onSaved={() => { onSaved(); onClose() }}
             onDeleted={() => { onDeleted(); onClose() }}
+            onCancel={onClose}
           />
         </div>
         <ResizeHandles onResizeMouseDown={handleResizeMouseDown} />

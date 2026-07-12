@@ -125,11 +125,22 @@ function mapDetailToEditor(detail: AudienceDetail): EditorState {
 type AudienceManagerProps = {
   initialAudienceId?: number | null
   mode?: 'page' | 'modal'
+  createContext?: {
+    facultyId?: number | null
+    courseNo?: number | null
+    educationFormId?: number | null
+    educationLevelId?: number | null
+    educPlanId?: number | null
+    subPlanId?: number | null
+    numTerm?: number | null
+    yearEnter?: number | null
+  }
   onSaved?: () => void
   onDeleted?: () => void
+  onCancel?: () => void
 }
 
-export default function AudienceManager({ initialAudienceId = null, mode = 'page', onSaved, onDeleted }: AudienceManagerProps) {
+export default function AudienceManager({ initialAudienceId = null, mode = 'page', createContext, onSaved, onDeleted, onCancel }: AudienceManagerProps) {
   const isModal = mode === 'modal'
   const [facultyId, setFacultyId] = useState(0)
   const [items, setItems] = useState<AudienceSummary[]>([])
@@ -177,8 +188,10 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
 
   useEffect(() => {
     const saved = Number.parseInt(localStorage.getItem('selectedFacultyId') ?? '', 10)
-    if (Number.isFinite(saved) && saved > 0) setFacultyId(saved)
-  }, [])
+    if (createContext?.facultyId && createContext.facultyId > 0) setFacultyId(createContext.facultyId)
+    else if (Number.isFinite(saved) && saved > 0) setFacultyId(saved)
+    if (isModal && initialAudienceId == null) setEditor({ ...emptyEditor, type: 'virtual' })
+  }, [createContext?.facultyId, initialAudienceId, isModal])
 
   const loadItems = async () => {
     if (!facultyId) return
@@ -369,6 +382,14 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         shortName: editor.name,
         type: editor.type,
         facultyId,
+        courseNo: loadedDetail?.courseNo ?? createContext?.courseNo ?? null,
+        educationFormId: loadedDetail?.educationFormId ?? createContext?.educationFormId ?? null,
+        educationLevelId: loadedDetail?.educationLevelId ?? createContext?.educationLevelId ?? null,
+        educPlanId: loadedDetail?.educPlanId ?? createContext?.educPlanId ?? null,
+        subPlanId: loadedDetail?.subPlanId ?? createContext?.subPlanId ?? null,
+        numTerm: loadedDetail?.numTerm ?? createContext?.numTerm ?? null,
+        yearEnter: loadedDetail?.yearEnter ?? createContext?.yearEnter ?? null,
+        allowEmpty: editor.id == null,
         comment: editor.comment,
         expectedCount,
         isActive: editor.isActive,
@@ -444,7 +465,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         {message ? <div className="mb-4 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{message}</div> : null}
         {isModal && detailLoading ? <div className="rounded-lg border border-[#dbe4ee] bg-white py-16 text-center text-sm text-[#64748b]">Загрузка состава...</div> : null}
 
-        <div className={`${isModal && detailLoading ? 'hidden' : 'grid'} gap-5 ${isModal ? 'grid-cols-1' : 'lg:grid-cols-[360px_minmax(0,1fr)]'}`}>
+        <div className={`${isModal && detailLoading ? 'hidden' : 'grid'} gap-5 ${isModal ? 'h-full min-h-0 grid-cols-1' : 'lg:grid-cols-[360px_minmax(0,1fr)]'}`}>
           {!isModal ? <section className="overflow-hidden rounded-lg border border-[#dbe4ee] bg-white shadow-sm">
             <div className="space-y-3 border-b border-[#e2e8f0] bg-[#f8fafc] p-4">
               <input
@@ -480,7 +501,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
             </div>
           </section> : null}
 
-          <section className={`rounded-lg border border-[#dbe4ee] bg-white shadow-sm ${isModal ? 'p-4' : 'p-5'}`}>
+          <section className={`rounded-lg border border-[#dbe4ee] bg-white shadow-sm ${isModal ? 'flex h-full min-h-0 flex-col p-4' : 'p-5'}`}>
             <div className="mb-5 flex items-start justify-between gap-4">
               {isModal ? (
                 <>
@@ -523,7 +544,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
               </div>
             </div>
 
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className={isModal ? 'flex min-h-0 flex-1 flex-col gap-4' : 'grid gap-4 md:grid-cols-2'}>
               <label data-audience-name-field className="block text-sm font-medium text-[#334155]">
                 Название
                 <input
@@ -542,13 +563,13 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                   {editableTypeOptions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
                 </select>
               </label>
-              <label className="block text-sm font-medium text-[#334155] md:col-span-2">
+              <label className={`text-sm font-medium text-[#334155] md:col-span-2 ${isModal ? 'flex min-h-0 flex-1 flex-col' : 'block'}`}>
                 Описание
                 <textarea
                   value={editor.comment}
                   onChange={(event) => setEditor((current) => ({ ...current, comment: event.target.value }))}
                   rows={3}
-                  className="mt-1 w-full rounded-md border border-[#cbd5e1] px-3 py-2 text-sm font-normal outline-none focus:border-[#3b82b6] focus:ring-2 focus:ring-[#3b82b6]/25"
+                  className={`mt-1 w-full resize-none rounded-md border border-[#cbd5e1] px-3 py-2 text-sm font-normal outline-none focus:border-[#3b82b6] focus:ring-2 focus:ring-[#3b82b6]/25 ${isModal ? 'min-h-[84px] flex-1' : ''}`}
                 />
               </label>
               {(editor.type === 'stream' || editor.type === 'virtual') ? (
@@ -573,19 +594,9 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
               </label>
             </div>
 
-            {isModal && loadedDetail ? (
-              <div className="mt-4 inline-flex flex-wrap gap-x-2 gap-y-1 rounded-md bg-[#f1f5f9] px-3 py-2 text-xs text-[#64748b]">
-                <span>План ID {loadedDetail.educPlanId ?? '—'}</span>
-                <span>· Подплан ID {loadedDetail.subPlanId ?? '—'}</span>
-                <span>· {loadedDetail.courseNo ?? (loadedDetail.numTerm ? Math.ceil(loadedDetail.numTerm / 2) : '—')} курс</span>
-                <span>· семестр {loadedDetail.numTerm ?? '—'}</span>
-                {loadedDetail.updatedAt ? <span>· Изменён {new Date(loadedDetail.updatedAt).toLocaleDateString('ru-RU')}</span> : null}
-              </div>
-            ) : null}
-
             {isModal ? (
-              <div className="mt-4 flex items-end justify-between gap-4">
-                <div className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-[#dbe4ee] bg-[#f8fafc] px-4 py-3">
+              <>
+                <div className="mt-4 flex w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-[#dbe4ee] bg-[#f8fafc] px-4 py-3">
                   <div className="min-w-0">
                     <div className="text-sm font-bold text-[#0b2b50]">Участники</div>
                     <div className="mt-0.5 text-sm text-[#64748b]">{displayedActualMemberCount} студентов</div>
@@ -594,13 +605,18 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                     Участники
                   </button>
                 </div>
-                <div className="flex shrink-0 flex-nowrap gap-2">
-                  {editor.id ? <button type="button" onClick={remove} disabled={saving} className="h-11 cursor-pointer whitespace-nowrap rounded-md border border-red-200 bg-white px-4 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50">Удалить</button> : null}
-                  <button type="button" onClick={save} disabled={saving} className="h-11 cursor-pointer whitespace-nowrap rounded-md bg-[#3b7fb3] px-5 text-sm font-semibold text-white hover:bg-[#2f6f9f] disabled:opacity-50">
-                    {saving ? 'Сохранение...' : 'Сохранить'}
-                  </button>
+                <div className="mt-4 flex shrink-0 items-center justify-between gap-4">
+                  <div>
+                    {editor.id ? <button type="button" onClick={remove} disabled={saving} className="h-11 cursor-pointer whitespace-nowrap rounded-md border border-red-200 bg-white px-4 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50">Удалить</button> : null}
+                  </div>
+                  <div className="flex shrink-0 flex-nowrap gap-2">
+                    <button type="button" onClick={onCancel} disabled={saving} className="h-11 cursor-pointer whitespace-nowrap rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#334155] hover:bg-[#f8fafc] disabled:opacity-50">Отмена</button>
+                    <button type="button" onClick={save} disabled={saving} className="h-11 cursor-pointer whitespace-nowrap rounded-md bg-[#3b7fb3] px-5 text-sm font-semibold text-white hover:bg-[#2f6f9f] disabled:opacity-50">
+                      {saving ? 'Сохранение...' : 'Сохранить'}
+                    </button>
+                  </div>
                 </div>
-              </div>
+              </>
             ) : null}
 
             <div className={isModal ? (participantsOpen ? 'fixed inset-0 z-[70] bg-black/25' : 'hidden') : ''}>
@@ -745,6 +761,6 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     </>
   )
 
-  if (isModal) return <div className="[&>div:first-child]:hidden [&_[data-audience-active-field]]:hidden [&_[data-audience-editor-title]]:hidden [&_[data-audience-expected-field]]:hidden [&_[data-audience-name-field]]:hidden [&_[data-audience-type-field]]:hidden">{content}</div>
+  if (isModal) return <div className="h-full min-h-0 [&>div:first-child]:hidden [&_[data-audience-active-field]]:hidden [&_[data-audience-editor-title]]:hidden [&_[data-audience-expected-field]]:hidden [&_[data-audience-name-field]]:hidden [&_[data-audience-type-field]]:hidden">{content}</div>
   return <AppShell mainClassName="px-4 py-8">{content}</AppShell>
 }

@@ -11,7 +11,7 @@ import {
   type SubPlanRow
 } from '@/app/educplans/actions'
 import AppShell from '@/components/AppShell'
-import { deleteAudienceAction, saveAudienceAction } from '@/app/schedule/audiences/actions'
+import { deleteAudienceAction } from '@/app/schedule/audiences/actions'
 import type { AudienceRegistryItem } from '@/lib/audienceTypes'
 import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
 import { listAudienceRegistryAction } from './actions'
@@ -91,8 +91,6 @@ export default function GroupsPage() {
   const [statusFilter, setStatusFilter] = useState<'all' | 'used' | 'unused' | 'empty'>('all')
   const [query, setQuery] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
-  const [createName, setCreateName] = useState('')
-  const [createSaving, setCreateSaving] = useState(false)
   const [editingAudienceId, setEditingAudienceId] = useState<number | null>(null)
   const [registryRevision, setRegistryRevision] = useState(0)
 
@@ -267,41 +265,6 @@ export default function GroupsPage() {
     setRegistryOffset(0)
   }, [course, educLevelId, formEducId, numTerm, planId, query, statusFilter, subPlanId, yearEnter])
 
-  const handleCreate = async () => {
-    const name = createName.trim()
-    if (!name || !selectedFaculty?.id) return
-    setCreateSaving(true)
-    try {
-      const created = await saveAudienceAction({
-        allowEmpty: true,
-        name,
-        shortName: name,
-        type: 'virtual',
-        facultyId: selectedFaculty.id,
-        courseNo: course,
-        educationFormId: positiveNumber(formEducId),
-        educationLevelId: positiveNumber(educLevelId),
-        educPlanId: planId,
-        subPlanId,
-        numTerm,
-        yearEnter,
-        expectedCount: 0,
-        isActive: true,
-        sourceSystem: 'manual',
-        memberIds: [],
-        partAudienceIds: []
-      })
-      setCreateOpen(false)
-      setCreateName('')
-      setRegistryRevision((revision) => revision + 1)
-      setEditingAudienceId(created.id)
-    } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'Не удалось создать состав')
-    } finally {
-      setCreateSaving(false)
-    }
-  }
-
   const handleDelete = async (audience: AudienceRegistryItem) => {
     if (audience.usageCount > 0) {
       window.alert(`Состав используется в ${audience.usageCount} сериях. Сначала откройте редактор и проверьте связи.`)
@@ -448,35 +411,23 @@ export default function GroupsPage() {
       ) : null}
 
       <AudienceEditorModal
-        open={editingAudienceId != null}
+        open={createOpen || editingAudienceId != null}
+        mode={createOpen ? 'create' : 'edit'}
         audienceId={editingAudienceId}
-        onClose={() => setEditingAudienceId(null)}
+        defaultContext={{
+          facultyId: selectedFaculty?.id ?? null,
+          courseNo: course,
+          educationFormId: positiveNumber(formEducId),
+          educationLevelId: positiveNumber(educLevelId),
+          educPlanId: planId,
+          subPlanId,
+          numTerm,
+          yearEnter
+        }}
+        onClose={() => { setCreateOpen(false); setEditingAudienceId(null) }}
         onSaved={() => setRegistryRevision((revision) => revision + 1)}
         onDeleted={() => setRegistryRevision((revision) => revision + 1)}
       />
-
-      {createOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 px-4" onMouseDown={() => setCreateOpen(false)}>
-          <div className="w-full max-w-md rounded-lg border border-[#dbe4ee] bg-white shadow-xl" onMouseDown={(event) => event.stopPropagation()}>
-            <div className="border-b border-[#e2e8f0] px-5 py-4">
-              <h3 className="text-lg font-bold text-[#0b2b50]">Новый состав слушателей</h3>
-              <p className="mt-1 text-sm text-[#64748b]">Создайте пустой состав, затем наполните его в редакторе.</p>
-            </div>
-            <div className="space-y-4 px-5 py-5">
-              <label className="block text-sm font-semibold text-[#334155]">
-                Название
-                <input autoFocus value={createName} onChange={(event) => setCreateName(event.target.value)} className={`${selectClassName} mt-1 font-normal`} />
-              </label>
-            </div>
-            <div className="flex justify-end gap-3 border-t border-[#e2e8f0] bg-[#fffdf2] px-5 py-4">
-              <button type="button" onClick={() => setCreateOpen(false)} className="h-10 cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold">Отмена</button>
-              <button type="button" disabled={!createName.trim() || createSaving} onClick={() => void handleCreate()} className="h-10 cursor-pointer rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
-                {createSaving ? 'Создание...' : 'Создать и открыть'}
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
     </AppShell>
   )
 }
