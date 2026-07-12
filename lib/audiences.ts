@@ -9,6 +9,7 @@ import type {
   AudienceGroupBinding,
   AudiencePlanSuggestion,
   AudienceRegistryItem,
+  AudienceRegistryPage,
   AudienceMemberSummary,
   AudienceOption,
   AudiencePartSummary,
@@ -1062,87 +1063,130 @@ export async function listAudiences(args?: {
 export async function listAudienceRegistry(args: {
   facultyId: number
   yearEnter?: number | 'all' | 'unbound' | null
-  type?: AudienceType | 'all' | null
   query?: string | null
   educationLevelId?: number | null
   educationFormId?: number | null
-}): Promise<AudienceRegistryItem[]> {
-  if (!(await hasAudienceTables())) return []
+  educPlanId?: number | null
+  subPlanId?: number | null
+  course?: number | null
+  numTerm?: number | null
+  status?: 'all' | 'used' | 'unused' | 'empty' | null
+  limit?: number | null
+  offset?: number | null
+}): Promise<AudienceRegistryPage> {
+  const limit = Math.min(100, Math.max(1, Number(args.limit) || 50))
+  const offset = Math.max(0, Number(args.offset) || 0)
+  if (!(await hasAudienceTables())) return { items: [], totalCount: 0, limit, offset }
 
   const facultyId = normalizeOptionalId(args.facultyId)
-  if (!facultyId) return []
+  if (!facultyId) return { items: [], totalCount: 0, limit, offset }
 
   const query = String(args.query ?? '').trim().toLocaleLowerCase('ru')
   const yearEnter = args.yearEnter ?? 'all'
-  const type = args.type ?? 'all'
   const educationLevelId = normalizeOptionalId(args.educationLevelId)
   const educationFormId = normalizeOptionalId(args.educationFormId)
+  const educPlanId = normalizeOptionalId(args.educPlanId)
+  const subPlanId = normalizeOptionalId(args.subPlanId)
+  const course = normalizeOptionalId(args.course)
+  const numTerm = normalizeOptionalId(args.numTerm)
+  const status = args.status ?? 'all'
   const pool = await getDbPool()
-  const audiences = await listAudiencesFromExecutor(pool, {
-    facultyId,
-    type,
-    query: null
-  })
-
-  const usageResult = await pool.request()
+  const request = pool.request()
     .input('faculty_id', sql.Int, facultyId)
-    .query(`
+  if (yearEnter !== 'all' && yearEnter !== 'unbound' && yearEnter != null) request.input('year_enter', sql.Int, Number(yearEnter))
+  if (query) request.input('query', sql.NVarChar(200), `%${query}%`)
+  if (educationLevelId) request.input('education_level_id', sql.Int, educationLevelId)
+  if (educationFormId) request.input('education_form_id', sql.Int, educationFormId)
+  if (educPlanId) request.input('educplan_id', sql.Int, educPlanId)
+  if (subPlanId) request.input('subplan_id', sql.Int, subPlanId)
+  if (course) request.input('course_no', sql.Int, course)
+  if (numTerm) request.input('num_term', sql.Int, numTerm)
+  request.input('limit', sql.Int, limit)
+  request.input('offset', sql.Int, offset)
+
+  const result = await request.query(`
+      WITH all_members AS (
+        SELECT am.audience_id, am.student_id
+        FROM ${MSU_SCHED}.AudienceMember am
+        UNION
+        SELECT ap.parent_audience_id, am.student_id
+        FROM ${MSU_SCHED}.AudiencePart ap
+        JOIN ${MSU_SCHED}.AudienceMember am ON am.audience_id = ap.child_audience_id
+      ),
+      member_counts AS (
+        SELECT audience_id, COUNT(DISTINCT student_id) AS member_count
+        FROM all_members
+        GROUP BY audience_id
+      ),
+      series_counts AS (
+        SELECT xsa.audience_id, COUNT(DISTINCT xsa.series_id) AS usage_count
+        FROM ${SERIES_AUDIENCE_TABLE} xsa
+        GROUP BY xsa.audience_id
+      )
       SELECT
-        a.id AS audience_id,
-        COUNT(DISTINCT xsa.series_id) AS usage_count
+        a.id,
+        a.[Name] AS name,
+        a.[ShortName] AS short_name,
+        a.[Code] AS code,
+        a.[AudienceType] AS audience_type,
+        a.faculty_id,
+        a.course_no,
+        a.education_form_id,
+        a.education_level_id,
+        a.base_group_id,
+        a.expected_count,
+        a.scope_type,
+        a.timetable_id,
+        a.educplan_id,
+        a.subplan_id,
+        a.subject_id,
+        a.num_term,
+        a.year_enter,
+        a.parent_audience_id,
+        a.source_system,
+        a.external_id,
+        a.is_active,
+        a.valid_from,
+        a.valid_to,
+        a.[Comment] AS comment,
+        a.created_at,
+        a.updated_at,
+        COALESCE(mc.member_count, 0) AS actual_member_count,
+        COALESCE(sc.usage_count, 0) AS usage_count,
+        COUNT(*) OVER() AS total_count
       FROM ${MSU_SCHED}.Audience a
-      LEFT JOIN ${SERIES_AUDIENCE_TABLE} xsa ON xsa.audience_id = a.id
+      LEFT JOIN member_counts mc ON mc.audience_id = a.id
+      LEFT JOIN series_counts sc ON sc.audience_id = a.id
       WHERE a.faculty_id = @faculty_id
-      GROUP BY a.id
+        ${yearEnter === 'unbound' ? 'AND a.year_enter IS NULL' : yearEnter !== 'all' && yearEnter != null ? 'AND a.year_enter = @year_enter' : ''}
+        ${query ? 'AND LOWER(a.[Name]) LIKE @query' : ''}
+        ${educationLevelId ? 'AND (a.education_level_id IS NULL OR a.education_level_id = @education_level_id)' : ''}
+        ${educationFormId ? 'AND (a.education_form_id IS NULL OR a.education_form_id = @education_form_id)' : ''}
+        ${educPlanId ? 'AND a.educplan_id = @educplan_id' : ''}
+        ${subPlanId ? 'AND a.subplan_id = @subplan_id' : ''}
+        ${course ? 'AND (a.course_no = @course_no OR (a.course_no IS NULL AND CEILING(a.num_term / 2.0) = @course_no))' : ''}
+        ${numTerm ? 'AND a.num_term = @num_term' : ''}
+        AND COALESCE(a.is_active, 1) = 1
+        ${status === 'used' ? 'AND COALESCE(sc.usage_count, 0) > 0' : ''}
+        ${status === 'unused' ? 'AND COALESCE(sc.usage_count, 0) = 0' : ''}
+        ${status === 'empty' ? 'AND COALESCE(mc.member_count, 0) = 0' : ''}
+      ORDER BY COALESCE(sc.usage_count, 0) DESC, a.[Name]
+      OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY
     `)
 
-  const usageByAudienceId = new Map<number, number>(
-    (usageResult.recordset || []).map((row: any) => [
-      Number(row.audience_id),
-      Number(row.usage_count) || 0
-    ])
-  )
-
-  return audiences
-    .filter((audience) => audience.isActive)
-    .filter((audience) => {
-      if (yearEnter === 'unbound') return audience.yearEnter == null
-      if (yearEnter !== 'all' && yearEnter != null) return audience.yearEnter === Number(yearEnter)
-      return true
-    })
-    .filter((audience) => {
-      if (educationLevelId && audience.educationLevelId && audience.educationLevelId !== educationLevelId) return false
-      if (educationFormId && audience.educationFormId && audience.educationFormId !== educationFormId) return false
-      return true
-    })
-    .filter((audience) => {
-      if (!query) return true
-      const sourceGroups = audience.groups.map((group) => group.groupName).join(' ')
-      const haystack = [
-        audience.name,
-        audience.shortName,
-        audience.code,
-        audience.comment,
-        audience.note,
-        audience.sourceGroupName,
-        sourceGroups,
-        ...audience.sources.map((source) => source.sourceKey)
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLocaleLowerCase('ru')
-
-      return haystack.includes(query)
-    })
-    .map((audience) => ({
-      ...audience,
-      usageCount: usageByAudienceId.get(audience.id) ?? 0
-    }))
-    .sort((left, right) => {
-      const usageDelta = right.usageCount - left.usageCount
-      if (usageDelta !== 0) return usageDelta
-      return left.name.localeCompare(right.name, 'ru')
-    })
+  const emptyGroups = new Map<number, AudienceGroupBinding[]>()
+  const emptySources = new Map<number, AudienceSourceSummary[]>()
+  const rows = result.recordset || []
+  const items = rows.map((row: any) => ({
+    ...mapAudienceSummaryFromBatch(
+      row,
+      emptyGroups,
+      emptySources,
+      new Map([[Number(row.id), Number(row.actual_member_count) || 0]])
+    ),
+    usageCount: Number(row.usage_count) || 0
+  }))
+  return { items, totalCount: Number(rows[0]?.total_count) || 0, limit, offset }
 }
 
 export async function listAudienceRegistryYears(facultyId: number): Promise<number[]> {
@@ -1189,7 +1233,6 @@ export async function listCompatibleAudiencesForSeries(args: {
     const subPlanId = normalizeOptionalId(args.subPlanId)
     const yearEnter = normalizeOptionalId(args.yearEnter)
     const numTerm = normalizeOptionalId(args.numTerm)
-    const subjectId = normalizeOptionalId(args.subjectId)
     const selectedAudienceId = normalizeOptionalId(args.selectedAudienceId)
     const includeAllFaculty = Boolean(args.includeAllFaculty)
     const pool = await getDbPool()
@@ -1200,7 +1243,6 @@ export async function listCompatibleAudiencesForSeries(args: {
       if (subPlanId) compatibilityFilters.push('a.subplan_id = @subplan_id')
       if (yearEnter) compatibilityFilters.push('a.year_enter = @year_enter')
       if (numTerm) compatibilityFilters.push('a.num_term = @num_term')
-      if (subjectId) compatibilityFilters.push('(a.subject_id IS NULL OR a.subject_id = @subject_id)')
     }
 
     const mainStartedAt = performance.now()
@@ -1209,7 +1251,6 @@ export async function listCompatibleAudiencesForSeries(args: {
     if (subPlanId) mainRequest.input('subplan_id', sql.Int, subPlanId)
     if (yearEnter) mainRequest.input('year_enter', sql.Int, yearEnter)
     if (numTerm) mainRequest.input('num_term', sql.Int, numTerm)
-    if (subjectId) mainRequest.input('subject_id', sql.Int, subjectId)
     if (selectedAudienceId) mainRequest.input('selected_audience_id', sql.Int, selectedAudienceId)
 
     const mainResult = await mainRequest.query(`
@@ -1642,9 +1683,29 @@ export async function deleteAudience(audienceId: number): Promise<void> {
   if (!Number.isFinite(normalizedId) || normalizedId <= 0) return
 
   const pool = await getDbPool()
-  await pool.request()
-    .input('audience_id', sql.Int, normalizedId)
-    .query(`DELETE FROM ${MSU_SCHED}.Audience WHERE id = @audience_id`)
+  const transaction = new sql.Transaction(pool)
+  await transaction.begin()
+  try {
+    const usageResult = await transaction.request()
+      .input('audience_id', sql.Int, normalizedId)
+      .query(`
+        SELECT COUNT(DISTINCT series_id) AS usage_count
+        FROM ${SERIES_AUDIENCE_TABLE} WITH (UPDLOCK, HOLDLOCK)
+        WHERE audience_id = @audience_id
+      `)
+    const usageCount = Number(usageResult.recordset?.[0]?.usage_count) || 0
+    if (usageCount > 0) {
+      throw new Error(`Состав используется в ${usageCount} сериях занятий и не может быть удалён`)
+    }
+
+    await transaction.request()
+      .input('audience_id', sql.Int, normalizedId)
+      .query(`DELETE FROM ${MSU_SCHED}.Audience WHERE id = @audience_id`)
+    await transaction.commit()
+  } catch (error) {
+    await transaction.rollback()
+    throw error
+  }
 }
 
 export async function ensureGroupAudience(args: {
@@ -2013,7 +2074,7 @@ export async function createAudienceFromSourceGroups(input: CreateAudienceFromSo
   const numTerm = normalizeOptionalId(input.numTerm)
   const subjectId = normalizeOptionalId(input.subjectId)
   const timetableId = normalizeOptionalId(input.timetableId)
-  const scopeType = input.scopeType ?? (subjectId ? 'subject' : 'plan')
+  const scopeType = input.scopeType ?? 'plan'
   const audienceContext = { planId, subPlanId, yearEnter, numTerm, subjectId }
   const existingId = await findAudienceByExactSourceGroups(facultyId, groupIds, audienceContext)
 
@@ -2171,7 +2232,7 @@ export async function createAudienceFromStudentSplit(input: CreateAudienceFromSt
   const numTerm = normalizeOptionalId(input.numTerm)
   const subjectId = normalizeOptionalId(input.subjectId)
   const timetableId = normalizeOptionalId(input.timetableId)
-  const scopeType = input.scopeType ?? (subjectId ? 'subject' : 'plan')
+  const scopeType = input.scopeType ?? 'plan'
   const subjectName = String(input.subjectName ?? '').trim()
   const parentName = String(input.name ?? '').trim()
     || (subjectName ? `${subjectName}: поток` : `Расписочный поток ${yearEnter ?? ''}`.trim())
@@ -2273,7 +2334,7 @@ export async function createSmallAudienceFromStudents(input: CreateSmallAudience
   const numTerm = normalizeOptionalId(input.numTerm)
   const subjectId = normalizeOptionalId(input.subjectId)
   const timetableId = normalizeOptionalId(input.timetableId)
-  const scopeType = input.scopeType ?? (subjectId ? 'subject' : 'plan')
+  const scopeType = input.scopeType ?? 'plan'
   const kindLabel = splitKindLabel(kind)
 
   return saveAudience({

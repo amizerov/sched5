@@ -45,7 +45,7 @@ function readSeriesTimetableId(): number | null {
 
 function getHeaderTitle(pathname: string): string {
   if (pathname === '/educplans' || pathname.startsWith('/educplans/')) return 'Учебные планы'
-  if (pathname === '/groups' || pathname.startsWith('/groups/')) return 'Группы студентов'
+  if (pathname === '/groups' || pathname.startsWith('/groups/')) return 'Составы слушателей'
   if (pathname === '/audfond' || pathname.startsWith('/audfond/')) return 'Аудиторный фонд'
   return 'Система управления расписанием'
 }

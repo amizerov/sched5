@@ -1,0 +1,97 @@
+'use client'
+
+import { useEffect, useRef } from 'react'
+import AudienceManager from '@/app/schedule/audiences/components/AudienceManager'
+import { ResizeHandles, useWindowChrome } from '@/components/modals/windowChrome'
+
+const DEFAULT_WIDTH = 1050
+const DEFAULT_HEIGHT = 760
+const MIN_WIDTH = 520
+const MIN_HEIGHT = 480
+
+type AudienceEditorModalProps = {
+  open: boolean
+  audienceId: number | null
+  onClose: () => void
+  onSaved: () => void
+  onDeleted: () => void
+}
+
+export default function AudienceEditorModal({ open, audienceId, onClose, onSaved, onDeleted }: AudienceEditorModalProps) {
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const openerRef = useRef<HTMLElement | null>(null)
+  const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
+    defaultState: { x: 80, y: 40, width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT },
+    minWidth: MIN_WIDTH,
+    minHeight: MIN_HEIGHT,
+    storageKey: 'audienceEditorModal'
+  })
+
+  useEffect(() => {
+    if (!open) return
+    openerRef.current = document.activeElement as HTMLElement | null
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        onClose()
+        return
+      }
+      if (event.key !== 'Tab' || !dialogRef.current) return
+      const focusable = Array.from(dialogRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+      if (!focusable.length) return
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    window.setTimeout(() => dialogRef.current?.querySelector<HTMLElement>('input, button')?.focus(), 0)
+    return () => {
+      document.body.style.overflow = previousOverflow
+      window.removeEventListener('keydown', handleKeyDown)
+      openerRef.current?.focus()
+    }
+  }, [onClose, open])
+
+  if (!open || !audienceId) return null
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/30">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Редактирование состава"
+        className="absolute flex flex-col overflow-hidden rounded-lg border border-[#dbe4ee] bg-white shadow-2xl"
+        style={windowStyle}
+      >
+        <header
+          className="flex shrink-0 select-none items-center justify-between border-b border-[#e2e8f0] bg-[#fffdf2] px-5 py-3"
+          onMouseDown={handleHeaderMouseDown}
+        >
+          <h2 className="text-lg font-bold text-[#0b2b50]">Редактирование состава</h2>
+          <button type="button" onClick={onClose} aria-label="Закрыть" className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-xl text-[#64748b] hover:bg-white">×</button>
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <AudienceManager
+            key={audienceId}
+            initialAudienceId={audienceId}
+            mode="modal"
+            onSaved={() => { onSaved(); onClose() }}
+            onDeleted={() => { onDeleted(); onClose() }}
+          />
+        </div>
+        <ResizeHandles onResizeMouseDown={handleResizeMouseDown} />
+      </div>
+    </div>
+  )
+}

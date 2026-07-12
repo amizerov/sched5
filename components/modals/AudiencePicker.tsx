@@ -21,6 +21,7 @@ import {
 
 type AudiencePickerProps = {
   isOpen: boolean
+  displayMode?: 'modal' | 'page'
   onClose: () => void
   onSelect: (audience: AudienceSummary) => void
   onSelectMany?: (audiences: AudienceSummary[]) => void
@@ -122,7 +123,6 @@ function getAudienceCompatibility(
     subPlanId?: number | null
     yearEnter?: number | null
     numTerm?: number | null
-    subjectId?: number | null
     selectedAudienceIds?: number[]
   }
 ): { compatible: boolean; label: string } {
@@ -137,7 +137,6 @@ function getAudienceCompatibility(
   if (audience.subPlanId && context.subPlanId && audience.subPlanId !== context.subPlanId) reasons.push('другой подплан')
   if (audience.yearEnter && context.yearEnter && audience.yearEnter !== context.yearEnter) reasons.push('другой год набора')
   if (audience.numTerm && context.numTerm && audience.numTerm !== context.numTerm) reasons.push('другой семестр')
-  if (audience.subjectId && context.subjectId && audience.subjectId !== context.subjectId) reasons.push('другой предмет')
 
   if (context.planId && !audience.educPlanId) missingContext.push('учебному плану')
   if (context.subPlanId && !audience.subPlanId) missingContext.push('подплану')
@@ -164,6 +163,7 @@ function getAudienceCompatibility(
 export default function AudiencePicker(props: AudiencePickerProps) {
   const {
     isOpen,
+    displayMode = 'modal',
     onClose,
     onSelect,
     onSelectMany,
@@ -195,8 +195,6 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   const [savedAudiences, setSavedAudiences] = useState<AudienceSummary[]>([])
   const [selectedSavedAudienceId, setSelectedSavedAudienceId] = useState<number | null>(null)
   const [selectedSavedAudienceIds, setSelectedSavedAudienceIds] = useState<Set<number>>(new Set())
-  const [savedSearch, setSavedSearch] = useState('')
-  const [showAllSavedAudiences, setShowAllSavedAudiences] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   const [isStudentsLoading, setIsStudentsLoading] = useState(false)
   const [isSavedLoading, setIsSavedLoading] = useState(false)
@@ -285,13 +283,15 @@ export default function AudiencePicker(props: AudiencePickerProps) {
       return
     }
 
+    if (displayMode === 'page') return
+
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose()
     }
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [isOpen, onClose])
+  }, [displayMode, isOpen, onClose])
 
   useEffect(() => {
     if (!isOpen) return
@@ -392,7 +392,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
         numTerm: numTerm ?? null,
         subjectId: subjectId ?? null,
         selectedAudienceId: primarySelectedAudienceId,
-        includeAllFaculty: showAllSavedAudiences
+        includeAllFaculty: false
       })
     }
 
@@ -404,7 +404,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
       numTerm: numTerm ?? null,
       subjectId: subjectId ?? null,
       selectedAudienceId: primarySelectedAudienceId,
-      includeAllFaculty: showAllSavedAudiences
+      includeAllFaculty: false
     })
       .then((result) => {
         if (!cancelled) {
@@ -428,7 +428,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     return () => {
       cancelled = true
     }
-  }, [activeTab, facultyId, isOpen, isTabReady, numTerm, planId, primarySelectedAudienceId, showAllSavedAudiences, subjectId, subPlanId, yearEnter])
+  }, [activeTab, facultyId, isOpen, isTabReady, numTerm, planId, primarySelectedAudienceId, subjectId, subPlanId, yearEnter])
 
   const renderGroups = useMemo(() => {
     const mergedGroups = new Map<number, SourceGroupSummary>()
@@ -475,8 +475,6 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   const defaultAudienceName = selectedRows.map((group) => group.groupName).join(' + ')
   const specialityLabel = groupsSpecialityLabel(renderGroups, isLoading)
   const renderedSavedAudiences = useMemo(() => {
-    const query = savedSearch.trim().toLocaleLowerCase('ru')
-
     return savedAudiences
       .map((audience) => ({
         audience,
@@ -485,33 +483,15 @@ export default function AudiencePicker(props: AudiencePickerProps) {
           subPlanId,
           yearEnter,
           numTerm,
-          subjectId,
           selectedAudienceIds: normalizedSelectedAudienceIds
         })
       }))
-      .filter(({ audience, compatibility }) => {
-        if (!query) return true
-
-        const haystack = [
-          audience.name,
-          audience.shortName,
-          audience.code,
-          audienceSourceGroupsLabel(audience),
-          audience.comment,
-          audience.note
-        ]
-          .filter(Boolean)
-          .join(' ')
-          .toLocaleLowerCase('ru')
-
-        return haystack.includes(query)
-      })
       .sort((left, right) => {
         const compatibleDelta = Number(right.compatibility.compatible) - Number(left.compatibility.compatible)
         if (compatibleDelta !== 0) return compatibleDelta
         return left.audience.name.localeCompare(right.audience.name, 'ru')
       })
-  }, [normalizedSelectedAudienceIds, numTerm, planId, savedAudiences, savedSearch, subjectId, subPlanId, yearEnter])
+  }, [normalizedSelectedAudienceIds, numTerm, planId, savedAudiences, subPlanId, yearEnter])
   const selectedSavedAudience = savedAudiences.find((audience) => audience.id === selectedSavedAudienceId) ?? null
   const selectedSavedAudiences = useMemo(
     () => savedAudiences.filter((audience) => selectedSavedAudienceIds.has(audience.id)),
@@ -634,7 +614,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
         numTerm: numTerm ?? null,
         subjectId: subjectId ?? null,
         timetableId: timetableId ?? null,
-        scopeType: subjectId ? 'subject' : 'plan',
+        scopeType: 'plan',
         groups: selectedRows.map((group) => ({
           groupId: group.groupId,
           groupName: group.groupName,
@@ -668,7 +648,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
         subjectId: subjectId ?? null,
         timetableId: timetableId ?? null,
         subjectName: subjectName ?? null,
-        scopeType: subjectId ? 'subject' : 'plan',
+        scopeType: 'plan',
         buckets: splitPreview.map((bucket) => ({
           name: bucket.name,
           kind: splitKind,
@@ -707,7 +687,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
         subjectId: subjectId ?? null,
         timetableId: timetableId ?? null,
         subjectName: subjectName ?? null,
-        scopeType: subjectId ? 'subject' : 'plan',
+        scopeType: 'plan',
         memberIds: sortedStudents.map((student) => student.studentId)
       })
 
@@ -722,14 +702,18 @@ export default function AudiencePicker(props: AudiencePickerProps) {
 
   if (!isOpen) return null
 
+  const isPageMode = displayMode === 'page'
+
   return (
-    <div className="fixed inset-0 z-50">
-      <div className="absolute inset-0 bg-black/25" onClick={onClose} />
+    <div className={isPageMode ? 'relative min-h-[720px]' : 'fixed inset-0 z-50'}>
+      {!isPageMode ? <div className="absolute inset-0 bg-black/25" onClick={onClose} /> : null}
       <div
-        className={`${oneCWindowClassName} absolute z-10 flex flex-col overflow-hidden`}
-        style={windowStyle}
+        className={isPageMode
+          ? 'relative flex h-[calc(100vh-210px)] min-h-[720px] w-full flex-col overflow-hidden rounded-lg border border-[#dbe4ee] bg-white shadow-[var(--app-shadow-lg)]'
+          : `${oneCWindowClassName} absolute z-10 flex flex-col overflow-hidden`}
+        style={isPageMode ? undefined : windowStyle}
       >
-        <div
+        {!isPageMode ? <div
           className={`${oneCHeaderClassName} flex items-start justify-between gap-4 px-5 py-4`}
           onMouseDown={handleHeaderMouseDown}
         >
@@ -757,7 +741,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
           >
             ×
           </button>
-        </div>
+        </div> : null}
 
         {!hasContext ? (
           <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-[#64748b]">
@@ -1035,24 +1019,6 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                 </>
               ) : (
                 <div className="flex min-h-0 flex-1 flex-col">
-                  <div className="mb-3 flex flex-wrap items-center gap-3">
-                    <input
-                      value={savedSearch}
-                      onChange={(event) => setSavedSearch(event.target.value)}
-                      placeholder="Поиск состава"
-                      className="h-10 min-w-64 flex-1 rounded-md border border-[#cbd5e1] bg-white px-3 text-sm text-[#020817] shadow-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
-                    />
-                    <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-[#475569]">
-                      <input
-                        type="checkbox"
-                        checked={showAllSavedAudiences}
-                        onChange={(event) => setShowAllSavedAudiences(event.target.checked)}
-                        className="cursor-pointer"
-                      />
-                      Показать все составы факультета
-                    </label>
-                  </div>
-
                   {isSavedLoading ? <div className="py-12 text-center text-sm text-[#64748b]">Загрузка сохраненных составов...</div> : null}
                   {!isSavedLoading && renderedSavedAudiences.length === 0 ? (
                     <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-[#cbd5e1] px-6 text-center text-sm text-[#64748b]">
@@ -1106,7 +1072,6 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                                   {audience.subPlanId ? ` · подплан ID ${audience.subPlanId}` : ''}
                                   {audience.yearEnter ? ` · год набора ${audience.yearEnter}` : ''}
                                   {audience.numTerm ? ` · семестр ${audience.numTerm}` : ''}
-                                  {audience.subjectId ? ` · предмет ID ${audience.subjectId}` : ''}
                                 </div>
                                 <div className="mt-1 text-xs text-[#475569]">
                                   Исходные группы: <span className="text-[#020817]">{audienceSourceGroupsLabel(audience)}</span>
@@ -1193,7 +1158,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
             </div>
           </>
         )}
-        <ResizeHandles onResizeMouseDown={handleResizeMouseDown} />
+        {!isPageMode ? <ResizeHandles onResizeMouseDown={handleResizeMouseDown} /> : null}
       </div>
       {isNameDialogOpen ? (
         <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/20 px-4">

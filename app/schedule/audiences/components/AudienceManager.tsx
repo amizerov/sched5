@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import AppShell from '@/components/AppShell'
+import { ResizeHandles, useWindowChrome } from '@/components/modals/windowChrome'
 import {
   deleteAudienceAction,
   getAudienceDetailAction,
@@ -121,7 +122,15 @@ function mapDetailToEditor(detail: AudienceDetail): EditorState {
   }
 }
 
-export default function AudienceManager() {
+type AudienceManagerProps = {
+  initialAudienceId?: number | null
+  mode?: 'page' | 'modal'
+  onSaved?: () => void
+  onDeleted?: () => void
+}
+
+export default function AudienceManager({ initialAudienceId = null, mode = 'page', onSaved, onDeleted }: AudienceManagerProps) {
+  const isModal = mode === 'modal'
   const [facultyId, setFacultyId] = useState(0)
   const [items, setItems] = useState<AudienceSummary[]>([])
   const [allItems, setAllItems] = useState<AudienceSummary[]>([])
@@ -130,6 +139,32 @@ export default function AudienceManager() {
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [editor, setEditor] = useState<EditorState>(emptyEditor)
   const [loading, setLoading] = useState(false)
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [actualMemberCount, setActualMemberCount] = useState(0)
+  const [participantsOpen, setParticipantsOpen] = useState(false)
+  const [loadedDetail, setLoadedDetail] = useState<AudienceDetail | null>(null)
+  const {
+    windowStyle: participantsWindowStyle,
+    handleHeaderMouseDown: handleParticipantsHeaderMouseDown,
+    handleResizeMouseDown: handleParticipantsResizeMouseDown
+  } = useWindowChrome({
+    defaultState: { x: 180, y: 90, width: 900, height: 650 },
+    minWidth: 520,
+    minHeight: 400,
+    storageKey: 'audienceParticipantsModal'
+  })
+
+  useEffect(() => {
+    if (!participantsOpen) return
+    const handleParticipantsEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      setParticipantsOpen(false)
+    }
+    document.addEventListener('keydown', handleParticipantsEscape, true)
+    return () => document.removeEventListener('keydown', handleParticipantsEscape, true)
+  }, [participantsOpen])
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
@@ -166,13 +201,15 @@ export default function AudienceManager() {
   }
 
   useEffect(() => {
+    if (isModal) return
     void loadItems()
-  }, [facultyId, filterType])
+  }, [facultyId, filterType, isModal])
 
   useEffect(() => {
+    if (isModal) return
     const timeoutId = window.setTimeout(() => void loadItems(), 250)
     return () => window.clearTimeout(timeoutId)
-  }, [query])
+  }, [isModal, query])
 
   useEffect(() => {
     if (!facultyId) return
@@ -230,18 +267,41 @@ export default function AudienceManager() {
     }
     return editor.members.length
   }, [allItems, editor.baseGroup?.studentCount, editor.members.length, editor.partIds, editor.type, sourceGroupStudents.length])
+  const displayedActualMemberCount = editor.type === 'virtual' || editor.type === 'subgroup'
+    ? editor.members.length
+    : actualMemberCount
 
   const openAudience = async (id: number) => {
     setSelectedId(id)
     setMessage('')
     setError('')
-    const detail = await getAudienceDetailAction(id)
-    if (!detail) {
-      setError('Состав не найден')
-      return
+    setDetailLoading(true)
+    try {
+      const detail = await getAudienceDetailAction(id)
+      if (!detail) {
+        setError('Состав не найден')
+        return
+      }
+      setEditor(mapDetailToEditor(detail))
+      setLoadedDetail(detail)
+      setActualMemberCount(Math.max(0, Number(detail.actualMemberCount) || 0))
+      if (isModal && detail.type === 'stream' && detail.facultyId) {
+        listAudienceSummariesAction({ facultyId: detail.facultyId, type: 'all', query: null })
+          .then(setAllItems)
+          .catch(() => setAllItems([]))
+      }
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : 'Не удалось загрузить состав')
+    } finally {
+      setDetailLoading(false)
     }
-    setEditor(mapDetailToEditor(detail))
   }
+
+  useEffect(() => {
+    if (!facultyId || selectedId != null) return
+    const requestedId = initialAudienceId ?? Number(new URLSearchParams(window.location.search).get('audienceId'))
+    if (Number.isFinite(requestedId) && requestedId > 0) void openAudience(requestedId)
+  }, [facultyId, initialAudienceId, selectedId])
 
   const startNew = () => {
     setSelectedId(null)
@@ -320,8 +380,11 @@ export default function AudienceManager() {
       })
       setSelectedId(saved.id)
       setEditor(mapDetailToEditor(saved))
+      setLoadedDetail(saved)
+      setActualMemberCount(Math.max(0, Number(saved.actualMemberCount) || 0))
       setMessage('Состав сохранен')
-      await loadItems()
+      if (!isModal) await loadItems()
+      onSaved?.()
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'Не удалось сохранить состав')
     } finally {
@@ -341,7 +404,8 @@ export default function AudienceManager() {
       await deleteAudienceAction(editor.id)
       startNew()
       setMessage('Состав удален')
-      await loadItems()
+      if (!isModal) await loadItems()
+      onDeleted?.()
     } catch (deleteError) {
       setError(deleteError instanceof Error ? deleteError.message : 'Не удалось удалить состав')
     } finally {
@@ -349,8 +413,8 @@ export default function AudienceManager() {
     }
   }
 
-  return (
-    <AppShell mainClassName="px-4 py-8">
+  const content = (
+    <>
         <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
           <div className="[&>h1:nth-of-type(2)]:hidden [&>p:nth-of-type(2)]:hidden">
             <h1 className="text-2xl font-bold">Реестр составов</h1>
@@ -378,9 +442,10 @@ export default function AudienceManager() {
 
         {error ? <div className="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div> : null}
         {message ? <div className="mb-4 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{message}</div> : null}
+        {isModal && detailLoading ? <div className="rounded-lg border border-[#dbe4ee] bg-white py-16 text-center text-sm text-[#64748b]">Загрузка состава...</div> : null}
 
-        <div className="grid gap-5 lg:grid-cols-[360px_minmax(0,1fr)]">
-          <section className="overflow-hidden rounded-lg border border-[#dbe4ee] bg-white shadow-sm">
+        <div className={`${isModal && detailLoading ? 'hidden' : 'grid'} gap-5 ${isModal ? 'grid-cols-1' : 'lg:grid-cols-[360px_minmax(0,1fr)]'}`}>
+          {!isModal ? <section className="overflow-hidden rounded-lg border border-[#dbe4ee] bg-white shadow-sm">
             <div className="space-y-3 border-b border-[#e2e8f0] bg-[#f8fafc] p-4">
               <input
                 value={query}
@@ -413,15 +478,30 @@ export default function AudienceManager() {
                 </button>
               ))}
             </div>
-          </section>
+          </section> : null}
 
-          <section className="rounded-lg border border-[#dbe4ee] bg-white p-5 shadow-sm">
+          <section className={`rounded-lg border border-[#dbe4ee] bg-white shadow-sm ${isModal ? 'p-4' : 'p-5'}`}>
             <div className="mb-5 flex items-start justify-between gap-4">
-              <div>
+              {isModal ? (
+                <>
+                  <label className="min-w-0 flex-1 text-sm font-medium text-[#334155]">
+                    Название
+                    <input
+                      value={editor.name}
+                      onChange={(event) => setEditor((current) => ({ ...current, name: event.target.value }))}
+                      className="mt-1 h-11 w-full rounded-md border border-[#cbd5e1] px-3 text-sm font-normal outline-none focus:border-[#3b82b6] focus:ring-2 focus:ring-[#3b82b6]/25"
+                    />
+                  </label>
+                  <label className="mb-3 inline-flex shrink-0 items-center gap-2 self-end text-sm text-[#334155]">
+                    <input type="checkbox" checked={editor.isActive} onChange={(event) => setEditor((current) => ({ ...current, isActive: event.target.checked }))} />
+                    Активен
+                  </label>
+                </>
+              ) : <div data-audience-editor-title>
                 <h2 className="text-lg font-semibold">{editor.id ? 'Редактирование состава' : 'Новый состав'}</h2>
                 <p className="mt-1 text-sm text-[#64748b]">Итоговая численность: <strong className="text-[#020817]">{totalCount}</strong></p>
-              </div>
-              <div className="flex gap-2">
+              </div>}
+              <div className={`shrink-0 gap-2 self-end ${isModal ? 'hidden' : 'flex'}`}>
                 {editor.id ? (
                   <button
                     type="button"
@@ -444,7 +524,7 @@ export default function AudienceManager() {
             </div>
 
             <div className="grid gap-4 md:grid-cols-2">
-              <label className="block text-sm font-medium text-[#334155]">
+              <label data-audience-name-field className="block text-sm font-medium text-[#334155]">
                 Название
                 <input
                   value={editor.name}
@@ -452,7 +532,7 @@ export default function AudienceManager() {
                   className="mt-1 w-full rounded-md border border-[#cbd5e1] px-3 py-2 text-sm font-normal outline-none focus:border-[#3b82b6] focus:ring-2 focus:ring-[#3b82b6]/25"
                 />
               </label>
-              <label className="block text-sm font-medium text-[#334155]">
+              <label data-audience-type-field className="block text-sm font-medium text-[#334155]">
                 Тип состава
                 <select
                   value={editor.type}
@@ -472,7 +552,7 @@ export default function AudienceManager() {
                 />
               </label>
               {(editor.type === 'stream' || editor.type === 'virtual') ? (
-                <label className="block text-sm font-medium text-[#334155]">
+                <label data-audience-expected-field className="block text-sm font-medium text-[#334155]">
                   Ожидаемая численность
                   <input
                     type="number"
@@ -483,7 +563,7 @@ export default function AudienceManager() {
                   />
                 </label>
               ) : null}
-              <label className="mt-7 inline-flex items-center gap-2 text-sm text-[#334155]">
+              <label data-audience-active-field className="mt-7 inline-flex items-center gap-2 text-sm text-[#334155]">
                 <input
                   type="checkbox"
                   checked={editor.isActive}
@@ -493,6 +573,51 @@ export default function AudienceManager() {
               </label>
             </div>
 
+            {isModal && loadedDetail ? (
+              <div className="mt-4 inline-flex flex-wrap gap-x-2 gap-y-1 rounded-md bg-[#f1f5f9] px-3 py-2 text-xs text-[#64748b]">
+                <span>План ID {loadedDetail.educPlanId ?? '—'}</span>
+                <span>· Подплан ID {loadedDetail.subPlanId ?? '—'}</span>
+                <span>· {loadedDetail.courseNo ?? (loadedDetail.numTerm ? Math.ceil(loadedDetail.numTerm / 2) : '—')} курс</span>
+                <span>· семестр {loadedDetail.numTerm ?? '—'}</span>
+                {loadedDetail.updatedAt ? <span>· Изменён {new Date(loadedDetail.updatedAt).toLocaleDateString('ru-RU')}</span> : null}
+              </div>
+            ) : null}
+
+            {isModal ? (
+              <div className="mt-4 flex items-end justify-between gap-4">
+                <div className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-[#dbe4ee] bg-[#f8fafc] px-4 py-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-[#0b2b50]">Участники</div>
+                    <div className="mt-0.5 text-sm text-[#64748b]">{displayedActualMemberCount} студентов</div>
+                  </div>
+                  <button type="button" onClick={() => setParticipantsOpen(true)} className="h-10 shrink-0 cursor-pointer whitespace-nowrap rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#2f6f9f] hover:bg-[#f8fbff]">
+                    Участники
+                  </button>
+                </div>
+                <div className="flex shrink-0 flex-nowrap gap-2">
+                  {editor.id ? <button type="button" onClick={remove} disabled={saving} className="h-11 cursor-pointer whitespace-nowrap rounded-md border border-red-200 bg-white px-4 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50">Удалить</button> : null}
+                  <button type="button" onClick={save} disabled={saving} className="h-11 cursor-pointer whitespace-nowrap rounded-md bg-[#3b7fb3] px-5 text-sm font-semibold text-white hover:bg-[#2f6f9f] disabled:opacity-50">
+                    {saving ? 'Сохранение...' : 'Сохранить'}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            <div className={isModal ? (participantsOpen ? 'fixed inset-0 z-[70] bg-black/25' : 'hidden') : ''}>
+            <div
+              className={isModal ? 'absolute flex flex-col overflow-hidden rounded-lg border border-[#cbd5e1] bg-white shadow-2xl' : ''}
+              style={isModal ? participantsWindowStyle : undefined}
+            >
+            {isModal ? (
+              <div className="flex shrink-0 select-none items-center justify-between border-b border-[#e2e8f0] bg-[#fffdf2] px-5 py-3" onMouseDown={handleParticipantsHeaderMouseDown}>
+                <div>
+                  <h3 className="text-lg font-bold text-[#0b2b50]">Участники состава</h3>
+                  <p className="text-sm text-[#64748b]">Фактически в составе: {displayedActualMemberCount} студентов</p>
+                </div>
+                <button type="button" onClick={() => setParticipantsOpen(false)} className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-xl text-[#64748b] hover:bg-[#f1f5f9]" aria-label="Закрыть участников">×</button>
+              </div>
+            ) : null}
+            <div className={isModal ? 'min-h-0 flex-1 overflow-y-auto px-5 pb-5' : ''}>
             {(editor.type === 'group' || editor.type === 'subgroup') ? (
               <div className="mt-6 rounded-lg border border-[#e2e8f0] p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -611,8 +736,15 @@ export default function AudienceManager() {
                 </div>
               </div>
             ) : null}
+            </div>
+            {isModal ? <ResizeHandles onResizeMouseDown={handleParticipantsResizeMouseDown} /> : null}
+            </div>
+            </div>
           </section>
         </div>
-    </AppShell>
+    </>
   )
+
+  if (isModal) return <div className="[&>div:first-child]:hidden [&_[data-audience-active-field]]:hidden [&_[data-audience-editor-title]]:hidden [&_[data-audience-expected-field]]:hidden [&_[data-audience-name-field]]:hidden [&_[data-audience-type-field]]:hidden">{content}</div>
+  return <AppShell mainClassName="px-4 py-8">{content}</AppShell>
 }

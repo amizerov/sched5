@@ -103,6 +103,13 @@ export interface AudienceRegistryItem extends AudienceSummary {
   usageCount: number
 }
 
+export interface AudienceRegistryPage {
+  items: AudienceRegistryItem[]
+  totalCount: number
+  limit: number
+  offset: number
+}
+
 export interface AudienceDetail extends AudienceSummary {
   members: AudienceMemberSummary[]
   parts: AudiencePartSummary[]

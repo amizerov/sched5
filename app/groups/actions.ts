@@ -3,7 +3,7 @@
 import { getDbPool } from '@/lib/db';
 import sql from 'mssql';
 import { listAudienceRegistry, listAudienceRegistryYears } from '@/lib/audiences';
-import type { AudienceRegistryItem, AudienceType } from '@/lib/audienceTypes';
+import type { AudienceRegistryPage } from '@/lib/audienceTypes';
 
 export interface Faculty {
   Nfirm: number;
@@ -77,16 +77,22 @@ export type AudienceRegistryYearFilter = number | 'all' | 'unbound';
 export async function listAudienceRegistryAction(args: {
   facultyId: number;
   yearEnter?: AudienceRegistryYearFilter | null;
-  type?: AudienceType | 'all' | null;
   query?: string | null;
   educationLevelId?: number | null;
   educationFormId?: number | null;
-}): Promise<AudienceRegistryItem[]> {
+  educPlanId?: number | null;
+  subPlanId?: number | null;
+  course?: number | null;
+  numTerm?: number | null;
+  status?: 'all' | 'used' | 'unused' | 'empty' | null;
+  limit?: number | null;
+  offset?: number | null;
+}): Promise<AudienceRegistryPage> {
   try {
     return await listAudienceRegistry(args);
   } catch (error) {
     console.error('Ошибка получения составов занятий:', error);
-    return [];
+    return { items: [], totalCount: 0, limit: Math.min(100, Math.max(1, Number(args.limit) || 50)), offset: Math.max(0, Number(args.offset) || 0) };
   }
 }
 
