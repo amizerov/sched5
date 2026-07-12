@@ -45,8 +45,44 @@ function clampWindowToViewport(state: WindowState): WindowState {
   }
 }
 
+function positiveSize(value: number, fallback: number): number {
+  return Number.isFinite(value) && value > 0 ? value : fallback
+}
+
+function centeredMinimumWindowState(minWidth: number, minHeight: number): WindowState {
+  const safeMinWidth = positiveSize(minWidth, 320)
+  const safeMinHeight = positiveSize(minHeight, 240)
+  if (typeof window === 'undefined') {
+    return { x: VIEWPORT_MARGIN, y: VIEWPORT_MARGIN, width: safeMinWidth, height: safeMinHeight }
+  }
+
+  const width = Math.min(safeMinWidth, Math.max(320, window.innerWidth - VIEWPORT_MARGIN * 2))
+  const height = Math.min(safeMinHeight, Math.max(240, window.innerHeight - VIEWPORT_MARGIN * 2))
+  return {
+    x: Math.max(VIEWPORT_MARGIN, Math.round((window.innerWidth - width) / 2)),
+    y: Math.max(VIEWPORT_MARGIN, Math.round((window.innerHeight - height) / 2)),
+    width,
+    height
+  }
+}
+
+function normalizeSavedWindowState(value: Partial<WindowState>, minWidth: number, minHeight: number): WindowState {
+  const centered = centeredMinimumWindowState(minWidth, minHeight)
+  return clampWindowToViewport({
+    x: Number.isFinite(value.x) ? Number(value.x) : centered.x,
+    y: Number.isFinite(value.y) ? Number(value.y) : centered.y,
+    width: Math.max(centered.width, positiveSize(Number(value.width), centered.width)),
+    height: Math.max(centered.height, positiveSize(Number(value.height), centered.height))
+  })
+}
+
 export function useWindowChrome({ defaultState, minWidth, minHeight, storageKey }: UseWindowChromeOptions) {
-  const [windowState, setWindowState] = useState<WindowState>(defaultState)
+  const [windowState, setWindowState] = useState<WindowState>(() => ({
+    x: defaultState.x,
+    y: defaultState.y,
+    width: positiveSize(minWidth, defaultState.width),
+    height: positiveSize(minHeight, defaultState.height)
+  }))
   const [isDragging, setIsDragging] = useState(false)
   const [resizeEdge, setResizeEdge] = useState<ResizeEdge | null>(null)
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 })
@@ -54,8 +90,9 @@ export function useWindowChrome({ defaultState, minWidth, minHeight, storageKey 
   const [isInitialized, setIsInitialized] = useState(false)
 
   useEffect(() => {
+    const centeredMinimum = centeredMinimumWindowState(minWidth, minHeight)
     if (!storageKey) {
-      setWindowState(clampWindowToViewport(defaultState))
+      setWindowState(centeredMinimum)
       setIsInitialized(true)
       return
     }
@@ -63,15 +100,15 @@ export function useWindowChrome({ defaultState, minWidth, minHeight, storageKey 
     const saved = localStorage.getItem(storageKey)
     if (saved) {
       try {
-        setWindowState(clampWindowToViewport({ ...defaultState, ...JSON.parse(saved) }))
+        setWindowState(normalizeSavedWindowState(JSON.parse(saved), minWidth, minHeight))
       } catch {
-        setWindowState(clampWindowToViewport(defaultState))
+        setWindowState(centeredMinimum)
       }
     } else {
-      setWindowState(clampWindowToViewport(defaultState))
+      setWindowState(centeredMinimum)
     }
     setIsInitialized(true)
-  }, [defaultState.x, defaultState.y, defaultState.width, defaultState.height, storageKey])
+  }, [defaultState.x, defaultState.y, defaultState.width, defaultState.height, minHeight, minWidth, storageKey])
 
   useEffect(() => {
     if (!storageKey || !isInitialized) return
@@ -177,7 +214,8 @@ export function useWindowChrome({ defaultState, minWidth, minHeight, storageKey 
     width: windowState.width,
     height: windowState.height,
     minWidth,
-    minHeight
+    minHeight,
+    visibility: isInitialized ? 'visible' : 'hidden'
   }
 
   return {
