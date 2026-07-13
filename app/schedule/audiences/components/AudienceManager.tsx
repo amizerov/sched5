@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import AppShell from '@/components/AppShell'
+import Alert from '@/components/Alert'
 import { ResizeHandles, useWindowChrome } from '@/components/modals/windowChrome'
 import {
   deleteAudienceAction,
@@ -362,6 +363,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     return () => { cancelled = true }
   }, [createContext?.educPlanId, createContext?.numTerm, createContext?.subPlanId, createContext?.yearEnter, facultyId, loadedDetail?.educPlanId, loadedDetail?.numTerm, loadedDetail?.subPlanId, loadedDetail?.yearEnter, participantsOpen, participantsTab])
   const [saving, setSaving] = useState(false)
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
 
@@ -836,9 +838,14 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
 
   const remove = async () => {
     if (!editor.id) return
-    const confirmed = window.confirm('Удалить состав? Если он используется в сериях, база может запретить удаление.')
-    if (!confirmed) return
+    setDeleteConfirmOpen(true)
+  }
 
+  const confirmRemove = async () => {
+    if (!editor.id) {
+      setDeleteConfirmOpen(false)
+      return
+    }
     setSaving(true)
     setError('')
     setMessage('')
@@ -847,9 +854,11 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       startNew()
       setMessage('Состав удален')
       if (!isModal) await loadItems()
+      setDeleteConfirmOpen(false)
       onDeleted?.()
     } catch (deleteError) {
       setError(deleteError instanceof Error ? deleteError.message : 'Не удалось удалить состав')
+      setDeleteConfirmOpen(false)
     } finally {
       setSaving(false)
     }
@@ -1292,6 +1301,19 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
             </div>
           </section>
         </div>
+        <Alert
+          isOpen={deleteConfirmOpen}
+          title="Удаление состава"
+          message={`Удалить состав «${editor.name || 'Без названия'}»? Если состав используется в сериях, удаление будет запрещено.`}
+          type="danger"
+          confirmText="Удалить"
+          cancelText="Отмена"
+          isPending={saving}
+          onConfirm={() => void confirmRemove()}
+          onCancel={() => {
+            if (!saving) setDeleteConfirmOpen(false)
+          }}
+        />
     </>
   )
 
