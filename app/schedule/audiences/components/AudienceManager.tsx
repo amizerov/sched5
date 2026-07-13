@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import AppShell from '@/components/AppShell'
 import { ResizeHandles, useWindowChrome } from '@/components/modals/windowChrome'
 import {
@@ -10,7 +10,9 @@ import {
   listAudienceSummariesAction,
   saveAudienceAction,
   searchAudienceSourceGroupsAction,
-  searchEligibleStudentsForAudienceSourceAction
+  searchEligibleStudentsForAudienceSourceAction,
+  searchSeriesSourceGroupsAction,
+  searchSeriesStudentsAction
 } from '../actions'
 import type {
   AudienceDetail,
@@ -140,6 +142,53 @@ type AudienceManagerProps = {
   onCancel?: () => void
 }
 
+function selectedGroupStateFromDetail(detail: AudienceDetail, availableGroups: SourceGroupSummary[] = []): {
+  groupIds: Set<number>
+  memberIdsByGroup: Record<number, number[]>
+} {
+  const groupIds = new Set<number>()
+  const inferredLegacyGroupIds = new Set<number>()
+
+  for (const group of detail.groups) {
+    if (Number.isFinite(group.groupId) && group.groupId > 0) groupIds.add(group.groupId)
+  }
+  for (const source of detail.sources) {
+    if (source.sourceEntity.toLowerCase() !== 'group') continue
+    const groupId = Number(source.sourceKey)
+    if (Number.isFinite(groupId) && groupId > 0) groupIds.add(groupId)
+  }
+  for (const member of detail.members) {
+    if (!member.isManual && member.sourceGroupId && member.sourceGroupId > 0) {
+      groupIds.add(member.sourceGroupId)
+    }
+  }
+
+  const memberIdsByCurrentGroup = new Map<number, Set<number>>()
+  for (const member of detail.members) {
+    if (!member.sourceGroupId || member.sourceGroupId <= 0) continue
+    const memberIds = memberIdsByCurrentGroup.get(member.sourceGroupId) ?? new Set<number>()
+    memberIds.add(member.studentId)
+    memberIdsByCurrentGroup.set(member.sourceGroupId, memberIds)
+  }
+  for (const group of availableGroups) {
+    const expectedCount = Math.max(0, Number(group.studentCount) || 0)
+    const memberIds = memberIdsByCurrentGroup.get(group.groupId)
+    if (expectedCount > 0 && memberIds && memberIds.size >= expectedCount && !groupIds.has(group.groupId)) {
+      groupIds.add(group.groupId)
+      inferredLegacyGroupIds.add(group.groupId)
+    }
+  }
+
+  const memberIdsByGroup: Record<number, number[]> = {}
+  for (const groupId of groupIds) {
+    memberIdsByGroup[groupId] = detail.members
+      .filter((member) => member.sourceGroupId === groupId && (inferredLegacyGroupIds.has(groupId) || !member.isManual))
+      .map((member) => member.studentId)
+  }
+
+  return { groupIds, memberIdsByGroup }
+}
+
 export default function AudienceManager({ initialAudienceId = null, mode = 'page', createContext, onSaved, onDeleted, onCancel }: AudienceManagerProps) {
   const isModal = mode === 'modal'
   const [facultyId, setFacultyId] = useState(0)
@@ -153,6 +202,16 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   const [detailLoading, setDetailLoading] = useState(false)
   const [actualMemberCount, setActualMemberCount] = useState(0)
   const [participantsOpen, setParticipantsOpen] = useState(false)
+  const [participantsTab, setParticipantsTab] = useState<'groups' | 'students'>('groups')
+  const [contextGroups, setContextGroups] = useState<SourceGroupSummary[]>([])
+  const [contextStudents, setContextStudents] = useState<SourceStudentSummary[]>([])
+  const [participantsLoading, setParticipantsLoading] = useState(false)
+  const [participantsNameSort, setParticipantsNameSort] = useState<'asc' | 'desc'>('asc')
+  const [selectedContextGroupIds, setSelectedContextGroupIds] = useState<Set<number>>(new Set())
+  const [contextGroupMemberIds, setContextGroupMemberIds] = useState<Record<number, number[]>>({})
+  const participantsEditorSnapshotRef = useRef<EditorState | null>(null)
+  const participantsGroupIdsSnapshotRef = useRef<Set<number>>(new Set())
+  const participantsGroupsInitializedForAudienceRef = useRef<number | null>(null)
   const [loadedDetail, setLoadedDetail] = useState<AudienceDetail | null>(null)
   const {
     windowStyle: participantsWindowStyle,
@@ -165,17 +224,76 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     storageKey: 'audienceParticipantsModal'
   })
 
+  const openParticipants = () => {
+    participantsEditorSnapshotRef.current = {
+      ...editor,
+      members: [...editor.members],
+      partIds: [...editor.partIds]
+    }
+    participantsGroupIdsSnapshotRef.current = new Set(selectedContextGroupIds)
+    setParticipantsOpen(true)
+  }
+
+  const cancelParticipants = () => {
+    if (participantsEditorSnapshotRef.current) setEditor(participantsEditorSnapshotRef.current)
+    setSelectedContextGroupIds(new Set(participantsGroupIdsSnapshotRef.current))
+    setParticipantsOpen(false)
+  }
+
+  const confirmParticipants = () => {
+    participantsEditorSnapshotRef.current = null
+    setParticipantsOpen(false)
+  }
+
   useEffect(() => {
     if (!participantsOpen) return
     const handleParticipantsEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       event.preventDefault()
       event.stopPropagation()
-      setParticipantsOpen(false)
+      cancelParticipants()
     }
     document.addEventListener('keydown', handleParticipantsEscape, true)
     return () => document.removeEventListener('keydown', handleParticipantsEscape, true)
   }, [participantsOpen])
+
+  useEffect(() => {
+    if (!participantsOpen || !facultyId) return
+    const context = {
+      facultyId,
+      planId: loadedDetail?.educPlanId ?? createContext?.educPlanId ?? null,
+      subPlanId: loadedDetail?.subPlanId ?? createContext?.subPlanId ?? null,
+      yearEnter: loadedDetail?.yearEnter ?? createContext?.yearEnter ?? null,
+      numTerm: loadedDetail?.numTerm ?? createContext?.numTerm ?? null
+    }
+    if (!context.planId || !context.subPlanId || !context.yearEnter || !context.numTerm) {
+      setContextGroups([])
+      setContextStudents([])
+      return
+    }
+
+    let cancelled = false
+    setParticipantsLoading(true)
+    const request = participantsTab === 'groups'
+      ? searchSeriesSourceGroupsAction(context).then((items) => {
+          if (cancelled) return
+          setContextGroups(items)
+          if (loadedDetail && participantsGroupsInitializedForAudienceRef.current !== loadedDetail.id) {
+            const selectedGroups = selectedGroupStateFromDetail(loadedDetail, items)
+            setSelectedContextGroupIds(selectedGroups.groupIds)
+            setContextGroupMemberIds(selectedGroups.memberIdsByGroup)
+            participantsGroupIdsSnapshotRef.current = new Set(selectedGroups.groupIds)
+            participantsGroupsInitializedForAudienceRef.current = loadedDetail.id
+          }
+        })
+      : searchSeriesStudentsAction(context).then((items) => { if (!cancelled) setContextStudents(items) })
+    request.catch(() => {
+      if (cancelled) return
+      if (participantsTab === 'groups') setContextGroups([])
+      else setContextStudents([])
+    }).finally(() => { if (!cancelled) setParticipantsLoading(false) })
+    return () => { cancelled = true }
+  }, [createContext?.educPlanId, createContext?.numTerm, createContext?.subPlanId, createContext?.yearEnter, facultyId, loadedDetail?.educPlanId, loadedDetail?.numTerm, loadedDetail?.subPlanId, loadedDetail?.yearEnter, participantsOpen, participantsTab])
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
@@ -282,7 +400,19 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   }, [allItems, editor.baseGroup?.studentCount, editor.members.length, editor.partIds, editor.type, sourceGroupStudents.length])
   const displayedActualMemberCount = editor.type === 'virtual' || editor.type === 'subgroup'
     ? editor.members.length
-    : actualMemberCount
+    : Math.max(actualMemberCount, editor.members.length)
+  const visibleContextGroups = useMemo(() => {
+    const search = groupQuery.trim().toLocaleLowerCase('ru')
+    return contextGroups
+      .filter((group) => !search || group.groupName.toLocaleLowerCase('ru').includes(search))
+      .sort((left, right) => left.groupName.localeCompare(right.groupName, 'ru') * (participantsNameSort === 'asc' ? 1 : -1))
+  }, [contextGroups, groupQuery, participantsNameSort])
+  const visibleContextStudents = useMemo(() => {
+    const search = studentQuery.trim().toLocaleLowerCase('ru')
+    return contextStudents
+      .filter((student) => !search || `${student.label} ${student.groupName} ${student.studiesNum ?? ''}`.toLocaleLowerCase('ru').includes(search))
+      .sort((left, right) => left.label.localeCompare(right.label, 'ru') * (participantsNameSort === 'asc' ? 1 : -1))
+  }, [contextStudents, participantsNameSort, studentQuery])
 
   const openAudience = async (id: number) => {
     setSelectedId(id)
@@ -295,7 +425,11 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         setError('Состав не найден')
         return
       }
+      const selectedGroups = selectedGroupStateFromDetail(detail)
+      participantsGroupsInitializedForAudienceRef.current = null
       setEditor(mapDetailToEditor(detail))
+      setSelectedContextGroupIds(selectedGroups.groupIds)
+      setContextGroupMemberIds(selectedGroups.memberIdsByGroup)
       setLoadedDetail(detail)
       setActualMemberCount(Math.max(0, Number(detail.actualMemberCount) || 0))
       if (isModal && detail.type === 'stream' && detail.facultyId) {
@@ -353,6 +487,41 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     }))
   }
 
+  const toggleContextGroup = async (group: SourceGroupSummary, checked: boolean) => {
+    if (!facultyId) return
+    try {
+      const students = await getAudienceSourceGroupStudentsAction({ facultyId, groupId: group.groupId })
+      const studentIds = students.map((student) => memberKey(student))
+      const assignedStudentIds = checked
+        ? studentIds
+        : (contextGroupMemberIds[group.groupId] ?? studentIds)
+      setContextGroupMemberIds((current) => {
+        const next = { ...current }
+        if (checked) next[group.groupId] = studentIds
+        else delete next[group.groupId]
+        return next
+      })
+      setSelectedContextGroupIds((current) => {
+        const next = new Set(current)
+        if (checked) next.add(group.groupId)
+        else next.delete(group.groupId)
+        return next
+      })
+      setEditor((current) => {
+        if (checked) return { ...current, members: uniqueMembers([...current.members, ...students]) }
+        const retainedByOtherGroup = new Set(
+          Object.entries(contextGroupMemberIds)
+            .filter(([groupId]) => Number(groupId) !== group.groupId && selectedContextGroupIds.has(Number(groupId)))
+            .flatMap(([, ids]) => ids)
+        )
+        const removedIds = new Set(assignedStudentIds.filter((studentId) => !retainedByOtherGroup.has(studentId)))
+        return { ...current, members: current.members.filter((member) => !removedIds.has(memberKey(member))) }
+      })
+    } catch {
+      setError('Не удалось загрузить студентов выбранной группы')
+    }
+  }
+
   const refreshFromStudentSystem = async () => {
     if (!facultyId || !editor.baseGroup?.groupId) return
     setError('')
@@ -395,12 +564,17 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         isActive: editor.isActive,
         baseGroupId: editor.baseGroup?.groupId ?? null,
         sourceGroupId: editor.baseGroup?.groupId ?? null,
+        sourceGroupIds: Array.from(selectedContextGroupIds),
         sourceGroupName: editor.baseGroup?.groupName ?? null,
-        memberIds: editor.type === 'subgroup' || editor.type === 'virtual' ? editor.members.map((member) => member.studentId) : [],
+        memberIds: editor.members.map((member) => member.studentId),
         partAudienceIds: editor.type === 'stream' ? editor.partIds : []
       })
       setSelectedId(saved.id)
+      const selectedGroups = selectedGroupStateFromDetail(saved, contextGroups)
+      participantsGroupsInitializedForAudienceRef.current = saved.id
       setEditor(mapDetailToEditor(saved))
+      setSelectedContextGroupIds(selectedGroups.groupIds)
+      setContextGroupMemberIds(selectedGroups.memberIdsByGroup)
       setLoadedDetail(saved)
       setActualMemberCount(Math.max(0, Number(saved.actualMemberCount) || 0))
       setMessage('Состав сохранен')
@@ -601,7 +775,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                     <div className="text-sm font-bold text-[#0b2b50]">Участники</div>
                     <div className="mt-0.5 text-sm text-[#64748b]">{displayedActualMemberCount} студентов</div>
                   </div>
-                  <button type="button" onClick={() => setParticipantsOpen(true)} className="h-10 shrink-0 cursor-pointer whitespace-nowrap rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#2f6f9f] hover:bg-[#f8fbff]">
+                  <button type="button" onClick={openParticipants} className="h-10 shrink-0 cursor-pointer whitespace-nowrap rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#2f6f9f] hover:bg-[#f8fbff]">
                     Участники
                   </button>
                 </div>
@@ -630,10 +804,79 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                   <h3 className="text-lg font-bold text-[#0b2b50]">Участники состава</h3>
                   <p className="text-sm text-[#64748b]">Фактически в составе: {displayedActualMemberCount} студентов</p>
                 </div>
-                <button type="button" onClick={() => setParticipantsOpen(false)} className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-xl text-[#64748b] hover:bg-[#f1f5f9]" aria-label="Закрыть участников">×</button>
+                <button type="button" onClick={cancelParticipants} className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-xl text-[#64748b] hover:bg-[#f1f5f9]" aria-label="Закрыть участников">×</button>
               </div>
             ) : null}
-            <div className={isModal ? 'min-h-0 flex-1 overflow-y-auto px-5 pb-5' : ''}>
+            <div className={isModal ? 'flex min-h-0 flex-1 flex-col overflow-hidden px-5' : ''}>
+            {isModal ? (
+              <div className="flex min-h-0 flex-1 flex-col pt-4">
+                <div className="flex shrink-0 items-center gap-3 rounded-md border border-[#dbe4ee] bg-[#f8fafc] p-1 text-sm font-semibold">
+                  <button type="button" onClick={() => setParticipantsTab('groups')} className={`h-9 shrink-0 cursor-pointer rounded px-5 ${participantsTab === 'groups' ? 'bg-white text-[#2f6f9f] shadow-sm' : 'text-[#64748b]'}`}>Группы</button>
+                  <button type="button" onClick={() => setParticipantsTab('students')} className={`h-9 shrink-0 cursor-pointer rounded px-5 ${participantsTab === 'students' ? 'bg-white text-[#2f6f9f] shadow-sm' : 'text-[#64748b]'}`}>Студенты</button>
+                  <input
+                    value={participantsTab === 'groups' ? groupQuery : studentQuery}
+                    onChange={(event) => participantsTab === 'groups' ? setGroupQuery(event.target.value) : setStudentQuery(event.target.value)}
+                    placeholder={participantsTab === 'groups' ? 'Поиск группы' : 'Поиск студента'}
+                    className="h-9 min-w-0 flex-1 rounded-md border border-[#cbd5e1] bg-white px-3 text-sm font-normal outline-none focus:border-[#3b82b6] focus:ring-2 focus:ring-[#3b82b6]/25"
+                  />
+                </div>
+                <div className="mt-3 flex min-h-0 flex-1 flex-col rounded-lg border border-[#dbe4ee] bg-white p-3">
+                  <div className="min-h-0 flex-1 overflow-y-auto rounded-md border border-[#e2e8f0]">
+                    {participantsLoading ? <div className="py-10 text-center text-sm text-[#64748b]">Загрузка...</div> : null}
+                    {!participantsLoading && ((participantsTab === 'groups' && visibleContextGroups.length > 0) || (participantsTab === 'students' && visibleContextStudents.length > 0)) ? (
+                      <table className="w-full table-fixed border-collapse text-sm">
+                        <thead className="sticky top-0 z-10 bg-[#fffdf2] text-left text-xs uppercase tracking-wide text-[#64748b] shadow-[0_1px_0_#dbe4ee]">
+                          <tr>
+                            <th className="w-12 px-3 py-2" aria-label="Выбор" />
+                            <th className="px-3 py-2">
+                              <button type="button" onClick={() => setParticipantsNameSort((current) => current === 'asc' ? 'desc' : 'asc')} className="cursor-pointer font-semibold uppercase hover:text-[#2f6f9f]">
+                                {participantsTab === 'groups' ? 'Название группы' : 'Имя студента'} {participantsNameSort === 'asc' ? '↑' : '↓'}
+                              </button>
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#e2e8f0]">
+                          {participantsTab === 'groups' ? visibleContextGroups.map((group) => {
+                            const checked = selectedContextGroupIds.has(group.groupId)
+                            return (
+                              <tr key={group.groupId} className={checked ? 'bg-[#eaf3fb]' : 'bg-white hover:bg-[#f8fbff]'}>
+                                <td className="px-3 py-2 text-center"><input type="checkbox" checked={checked} onChange={(event) => void toggleContextGroup(group, event.target.checked)} /></td>
+                                <td className="px-3 py-2">
+                                  <label className="block cursor-pointer">
+                                    <span className="block truncate font-semibold text-[#0b2b50]">{group.groupName}</span>
+                                    <span className="block truncate text-xs text-[#64748b]">{group.studentCount ?? 0} студентов{group.specializationName ? ` · ${group.specializationName}` : ''}</span>
+                                  </label>
+                                </td>
+                              </tr>
+                            )
+                          }) : visibleContextStudents.map((student) => {
+                            const checked = editor.members.some((member) => memberKey(member) === memberKey(student))
+                            return (
+                              <tr key={student.studentId} className={checked ? 'bg-[#eaf3fb]' : 'bg-white hover:bg-[#f8fbff]'}>
+                                <td className="px-3 py-2 text-center"><input type="checkbox" checked={checked} onChange={(event) => toggleMember(student, event.target.checked)} /></td>
+                                <td className="px-3 py-2">
+                                  <span className="block truncate font-semibold text-[#0b2b50]">{student.label}</span>
+                                  <span className="block truncate text-xs text-[#64748b]">{student.groupName}</span>
+                                </td>
+                              </tr>
+                            )
+                          })}
+                        </tbody>
+                      </table>
+                    ) : null}
+                    {!participantsLoading && participantsTab === 'groups' && visibleContextGroups.length === 0 ? <div className="py-10 text-center text-sm text-[#64748b]">Группы выбранного контекста не найдены</div> : null}
+                    {!participantsLoading && participantsTab === 'students' && visibleContextStudents.length === 0 ? <div className="py-10 text-center text-sm text-[#64748b]">Студенты выбранного контекста не найдены</div> : null}
+                  </div>
+                </div>
+              </div>
+            ) : null}
+            {isModal ? (
+              <div className="flex shrink-0 justify-end gap-2 py-4">
+                <button type="button" onClick={cancelParticipants} className="h-10 cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#334155] hover:bg-[#f8fafc]">Отмена</button>
+                <button type="button" onClick={confirmParticipants} className="h-10 cursor-pointer rounded-md bg-[#3b7fb3] px-5 text-sm font-semibold text-white hover:bg-[#2f6f9f]">Выбрать</button>
+              </div>
+            ) : null}
+            <div className={isModal ? 'hidden' : ''}>
             {(editor.type === 'group' || editor.type === 'subgroup') ? (
               <div className="mt-6 rounded-lg border border-[#e2e8f0] p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -752,6 +995,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                 </div>
               </div>
             ) : null}
+            </div>
             </div>
             {isModal ? <ResizeHandles onResizeMouseDown={handleParticipantsResizeMouseDown} /> : null}
             </div>

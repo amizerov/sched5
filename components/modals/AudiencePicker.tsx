@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
+import AudienceEditorModal from '@/app/groups/components/AudienceEditorModal'
 import {
   createAudienceFromSourceGroupsAction,
   createAudienceFromStudentSplitAction,
@@ -190,7 +191,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   const [students, setStudents] = useState<SourceStudentSummary[]>([])
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
   const selectAllRef = useRef<HTMLInputElement | null>(null)
-  const [activeTab, setActiveTab] = useState<AudiencePickerTab>('plan')
+  const [activeTab, setActiveTab] = useState<AudiencePickerTab>('saved')
   const [isTabReady, setIsTabReady] = useState(false)
   const [savedAudiences, setSavedAudiences] = useState<AudienceSummary[]>([])
   const [selectedSavedAudienceId, setSelectedSavedAudienceId] = useState<number | null>(null)
@@ -207,6 +208,11 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   const [splitSizeDraft, setSplitSizeDraft] = useState('25')
   const [splitNameDraft, setSplitNameDraft] = useState('')
   const [isSmallStudentListOpen, setIsSmallStudentListOpen] = useState(false)
+  const [isCreateAudienceOpen, setIsCreateAudienceOpen] = useState(false)
+  const isCreateAudienceOpenRef = useRef(false)
+  const [editAudienceId, setEditAudienceId] = useState<number | null>(null)
+  const isEditAudienceOpenRef = useRef(false)
+  const [savedAudiencesRevision, setSavedAudiencesRevision] = useState(0)
   const [error, setError] = useState('')
   const normalizedSelectedGroupIds = useMemo(
     () => Array.from(new Set((selectedGroupIds ?? []).map((groupId) => normalizeGroupId(Number(groupId))).filter((groupId): groupId is number => groupId != null))).sort((left, right) => left - right),
@@ -286,7 +292,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     if (displayMode === 'page') return
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape' && !isCreateAudienceOpenRef.current && !isEditAudienceOpenRef.current) onClose()
     }
 
     window.addEventListener('keydown', handleKeyDown)
@@ -294,12 +300,20 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   }, [displayMode, isOpen, onClose])
 
   useEffect(() => {
+    isCreateAudienceOpenRef.current = isCreateAudienceOpen
+  }, [isCreateAudienceOpen])
+
+  useEffect(() => {
+    isEditAudienceOpenRef.current = editAudienceId != null
+  }, [editAudienceId])
+
+  useEffect(() => {
     if (!isOpen) return
 
     setSelectedIds(new Set(normalizedSelectedGroupIds))
     setSelectedSavedAudienceId(normalizedSelectedAudienceIds[0] ?? null)
     setSelectedSavedAudienceIds(new Set(normalizedSelectedAudienceIds))
-    setActiveTab(normalizedSelectedAudienceIds.length > 0 ? 'saved' : 'plan')
+    setActiveTab('saved')
     setIsTabReady(true)
     setSplitNameDraft(subjectName ? `${subjectName}: расписочные группы` : '')
     setError('')
@@ -428,7 +442,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     return () => {
       cancelled = true
     }
-  }, [activeTab, facultyId, isOpen, isTabReady, numTerm, planId, primarySelectedAudienceId, subjectId, subPlanId, yearEnter])
+  }, [activeTab, facultyId, isOpen, isTabReady, numTerm, planId, primarySelectedAudienceId, savedAudiencesRevision, subjectId, subPlanId, yearEnter])
 
   const renderGroups = useMemo(() => {
     const mergedGroups = new Map<number, SourceGroupSummary>()
@@ -756,23 +770,6 @@ export default function AudiencePicker(props: AudiencePickerProps) {
             ) : null}
 
             <div className="flex min-h-0 flex-1 flex-col px-5 py-4">
-              <div className="mb-3 flex rounded-md border border-[#dbe4ee] bg-[#f8fafc] p-1 text-sm font-semibold">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('plan')}
-                  className={`h-9 flex-1 cursor-pointer rounded px-3 ${activeTab === 'plan' ? 'bg-white text-[#2f6f9f] shadow-sm' : 'text-[#64748b] hover:text-[#020817]'}`}
-                >
-                  Из учебного плана
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('saved')}
-                  className={`h-9 flex-1 cursor-pointer rounded px-3 ${activeTab === 'saved' ? 'bg-white text-[#2f6f9f] shadow-sm' : 'text-[#64748b] hover:text-[#020817]'}`}
-                >
-                  Сохраненные составы
-                </button>
-              </div>
-
               {activeTab === 'plan' ? (
                 <>
                   {isLoading ? <div className="py-12 text-center text-sm text-[#64748b]">Загрузка групп...</div> : null}
@@ -1022,7 +1019,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                   {isSavedLoading ? <div className="py-12 text-center text-sm text-[#64748b]">Загрузка сохраненных составов...</div> : null}
                   {!isSavedLoading && renderedSavedAudiences.length === 0 ? (
                     <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-[#cbd5e1] px-6 text-center text-sm text-[#64748b]">
-                      Сохраненные составы не найдены. Можно создать новый состав из групп учебного плана.
+                      Сохраненные составы не найдены.
                     </div>
                   ) : null}
                   {!isSavedLoading && renderedSavedAudiences.length > 0 ? (
@@ -1031,8 +1028,8 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                         const selected = selectedSavedAudienceId === audience.id
                         const studentCount = audienceStudentCount(audience)
                         return (
+                          <div key={audience.id} className="relative">
                           <button
-                            key={audience.id}
                             type="button"
                             onClick={() => {
                               setSelectedSavedAudienceId(audience.id)
@@ -1042,7 +1039,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                               onSelect(audience)
                               onClose()
                             }}
-                            className={`w-full cursor-pointer rounded-md border p-3 text-left shadow-sm transition ${
+                            className={`w-full cursor-pointer rounded-md border p-3 pr-12 text-left shadow-sm transition ${
                               selected
                                 ? 'border-[#3b7fb3] bg-[#e7f1fb] ring-1 ring-[#3b7fb3]'
                                 : compatibility.compatible
@@ -1082,6 +1079,22 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                               </div>
                             </div>
                           </button>
+                          <button
+                            type="button"
+                            title="Редактировать состав"
+                            aria-label="Редактировать состав"
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              setEditAudienceId(audience.id)
+                            }}
+                            className="absolute bottom-2 right-2 z-10 flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-[#cbd5e1] bg-white text-[#2f6f9f] shadow-sm hover:border-[#3b7fb3] hover:bg-[#eef6fc]"
+                          >
+                            <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4 fill-none stroke-current" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M12 20h9" />
+                              <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L8 18l-4 1 1-4Z" />
+                            </svg>
+                          </button>
+                          </div>
                         )
                       })}
                     </div>
@@ -1145,14 +1158,23 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                       </>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleSelectSavedAudience}
-                    disabled={selectedSavedAudiences.length === 0 && !selectedSavedAudience}
-                    className="inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:bg-[#7fb0d4] disabled:opacity-70"
-                  >
-                    {selectedSavedAudiences.length > 1 ? 'Выбрать составы' : 'Выбрать сохраненный состав'}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsCreateAudienceOpen(true)}
+                      className="inline-flex h-10 cursor-pointer items-center justify-center rounded-md border border-[#3b7fb3] bg-white px-4 text-sm font-semibold text-[#2f6f9f] shadow-sm hover:bg-[#f0f7fc]"
+                    >
+                      Создать состав
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSelectSavedAudience}
+                      disabled={selectedSavedAudiences.length === 0 && !selectedSavedAudience}
+                      className="inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:bg-[#7fb0d4] disabled:opacity-70"
+                    >
+                      Выбрать состав
+                    </button>
+                  </div>
                 </>
               )}
             </div>
@@ -1208,6 +1230,30 @@ export default function AudiencePicker(props: AudiencePickerProps) {
           </div>
         </div>
       ) : null}
+      <AudienceEditorModal
+        open={isCreateAudienceOpen}
+        mode="create"
+        audienceId={null}
+        defaultContext={{
+          facultyId: facultyId ?? null,
+          courseNo: numTerm ? Math.ceil(numTerm / 2) : null,
+          educPlanId: planId ?? null,
+          subPlanId: subPlanId ?? null,
+          numTerm: numTerm ?? null,
+          yearEnter: yearEnter ?? null
+        }}
+        onClose={() => setIsCreateAudienceOpen(false)}
+        onSaved={() => setSavedAudiencesRevision((revision) => revision + 1)}
+        onDeleted={() => setSavedAudiencesRevision((revision) => revision + 1)}
+      />
+      <AudienceEditorModal
+        open={editAudienceId != null}
+        mode="edit"
+        audienceId={editAudienceId}
+        onClose={() => setEditAudienceId(null)}
+        onSaved={() => setSavedAudiencesRevision((revision) => revision + 1)}
+        onDeleted={() => setSavedAudiencesRevision((revision) => revision + 1)}
+      />
     </div>
   )
 }

@@ -256,6 +256,7 @@ export interface AudienceUpsertInput {
   comment?: string | null
   note?: string | null
   sourceGroupId?: number | null
+  sourceGroupIds?: number[]
   sourceGroupName?: string | null
   baseGroupId?: number | null
   expectedCount?: number | null

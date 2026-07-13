@@ -460,17 +460,22 @@ async function replaceAudienceSources(
     .input('audience_id', sql.Int, audienceId)
     .query(`DELETE FROM ${MSU_SCHED}.AudienceSource WHERE audience_id = @audience_id`)
 
-  const sourceGroupId = Number(input.sourceGroupId ?? input.baseGroupId)
-  if (Number.isFinite(sourceGroupId) && sourceGroupId > 0) {
-    await requestOf(executor)
-      .input('audience_id', sql.Int, audienceId)
-      .input('source_system', sql.NVarChar(40), resolvedSourceSystem ?? 'newstud')
-      .input('source_entity', sql.NVarChar(40), 'group')
-      .input('source_key', sql.NVarChar(120), String(sourceGroupId))
-      .query(`
-        INSERT INTO ${MSU_SCHED}.AudienceSource (audience_id, source_system, source_entity, source_key, last_sync_at)
-        VALUES (@audience_id, @source_system, @source_entity, @source_key, SYSUTCDATETIME())
-      `)
+  const sourceGroupIds = parseNumericArray([
+    ...(input.sourceGroupIds ?? []),
+    input.sourceGroupId ?? input.baseGroupId ?? 0
+  ])
+  if (sourceGroupIds.length > 0) {
+    for (const sourceGroupId of sourceGroupIds) {
+      await requestOf(executor)
+        .input('audience_id', sql.Int, audienceId)
+        .input('source_system', sql.NVarChar(40), resolvedSourceSystem ?? 'newstud')
+        .input('source_entity', sql.NVarChar(40), 'group')
+        .input('source_key', sql.NVarChar(120), String(sourceGroupId))
+        .query(`
+          INSERT INTO ${MSU_SCHED}.AudienceSource (audience_id, source_system, source_entity, source_key, last_sync_at)
+          VALUES (@audience_id, @source_system, @source_entity, @source_key, SYSUTCDATETIME())
+        `)
+    }
     return
   }
 
