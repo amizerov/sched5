@@ -233,7 +233,6 @@ async function getAudienceGroupBindings(executor: DbExecutor, audienceId: number
         FROM ${MSU_SCHED}.AudienceSource src
         JOIN ${MSU_SCHED}.Audience a ON a.id = src.audience_id
         WHERE src.audience_id = @audience_id
-          AND src.source_system = N'newstud'
           AND src.source_entity = N'group'
       ),
       source_groups AS (
@@ -413,17 +412,22 @@ async function replaceAudienceMembers(
   executor: DbExecutor,
   audienceId: number,
   memberIds: number[],
-  membershipType: string
+  membershipType: string,
+  sourceGroupMemberIds?: number[]
 ): Promise<void> {
   await requestOf(executor)
     .input('audience_id', sql.Int, audienceId)
     .query(`DELETE FROM ${MSU_SCHED}.AudienceMember WHERE audience_id = @audience_id`)
 
+  const sourceGroupMemberIdSet = sourceGroupMemberIds ? new Set(sourceGroupMemberIds) : null
   for (const studentId of memberIds) {
+    const resolvedMembershipType = sourceGroupMemberIdSet
+      ? (sourceGroupMemberIdSet.has(studentId) ? 'source_group' : 'manual')
+      : membershipType
     await requestOf(executor)
       .input('audience_id', sql.Int, audienceId)
       .input('student_id', sql.Int, studentId)
-      .input('membership_type', sql.NVarChar(30), membershipType)
+      .input('membership_type', sql.NVarChar(30), resolvedMembershipType)
       .query(`
         INSERT INTO ${MSU_SCHED}.AudienceMember (audience_id, student_id, membership_type)
         VALUES (@audience_id, @student_id, @membership_type)
@@ -656,6 +660,7 @@ async function getAudienceByIdFromExecutor(executor: DbExecutor, audienceId: num
 
   return {
     ...summary,
+    manualMemberCount: members.filter((member) => member.isManual).length,
     members,
     parts
   }
@@ -1347,8 +1352,7 @@ export async function listCompatibleAudiencesForSeries(args: {
         FROM desired d
         JOIN ${MSU_SCHED}.AudienceSource src ON src.audience_id = d.audience_id
         JOIN ${MSU_SCHED}.Audience a ON a.id = d.audience_id
-        WHERE src.source_system = N'newstud'
-          AND src.source_entity = N'group'
+        WHERE src.source_entity = N'group'
       ),
       source_groups AS (
         SELECT
@@ -1405,7 +1409,8 @@ export async function listCompatibleAudiencesForSeries(args: {
       all_members AS (
         SELECT
           d.audience_id,
-          am.student_id
+          am.student_id,
+          am.membership_type
         FROM desired d
         JOIN ${MSU_SCHED}.AudienceMember am ON am.audience_id = d.audience_id
 
@@ -1413,14 +1418,16 @@ export async function listCompatibleAudiencesForSeries(args: {
 
         SELECT
           d.audience_id,
-          am.student_id
+          am.student_id,
+          am.membership_type
         FROM desired d
         JOIN ${MSU_SCHED}.AudiencePart ap ON ap.parent_audience_id = d.audience_id
         JOIN ${MSU_SCHED}.AudienceMember am ON am.audience_id = ap.child_audience_id
       )
       SELECT
         d.audience_id,
-        COUNT(DISTINCT members.student_id) AS member_count
+        COUNT(DISTINCT members.student_id) AS member_count,
+        COUNT(DISTINCT CASE WHEN COALESCE(members.membership_type, N'manual') <> N'source_group' THEN members.student_id END) AS manual_member_count
       FROM desired d
       LEFT JOIN all_members members ON members.audience_id = d.audience_id
       GROUP BY d.audience_id
@@ -1468,20 +1475,86 @@ export async function listCompatibleAudiencesForSeries(args: {
     }
 
     const memberCountByAudienceId = new Map<number, number>()
+    const manualMemberCountByAudienceId = new Map<number, number>()
     for (const row of countsResult.recordset || []) {
       const audienceId = Number(row.audience_id)
       const memberCount = Number(row.member_count)
       if (Number.isFinite(audienceId) && audienceId > 0) {
         memberCountByAudienceId.set(audienceId, Number.isFinite(memberCount) ? memberCount : 0)
+        manualMemberCountByAudienceId.set(audienceId, Math.max(0, Number(row.manual_member_count) || 0))
       }
     }
 
-    const items = rows.map((row: any) => mapAudienceSummaryFromBatch(
+    let items = rows.map((row: any) => mapAudienceSummaryFromBatch(
       row,
       groupsByAudienceId,
       sourcesByAudienceId,
-      memberCountByAudienceId
+      memberCountByAudienceId,
+      manualMemberCountByAudienceId
     ))
+
+    const legacyItems = items.filter((item) => item.groups.length === 0 && (item.actualMemberCount ?? 0) > 0)
+    if (legacyItems.length > 0 && args.planId && args.subPlanId && args.yearEnter) {
+      const legacyValues = legacyItems.map((item) => `(${item.id})`).join(',')
+      const [contextGroups, legacyMemberGroupsResult] = await Promise.all([
+        searchSourceGroupsForSeries({
+          facultyId: args.facultyId,
+          planId: args.planId,
+          subPlanId: args.subPlanId,
+          yearEnter: args.yearEnter,
+          numTerm: args.numTerm
+        }),
+        pool.request().query(`
+          WITH desired(audience_id) AS (
+            SELECT audience_id FROM (VALUES ${legacyValues}) AS ids(audience_id)
+          )
+          SELECT
+            am.audience_id,
+            en.FK_Group_Stud AS group_id,
+            COUNT(DISTINCT am.student_id) AS member_count
+          FROM desired d
+          JOIN ${MSU_SCHED}.AudienceMember am ON am.audience_id = d.audience_id
+          JOIN ${MSU_SCHED}.Audience a ON a.id = am.audience_id
+          JOIN dbo.Entrant en
+            ON en.PrK_Entrant = am.student_id
+           AND en.NFirm = a.faculty_id
+          WHERE en.FK_Group_Stud IS NOT NULL
+          GROUP BY am.audience_id, en.FK_Group_Stud
+        `)
+      ])
+      const contextGroupById = new Map(contextGroups.map((group) => [group.groupId, group]))
+      const memberGroupsByAudienceId = new Map<number, Array<{ groupId: number; memberCount: number }>>()
+      for (const row of legacyMemberGroupsResult.recordset || []) {
+        const audienceId = Number(row.audience_id)
+        const groupId = Number(row.group_id)
+        const memberCount = Math.max(0, Number(row.member_count) || 0)
+        const memberGroups = memberGroupsByAudienceId.get(audienceId) ?? []
+        memberGroups.push({ groupId, memberCount })
+        memberGroupsByAudienceId.set(audienceId, memberGroups)
+      }
+      items = items.map((item) => {
+        if (item.groups.length > 0) return item
+        const inferredGroups = (memberGroupsByAudienceId.get(item.id) ?? [])
+          .map(({ groupId, memberCount }) => ({ contextGroup: contextGroupById.get(groupId), memberCount }))
+          .filter(({ contextGroup, memberCount }) => {
+            const expectedCount = Math.max(0, Number(contextGroup?.studentCount) || 0)
+            return Boolean(contextGroup && expectedCount > 0 && memberCount >= expectedCount)
+          })
+        if (inferredGroups.length === 0) return item
+        const groupedMemberCount = inferredGroups.reduce((sum, group) => sum + group.memberCount, 0)
+        return {
+          ...item,
+          groups: inferredGroups.map(({ contextGroup }) => ({
+            groupId: contextGroup!.groupId,
+            groupName: contextGroup!.groupName,
+            studentCount: contextGroup!.studentCount
+          })),
+          sourceGroupId: inferredGroups[0].contextGroup!.groupId,
+          sourceGroupName: inferredGroups[0].contextGroup!.groupName,
+          manualMemberCount: Math.max(0, (item.actualMemberCount ?? 0) - groupedMemberCount)
+        }
+      })
+    }
     logCompatibleAudiencesTiming('mapping', mappingStartedAt, { count: items.length })
     return items
   } finally {
@@ -1514,6 +1587,7 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
   const normalizedBaseGroupId = Number.isFinite(baseGroupId) && baseGroupId > 0 ? baseGroupId : null
   const partAudienceIds = parseNumericArray(input.partAudienceIds)
   let memberIds = parseNumericArray(input.memberIds)
+  const sourceGroupMemberIds = input.sourceGroupMemberIds == null ? undefined : parseNumericArray(input.sourceGroupMemberIds)
   const expectedCount = normalizeExpectedCount(input.expectedCount)
   const scopeType = normalizeScopeType(input.scopeType)
   const timetableId = normalizeOptionalId(input.timetableId)
@@ -1666,7 +1740,8 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
       transaction,
       persistedId,
       type === 'stream' || type === 'virtual' ? memberIds : memberIds,
-      sourceSystem === 'newstud' || type === 'group' ? 'source_group' : 'manual'
+      sourceSystem === 'newstud' || type === 'group' ? 'source_group' : 'manual',
+      sourceGroupMemberIds
     )
     await replaceAudienceParts(transaction, persistedId, partAudienceIds)
     await replaceAudienceSources(transaction, persistedId, input, sourceSystem, externalId)
@@ -2144,7 +2219,8 @@ function mapAudienceSummaryFromBatch(
   row: any,
   groupsByAudienceId: Map<number, AudienceGroupBinding[]>,
   sourcesByAudienceId: Map<number, AudienceSourceSummary[]>,
-  memberCountByAudienceId: Map<number, number>
+  memberCountByAudienceId: Map<number, number>,
+  manualMemberCountByAudienceId: Map<number, number> = new Map()
 ): AudienceSummary {
   const id = Number(row.id)
   const groups = groupsByAudienceId.get(id) ?? []
@@ -2181,6 +2257,7 @@ function mapAudienceSummaryFromBatch(
     expectedCount,
     actualMemberCount,
     effectiveMemberCount,
+    manualMemberCount: manualMemberCountByAudienceId.get(id) ?? null,
     scopeType: normalizeScopeType(row.scope_type),
     timetableId: normalizeOptionalId(row.timetable_id),
     educPlanId: normalizeOptionalId(row.educplan_id),

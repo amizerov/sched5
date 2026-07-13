@@ -85,6 +85,7 @@ export interface AudienceSummary {
   expectedCount: number | null
   actualMemberCount: number | null
   effectiveMemberCount: number | null
+  manualMemberCount?: number | null
   scopeType: AudienceScopeType | null
   timetableId: number | null
   educPlanId: number | null
@@ -269,5 +270,6 @@ export interface AudienceUpsertInput {
   yearEnter?: number | null
   parentAudienceId?: number | null
   memberIds?: number[]
+  sourceGroupMemberIds?: number[]
   partAudienceIds?: number[]
 }

@@ -82,13 +82,6 @@ function normalizeGroupId(value: number): number | null {
   return Number.isFinite(value) && value > 0 ? value : null
 }
 
-function audienceTypeLabel(type: AudienceSummary['type']): string {
-  if (type === 'group') return 'Группа'
-  if (type === 'subgroup') return 'Подгруппа'
-  if (type === 'stream') return 'Поток'
-  return 'Индивидуальный состав'
-}
-
 function audienceStudentCount(audience: AudienceSummary): number {
   const value = audience.effectiveMemberCount ?? audience.actualMemberCount ?? audience.memberCount ?? audience.expectedCount ?? 0
   return Math.max(0, Number(value) || 0)
@@ -115,6 +108,47 @@ function audienceSourceGroupsLabel(audience: AudienceSummary): string {
 
   if (groups.length > 0) return groups.join(' + ')
   return audience.sourceGroupName ?? '—'
+}
+
+function pluralRussian(value: number, one: string, few: string, many: string): string {
+  const absolute = Math.abs(value)
+  const mod10 = absolute % 10
+  const mod100 = absolute % 100
+  if (mod10 === 1 && mod100 !== 11) return one
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few
+  return many
+}
+
+function audienceCompositionLabel(audience: AudienceSummary): string {
+  const groupIds = new Set<number>()
+  for (const group of audience.groups) groupIds.add(group.groupId)
+  if (audience.sourceGroupId) groupIds.add(audience.sourceGroupId)
+  for (const source of audience.sources) {
+    if (source.sourceEntity.toLowerCase() !== 'group') continue
+    const groupId = Number(source.sourceKey)
+    if (Number.isFinite(groupId) && groupId > 0) groupIds.add(groupId)
+  }
+
+  const groupCount = groupIds.size
+  const actualCount = audienceStudentCount(audience)
+  const groupCounts = new Map(audience.groups.map((group) => [group.groupId, group.studentCount]))
+  const hasCompleteGroupCounts = Array.from(groupIds).every((groupId) => {
+    const count = groupCounts.get(groupId)
+    return count != null && Number.isFinite(Number(count))
+  })
+  const groupsLabel = `${groupCount} ${pluralRussian(groupCount, 'группа', 'группы', 'групп')}`
+  const groupedStudentCount = Array.from(groupIds).reduce((sum, groupId) => sum + Math.max(0, Number(groupCounts.get(groupId)) || 0), 0)
+  const individualCount = audience.manualMemberCount != null
+    ? Math.max(0, Number(audience.manualMemberCount) || 0)
+    : groupCount === 0
+      ? actualCount
+      : hasCompleteGroupCounts
+        ? Math.max(0, actualCount - groupedStudentCount)
+        : 0
+  const studentsLabel = `${actualCount} ${pluralRussian(actualCount, 'студент', 'студента', 'студентов')}`
+  const individualLabel = `${individualCount} ${individualCount === 1 ? 'индивидуальный' : 'индивидуальных'}`
+
+  return `Участники: ${groupsLabel}, ${studentsLabel}, ${individualLabel}`
 }
 
 function getAudienceCompatibility(
@@ -1026,7 +1060,6 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                     <div className="min-h-0 flex-1 space-y-2 overflow-auto rounded-lg border border-[#dbe4ee] bg-[#f8fafc] p-2">
                       {renderedSavedAudiences.map(({ audience, compatibility }) => {
                         const selected = selectedSavedAudienceId === audience.id
-                        const studentCount = audienceStudentCount(audience)
                         return (
                           <div key={audience.id} className="relative">
                           <button
@@ -1063,15 +1096,13 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                                   <span className="font-semibold text-[#020817]">{audience.name}</span>
                                 </div>
                                 <div className="mt-1 text-xs text-[#64748b]">
-                                  {audienceTypeLabel(audience.type)} · {studentCount} студентов
-                                  {audience.actualMemberCount && audience.actualMemberCount > 0 ? ' · персонализирован' : ' · черновой'}
-                                  {audience.educPlanId ? ` · план ID ${audience.educPlanId}` : ''}
-                                  {audience.subPlanId ? ` · подплан ID ${audience.subPlanId}` : ''}
-                                  {audience.yearEnter ? ` · год набора ${audience.yearEnter}` : ''}
-                                  {audience.numTerm ? ` · семестр ${audience.numTerm}` : ''}
+                                  {audience.educPlanId ? `План ID ${audience.educPlanId}` : 'Без плана'}
+                                  {audience.subPlanId ? `, подплан ID ${audience.subPlanId}` : ', без подплана'}
+                                  {audience.yearEnter ? `, год набора ${audience.yearEnter}` : ', год набора не указан'}
+                                  {audience.numTerm ? `, семестр ${audience.numTerm}` : ', семестр не указан'}
                                 </div>
-                                <div className="mt-1 text-xs text-[#475569]">
-                                  Исходные группы: <span className="text-[#020817]">{audienceSourceGroupsLabel(audience)}</span>
+                                <div className="mt-1 text-xs text-[#475569]" title={audienceSourceGroupsLabel(audience)}>
+                                  {audienceCompositionLabel(audience)}
                                 </div>
                               </div>
                               <div className={`shrink-0 rounded-full px-2 py-1 text-xs font-semibold ${compatibility.compatible ? 'bg-[#e7f1fb] text-[#2f6f9f]' : 'bg-[#f1f5f9] text-[#64748b]'}`}>
@@ -1144,20 +1175,13 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                 </>
               ) : (
                 <>
-                  <div className="text-sm text-[#334155]">
-                    {selectedSavedAudiences.length > 0 ? (
-                      <>
-                        Выбрано составов: <strong>{selectedSavedAudiences.length}</strong>
-                        {' · '}
-                        <strong>{selectedSavedAudiences.reduce((sum, audience) => sum + audienceStudentCount(audience), 0)}</strong> студентов
-                      </>
-                    ) : (
-                      <>
-                        Выбрано: <strong>{selectedSavedAudience?.name ?? '—'}</strong>
-                        {selectedSavedAudience ? ` · ${audienceStudentCount(selectedSavedAudience)} студентов` : ''}
-                      </>
-                    )}
-                  </div>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="inline-flex h-10 cursor-pointer items-center justify-center rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#334155] shadow-sm hover:bg-[#f8fafc]"
+                  >
+                    Отмена
+                  </button>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
