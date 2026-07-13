@@ -820,7 +820,7 @@ export async function getAvailableGroupsForAudience(args: {
     planId,
     subPlanId,
     yearEnter,
-    onlyActive: false
+    onlyActive: true
   })
 
   if (!groupsResult.success || !Array.isArray(groupsResult.groups)) return []

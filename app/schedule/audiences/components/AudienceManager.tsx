@@ -476,7 +476,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   const individuallySelectedMemberCount = selectedIndividualMemberIds.size
   const selectedGroupsCount = selectedContextGroupIds.size
   const participantsSummary = selectedGroupsCount > 0
-    ? `${selectedGroupsCount} ${pluralCount(selectedGroupsCount, 'группа', 'группы', 'групп')} · ${individuallySelectedMemberCount} ${pluralCount(individuallySelectedMemberCount, 'индивидуальный студент', 'индивидуальных студента', 'индивидуальных студентов')} · ${displayedActualMemberCount} ${pluralCount(displayedActualMemberCount, 'студент', 'студента', 'студентов')}`
+    ? `${selectedGroupsCount} ${pluralCount(selectedGroupsCount, 'группа', 'группы', 'групп')} · ${individuallySelectedMemberCount} ${pluralCount(individuallySelectedMemberCount, 'индивидуальный', 'индивидуальных', 'индивидуальных')} · Всего: ${displayedActualMemberCount} ${pluralCount(displayedActualMemberCount, 'студент', 'студента', 'студентов')}`
     : `${displayedActualMemberCount} ${pluralCount(displayedActualMemberCount, 'студент', 'студента', 'студентов')}`
   const visibleContextGroups = useMemo(() => {
     const search = groupQuery.trim().toLocaleLowerCase('ru')
@@ -1049,7 +1049,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
               <div className="flex shrink-0 select-none items-center justify-between border-b border-[#e2e8f0] bg-[#fffdf2] px-5 py-3" onMouseDown={handleParticipantsHeaderMouseDown}>
                 <div>
                   <h3 className="text-lg font-bold text-[#0b2b50]">Участники состава</h3>
-                  <p className="text-sm text-[#64748b]">Фактически в составе: {participantsSummary}</p>
+                  <p className="text-sm text-[#64748b]">Выбрано: {participantsSummary}</p>
                 </div>
                 <button type="button" onClick={cancelParticipants} className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-xl text-[#64748b] hover:bg-[#f1f5f9]" aria-label="Закрыть участников">×</button>
               </div>
