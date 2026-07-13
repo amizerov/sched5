@@ -201,6 +201,11 @@ export interface SourceStudentSummary {
   fullName: string | null
   groupId: number
   groupName: string
+  personalSubPlanId?: number | null
+  personalPlanId?: number | null
+  personalSubPlanNum?: number | null
+  personalSubPlanName?: string | null
+  memberSource?: 'group' | 'individual' | 'group_and_individual'
 }
 
 export interface AudienceSplitBucketInput {
@@ -271,5 +276,6 @@ export interface AudienceUpsertInput {
   parentAudienceId?: number | null
   memberIds?: number[]
   sourceGroupMemberIds?: number[]
+  individualMemberIds?: number[]
   partAudienceIds?: number[]
 }

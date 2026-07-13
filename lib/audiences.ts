@@ -1,5 +1,7 @@
 'use server'
 
+import { readFileSync } from 'fs'
+import path from 'path'
 import { getDbPool, sql } from './db'
 import { getGroupsBySubject, getStudentGroupsForSubplan } from './groups'
 import type {
@@ -35,6 +37,18 @@ const SERIES_AUDIENCE_TABLE = `${MSU_SCHED}.x_Series_Audience`
 const SERIES_AUDIENCE_CHECK_TABLE = `${MSU_SCHED}.SeriesAudienceCheck`
 const AUDIENCE_TYPES: AudienceType[] = ['group', 'subgroup', 'stream', 'virtual']
 const AUDIENCE_SCOPE_TYPES: AudienceScopeType[] = ['faculty', 'plan', 'subject', 'timetable', 'series']
+
+let fetchIndividualStudentsForAudienceSql: string | null = null
+
+function getFetchIndividualStudentsForAudienceSql(): string {
+  if (!fetchIndividualStudentsForAudienceSql) {
+    fetchIndividualStudentsForAudienceSql = readFileSync(
+      path.join(process.cwd(), 'sql', 'fetch_individual_students_for_audience.sql'),
+      'utf8'
+    )
+  }
+  return fetchIndividualStudentsForAudienceSql
+}
 
 type Pool = Awaited<ReturnType<typeof getDbPool>>
 type DbExecutor = Pool | sql.Transaction
@@ -413,17 +427,27 @@ async function replaceAudienceMembers(
   audienceId: number,
   memberIds: number[],
   membershipType: string,
-  sourceGroupMemberIds?: number[]
+  sourceGroupMemberIds?: number[],
+  individualMemberIds?: number[]
 ): Promise<void> {
   await requestOf(executor)
     .input('audience_id', sql.Int, audienceId)
     .query(`DELETE FROM ${MSU_SCHED}.AudienceMember WHERE audience_id = @audience_id`)
 
   const sourceGroupMemberIdSet = sourceGroupMemberIds ? new Set(sourceGroupMemberIds) : null
+  const individualMemberIdSet = individualMemberIds ? new Set(individualMemberIds) : null
   for (const studentId of memberIds) {
-    const resolvedMembershipType = sourceGroupMemberIdSet
-      ? (sourceGroupMemberIdSet.has(studentId) ? 'source_group' : 'manual')
-      : membershipType
+    const includedThroughGroup = sourceGroupMemberIdSet?.has(studentId) ?? false
+    const includedIndividually = individualMemberIdSet?.has(studentId) ?? false
+    const resolvedMembershipType = includedThroughGroup && includedIndividually
+      ? 'group_and_individual'
+      : includedThroughGroup
+        ? 'source_group'
+        : includedIndividually
+          ? 'manual'
+          : sourceGroupMemberIdSet
+            ? 'manual'
+            : membershipType
     await requestOf(executor)
       .input('audience_id', sql.Int, audienceId)
       .input('student_id', sql.Int, studentId)
@@ -766,7 +790,7 @@ export async function searchSourceGroups(args: {
   }))
 }
 
-export async function searchSourceGroupsForSeries(args: {
+export async function getAvailableGroupsForAudience(args: {
   facultyId: number
   planId?: number | null
   subPlanId?: number | null
@@ -827,91 +851,37 @@ export async function searchSourceGroupsForSeries(args: {
     })
 }
 
-export async function searchStudentsForSeriesContext(args: {
+export async function searchSourceGroupsForSeries(args: {
   facultyId: number
   planId?: number | null
   subPlanId?: number | null
   yearEnter?: number | null
   numTerm?: number | null
+}): Promise<SourceGroupSummary[]> {
+  return getAvailableGroupsForAudience(args)
+}
+
+export async function getIndividualStudentsForAudience(args: {
+  facultyId: number
+  subPlanId?: number | null
 }): Promise<SourceStudentSummary[]> {
   const facultyId = Number(args.facultyId)
-  const planId = Number(args.planId)
   const subPlanId = Number(args.subPlanId)
-  const yearEnter = Number(args.yearEnter)
 
   if (
     !Number.isFinite(facultyId) ||
     facultyId <= 0 ||
-    !Number.isFinite(planId) ||
-    planId <= 0 ||
     !Number.isFinite(subPlanId) ||
-    subPlanId <= 0 ||
-    !Number.isFinite(yearEnter) ||
-    yearEnter <= 0
+    subPlanId <= 0
   ) {
     return []
   }
 
   const pool = await getDbPool()
   const result = await pool.request()
-    .input('Nfirm', sql.Int, facultyId)
-    .input('Plan_ID', sql.Int, planId)
-    .input('Sub_Plan_ID', sql.Int, subPlanId)
-    .input('Year_Enter', sql.Int, yearEnter)
-    .query(`
-      WITH selected_subplan AS (
-        SELECT sp.Sub_Plan_Num
-        FROM dbo.Sub_Plan sp
-        WHERE sp.NFirm = @Nfirm
-          AND sp.FK_Plan = @Plan_ID
-          AND sp.PrK_Sub_Plan = @Sub_Plan_ID
-      ),
-      latest_status AS (
-        SELECT
-          s.FK_Entrant,
-          s.NFirm,
-          s.FK_Status_Type,
-          ROW_NUMBER() OVER (
-            PARTITION BY s.FK_Entrant
-            ORDER BY s.Status_Date DESC, s.PrK_Status DESC
-          ) AS rn
-        FROM dbo.Status s
-        WHERE s.NFirm = @Nfirm
-      )
-      SELECT DISTINCT
-        en.PrK_Entrant AS student_id,
-        en.Studies_Num AS studies_num,
-        NULLIF(LTRIM(RTRIM(CONCAT(
-          LTRIM(RTRIM(p.Family)), N' ',
-          LTRIM(RTRIM(p.First_Name)), N' ',
-          LTRIM(RTRIM(COALESCE(p.Second_Name, N'')))
-        ))), N'') AS full_name,
-        gs.PrK_Group_Stud AS group_id,
-        gs.Group_Name AS group_name
-      FROM dbo.Entrant en
-      JOIN dbo.Person p ON p.PrK_Person = en.FK_Person
-      JOIN dbo.Group_Stud gs
-        ON gs.PrK_Group_Stud = en.FK_Group_Stud
-       AND gs.Owner = en.Owner_Group
-       AND gs.Nfirm = en.NFirm
-      JOIN dbo.Plan_Year_Enter pye
-        ON pye.PrK_Plan_Year = gs.FK_Plan_Year
-       AND pye.Nfirm = gs.Nfirm
-      CROSS JOIN selected_subplan selected_sp
-      LEFT JOIN latest_status ls
-        ON ls.FK_Entrant = en.PrK_Entrant
-       AND ls.NFirm = en.NFirm
-       AND ls.rn = 1
-      WHERE en.NFirm = @Nfirm
-        AND pye.FK_Plan = @Plan_ID
-        AND pye.Year_Enter = @Year_Enter
-        AND (
-          selected_sp.Sub_Plan_Num = 0
-          OR gs.FK_Sub_Plan = @Sub_Plan_ID
-        )
-        AND (ls.FK_Status_Type IN (1,2,3,4,5,9) OR ls.FK_Status_Type IS NULL)
-      ORDER BY full_name, student_id
-    `)
+    .input('p_nfirm', sql.Int, facultyId)
+    .input('p_sub_plan_id', sql.Int, subPlanId)
+    .query(getFetchIndividualStudentsForAudienceSql())
 
   return (result.recordset || []).map((row: any) => {
     const studentLabel = buildStudentLabel(row)
@@ -921,10 +891,25 @@ export async function searchStudentsForSeriesContext(args: {
       label: studentLabel.label,
       studiesNum: studentLabel.studiesNum,
       fullName: studentLabel.fullName,
-      groupId: Number(row.group_id),
-      groupName: String(row.group_name ?? '').trim()
+      groupId: row.group_id == null ? 0 : Number(row.group_id),
+      groupName: String(row.group_name ?? '').trim(),
+      personalSubPlanId: row.personal_sub_plan_id == null ? null : Number(row.personal_sub_plan_id),
+      personalPlanId: row.personal_plan_id == null ? null : Number(row.personal_plan_id),
+      personalSubPlanNum: row.personal_sub_plan_num == null ? null : Number(row.personal_sub_plan_num),
+      personalSubPlanName: String(row.personal_sub_plan_name ?? '').trim() || null,
+      memberSource: 'individual'
     }
   })
+}
+
+export async function searchStudentsForSeriesContext(args: {
+  facultyId: number
+  planId?: number | null
+  subPlanId?: number | null
+  yearEnter?: number | null
+  numTerm?: number | null
+}): Promise<SourceStudentSummary[]> {
+  return getIndividualStudentsForAudience(args)
 }
 
 export async function getSourceGroupStudents(args: {
@@ -1588,6 +1573,7 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
   const partAudienceIds = parseNumericArray(input.partAudienceIds)
   let memberIds = parseNumericArray(input.memberIds)
   const sourceGroupMemberIds = input.sourceGroupMemberIds == null ? undefined : parseNumericArray(input.sourceGroupMemberIds)
+  const individualMemberIds = input.individualMemberIds == null ? undefined : parseNumericArray(input.individualMemberIds)
   const expectedCount = normalizeExpectedCount(input.expectedCount)
   const scopeType = normalizeScopeType(input.scopeType)
   const timetableId = normalizeOptionalId(input.timetableId)
@@ -1741,7 +1727,8 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
       persistedId,
       type === 'stream' || type === 'virtual' ? memberIds : memberIds,
       sourceSystem === 'newstud' || type === 'group' ? 'source_group' : 'manual',
-      sourceGroupMemberIds
+      sourceGroupMemberIds,
+      individualMemberIds
     )
     await replaceAudienceParts(transaction, persistedId, partAudienceIds)
     await replaceAudienceSources(transaction, persistedId, input, sourceSystem, externalId)

@@ -2,16 +2,20 @@
   Student groups for selecting a series audience.
 
   The subject is intentionally not used here.
-  Available groups are defined by:
-  NFirm + Plan_ID + Sub_Plan_ID + Year_Enter.
+  Available groups are defined by NFirm + Plan_ID + Sub_Plan_ID.
+
+  Business rule:
+  - subplan No. 0 contains common disciplines, therefore all groups of the
+    selected plan are available, including groups assigned to other subplans;
+  - a non-zero subplan contains only groups explicitly assigned to it.
 
   Returned metadata:
-  - speciality / direction is taken primarily from active students:
+  - speciality / direction is taken primarily from students:
       Entrant.FK_Spec -> Spec -> Name_Spec
-  - specialization / profile is taken primarily from active students:
+  - specialization / profile is taken primarily from students:
       Entrant.FK_Special -> Specialist -> Name_Special
 
-  If a group has no active students, fallback is taken from the subplan:
+  If a group has no students, fallback is taken from the subplan:
       Sub_Plan_Spec -> Spec -> Name_Spec
       Special_Sub_Plan -> Specialist -> Name_Special
 */
@@ -20,7 +24,6 @@ DECLARE
     @Nfirm       INT = @p_nfirm,
     @Plan_ID     INT = @p_plan_id,
     @Sub_Plan_ID INT = @p_sub_plan_id,
-    @Year_Enter  INT = @p_year_enter,
     @OnlyActive  BIT = @p_only_active;
 
 ;WITH SelectedSubPlan AS (
@@ -33,18 +36,6 @@ DECLARE
     WHERE sp.NFirm = @Nfirm
       AND sp.FK_Plan = @Plan_ID
       AND sp.PrK_Sub_Plan = @Sub_Plan_ID
-),
-LatestStatus AS (
-    SELECT
-        s.FK_Entrant,
-        s.NFirm,
-        s.FK_Status_Type,
-        ROW_NUMBER() OVER (
-            PARTITION BY s.FK_Entrant
-            ORDER BY s.Status_Date DESC, s.PrK_Status DESC
-        ) AS rn
-    FROM dbo.Status s
-    WHERE s.NFirm = @Nfirm
 ),
 CandidateGroups AS (
     SELECT
@@ -71,13 +62,12 @@ CandidateGroups AS (
     CROSS JOIN SelectedSubPlan selected_sp
     WHERE gs.NFirm = @Nfirm
       AND pye.FK_Plan = @Plan_ID
-      AND pye.Year_Enter = @Year_Enter
       AND (
             selected_sp.Sub_Plan_Num = 0
             OR gs.FK_Sub_Plan = @Sub_Plan_ID
           )
 ),
-ActiveStudentFacts AS (
+GroupStudentFacts AS (
     SELECT
         cg.Group_ID,
         cg.Owner,
@@ -93,10 +83,6 @@ ActiveStudentFacts AS (
       ON en.Nfirm = @Nfirm
      AND en.FK_Group_Stud = cg.Group_ID
      AND en.Owner_Group = cg.Owner
-    JOIN LatestStatus ls
-      ON ls.FK_Entrant = en.PrK_Entrant
-     AND ls.rn = 1
-     AND ls.FK_Status_Type IN (1,2,3,4,5,9)
     LEFT JOIN dbo.Spec spec
       ON spec.PrK_Spec = en.FK_Spec
     LEFT JOIN dbo.Name_Spec ns
@@ -108,26 +94,26 @@ ActiveStudentFacts AS (
 ),
 GroupStudentAgg AS (
     SELECT
-        asf.Group_ID,
-        asf.Owner,
+        gsf.Group_ID,
+        gsf.Owner,
 
-        COUNT(DISTINCT asf.PrK_Entrant) AS Active_Students,
+        COUNT(DISTINCT gsf.PrK_Entrant) AS Active_Students,
 
         COUNT(DISTINCT CASE
-            WHEN asf.Speciality_ID IS NOT NULL THEN asf.Speciality_ID
+            WHEN gsf.Speciality_ID IS NOT NULL THEN gsf.Speciality_ID
         END) AS Speciality_Count,
 
-        MAX(asf.Speciality_Name) AS Single_Speciality_Name,
+        MAX(gsf.Speciality_Name) AS Single_Speciality_Name,
 
         COUNT(DISTINCT CASE
-            WHEN asf.Specialization_ID IS NOT NULL THEN asf.Specialization_ID
+            WHEN gsf.Specialization_ID IS NOT NULL THEN gsf.Specialization_ID
         END) AS Specialization_Count,
 
-        MAX(asf.Specialization_Name) AS Single_Specialization_Name
-    FROM ActiveStudentFacts asf
+        MAX(gsf.Specialization_Name) AS Single_Specialization_Name
+    FROM GroupStudentFacts gsf
     GROUP BY
-        asf.Group_ID,
-        asf.Owner
+        gsf.Group_ID,
+        gsf.Owner
 ),
 SubPlanSpecialityAgg AS (
     SELECT

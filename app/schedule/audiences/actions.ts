@@ -9,7 +9,9 @@ import {
   createSmallAudienceFromStudents,
   deleteAudience,
   ensureGroupAudience,
+  getAvailableGroupsForAudience,
   getAudienceById,
+  getIndividualStudentsForAudience,
   getSeriesAudiences,
   getSourceGroupStudents,
   searchStudentsForSeriesContext,
@@ -157,6 +159,15 @@ export async function searchSeriesSourceGroupsAction(args: {
   return searchSourceGroupsForSeries(args)
 }
 
+export async function getAvailableGroupsForAudienceAction(args: {
+  facultyId: number
+  planId: number
+  subPlanId: number
+  yearEnter: number
+}): Promise<SourceGroupSummary[]> {
+  return getAvailableGroupsForAudience(args)
+}
+
 export async function searchSeriesStudentsAction(args: {
   facultyId: number
   planId?: number | null
@@ -165,6 +176,13 @@ export async function searchSeriesStudentsAction(args: {
   numTerm?: number | null
 }): Promise<SourceStudentSummary[]> {
   return searchStudentsForSeriesContext(args)
+}
+
+export async function getIndividualStudentsForAudienceAction(args: {
+  facultyId: number
+  subPlanId: number
+}): Promise<SourceStudentSummary[]> {
+  return getIndividualStudentsForAudience(args)
 }
 
 export async function getAudienceSourceGroupStudentsAction(args: {

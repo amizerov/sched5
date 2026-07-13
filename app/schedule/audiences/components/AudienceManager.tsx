@@ -5,15 +5,15 @@ import AppShell from '@/components/AppShell'
 import { ResizeHandles, useWindowChrome } from '@/components/modals/windowChrome'
 import {
   deleteAudienceAction,
+  getAvailableGroupsForAudienceAction,
   getAudienceDetailAction,
+  getIndividualStudentsForAudienceAction,
   getAudienceSourceGroupStudentsAction,
   listCompatibleAudiencesForSeriesAction,
   listAudienceSummariesAction,
   saveAudienceAction,
   searchAudienceSourceGroupsAction,
   searchEligibleStudentsForAudienceSourceAction,
-  searchSeriesSourceGroupsAction,
-  searchSeriesStudentsAction
 } from '../actions'
 import type {
   AudienceDetail,
@@ -78,15 +78,25 @@ function memberKey(student: SourceStudentSummary): number {
 }
 
 function uniqueMembers(members: SourceStudentSummary[]): SourceStudentSummary[] {
-  const seen = new Set<number>()
-  const result: SourceStudentSummary[] = []
+  const result = new Map<number, SourceStudentSummary>()
   for (const member of members) {
     const key = memberKey(member)
-    if (!Number.isFinite(key) || key <= 0 || seen.has(key)) continue
-    seen.add(key)
-    result.push(member)
+    if (!Number.isFinite(key) || key <= 0) continue
+    const existing = result.get(key)
+    if (!existing) {
+      result.set(key, member)
+      continue
+    }
+    const sources = new Set([existing.memberSource, member.memberSource])
+    result.set(key, {
+      ...existing,
+      ...member,
+      memberSource: sources.has('group_and_individual') || (sources.has('group') && sources.has('individual'))
+        ? 'group_and_individual'
+        : member.memberSource ?? existing.memberSource
+    })
   }
-  return result
+  return Array.from(result.values())
 }
 
 function pluralCount(value: number, one: string, few: string, many: string): string {
@@ -128,7 +138,12 @@ function mapDetailToEditor(detail: AudienceDetail): EditorState {
       studiesNum: member.studiesNum,
       fullName: member.fullName,
       groupId: member.sourceGroupId ?? 0,
-      groupName: member.sourceGroupName ?? ''
+      groupName: member.sourceGroupName ?? '',
+      memberSource: member.membershipType === 'group_and_individual'
+        ? 'group_and_individual'
+        : member.isManual
+          ? 'individual'
+          : 'group'
     }))),
     partIds: detail.parts.map((part) => part.childAudienceId)
   }
@@ -277,9 +292,9 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       yearEnter: loadedDetail?.yearEnter ?? createContext?.yearEnter ?? null,
       numTerm: loadedDetail?.numTerm ?? createContext?.numTerm ?? null
     }
-    if (!context.planId || !context.subPlanId || !context.yearEnter || !context.numTerm) {
-      setContextGroups([])
-      setContextStudents([])
+    if (!context.subPlanId || (participantsTab === 'groups' && (!context.planId || !context.yearEnter))) {
+      if (participantsTab === 'groups') setContextGroups([])
+      else setContextStudents([])
       return
     }
 
@@ -287,7 +302,12 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     setParticipantsLoading(true)
     const request = participantsTab === 'groups'
       ? Promise.all([
-          searchSeriesSourceGroupsAction(context),
+          getAvailableGroupsForAudienceAction({
+            facultyId,
+            planId: Number(context.planId),
+            subPlanId: Number(context.subPlanId),
+            yearEnter: Number(context.yearEnter)
+          }),
           listCompatibleAudiencesForSeriesAction({
             facultyId,
             planId: context.planId,
@@ -327,7 +347,10 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
             participantsGroupsInitializedForAudienceRef.current = loadedDetail.id
           }
         })
-      : searchSeriesStudentsAction(context).then((items) => { if (!cancelled) setContextStudents(items) })
+      : getIndividualStudentsForAudienceAction({
+          facultyId,
+          subPlanId: Number(context.subPlanId)
+        }).then((items) => { if (!cancelled) setContextStudents(items) })
     request.catch(() => {
       if (cancelled) return
       if (participantsTab === 'groups') {
@@ -445,15 +468,16 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   const displayedActualMemberCount = editor.type === 'virtual' || editor.type === 'subgroup'
     ? editor.members.length
     : Math.max(actualMemberCount, editor.members.length)
-  const selectedGroupMemberIds = new Set(
-    Array.from(selectedContextGroupIds).flatMap((groupId) => contextGroupMemberIds[groupId] ?? [])
-  )
-  const individuallySelectedMemberCount = editor.members.filter((member) => !selectedGroupMemberIds.has(memberKey(member))).length
+  const selectedIndividualMemberIds = useMemo(() => new Set(
+    editor.members
+      .filter((member) => member.memberSource === 'individual' || member.memberSource === 'group_and_individual')
+      .map((member) => memberKey(member))
+  ), [editor.members])
+  const individuallySelectedMemberCount = selectedIndividualMemberIds.size
   const selectedGroupsCount = selectedContextGroupIds.size
   const participantsSummary = selectedGroupsCount > 0
     ? `${selectedGroupsCount} ${pluralCount(selectedGroupsCount, 'группа', 'группы', 'групп')} · ${individuallySelectedMemberCount} ${pluralCount(individuallySelectedMemberCount, 'индивидуальный студент', 'индивидуальных студента', 'индивидуальных студентов')} · ${displayedActualMemberCount} ${pluralCount(displayedActualMemberCount, 'студент', 'студента', 'студентов')}`
     : `${displayedActualMemberCount} ${pluralCount(displayedActualMemberCount, 'студент', 'студента', 'студентов')}`
-  const selectedMemberIds = useMemo(() => new Set(editor.members.map((member) => memberKey(member))), [editor.members])
   const visibleContextGroups = useMemo(() => {
     const search = groupQuery.trim().toLocaleLowerCase('ru')
     return contextGroups
@@ -476,8 +500,8 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       .filter((student) => !search || `${student.label} ${student.groupName} ${student.studiesNum ?? ''}`.toLocaleLowerCase('ru').includes(search))
       .sort((left, right) => {
         if (participantsSelectionSort !== 'none') {
-          const leftSelected = selectedMemberIds.has(memberKey(left))
-          const rightSelected = selectedMemberIds.has(memberKey(right))
+          const leftSelected = selectedIndividualMemberIds.has(memberKey(left))
+          const rightSelected = selectedIndividualMemberIds.has(memberKey(right))
           if (leftSelected !== rightSelected) {
           const selectedFirst = participantsSelectionSort === 'selected-first'
           return leftSelected === selectedFirst ? -1 : 1
@@ -485,13 +509,13 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         }
         return left.label.localeCompare(right.label, 'ru') * (participantsNameSort === 'asc' ? 1 : -1)
       })
-  }, [contextStudents, participantsNameSort, participantsSelectionSort, selectedMemberIds, studentQuery])
+  }, [contextStudents, participantsNameSort, participantsSelectionSort, selectedIndividualMemberIds, studentQuery])
   const visibleParticipantIds = participantsTab === 'groups'
     ? visibleContextGroups.map((group) => group.groupId)
     : visibleContextStudents.map((student) => memberKey(student))
   const selectedVisibleParticipantCount = participantsTab === 'groups'
     ? visibleParticipantIds.filter((id) => selectedContextGroupIds.has(id)).length
-    : visibleParticipantIds.filter((id) => selectedMemberIds.has(id)).length
+    : visibleParticipantIds.filter((id) => selectedIndividualMemberIds.has(id)).length
   const allVisibleParticipantsSelected = visibleParticipantIds.length > 0 && selectedVisibleParticipantCount === visibleParticipantIds.length
 
   useEffect(() => {
@@ -522,12 +546,11 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         detail.numTerm
       ) {
         try {
-          availableGroups = await searchSeriesSourceGroupsAction({
+          availableGroups = await getAvailableGroupsForAudienceAction({
             facultyId: detail.facultyId,
             planId: detail.educPlanId,
             subPlanId: detail.subPlanId,
-            yearEnter: detail.yearEnter,
-            numTerm: detail.numTerm
+            yearEnter: detail.yearEnter
           })
           selectedGroups = selectedGroupStateFromDetail(detail, availableGroups)
         } catch {
@@ -579,12 +602,24 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   }
 
   const toggleMember = (student: SourceStudentSummary, checked: boolean) => {
-    setEditor((current) => ({
-      ...current,
-      members: checked
-        ? uniqueMembers([...current.members, student])
-        : current.members.filter((member) => memberKey(member) !== memberKey(student))
-    }))
+    setEditor((current) => {
+      const studentId = memberKey(student)
+      const existing = current.members.find((member) => memberKey(member) === studentId)
+      if (checked) {
+        const individual = { ...student, memberSource: 'individual' as const }
+        return { ...current, members: uniqueMembers([...current.members, individual]) }
+      }
+      if (existing?.memberSource === 'group_and_individual') {
+        return {
+          ...current,
+          members: current.members.map((member) => memberKey(member) === studentId ? { ...member, memberSource: 'group' } : member)
+        }
+      }
+      return {
+        ...current,
+        members: current.members.filter((member) => memberKey(member) !== studentId || member.memberSource === 'group')
+      }
+    })
   }
 
   const togglePart = (audienceId: number, checked: boolean) => {
@@ -599,7 +634,8 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   const toggleContextGroup = async (group: SourceGroupSummary, checked: boolean) => {
     if (!facultyId) return
     try {
-      const students = await getAudienceSourceGroupStudentsAction({ facultyId, groupId: group.groupId })
+      const students = (await getAudienceSourceGroupStudentsAction({ facultyId, groupId: group.groupId }))
+        .map((student) => ({ ...student, memberSource: 'group' as const }))
       const studentIds = students.map((student) => memberKey(student))
       const assignedStudentIds = checked
         ? studentIds
@@ -624,7 +660,14 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
             .flatMap(([, ids]) => ids)
         )
         const removedIds = new Set(assignedStudentIds.filter((studentId) => !retainedByOtherGroup.has(studentId)))
-        return { ...current, members: current.members.filter((member) => !removedIds.has(memberKey(member))) }
+        return {
+          ...current,
+          members: current.members.flatMap((member) => {
+            if (!removedIds.has(memberKey(member))) return [member]
+            if (member.memberSource === 'group_and_individual') return [{ ...member, memberSource: 'individual' as const }]
+            return member.memberSource === 'individual' ? [member] : []
+          })
+        }
       })
     } catch {
       setError('Не удалось загрузить студентов выбранной группы')
@@ -634,12 +677,25 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   const toggleAllVisibleParticipants = async (checked: boolean) => {
     if (participantsTab === 'students') {
       const visibleIds = new Set(visibleContextStudents.map((student) => memberKey(student)))
-      setEditor((current) => ({
-        ...current,
-        members: checked
-          ? uniqueMembers([...current.members, ...visibleContextStudents])
-          : current.members.filter((member) => !visibleIds.has(memberKey(member)))
-      }))
+      setEditor((current) => {
+        if (checked) {
+          return {
+            ...current,
+            members: uniqueMembers([
+              ...current.members,
+              ...visibleContextStudents.map((student) => ({ ...student, memberSource: 'individual' as const }))
+            ])
+          }
+        }
+        return {
+          ...current,
+          members: current.members.flatMap((member) => {
+            if (!visibleIds.has(memberKey(member))) return [member]
+            if (member.memberSource === 'group_and_individual') return [{ ...member, memberSource: 'group' as const }]
+            return member.memberSource === 'group' ? [member] : []
+          })
+        }
+      })
       return
     }
 
@@ -663,7 +719,11 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       })
       setEditor((current) => ({
         ...current,
-        members: current.members.filter((member) => !removedMemberIds.has(memberKey(member)) || retainedMemberIds.has(memberKey(member)))
+        members: current.members.flatMap((member) => {
+          if (!removedMemberIds.has(memberKey(member)) || retainedMemberIds.has(memberKey(member))) return [member]
+          if (member.memberSource === 'group_and_individual') return [{ ...member, memberSource: 'individual' as const }]
+          return member.memberSource === 'individual' ? [member] : []
+        })
       }))
       return
     }
@@ -679,14 +739,17 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
 
     setParticipantsLoading(true)
     try {
-      const students = contextStudents.length > 0 ? contextStudents : await searchSeriesStudentsAction(context)
-      if (contextStudents.length === 0) setContextStudents(students)
-      const selectedStudents = students.filter((student) => visibleGroupIds.has(student.groupId))
+      const groupStudents = await Promise.all(
+        visibleContextGroups.map(async (group) => ({
+          groupId: group.groupId,
+          students: (await getAudienceSourceGroupStudentsAction({ facultyId, groupId: group.groupId }))
+            .map((student) => ({ ...student, memberSource: 'group' as const }))
+        }))
+      )
+      const selectedStudents = groupStudents.flatMap((group) => group.students)
       const memberIdsByGroup: Record<number, number[]> = {}
-      for (const groupId of visibleGroupIds) {
-        memberIdsByGroup[groupId] = selectedStudents
-          .filter((student) => student.groupId === groupId)
-          .map((student) => memberKey(student))
+      for (const group of groupStudents) {
+        memberIdsByGroup[group.groupId] = group.students.map((student) => memberKey(student))
       }
       setSelectedContextGroupIds((current) => new Set([...current, ...visibleGroupIds]))
       setContextGroupMemberIds((current) => ({ ...current, ...memberIdsByGroup }))
@@ -724,6 +787,9 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       const sourceGroupMemberIds = Array.from(new Set(
         Array.from(selectedContextGroupIds).flatMap((groupId) => contextGroupMemberIds[groupId] ?? [])
       ))
+      const individualMemberIds = editor.members
+        .filter((member) => member.memberSource === 'individual' || member.memberSource === 'group_and_individual')
+        .map((member) => member.studentId)
       const saved = await saveAudienceAction({
         id: editor.id,
         name: editor.name,
@@ -745,6 +811,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         sourceGroupId: editor.baseGroup?.groupId ?? null,
         sourceGroupIds: Array.from(selectedContextGroupIds),
         sourceGroupMemberIds,
+        individualMemberIds,
         sourceGroupName: editor.baseGroup?.groupName ?? null,
         memberIds: editor.members.map((member) => member.studentId),
         partAudienceIds: editor.type === 'stream' ? editor.partIds : []
@@ -1061,13 +1128,25 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                               </tr>
                             )
                           }) : visibleContextStudents.map((student) => {
-                            const checked = editor.members.some((member) => memberKey(member) === memberKey(student))
+                            const checked = selectedIndividualMemberIds.has(memberKey(student))
+                            const includedThroughGroup = editor.members.some((member) =>
+                              memberKey(member) === memberKey(student) &&
+                              (member.memberSource === 'group' || member.memberSource === 'group_and_individual')
+                            )
                             return (
                               <tr key={student.studentId} className={checked ? 'bg-[#eaf3fb]' : 'bg-white hover:bg-[#f8fbff]'}>
                                 <td className="px-3 py-2 text-center"><input type="checkbox" checked={checked} onChange={(event) => toggleMember(student, event.target.checked)} /></td>
                                 <td className="px-3 py-2">
                                   <span className="block truncate font-semibold text-[#0b2b50]">{student.label}</span>
-                                  <span className="block truncate text-xs text-[#64748b]">{student.groupName}</span>
+                                  <span className="block truncate text-xs text-[#64748b]">
+                                    {student.groupName || 'Без текущей группы'}
+                                  </span>
+                                  <span className="block truncate text-xs text-[#64748b]">
+                                    Персональный подплан: {student.personalSubPlanName ?? `ID ${student.personalSubPlanId ?? '—'}`}
+                                  </span>
+                                  {includedThroughGroup ? (
+                                    <span className="block truncate text-xs font-medium text-[#2f6f9f]">Также включён через выбранную группу</span>
+                                  ) : null}
                                 </td>
                               </tr>
                             )
