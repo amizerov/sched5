@@ -474,7 +474,7 @@ export default function SeriesList() {
         setPlannedLoads(nextPlannedLoads)
         setTeacherSelections(Object.fromEntries(
           nextPlannedLoads
-            .filter((load) => load.defaultPrepodId != null && Boolean(load.defaultPrepodName))
+            .filter((load) => Boolean(load.defaultPrepodName))
             .map((load) => [
               makeLoadRowKey(load),
               { id: load.defaultPrepodId, name: load.defaultPrepodName! }
