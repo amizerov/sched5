@@ -984,144 +984,233 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       })).filter((group) => Number.isFinite(group.groupId) && group.groupId > 0 && group.groupName)
     })
 
-    // 2) Синхронизируем Schedule: delete missing, update existing, insert new
-    const existingRes = await tx
-      .request()
-      .input('series_id', sql.Int, idNum)
-      .query(`SELECT id, is_manual_override FROM ${MSU_SCHED}.Schedule WHERE series_id = @series_id`)
-
-    const existingIds = new Set<number>((existingRes.recordset || []).map((r: any) => Number(r.id)))
-    const existingManualOverrideMap = new Map<number, boolean>(
-      (existingRes.recordset || []).map((r: any) => [Number(r.id), Boolean(r.is_manual_override)])
-    )
-    const incomingExistingIds = new Set<number>()
-
-    for (const lesson of data.lessons || []) {
-      const lessonIdNum = Number.parseInt(String(lesson.id), 10)
-      const isExisting = Number.isFinite(lessonIdNum) && existingIds.has(lessonIdNum)
-      if (isExisting) incomingExistingIds.add(lessonIdNum)
-      const existingIsManualOverride = isExisting ? Boolean(existingManualOverrideMap.get(lessonIdNum)) : false
-      if (templateApplyMode === 'template-safe' && existingIsManualOverride) {
-        continue
-      }
-      const nextIsManualOverride = templateApplyMode === 'manual-list' && Boolean(lesson.isManualOverride)
-      const nextManualOverrideMask = nextIsManualOverride ? Number(lesson.manualOverrideMask ?? 0) : 0
-
-      const startDt = toDateTime(lesson.date, lesson.startTime)
-      const endDt = toDateTime(lesson.date, lesson.endTime)
-      const resolvedRoomId = resolveRoomIdForLesson(lesson, resolvedTemplateSlots)
-      const resolvedParaNum = resolveParaNumForLesson(lesson, resolvedTemplateSlots)
+    // 2) Все занятия серии синхронизируем одним пакетным SQL-запросом.
+    // Раньше на каждое занятие выполнялось до трех отдельных round-trip к SQL Server:
+    // UPDATE/INSERT Schedule, DELETE x_Schedule_Prepod и INSERT x_Schedule_Prepod.
+    const lessonsPayload = (data.lessons || []).map((lesson, rowNumber) => {
+      const rawLessonId = String(lesson.id ?? '').trim()
+      const parsedLessonId = /^\d+$/.test(rawLessonId) ? Number(rawLessonId) : NaN
       const lessonSpecificTeacherIds = normalizeTeacherIds(
         (lesson.prepods || []).map((teacherName) => teacherIdMap.get(normalizeTeacherName(teacherName)) ?? NaN)
       )
-      const lessonTeacherIds = lessonSpecificTeacherIds.length ? lessonSpecificTeacherIds : normalizedSeriesTeacherIds
-      const mainLessonTeacherId = lessonTeacherIds[0] ?? mainSeriesTeacherId
+      const lessonTeacherIds = lessonSpecificTeacherIds.length
+        ? lessonSpecificTeacherIds
+        : normalizedSeriesTeacherIds
+      const nextIsManualOverride = templateApplyMode === 'manual-list' && Boolean(lesson.isManualOverride)
 
-      if (isExisting) {
-        await tx
-          .request()
-          .input('id', sql.Int, lessonIdNum)
-          .input('startDt', sql.DateTime, startDt)
-          .input('endDt', sql.DateTime, endDt)
-          .input('classType_id', sql.Int, classTypeId)
-          .input('prepod_id', sql.Int, mainLessonTeacherId)
-          .input('room_id', sql.Int, resolvedRoomId)
-          .input('room_name', sql.NVarChar(200), lesson.auditoriya || null)
-          .input('paraNum', sql.Int, resolvedParaNum)
-          .input('is_manual_override', sql.Bit, nextIsManualOverride)
-          .input('manual_override_mask', sql.Int, nextManualOverrideMask)
-          .query(
-            `
-            UPDATE ${MSU_SCHED}.Schedule
-            SET startDt = @startDt,
-                endDt = @endDt,
-                classType_id = COALESCE(@classType_id, classType_id),
-                prepod_id = @prepod_id,
-                room_id = @room_id,
-                room_name = @room_name,
-                paraNum = @paraNum,
-                is_manual_override = @is_manual_override,
-                manual_override_mask = @manual_override_mask,
-                manual_override_at = CASE WHEN @is_manual_override = 1 THEN SYSDATETIME() ELSE NULL END
-            WHERE id = @id
-            `
-          )
-
-        await tx.request().input('schedule_id', sql.Int, lessonIdNum).query(`
-          IF OBJECT_ID(N'${MSU_SCHED}.x_Schedule_Prepod', N'U') IS NOT NULL
-          BEGIN
-            DELETE FROM ${MSU_SCHED}.x_Schedule_Prepod
-            WHERE schedule_id = @schedule_id;
-          END
-        `)
-
-        if (lessonTeacherIds.length) {
-          const lessonTeacherValuesSql = lessonTeacherIds.map((id) => `(${id})`).join(',')
-          await tx.request().input('schedule_id', sql.Int, lessonIdNum).query(`
-            IF OBJECT_ID(N'${MSU_SCHED}.x_Schedule_Prepod', N'U') IS NOT NULL
-            BEGIN
-              INSERT INTO ${MSU_SCHED}.x_Schedule_Prepod (schedule_id, prepod_id)
-              SELECT DISTINCT @schedule_id, v.prepod_id
-              FROM (VALUES ${lessonTeacherValuesSql}) AS v(prepod_id);
-            END
-          `)
-        }
-      } else {
-        const insertRes = await tx
-          .request()
-          .input('series_id', sql.Int, idNum)
-          .input('prepod_id', sql.Int, mainLessonTeacherId)
-          .input('classType_id', sql.Int, classTypeId)
-          .input('room_id', sql.Int, resolvedRoomId)
-          .input('room_name', sql.NVarChar(200), lesson.auditoriya || null)
-          .input('paraNum', sql.Int, resolvedParaNum)
-          .input('startDt', sql.DateTime, startDt)
-          .input('endDt', sql.DateTime, endDt)
-          .input('is_manual_override', sql.Bit, nextIsManualOverride)
-          .input('manual_override_mask', sql.Int, nextManualOverrideMask)
-          .query(
-            `
-            INSERT INTO ${MSU_SCHED}.Schedule (series_id, prepod_id, classType_id, room_id, room_name, paraNum, startDt, endDt, is_manual_override, manual_override_mask, manual_override_at)
-            OUTPUT INSERTED.id AS id
-            VALUES (@series_id, @prepod_id, COALESCE(@classType_id, 1), @room_id, @room_name, @paraNum, @startDt, @endDt, @is_manual_override, @manual_override_mask, CASE WHEN @is_manual_override = 1 THEN SYSDATETIME() ELSE NULL END)
-            `
-          )
-
-        const insertedScheduleId = Number(insertRes.recordset?.[0]?.id)
-        if (Number.isFinite(insertedScheduleId) && lessonTeacherIds.length) {
-          const lessonTeacherValuesSql = lessonTeacherIds.map((id) => `(${id})`).join(',')
-          await tx.request().input('schedule_id', sql.Int, insertedScheduleId).query(`
-            IF OBJECT_ID(N'${MSU_SCHED}.x_Schedule_Prepod', N'U') IS NOT NULL
-            BEGIN
-              INSERT INTO ${MSU_SCHED}.x_Schedule_Prepod (schedule_id, prepod_id)
-              SELECT DISTINCT @schedule_id, v.prepod_id
-              FROM (VALUES ${lessonTeacherValuesSql}) AS v(prepod_id);
-            END
-          `)
-        }
+      return {
+        rowNumber,
+        existingId: Number.isSafeInteger(parsedLessonId) && parsedLessonId > 0 && parsedLessonId <= 2_147_483_647
+          ? parsedLessonId
+          : null,
+        startDt: `${String(lesson.date ?? '').slice(0, 10)}T${String(lesson.startTime ?? '').slice(0, 5)}:00`,
+        endDt: `${String(lesson.date ?? '').slice(0, 10)}T${String(lesson.endTime ?? '').slice(0, 5)}:00`,
+        prepodId: lessonTeacherIds[0] ?? mainSeriesTeacherId,
+        roomId: resolveRoomIdForLesson(lesson, resolvedTemplateSlots),
+        roomName: String(lesson.auditoriya ?? '').trim() || null,
+        paraNum: resolveParaNumForLesson(lesson, resolvedTemplateSlots),
+        isManualOverride: nextIsManualOverride,
+        manualOverrideMask: nextIsManualOverride ? Number(lesson.manualOverrideMask ?? 0) : 0,
+        teacherIds: lessonTeacherIds
       }
-    }
+    })
 
-    // Удаляем записи, которых больше нет в списке
-    if (shouldDeleteMissing) for (const existingId of existingIds) {
-      if (!incomingExistingIds.has(existingId)) {
-        await tx.request().input('schedule_id', sql.Int, existingId).query(`
+    await tx
+      .request()
+      .input('series_id', sql.Int, idNum)
+      .input('classType_id', sql.Int, classTypeId)
+      .input('template_safe', sql.Bit, templateApplyMode === 'template-safe')
+      .input('should_delete_missing', sql.Bit, shouldDeleteMissing)
+      .input('lessons_json', sql.NVarChar(sql.MAX), JSON.stringify(lessonsPayload))
+      .query(`
+        SET NOCOUNT ON;
+        SET XACT_ABORT ON;
+
+        DECLARE @Incoming TABLE (
+          row_number INT NOT NULL PRIMARY KEY,
+          existing_id INT NULL,
+          startDt DATETIME2(0) NULL,
+          endDt DATETIME2(0) NULL,
+          prepod_id INT NULL,
+          room_id INT NOT NULL,
+          room_name NVARCHAR(200) NULL,
+          paraNum INT NOT NULL,
+          is_manual_override BIT NOT NULL,
+          manual_override_mask INT NOT NULL,
+          teacher_ids_json NVARCHAR(MAX) NULL
+        );
+
+        INSERT INTO @Incoming (
+          row_number,
+          existing_id,
+          startDt,
+          endDt,
+          prepod_id,
+          room_id,
+          room_name,
+          paraNum,
+          is_manual_override,
+          manual_override_mask,
+          teacher_ids_json
+        )
+        SELECT
+          payload.rowNumber,
+          payload.existingId,
+          TRY_CONVERT(DATETIME2(0), payload.startDt, 126),
+          TRY_CONVERT(DATETIME2(0), payload.endDt, 126),
+          payload.prepodId,
+          payload.roomId,
+          NULLIF(LTRIM(RTRIM(payload.roomName)), N''),
+          payload.paraNum,
+          payload.isManualOverride,
+          payload.manualOverrideMask,
+          payload.teacherIds
+        FROM OPENJSON(@lessons_json)
+        WITH (
+          rowNumber INT '$.rowNumber',
+          existingId INT '$.existingId',
+          startDt NVARCHAR(30) '$.startDt',
+          endDt NVARCHAR(30) '$.endDt',
+          prepodId INT '$.prepodId',
+          roomId INT '$.roomId',
+          roomName NVARCHAR(200) '$.roomName',
+          paraNum INT '$.paraNum',
+          isManualOverride BIT '$.isManualOverride',
+          manualOverrideMask INT '$.manualOverrideMask',
+          teacherIds NVARCHAR(MAX) '$.teacherIds' AS JSON
+        ) AS payload;
+
+        IF EXISTS (
+          SELECT 1
+          FROM @Incoming
+          WHERE startDt IS NULL OR endDt IS NULL OR endDt <= startDt
+        )
+        BEGIN
+          THROW 50001, N'Некорректные дата или время занятия', 1;
+        END;
+
+        IF EXISTS (
+          SELECT existing_id
+          FROM @Incoming
+          WHERE existing_id IS NOT NULL
+          GROUP BY existing_id
+          HAVING COUNT(*) > 1
+        )
+        BEGIN
+          THROW 50002, N'В списке занятий найден повторяющийся ID', 1;
+        END;
+
+        DECLARE @Resolved TABLE (
+          row_number INT NOT NULL PRIMARY KEY,
+          schedule_id INT NOT NULL UNIQUE
+        );
+
+        MERGE ${MSU_SCHED}.Schedule WITH (HOLDLOCK) AS target
+        USING @Incoming AS source
+          ON target.series_id = @series_id
+         AND target.id = source.existing_id
+        WHEN MATCHED
+          AND NOT (@template_safe = 1 AND ISNULL(target.is_manual_override, 0) = 1)
+        THEN UPDATE SET
+          startDt = source.startDt,
+          endDt = source.endDt,
+          classType_id = COALESCE(@classType_id, target.classType_id),
+          prepod_id = source.prepod_id,
+          room_id = source.room_id,
+          room_name = source.room_name,
+          paraNum = source.paraNum,
+          is_manual_override = source.is_manual_override,
+          manual_override_mask = source.manual_override_mask,
+          manual_override_at = CASE
+            WHEN source.is_manual_override = 1 THEN SYSDATETIME()
+            ELSE NULL
+          END
+        WHEN NOT MATCHED BY TARGET
+        THEN INSERT (
+          series_id,
+          prepod_id,
+          classType_id,
+          room_id,
+          room_name,
+          paraNum,
+          startDt,
+          endDt,
+          is_manual_override,
+          manual_override_mask,
+          manual_override_at
+        )
+        VALUES (
+          @series_id,
+          source.prepod_id,
+          COALESCE(@classType_id, 1),
+          source.room_id,
+          source.room_name,
+          source.paraNum,
+          source.startDt,
+          source.endDt,
+          source.is_manual_override,
+          source.manual_override_mask,
+          CASE WHEN source.is_manual_override = 1 THEN SYSDATETIME() ELSE NULL END
+        )
+        OUTPUT source.row_number, INSERTED.id
+        INTO @Resolved (row_number, schedule_id);
+
+        -- В безопасном режиме ручные исключения не обновляются и не попадают в OUTPUT MERGE.
+        -- Их связи с преподавателями также должны остаться без изменений.
+        IF OBJECT_ID(N'${MSU_SCHED}.x_Schedule_Prepod', N'U') IS NOT NULL
+        BEGIN
+          DELETE links
+          FROM ${MSU_SCHED}.x_Schedule_Prepod AS links
+          INNER JOIN @Resolved AS resolved
+            ON resolved.schedule_id = links.schedule_id;
+
+          INSERT INTO ${MSU_SCHED}.x_Schedule_Prepod (schedule_id, prepod_id)
+          SELECT DISTINCT
+            resolved.schedule_id,
+            TRY_CONVERT(INT, teacher.[value])
+          FROM @Resolved AS resolved
+          INNER JOIN @Incoming AS incoming
+            ON incoming.row_number = resolved.row_number
+          CROSS APPLY OPENJSON(COALESCE(incoming.teacher_ids_json, N'[]')) AS teacher
+          WHERE TRY_CONVERT(INT, teacher.[value]) > 0;
+        END;
+
+        IF @should_delete_missing = 1
+        BEGIN
+          DECLARE @ToDelete TABLE (schedule_id INT NOT NULL PRIMARY KEY);
+
+          INSERT INTO @ToDelete (schedule_id)
+          SELECT s.id
+          FROM ${MSU_SCHED}.Schedule AS s
+          WHERE s.series_id = @series_id
+            AND NOT EXISTS (
+              SELECT 1
+              FROM @Resolved AS resolved
+              WHERE resolved.schedule_id = s.id
+            );
+
           IF OBJECT_ID(N'${MSU_SCHED}.x_Schedule_Prepod', N'U') IS NOT NULL
           BEGIN
-            DELETE FROM ${MSU_SCHED}.x_Schedule_Prepod
-            WHERE schedule_id = @schedule_id;
-          END
+            DELETE links
+            FROM ${MSU_SCHED}.x_Schedule_Prepod AS links
+            INNER JOIN @ToDelete AS deleted
+              ON deleted.schedule_id = links.schedule_id;
+          END;
 
           IF OBJECT_ID(N'${MSU_SCHED}.Schedule_Prepod', N'U') IS NOT NULL
           BEGIN
-            DELETE FROM ${MSU_SCHED}.Schedule_Prepod
-            WHERE schedule_id = @schedule_id;
-          END
-        `)
+            DELETE links
+            FROM ${MSU_SCHED}.Schedule_Prepod AS links
+            INNER JOIN @ToDelete AS deleted
+              ON deleted.schedule_id = links.schedule_id;
+          END;
 
-        await tx.request().input('id', sql.Int, existingId).query(`DELETE FROM ${MSU_SCHED}.Schedule WHERE id = @id`)
-      }
-    }
+          DELETE s
+          FROM ${MSU_SCHED}.Schedule AS s
+          INNER JOIN @ToDelete AS deleted
+            ON deleted.schedule_id = s.id;
+        END;
+      `)
 
     await tx.commit()
     return { success: true, message: 'Серия сохранена' }

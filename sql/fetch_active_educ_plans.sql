@@ -160,6 +160,7 @@ SELECT
     ef.name_genitive AS Form_Name_Genitive,
     ep.Fk_Standart,
     st.Name_Standart AS Standart_Name,
+    st.Short_Name_Standart AS Standart_Name_Short,
     st.Standart_Generation AS Standart_Generation,
     ep.God,
     ep.Engl_Name_Plan AS Engl_Plan,

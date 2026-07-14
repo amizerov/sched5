@@ -104,6 +104,7 @@ export interface EducPlanListRow {
   formShortName: string | null
   standartGeneration: number | null
   standartName: string | null
+  standartNameShort: string | null
   activeStudentsCnt: number
 }
 
@@ -606,6 +607,7 @@ export async function listEducPlansForTimetable(params: {
           formShortName: row.Sched_Form_Short_Name == null ? null : String(row.Sched_Form_Short_Name).trim(),
           standartGeneration: row.Standart_Generation == null ? null : Number(row.Standart_Generation),
           standartName: row.Standart_Name == null ? null : String(row.Standart_Name),
+          standartNameShort: row.Standart_Name_Short == null ? null : String(row.Standart_Name_Short).trim(),
           activeStudentsCnt: row.ActiveStudentsCnt == null ? 0 : Number(row.ActiveStudentsCnt)
         } satisfies EducPlanListRow
       })

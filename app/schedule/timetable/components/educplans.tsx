@@ -77,18 +77,13 @@ function findDefaultFormFilterId(plans: EducPlanListRow[]): number {
 	return match?.formId ?? 0
 }
 
-function formatStandardShort(standartName: string | null, generation: number | null): string {
-	const s = String(standartName ?? '').trim()
+function formatStandardShort(standartNameShort: string | null, generation: number | null): string {
+	const s = String(standartNameShort ?? '').trim()
 	const gen = generation == null ? null : Number(generation)
 
 	if (!s) return '—'
 
 	const short = s
-		.replace(/образовательный стандарт Московского университета/gi, 'ОС МГУ')
-		.replace(
-			/федеральный государственный образовательный стандарт высшего профессионального образования/gi,
-			'ФГОСВПО'
-		)
 
 	return gen ? `${short} (${gen} пок)` : short
 }
@@ -474,7 +469,7 @@ export function EducPlansTable(props: {
 											<div className="text-xs text-[#64748b]">{p.formShortName ?? ''}</div>
 										</td>
 										<td className="px-4 py-3 text-sm text-[#020817]">
-											{formatStandardShort(p.standartName, p.standartGeneration)}
+											{formatStandardShort(p.standartNameShort, p.standartGeneration)}
 										</td>
 										<td className="px-4 py-3 text-sm text-[#020817]">{p.activeStudentsCnt ?? 0}</td>
 									</tr>
