@@ -17,6 +17,8 @@ export type SeriesContextState = {
 	educPlanName: string | null
 	subPlanId: number | null
 	subPlanName: string | null
+	subPlanNumber: string | null
+	studentCount: number | null
 	subjectId: number | null
 	subjectName: string | null
 	lessonTypeId: number | null
@@ -26,6 +28,7 @@ export type SeriesContextState = {
 	weeksCount: number | null
 	totalHours: number | null
 	timetableId: number | null
+	timetableName: string | null
 }
 
 const STORAGE_KEY = 'sched5.seriesContext.v1'
@@ -43,6 +46,8 @@ const DEFAULT_STATE: SeriesContextState = {
 	educPlanName: null,
 	subPlanId: null,
 	subPlanName: null,
+	subPlanNumber: null,
+	studentCount: null,
 	subjectId: null,
 	subjectName: null,
 	lessonTypeId: null,
@@ -51,7 +56,8 @@ const DEFAULT_STATE: SeriesContextState = {
 	hoursPerWeek: null,
 	weeksCount: null,
 	totalHours: null,
-	timetableId: null
+	timetableId: null,
+	timetableName: null
 }
 
 function safeParseState(raw: string | null): SeriesContextState | null {

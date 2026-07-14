@@ -354,10 +354,13 @@ export default function SeriesList() {
       current === nextTimetableId ? current : nextTimetableId
     ))
 
-    if (nextTimetableId !== null && contextTimetableId !== nextTimetableId) {
-      setSeriesCtx({ timetableId: nextTimetableId })
+    if (nextTimetableId !== null) {
+      const nextTimetableName = timetables.find((item) => item.id === nextTimetableId)?.name ?? null
+      if (contextTimetableId !== nextTimetableId || seriesCtx.timetableName !== nextTimetableName) {
+        setSeriesCtx({ timetableId: nextTimetableId, timetableName: nextTimetableName })
+      }
     }
-  }, [timetables, seriesCtx.timetableId, setSeriesCtx])
+  }, [timetables, seriesCtx.timetableId, seriesCtx.timetableName, setSeriesCtx])
 
   useEffect(() => {
     const id = seriesCtx.educPlanId
@@ -443,6 +446,12 @@ export default function SeriesList() {
         setPlannedLoads(data.plannedLoads ?? [])
         setSubPlanStudentCount(data.subPlanSummary?.studentCount ?? null)
         setSubPlanNumber(data.subPlanSummary?.subPlanNumber ?? null)
+        if (data.subPlanSummary) {
+          setSeriesCtx({
+            subPlanNumber: data.subPlanSummary.subPlanNumber,
+            studentCount: data.subPlanSummary.studentCount
+          })
+        }
         setLoadedPageDataKey(requestKey)
       })
       .catch((error) => {
@@ -475,6 +484,7 @@ export default function SeriesList() {
     seriesCtx.semestr,
     seriesCtx.subPlanId,
     seriesCtx.typeBusinessId,
+    setSeriesCtx,
     pageDataKey
   ])
 
@@ -488,9 +498,21 @@ export default function SeriesList() {
       compTermId: load.compTermId,
       hoursPerWeek: load.hours,
       weeksCount: load.weeksCount,
-      totalHours: load.totalHours
+      totalHours: load.totalHours,
+      subPlanNumber,
+      studentCount: subPlanStudentCount,
+      timetableName: timetables.find((item) => item.id === selectedTimetableId)?.name ?? seriesCtx.timetableName ?? null
     })
     router.push('/schedule/series/new')
+  }
+
+  const openSeriesEditor = (seriesId: string) => {
+    setSeriesCtx({
+      subPlanNumber,
+      studentCount: subPlanStudentCount,
+      timetableName: timetables.find((item) => item.id === selectedTimetableId)?.name ?? seriesCtx.timetableName ?? null
+    })
+    router.push(`/schedule/series/${seriesId}`)
   }
 
   const makeLoadRowKey = (load: PlannedLoadWithSeriesItem): string => {
@@ -902,11 +924,11 @@ export default function SeriesList() {
                                     <tr
                                       key={`${loadKey}-series-${seriesItem.id}`}
                                       className="cursor-pointer transition-colors hover:bg-[#f8fafc]"
-                                      onClick={() => router.push(`/schedule/series/${seriesItem.id}`)}
+                                      onClick={() => openSeriesEditor(seriesItem.id)}
                                       onKeyDown={(event) => {
                                         if (event.key === 'Enter' || event.key === ' ') {
                                           event.preventDefault()
-                                          router.push(`/schedule/series/${seriesItem.id}`)
+                                          openSeriesEditor(seriesItem.id)
                                         }
                                       }}
                                       tabIndex={0}

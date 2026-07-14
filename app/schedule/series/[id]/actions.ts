@@ -1,8 +1,7 @@
 'use server'
 
 import { getDbPool } from '@/lib/db'
-import { getSeriesAudiences, syncSeriesAudiences } from '@/lib/audiences'
-import { getGroupsBySubject } from '@/lib/groups'
+import { getSeriesAudienceSelections, syncSeriesAudiences } from '@/lib/audiences'
 import { resolveRoomLabelById } from '@/lib/rooms'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata'
 import type { AudienceSummary } from '@/lib/audienceTypes'
@@ -26,6 +25,7 @@ export interface SeriesEditorData {
 
     // Optional metadata for SeriesContext
     timetableId?: number | null
+    timetableName?: string | null
     educPlanId?: number | null
     subPlanId?: number | null
     subPlanName?: string | null
@@ -191,10 +191,6 @@ function courseLabelFromNumber(kursNumber: number | null): string {
   if (!Number.isFinite(k) || k <= 0) return ''
   const map: Record<number, string> = { 1: '1-ый', 2: '2-ой', 3: '3-ий', 4: '4-ый', 5: '5-ый', 6: '6-ой' }
   return map[k] ?? `${k}-ый`
-}
-
-function normalizeGroupName(value: unknown): string {
-  return String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
 }
 
 function parseWeekParity(value: unknown): SeriesWeekParity | null {
@@ -372,6 +368,8 @@ function buildTeacherIdMap(names: string[] | null | undefined, ids: Array<number
 }
 
 export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorData> {
+  const startedAt = performance.now()
+
   try {
     const idNum = parseId(seriesId)
     if (!Number.isFinite(idNum)) {
@@ -400,6 +398,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
           ${metadataColumns.formEducId ? 's.form_educ_id AS form_educ_id,' : 'CAST(NULL AS INT) AS form_educ_id,'}
           ${metadataColumns.educYearStart ? 's.educ_year_start  AS educ_year_start,' : 'CAST(NULL AS INT) AS educ_year_start,'}
           t.facultet_id  AS facultet_id,
+          t.[Name]        AS timetable_name,
           t.academic_year AS academic_year,
           t.period_name   AS period_name
         FROM ${MSU_SCHED}.Series s
@@ -589,62 +588,6 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         `
       )
 
-    const seriesGroupRes = await pool
-      .request()
-      .input('series_id', sql.Int, idNum)
-      .query(
-        `
-        IF OBJECT_ID(N'${MSU_SCHED}.x_Series_Group') IS NOT NULL
-           AND OBJECT_ID(N'${MSU_SCHED}.[Group]', N'U') IS NOT NULL
-           AND OBJECT_ID(N'${MSU_SCHED}.Entrant', N'U') IS NOT NULL
-           AND OBJECT_ID(N'${MSU_SCHED}.Status', N'U') IS NOT NULL
-        BEGIN
-          WITH LatestStatus AS (
-            SELECT
-              s.FK_Entrant,
-              s.NFirm,
-              s.FK_Status_Type,
-              ROW_NUMBER() OVER (
-                PARTITION BY s.FK_Entrant
-                ORDER BY s.Status_Date DESC, s.PrK_Status DESC
-              ) AS rn
-            FROM ${MSU_SCHED}.Status s
-          )
-          SELECT 
-            COALESCE(g.gid, g.id) AS group_id, 
-            g.Name AS group_name,
-            COUNT(CASE WHEN ls.FK_Status_Type IN (1,2,3,4,5,9) THEN 1 END) AS active_students
-          FROM ${MSU_SCHED}.x_Series_Group sg
-          JOIN ${MSU_SCHED}.[Group] g ON g.id = sg.group_id
-          LEFT JOIN ${MSU_SCHED}.Entrant en ON en.FK_Group_Stud = g.id
-          LEFT JOIN LatestStatus ls ON ls.FK_Entrant = en.PrK_Entrant AND ls.rn = 1
-          WHERE sg.series_id = @series_id
-          GROUP BY COALESCE(g.gid, g.id), g.Name
-          ORDER BY g.Name
-        END
-          ELSE IF OBJECT_ID(N'${MSU_SCHED}.x_Series_Group') IS NOT NULL
-           AND OBJECT_ID(N'${MSU_SCHED}.[Group]', N'U') IS NOT NULL
-        BEGIN
-          SELECT
-            COALESCE(g.gid, g.id) AS group_id,
-            g.Name AS group_name,
-            CAST(NULL AS INT) AS active_students
-          FROM ${MSU_SCHED}.x_Series_Group sg
-          JOIN ${MSU_SCHED}.[Group] g ON g.id = sg.group_id
-          WHERE sg.series_id = @series_id
-          ORDER BY g.Name
-        END
-        ELSE
-        BEGIN
-          SELECT 
-            CAST(NULL AS INT) AS group_id, 
-            CAST(NULL AS NVARCHAR(120)) AS group_name,
-            CAST(NULL AS INT) AS active_students
-          WHERE 1 = 0
-        END
-        `
-      )
-
     const lessonTeacherRes = await pool
       .request()
       .input('series_id', sql.Int, idNum)
@@ -738,37 +681,15 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
       }))
       .filter((slot) => Number.isInteger(slot.day) && slot.day >= 0 && slot.day <= 5 && Number.isInteger(slot.slot) && slot.slot >= 0 && slot.slot <= 5 && slot.startTime && slot.endTime)
 
-    const seriesGroups = Array.from(
-      new Set(
-        (seriesGroupRes.recordset || [])
-          .map((groupRow: any) => (typeof groupRow?.group_name === 'string' ? groupRow.group_name.trim() : ''))
-          .filter(Boolean)
-      )
-    )
-    const seriesGroupIds = (seriesGroupRes.recordset || [])
-      .map((groupRow: any) => groupRow?.group_id == null ? null : Number(groupRow.group_id))
-      .filter((groupId: number | null): groupId is number => Number.isFinite(groupId ?? NaN) && (groupId ?? 0) > 0)
+    const seriesGroups: string[] = []
+    const seriesGroupIds: number[] = []
     
     // Создаем мап от названия группы к количеству студентов
-    const groupStudentCountMap = new Map<string, number>()
-    for (const groupRow of seriesGroupRes.recordset || []) {
-      const groupName = typeof groupRow?.group_name === 'string' ? groupRow.group_name.trim() : ''
-      const activeStudents = groupRow?.active_students == null ? 0 : Number(groupRow.active_students)
-      if (groupName && Number.isFinite(activeStudents)) {
-        groupStudentCountMap.set(groupName, Math.max(0, activeStudents))
-      }
-    }
     
     const facultyId = row?.facultet_id == null ? null : Number(row.facultet_id)
     const normalizedPlanId = Number.isFinite(educPlanId as number) ? (educPlanId as number) : null
     const normalizedCourseNumber = Number.isFinite(kursNumber as number) ? (kursNumber as number) : null
     const normalizedSemestr = semestr ?? null
-    const normalizedNumTerm = normalizedCourseNumber != null && normalizedSemestr != null
-      ? (normalizedCourseNumber - 1) * 2 + normalizedSemestr
-      : null
-    const sourceYearEnter = academicYearStart != null && normalizedNumTerm != null
-      ? academicYearStart - Math.floor((normalizedNumTerm - 1) / 2)
-      : null
     const componentLoad = await getSeriesComponentLoad({
       pool,
       facultyId,
@@ -781,57 +702,9 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
       semestr: normalizedSemestr
     })
 
-    if (facultyId != null && facultyId > 0 && seriesGroups.length > 0 && (subjectId != null || normalizedPlanId != null)) {
-      try {
-        const sourceGroups = await getGroupsBySubject({
-          facultyId,
-          subjectId: subjectId ?? undefined,
-          yearEnter: sourceYearEnter ?? undefined,
-          planId: normalizedPlanId ?? undefined,
-          subPlanId: subPlanId ?? undefined,
-          numTerm: normalizedNumTerm ?? undefined,
-          onlyActive: true
-        })
-
-        if (sourceGroups.success && sourceGroups.groups?.length) {
-          const countByGroupId = new Map<number, number>()
-          const countByGroupName = new Map<string, number>()
-
-          for (const sourceGroup of sourceGroups.groups) {
-            const activeStudents = Number(sourceGroup.Active_Students)
-            if (!Number.isFinite(activeStudents)) continue
-
-            const normalizedCount = Math.max(0, activeStudents)
-            const sourceGroupId = Number(sourceGroup.Group_ID)
-            if (Number.isFinite(sourceGroupId) && sourceGroupId > 0) {
-              countByGroupId.set(sourceGroupId, normalizedCount)
-            }
-
-            const normalizedName = normalizeGroupName(sourceGroup.Group_Name)
-            if (normalizedName) {
-              countByGroupName.set(normalizedName, normalizedCount)
-            }
-          }
-
-          seriesGroups.forEach((groupName, index) => {
-            const sourceGroupId = seriesGroupIds[index] ?? null
-            const countFromId = sourceGroupId != null ? countByGroupId.get(sourceGroupId) : undefined
-            const countFromName = countByGroupName.get(normalizeGroupName(groupName))
-            const resolvedCount = countFromId ?? countFromName
-
-            if (typeof resolvedCount === 'number') {
-              groupStudentCountMap.set(groupName, resolvedCount)
-            }
-          })
-        }
-      } catch (groupLoadError) {
-        console.error('Failed to enrich series group student counts', groupLoadError)
-      }
-    }
-
     // Составляем массив количества студентов в том же порядке, что и seriesGroups
-    const seriesGroupStudentCounts = seriesGroups.map(groupName => groupStudentCountMap.get(groupName) ?? null)
-    const linkedAudiences = await getSeriesAudiences(idNum)
+    const seriesGroupStudentCounts: Array<number | null> = []
+    const linkedAudiences = await getSeriesAudienceSelections(idNum)
 
     const roomLabelById = new Map<number, string>()
     const uniqueRoomIds = Array.from(
@@ -891,6 +764,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         hours: String(row.hoursLoad ?? ''),
 
         timetableId: Number.isFinite(timetableId as number) ? (timetableId as number) : null,
+        timetableName: typeof row.timetable_name === 'string' && row.timetable_name.trim() ? row.timetable_name.trim() : null,
         educPlanId: Number.isFinite(educPlanId as number) ? (educPlanId as number) : null,
         subPlanId: Number.isFinite(subPlanId as number) ? (subPlanId as number) : null,
         subPlanName,
@@ -962,6 +836,10 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
       templateSlots: [],
       loadError: error instanceof Error ? error.message : 'Не удалось загрузить серию из базы данных'
     }
+  } finally {
+    console.log(
+      `[series:${seriesId}] loadSeriesForEdit total: ${(performance.now() - startedAt).toFixed(1)} ms`
+    )
   }
 }
 

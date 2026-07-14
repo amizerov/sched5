@@ -11,6 +11,7 @@ type AppShellProps = {
   width?: AppShellWidth
   pageClassName?: string
   mainClassName?: string
+  showFooter?: boolean
 }
 
 const SHELL_WIDTH_CLASSNAME: Record<AppShellWidth, string> = {
@@ -22,7 +23,8 @@ export default function AppShell({
   children,
   width = 'default',
   pageClassName,
-  mainClassName = 'px-4 pb-8 pt-6'
+  mainClassName = 'px-4 pb-8 pt-6',
+  showFooter = true
 }: AppShellProps) {
   const contentWidthClassName = SHELL_WIDTH_CLASSNAME[width]
 
@@ -36,7 +38,7 @@ export default function AppShell({
             {children}
           </div>
         </main>
-        <AppFooter contentWidthClassName={contentWidthClassName} />
+        {showFooter ? <AppFooter contentWidthClassName={contentWidthClassName} /> : null}
       </div>
     </div>
   )

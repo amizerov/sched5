@@ -39,6 +39,7 @@ const AUDIENCE_TYPES: AudienceType[] = ['group', 'subgroup', 'stream', 'virtual'
 const AUDIENCE_SCOPE_TYPES: AudienceScopeType[] = ['faculty', 'plan', 'subject', 'timetable', 'series']
 
 let fetchIndividualStudentsForAudienceSql: string | null = null
+let fetchSeriesAudienceSelectionsSql: string | null = null
 
 function getFetchIndividualStudentsForAudienceSql(): string {
   if (!fetchIndividualStudentsForAudienceSql) {
@@ -48,6 +49,16 @@ function getFetchIndividualStudentsForAudienceSql(): string {
     )
   }
   return fetchIndividualStudentsForAudienceSql
+}
+
+function getFetchSeriesAudienceSelectionsSql(): string {
+  if (!fetchSeriesAudienceSelectionsSql) {
+    fetchSeriesAudienceSelectionsSql = readFileSync(
+      path.join(process.cwd(), 'sql', 'fetch_series_audience_selections.sql'),
+      'utf8'
+    )
+  }
+  return fetchSeriesAudienceSelectionsSql
 }
 
 type Pool = Awaited<ReturnType<typeof getDbPool>>
@@ -2572,6 +2583,30 @@ export async function getSeriesAudiences(seriesId: number): Promise<AudienceSumm
     items.push(await mapAudienceSummary(pool, row))
   }
   return items
+}
+
+export async function getSeriesAudienceSelections(seriesId: number): Promise<AudienceSummary[]> {
+  if (!(await hasAudienceTables())) return []
+  const normalizedSeriesId = Number(seriesId)
+  if (!Number.isFinite(normalizedSeriesId) || normalizedSeriesId <= 0) return []
+
+  const pool = await getDbPool()
+  const result = await pool.request()
+    .input('series_id', sql.Int, normalizedSeriesId)
+    .query(getFetchSeriesAudienceSelectionsSql())
+
+  const rows = result.recordset || []
+  const memberCounts = new Map<number, number>(rows.map((row: any) => [
+    Number(row.id),
+    Math.max(0, Number(row.actual_member_count) || 0)
+  ]))
+
+  return rows.map((row: any) => mapAudienceSummaryFromBatch(
+    row,
+    new Map(),
+    new Map(),
+    memberCounts
+  ))
 }
 
 export async function syncSeriesAudiences(executor: DbExecutor, args: SyncSeriesAudienceArgs): Promise<void> {

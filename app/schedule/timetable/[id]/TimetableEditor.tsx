@@ -161,6 +161,7 @@ export default function TimetableEditorClient(props: {
 
       <EducPlansTable
         timetableId={props.timetable.id}
+        timetableName={form.name || props.timetable.name}
         nFirm={nFirm}
         academicYearStart={academicYearStart}
         semestr={semestr}

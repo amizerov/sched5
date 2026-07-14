@@ -9,6 +9,7 @@ import {
   CalendarDays,
   ChevronLeft,
   Home,
+  LayoutGrid,
   Settings,
   Users,
   type LucideIcon
@@ -24,6 +25,7 @@ type NavigationItem = {
 const navigation: NavigationItem[] = [
   { href: '/', label: 'Главная', icon: Home },
   { href: '/schedule/timetable', label: 'Расписание', icon: CalendarDays },
+  { href: '/schedule/board', label: 'Шахматка', icon: LayoutGrid },
   { href: '/educplans', label: 'Учебные планы', icon: BookOpen },
   { href: '/groups', label: 'Группы', icon: Users },
   { href: '/audfond', label: 'Аудиторный фонд', icon: Building2 },
@@ -33,7 +35,7 @@ const navigation: NavigationItem[] = [
 
 function isActivePath(pathname: string, href: string): boolean {
   if (href === '/') return pathname === '/'
-  if (href === '/schedule/timetable') return pathname.startsWith('/schedule')
+  if (href === '/schedule/timetable') return pathname.startsWith('/schedule') && !pathname.startsWith('/schedule/board')
   return pathname === href || pathname.startsWith(`${href}/`)
 }
 

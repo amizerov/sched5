@@ -1,0 +1,161 @@
+'use server'
+
+import { readFile } from 'fs/promises'
+import path from 'path'
+import sql from 'mssql'
+
+import { getMsuSchedDbPool } from '@/lib/db'
+import type {
+  ScheduleBoardAudience,
+  ScheduleBoardData,
+  ScheduleBoardEvent,
+  ScheduleBoardFilters,
+  ScheduleBoardPeriod,
+  ScheduleBoardTimeSlot
+} from './types'
+
+let fetchScheduleBoardSql: Promise<string> | null = null
+const fetchScheduleBoardSqlPath = path.join(process.cwd(), 'sql', 'fetch_schedule_board.sql')
+
+function getFetchScheduleBoardSql(): Promise<string> {
+  // Turbopack сохраняет состояние server-модуля между hot reload. В development
+  // SQL перечитываем, иначе после правки файла продолжает выполняться старый batch.
+  if (process.env.NODE_ENV === 'development') {
+    return readFile(fetchScheduleBoardSqlPath, 'utf8')
+  }
+
+  if (!fetchScheduleBoardSql) {
+    fetchScheduleBoardSql = readFile(fetchScheduleBoardSqlPath, 'utf8')
+  }
+  return fetchScheduleBoardSql
+}
+
+function classTypeLabel(classTypeId: number | null): string {
+  switch (classTypeId) {
+    case 1: return 'Лекция'
+    case 2: return 'Семинар'
+    case 3: return 'Лабораторная работа'
+    case 4: return 'Практикум'
+    case 5: return 'Зачёт'
+    case 6: return 'Экзамен'
+    default: return 'Занятие'
+  }
+}
+
+function subjectFromSeriesName(seriesName: string, lessonType: string): string {
+  const name = seriesName.trim()
+  const suffix = ` - ${lessonType}`
+  return name.endsWith(suffix) ? name.slice(0, -suffix.length).trim() : name
+}
+
+function positiveInteger(value: unknown): number | null {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : null
+}
+
+function semesterValue(value: unknown): 1 | 2 | null {
+  const parsed = Number(value)
+  return parsed === 1 || parsed === 2 ? parsed : null
+}
+
+export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<ScheduleBoardData> {
+  const facultyId = positiveInteger(filters.facultyId)
+  if (!facultyId) throw new Error('Для загрузки шахматки необходимо выбрать факультет')
+
+  const week = filters.week == null ? null : positiveInteger(filters.week)
+  const semester = semesterValue(filters.semester)
+  const academicYear = String(filters.academicYear ?? '').trim() || null
+  const startedAt = performance.now()
+
+  const pool = await getMsuSchedDbPool()
+  const request = pool.request()
+    .input('faculty_id', sql.Int, facultyId)
+    .input('academic_year', sql.NVarChar(20), academicYear)
+    .input('semester', sql.Int, semester)
+    .input('week', sql.Int, week)
+
+  const query = await request.query(await getFetchScheduleBoardSql())
+  const recordsets: Array<Array<Record<string, unknown>>> = Array.isArray(query.recordsets)
+    ? query.recordsets as Array<Array<Record<string, unknown>>>
+    : []
+  const selectionRow = recordsets[0]?.[0] as Record<string, unknown> | undefined
+  const periodRows = recordsets[1] ?? []
+  const timeRows = recordsets[2] ?? []
+  const eventRows = recordsets[3] ?? []
+
+  const periods: ScheduleBoardPeriod[] = periodRows.flatMap((row: any) => {
+    const rowSemester = semesterValue(row.semester)
+    const rowYear = String(row.academic_year ?? '').trim()
+    return rowSemester && rowYear ? [{ academicYear: rowYear, semester: rowSemester }] : []
+  })
+
+  const timeSlots: ScheduleBoardTimeSlot[] = timeRows.flatMap((row: any) => {
+    const pairNumber = positiveInteger(row.pair_number)
+    if (!pairNumber) return []
+    return [{
+      pairNumber,
+      startTime: String(row.start_time ?? '').trim(),
+      endTime: String(row.end_time ?? '').trim()
+    }]
+  })
+
+  const audienceMap = new Map<number, ScheduleBoardAudience>()
+  const events: ScheduleBoardEvent[] = []
+
+  for (const row of eventRows as any[]) {
+    const seriesId = positiveInteger(row.series_id)
+    const audienceId = positiveInteger(row.audience_id)
+    const pairNumber = positiveInteger(row.pair_number)
+    const dayOfWeek = Number(row.day_of_week)
+    if (!seriesId || !audienceId || !pairNumber || !Number.isFinite(dayOfWeek)) continue
+
+    const lessonType = classTypeLabel(row.classType_id == null ? null : Number(row.classType_id))
+    const audienceName = String(row.audience_name ?? '').trim() || `Состав #${audienceId}`
+    audienceMap.set(audienceId, {
+      id: audienceId,
+      name: audienceName,
+      studentCount: Math.max(0, Number(row.student_count) || 0)
+    })
+
+    events.push({
+      seriesId,
+      subjectName: subjectFromSeriesName(String(row.series_name ?? '').trim(), lessonType),
+      lessonType,
+      teacherName: String(row.teacher_name ?? '').trim() || null,
+      dayOfWeek,
+      pairNumber,
+      startTime: String(row.start_time ?? '').trim(),
+      endTime: String(row.end_time ?? '').trim(),
+      roomName: String(row.room_name ?? '').trim() || null,
+      startWeek: positiveInteger(row.start_week),
+      endWeek: positiveInteger(row.end_week),
+      skipWeeks: Math.max(0, Number(row.skip_weeks) || 0),
+      audienceId
+    })
+  }
+
+  const audiences = Array.from(audienceMap.values()).sort((left, right) =>
+    left.name.localeCompare(right.name, 'ru', { numeric: true })
+  )
+
+  if (process.env.NODE_ENV === 'development') {
+    console.log('[loadScheduleBoard]', {
+      facultyId,
+      academicYear: selectionRow?.academic_year ?? null,
+      semester: selectionRow?.semester ?? null,
+      week,
+      audiences: audiences.length,
+      events: events.length,
+      totalMs: Number((performance.now() - startedAt).toFixed(1))
+    })
+  }
+
+  return {
+    selectedAcademicYear: String(selectionRow?.academic_year ?? '').trim() || null,
+    selectedSemester: semesterValue(selectionRow?.semester),
+    periods,
+    timeSlots,
+    audiences,
+    events
+  }
+}

@@ -44,6 +44,7 @@ function readSeriesTimetableId(): number | null {
 }
 
 function getHeaderTitle(pathname: string): string {
+  if (pathname === '/schedule/board') return 'Шахматка расписания'
   if (pathname === '/educplans' || pathname.startsWith('/educplans/')) return 'Учебные планы'
   if (pathname === '/groups' || pathname.startsWith('/groups/')) return 'Составы слушателей'
   if (pathname === '/audfond' || pathname.startsWith('/audfond/')) return 'Аудиторный фонд'
@@ -51,7 +52,8 @@ function getHeaderTitle(pathname: string): string {
 }
 
 function shouldShowFacultyInHeader(pathname: string): boolean {
-  return pathname === '/groups'
+  return pathname === '/schedule/board'
+    || pathname === '/groups'
     || pathname.startsWith('/groups/')
     || pathname === '/educplans'
     || pathname.startsWith('/educplans/')

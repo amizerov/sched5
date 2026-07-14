@@ -1,6 +1,7 @@
 'use server'
 
-import { fetchActivePlans, fetchSubplans } from '@/app/educplans/actions'
+import { readFileSync } from 'fs'
+import path from 'path'
 import { getDbPool, getMsuSchedDbPool } from '@/lib/db'
 import { getGroupsBySubject } from '@/lib/groups'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata'
@@ -1525,79 +1526,66 @@ export async function getPlanLoadItems(params: {
   }
 }
 
-export async function getSelectedSubPlanSummary(params: {
+export async function getSubPlanSummaryById(params: {
   facultyId?: number | null
-  educPlanId?: number | null
+  planId?: number | null
   subPlanId?: number | null
   academicYearStart?: number | null
   kurs?: number | null
-  semestr?: number | null
-  formEducId?: number | null
-  typeBusinessId?: number | null
-}): Promise<SelectedSubPlanSummary | null> {
-  const startedAt = performance.now()
+}): Promise<SubPlanSummaryById | null> {
   try {
     const facultyId = Number(params.facultyId)
-    const educPlanId = Number(params.educPlanId)
+    const planId = Number(params.planId)
     const subPlanId = Number(params.subPlanId)
     const academicYearStart = Number(params.academicYearStart)
     const kurs = Number(params.kurs)
-    const semestr = Number(params.semestr)
-
-    if (process.env.NODE_ENV === 'development') {
-      console.log('[getSelectedSubPlanSummary] start', {
-        facultyId,
-        educPlanId,
-        subPlanId,
-        academicYearStart,
-        kurs,
-        semestr
-      })
-    }
 
     if (!Number.isFinite(facultyId) || facultyId <= 0) return null
-    if (!Number.isFinite(educPlanId) || educPlanId <= 0) return null
+    if (!Number.isFinite(planId) || planId <= 0) return null
     if (!Number.isFinite(subPlanId) || subPlanId <= 0) return null
     if (!Number.isFinite(academicYearStart) || academicYearStart < 1950) return null
     if (!Number.isFinite(kurs) || kurs <= 0) return null
 
-    const numTerm = computeNumTerm(kurs, semestr)
-    if (!numTerm) return null
+    const yearEnter = academicYearStart - kurs + 1
+    const pool = await getDbPool()
+    const result = await pool.request()
+      .input('faculty_id', sql.Int, facultyId)
+      .input('plan_id', sql.Int, planId)
+      .input('subplan_id', sql.Int, subPlanId)
+      .input('year_enter', sql.Int, yearEnter)
+      .query(getFetchSubPlanSummaryByIdSql())
+    const row = result.recordset?.[0]
+    if (!row) return null
 
-    const plansStartedAt = performance.now()
-    const plansPromise = fetchActivePlans({
-        nFirm: facultyId,
-        yearStart: academicYearStart,
-        numTerm,
-        fkFormEduc: params.formEducId ?? 0,
-        fkType: params.typeBusinessId ?? 0
-      }).finally(() => logDevTiming('getSelectedSubPlanSummary', 'fetchActivePlans', plansStartedAt))
-    const subPlansStartedAt = performance.now()
-    const subPlansPromise = fetchSubplans(educPlanId, academicYearStart, kurs)
-      .finally(() => logDevTiming('getSelectedSubPlanSummary', 'fetchSubplans', subPlansStartedAt))
-
-    const [plans, subPlans] = await Promise.all([plansPromise, subPlansPromise])
-
-    const selectedSubPlan = subPlans.find((item) => item.subPlanId === subPlanId)
-    if (!selectedSubPlan) {
-      return null
-    }
-
-    const isZeroSubPlan = String(selectedSubPlan.subPlanNumber ?? '').trim() === '0'
-    const selectedPlan = plans.find((item) => item.planId === educPlanId)
-    const studentCount = isZeroSubPlan
-      ? selectedPlan?.activeStudentsCnt ?? selectedSubPlan.activeStudents
-      : selectedSubPlan.activeStudents
+    const studentCount = Number(row.student_count)
+    const subPlanNumber = row.subplan_number == null ? null : String(row.subplan_number).trim()
 
     return {
+      subPlanId: Number(row.subplan_id),
+      subPlanName: String(row.subplan_name ?? '').trim(),
       studentCount: Number.isFinite(studentCount) ? Math.max(0, studentCount) : null,
-      isZeroSubPlan,
-      subPlanNumber: selectedSubPlan.subPlanNumber ?? null
+      isZeroSubPlan: subPlanNumber === '0',
+      subPlanNumber
     }
   } catch (error) {
-    console.error('getSelectedSubPlanSummary error', error)
+    console.error('getSubPlanSummaryById error', error)
     return null
-  } finally {
-    logDevTiming('getSelectedSubPlanSummary', 'total', startedAt)
   }
+}
+
+export interface SubPlanSummaryById extends SelectedSubPlanSummary {
+  subPlanId: number
+  subPlanName: string
+}
+
+let fetchSubPlanSummaryByIdSql: string | null = null
+
+function getFetchSubPlanSummaryByIdSql(): string {
+  if (!fetchSubPlanSummaryByIdSql) {
+    fetchSubPlanSummaryByIdSql = readFileSync(
+      path.join(process.cwd(), 'sql', 'fetch_subplan_summary_by_id.sql'),
+      'utf8'
+    )
+  }
+  return fetchSubPlanSummaryByIdSql
 }

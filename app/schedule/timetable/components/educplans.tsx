@@ -95,6 +95,7 @@ function formatStandardShort(standartName: string | null, generation: number | n
 
 export function EducPlansTable(props: {
 	timetableId?: number
+	timetableName?: string | null
 	nFirm: number | null
 	academicYearStart: number
 	semestr: Semestr
@@ -274,6 +275,10 @@ export function EducPlansTable(props: {
 		const faculty = loadFacultyFromSession()
 		const typeBusinessName = plan?.typeName ?? plan?.typeShortName ?? null
 		const formEducName = plan?.formName ?? plan?.formShortName ?? null
+		const subPlanNumber = subplan?.subPlanNumber ?? null
+		const studentCount = String(subPlanNumber ?? '').trim() === '0'
+			? plan?.activeStudentsCnt ?? subplan?.activeStudents ?? null
+			: subplan?.activeStudents ?? null
 		setSeriesContext({
 			faculty,
 			academicYearStart: props.academicYearStart,
@@ -287,11 +292,14 @@ export function EducPlansTable(props: {
 			educPlanName: plan?.name ?? null,
 			subPlanId: subplan?.subPlanId ?? null,
 			subPlanName: subplan?.subPlanName ?? null,
+			subPlanNumber,
+			studentCount,
 			subjectId: null,
 			subjectName: null,
 			lessonTypeId: null,
 			lessonTypeName: null,
-			timetableId: props.timetableId
+			timetableId: props.timetableId,
+			timetableName: props.timetableName ?? null
 		})
 		router.push('/schedule/series')
 	}

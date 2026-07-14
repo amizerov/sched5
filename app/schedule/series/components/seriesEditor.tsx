@@ -5,8 +5,8 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import AppShell from '@/components/AppShell'
 import { validateScheduleData, saveSeriesToDatabase, SeriesData, getSubjectHours, getTermDates, type SeriesTemplateSlot, type SubjectHoursData, type TermDatesResult } from '../new/actions'
-import { getSelectedSubPlanSummary, getTimetablesByFaculty } from '../actions'
-import { fetchActivePlans, fetchSubplans, type SubPlanRow } from '@/app/educplans/actions'
+import { getSubPlanSummaryById } from '../actions'
+import type { SubPlanRow } from '@/app/educplans/actions'
 import { deleteSeries, loadSeriesForEdit, saveSeriesEdits } from '../[id]/actions'
 import RoomPicker from '@/components/modals/RoomPicker'
 import SubjectPicker, { type SubjectSelectionDetails } from '@/components/modals/SubjectPicker'
@@ -26,7 +26,6 @@ import { ValidationErrorCloud, OperationMessageCloud } from '@/components/InfoCl
 import LessonsTable, { LessonRecord } from './LessonsTable'
 import ScheduleGrid, { ScheduleSlot, TimeSlot } from './ScheduleGrid'
 import BellScheme, { getTimeSlotsByScheduleId } from '@/components/BellScheme'
-import { fetchGroupsBySubject } from '@/app/groups/groupActions'
 import type { AudienceSummary } from '../../../../lib/audienceTypes'
 import { useSeriesContext } from '../../SeriesContext'
 
@@ -478,8 +477,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   const [isTermDatesLoading, setIsTermDatesLoading] = useState(false)
   const [subPlanStudentCount, setSubPlanStudentCount] = useState<number | null>(null)
   const [subPlanNumber, setSubPlanNumber] = useState<string | null>(null)
-  const [availableSubPlans, setAvailableSubPlans] = useState<SubPlanRow[]>([])
   const [timetableName, setTimetableName] = useState<string | null>(null)
+  const subPlanSummaryRequestedRef = useRef<string | null>(null)
   
   // Состояние модального окна выбора аудитории
   const [isAuditoriumModalOpen, setIsAuditoriumModalOpen] = useState(false)
@@ -645,6 +644,18 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   }, [seriesCtx.typeBusinessId])
 
   useEffect(() => {
+    const cachedSubPlanId = Number(seriesCtx.subPlanId)
+    const hasCachedSubPlanSummary = Number.isFinite(cachedSubPlanId)
+      && cachedSubPlanId > 0
+      && Boolean(seriesCtx.subPlanName)
+      && seriesCtx.studentCount != null
+
+    if (hasCachedSubPlanSummary) {
+      setSubPlanStudentCount(seriesCtx.studentCount)
+      setSubPlanNumber(seriesCtx.subPlanNumber ?? null)
+      return
+    }
+
     if (
       !formData.facultetId ||
       !seriesCtx.educPlanId ||
@@ -658,22 +669,30 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       return
     }
 
+    const requestKey = [formData.facultetId, seriesCtx.educPlanId, seriesCtx.subPlanId, seriesCtx.academicYearStart, seriesCtx.kurs].join('|')
+    if (subPlanSummaryRequestedRef.current === requestKey) return
+    subPlanSummaryRequestedRef.current = requestKey
+
     let cancelled = false
 
-    getSelectedSubPlanSummary({
+    getSubPlanSummaryById({
       facultyId: formData.facultetId,
-      educPlanId: seriesCtx.educPlanId,
+      planId: seriesCtx.educPlanId,
       subPlanId: seriesCtx.subPlanId,
       academicYearStart: seriesCtx.academicYearStart,
-      kurs: seriesCtx.kurs,
-      semestr: seriesCtx.semestr,
-      formEducId: seriesCtx.formEducId,
-      typeBusinessId: seriesCtx.typeBusinessId
+      kurs: seriesCtx.kurs
     })
       .then((summary) => {
         if (!cancelled) {
           setSubPlanStudentCount(summary?.studentCount ?? null)
           setSubPlanNumber(summary?.subPlanNumber ?? null)
+          if (summary) {
+            setSeriesCtx({
+              subPlanName: summary.subPlanName,
+              subPlanNumber: summary.subPlanNumber,
+              studentCount: summary.studentCount
+            })
+          }
         }
       })
       .catch((error) => {
@@ -694,46 +713,16 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     seriesCtx.academicYearStart,
     seriesCtx.kurs,
     seriesCtx.semestr,
-    seriesCtx.formEducId,
-    seriesCtx.typeBusinessId
+    seriesCtx.subPlanName,
+    seriesCtx.subPlanNumber,
+    seriesCtx.studentCount,
+    setSeriesCtx
   ])
 
   // Загружаем список подпланов при смене учебного плана / курса
   useEffect(() => {
-    if (!seriesCtx.educPlanId || !seriesCtx.academicYearStart || !seriesCtx.kurs) {
-      setAvailableSubPlans([])
-      return
-    }
-    let cancelled = false
-    fetchSubplans(seriesCtx.educPlanId, seriesCtx.academicYearStart, seriesCtx.kurs).then((rows) => {
-      if (!cancelled) setAvailableSubPlans(rows)
-    }).catch(() => {
-      if (!cancelled) setAvailableSubPlans([])
-    })
-    return () => { cancelled = true }
-  }, [seriesCtx.educPlanId, seriesCtx.academicYearStart, seriesCtx.kurs])
-
-  useEffect(() => {
-    if (!formData.facultetId || !seriesCtx.timetableId) {
-      setTimetableName(null)
-      return
-    }
-
-    let cancelled = false
-    getTimetablesByFaculty(formData.facultetId)
-      .then((items) => {
-        if (cancelled) return
-        const row = (items || []).find((item) => item.id === seriesCtx.timetableId)
-        setTimetableName(row?.name ?? null)
-      })
-      .catch(() => {
-        if (!cancelled) setTimetableName(null)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [formData.facultetId, seriesCtx.timetableId])
+    setTimetableName(seriesCtx.timetableName ?? null)
+  }, [seriesCtx.timetableName])
 
   useEffect(() => {
     if (!editSeriesId || isEditSeriesLoaded || !formData.facultetId) return
@@ -801,10 +790,12 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
             : buildWeekTemplateFromLessons(loadedLessons, getTimeSlotsByScheduleId(nextBellScheduleId))
         )
         setCurrentStep(initialStep)
+        setTimetableName(data.series.timetableName ?? seriesCtx.timetableName ?? null)
 
         setSeriesCtx((prev) => ({
           faculty: prev.faculty,
           timetableId: data.series.timetableId ?? prev.timetableId ?? null,
+          timetableName: data.series.timetableName ?? prev.timetableName ?? null,
           educPlanId: data.series.educPlanId ?? prev.educPlanId ?? null,
           educPlanName: prev.educPlanName ?? null,
           subPlanId: data.series.subPlanId ?? prev.subPlanId ?? null,
@@ -921,50 +912,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     }
   }, [isLessonTypeDropdownOpen])
 
-  useEffect(() => {
-    if (seriesCtx.typeBusinessName && seriesCtx.formEducName) return
-    if (!formData.facultetId || !seriesCtx.educPlanId || !seriesCtx.academicYearStart || !seriesCtx.semestr || !seriesCtx.kurs) return
-
-    let cancelled = false
-    const numTerm = (Number(seriesCtx.kurs) - 1) * 2 + Number(seriesCtx.semestr)
-    if (!Number.isFinite(numTerm) || numTerm <= 0) return
-
-    fetchActivePlans({
-      nFirm: formData.facultetId,
-      yearStart: seriesCtx.academicYearStart,
-      numTerm
-    })
-      .then((plans) => {
-        if (cancelled) return
-
-        const activePlan = plans.find((plan) => plan.planId === seriesCtx.educPlanId)
-        if (!activePlan) return
-
-        setSeriesCtx((prev) => ({
-          typeBusinessId: prev.typeBusinessId ?? activePlan.typeId ?? null,
-          typeBusinessName: prev.typeBusinessName ?? activePlan.typeName ?? activePlan.typeShortName ?? null,
-          formEducId: prev.formEducId ?? activePlan.formId ?? null,
-          formEducName: prev.formEducName ?? activePlan.formName ?? activePlan.formShortName ?? null
-        }))
-      })
-      .catch((error) => {
-        console.error('Failed to hydrate series context plan metadata', error)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [
-    formData.facultetId,
-    seriesCtx.academicYearStart,
-    seriesCtx.educPlanId,
-    seriesCtx.formEducName,
-    seriesCtx.kurs,
-    seriesCtx.semestr,
-    seriesCtx.typeBusinessName,
-    setSeriesCtx
-  ])
-
   const yearStudy = seriesCtx.academicYearStart != null ? Number(seriesCtx.academicYearStart) : null
   const term = seriesCtx.kurs != null && seriesCtx.semestr != null ? (Number(seriesCtx.kurs) - 1) * 2 + Number(seriesCtx.semestr) : null
   const planId = seriesCtx.educPlanId != null ? Number(seriesCtx.educPlanId) : null
@@ -1045,76 +992,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       return { ...prev, weeks, startWeek: nextStartWeek }
     })
   }, [termDates])
-
-  useEffect(() => {
-    if (!formData.groups.length || !formData.facultetId) return
-    if (!formData.subjectId && !formData.educPlanId) return
-
-    const hasMeaningfulCounts = formData.groups.every((_, index) => {
-      const count = formData.groupStudentCounts[index]
-      return typeof count === 'number' && count > 0
-    })
-    if (hasMeaningfulCounts) return
-
-    let cancelled = false
-
-    fetchGroupsBySubject(
-      formData.facultetId,
-      formData.subjectId,
-      yearEnter,
-      formData.educPlanId ?? undefined,
-      seriesCtx.subPlanId ?? undefined,
-      term ?? undefined,
-      true
-    )
-      .then((result) => {
-        if (cancelled || !result.success || !result.groups) return
-
-        const countsByGroup = new Map(
-          result.groups.map((group) => [normalizeGroupName(group.Group_Name), group.Active_Students] as const)
-        )
-
-        setFormData((prev) => {
-          const nextCounts = prev.groups.map((groupName, index) => {
-            const currentCount = prev.groupStudentCounts[index]
-            const fetchedCount = countsByGroup.get(normalizeGroupName(groupName))
-
-            if (typeof currentCount === 'number' && currentCount > 0) {
-              return currentCount
-            }
-
-            if (typeof fetchedCount === 'number') {
-              return Math.max(0, fetchedCount)
-            }
-
-            return typeof currentCount === 'number' ? currentCount : null
-          })
-
-          const unchanged = nextCounts.length === prev.groupStudentCounts.length
-            && nextCounts.every((count, index) => count === prev.groupStudentCounts[index])
-
-          return unchanged ? prev : { ...prev, groupStudentCounts: nextCounts }
-        })
-      })
-      .catch(() => {
-        // Best-effort enrichment only.
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [
-    formData.course,
-    formData.educPlanId,
-    formData.facultetId,
-    formData.groupStudentCounts,
-    formData.groups,
-    formData.subjectId,
-    formData.year,
-    seriesCtx.subPlanId,
-    term,
-    yearEnter
-  ])
 
   // Шаблонная неделя расписания
   const [weekTemplate, setWeekTemplate] = useState<ScheduleSlot[][]>(() => createEmptyWeekTemplate())
