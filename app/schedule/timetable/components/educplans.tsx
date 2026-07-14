@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { fetchEducPlanDictionaries, fetchSchedulableSubplans, type EducPlanDictionaryOption, type SubPlanRow } from '@/app/educplans/actions'
 import { loadFacultyFromSession } from '@/lib/facultySession'
 import { useSeriesContext } from '@/app/schedule/SeriesContext'
+import { loadSubplanCoverages, type SubplanLoadCoverage } from '@/app/schedule/series/actions'
 import type { EducPlanListRow, Semestr } from '../actions'
 import { listEducPlansForTimetable } from '../actions'
 
@@ -12,6 +13,20 @@ const FILTERS_STORAGE_KEY = 'sched5.educPlans.filters.v2'
 
 const fieldClassName = 'h-10 rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-sm text-[#020817] shadow-sm transition-colors focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25 disabled:cursor-not-allowed disabled:bg-gray-100'
 const primaryButtonClassName = 'inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
+
+function CoverageCell({ coverage }: { coverage: SubplanLoadCoverage | undefined }) {
+	if (coverage?.coveragePercent == null) return <span className="text-[#64748b]">—</span>
+
+	const percent = Math.max(0, Math.min(100, coverage.coveragePercent))
+	return (
+		<div className="flex min-w-28 items-center gap-2">
+			<span className="w-9 text-sm font-semibold text-[#020817]">{percent}%</span>
+			<div className="h-1.5 w-20 overflow-hidden rounded-full bg-[#dbe5ef]">
+				<div className="h-full rounded-full bg-[#3b82b6]" style={{ width: `${percent}%` }} />
+			</div>
+		</div>
+	)
+}
 
 type StoredEducPlanFilters = {
 	educLevelFilter: number
@@ -99,6 +114,7 @@ export function EducPlansTable(props: {
 	const [isPlansLoading, setIsPlansLoading] = useState(false)
 	const [activePlan, setActivePlan] = useState<EducPlanListRow | null>(null)
 	const [subplans, setSubplans] = useState<SubPlanRow[]>([])
+	const [coverageBySubplanId, setCoverageBySubplanId] = useState<Map<number, SubplanLoadCoverage>>(new Map())
 	const [isSubplansLoading, setIsSubplansLoading] = useState(false)
 	const [subplansError, setSubplansError] = useState<string>('')
 	const [educLevelFilter, setEducLevelFilter] = useState<number>(() => loadStoredFilters()?.educLevelFilter ?? 0)
@@ -283,6 +299,7 @@ export function EducPlansTable(props: {
 	const loadPlanSubplans = (plan: EducPlanListRow) => {
 		setActivePlan(plan)
 		setSubplans([])
+		setCoverageBySubplanId(new Map())
 		setSubplansError('')
 		setIsSubplansLoading(true)
 
@@ -293,8 +310,29 @@ export function EducPlansTable(props: {
 			semesterInCourse: props.semestr,
 			planActiveStudents: plan.activeStudentsCnt ?? 0
 		})
-			.then((items) => {
-				setSubplans(items || [])
+			.then(async (items) => {
+				const loadedSubplans = items || []
+				setSubplans(loadedSubplans)
+				const faculty = loadFacultyFromSession()
+				if (!faculty || !props.timetableId || !loadedSubplans.length) return
+
+				try {
+					const coverages = await loadSubplanCoverages({
+						scheduleId: props.timetableId,
+						facultyId: faculty.id,
+						educPlanId: plan.id,
+						subPlanIds: loadedSubplans.map((subplan) => subplan.subPlanId),
+						academicYearStart: props.academicYearStart,
+						kurs: props.kurs,
+						semestr: props.semestr,
+						formEducId: plan.formId,
+						typeBusinessId: plan.typeId
+					})
+					setCoverageBySubplanId(new Map(coverages.map((coverage) => [coverage.subPlanId, coverage])))
+				} catch (coverageError) {
+					console.error('Failed to load subplan coverages', coverageError)
+					setCoverageBySubplanId(new Map())
+				}
 			})
 			.catch((error) => {
 				console.error('Failed to load subplans', error)
@@ -463,7 +501,7 @@ export function EducPlansTable(props: {
 																		<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Название подплана</th>
 																		<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Студенты</th>
 																		<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Предметы</th>
-																		<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Статус</th>
+																						<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Покрытие</th>
 																	</tr>
 																</thead>
 																<tbody className="divide-y divide-[#e2e8f0]">
@@ -486,13 +524,9 @@ export function EducPlansTable(props: {
 																				<td className="px-4 py-2 text-sm font-semibold">{subplan.subPlanName}</td>
 																				<td className="px-4 py-2 text-sm">{activeStudents}</td>
 																				<td className="px-4 py-2 text-sm">{subplan.subjectCount ?? 0}</td>
-																				<td className="px-4 py-2 text-sm">
-																					{canSchedule ? (
-																						<span className="text-[#64748b]">Доступен</span>
-																					) : (
-																						<span className="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">{subplan.reason}</span>
-																					)}
-																				</td>
+																						<td className="px-4 py-2 text-sm">
+																							<CoverageCell coverage={coverageBySubplanId.get(subplan.subPlanId)} />
+																						</td>
 																			</tr>
 																		)
 																	})}
@@ -549,7 +583,7 @@ export function EducPlansTable(props: {
 											<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Название подплана</th>
 											<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Студенты</th>
 											<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Предметы</th>
-											<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Статус</th>
+											<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Покрытие</th>
 										</tr>
 									</thead>
 									<tbody className="divide-y divide-[#e2e8f0]">
@@ -572,13 +606,9 @@ export function EducPlansTable(props: {
 													<td className="px-4 py-2 text-sm font-semibold">{subplan.subPlanName}</td>
 													<td className="px-4 py-2 text-sm">{activeStudents}</td>
 													<td className="px-4 py-2 text-sm">{subplan.subjectCount ?? 0}</td>
-													<td className="px-4 py-2 text-sm">
-														{canSchedule ? (
-															<span className="text-[#64748b]">Доступен</span>
-														) : (
-															<span className="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">{subplan.reason}</span>
-														)}
-													</td>
+											<td className="px-4 py-2 text-sm">
+												<CoverageCell coverage={coverageBySubplanId.get(subplan.subPlanId)} />
+											</td>
 												</tr>
 											)
 										})}

@@ -5,6 +5,7 @@ import { getDbPool, getMsuSchedDbPool } from '@/lib/db'
 import { getGroupsBySubject } from '@/lib/groups'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata'
 import { getSubjects, type ReplacementKind, type Subject } from '@/lib/subjects'
+import { summarizeLoadCoverage } from '@/lib/loadCoverage'
 import sql from 'mssql'
 
 const MSU_SCHED = 'msu_sched.dbo'
@@ -135,6 +136,7 @@ export interface LoadSeriesPageDataParams {
   semestr: number
   formEducId?: number | null
   typeBusinessId?: number | null
+  includeSeriesDisplayDetails?: boolean
 }
 
 export interface SeriesPageData {
@@ -142,6 +144,17 @@ export interface SeriesPageData {
   planLoads: PlanLoadItem[]
   plannedLoads: PlannedLoadWithSeriesItem[]
   subPlanSummary: SelectedSubPlanSummary | null
+}
+
+export interface SubplanLoadCoverage {
+  subPlanId: number
+  plannedStudentHours: number
+  coveredStudentHours: number
+  coveragePercent: number | null
+}
+
+export interface LoadSubplanCoveragesParams extends Omit<LoadSeriesPageDataParams, 'subPlanId'> {
+  subPlanIds: number[]
 }
 
 export interface ExistingSeriesLookupParams {
@@ -798,6 +811,7 @@ export async function getSeriesList(params?: {
   typeBusinessId?: number | null
   formEducId?: number | null
   academicYearStart?: number | null
+  includeDisplayDetails?: boolean
 }): Promise<SeriesListItem[]> {
   try {
     const pool = await getDbPool()
@@ -959,6 +973,7 @@ export async function getSeriesList(params?: {
     const audienceNamesBySeriesId = new Map<number, string[]>()
 
     if (seriesIds.length) {
+      if (params?.includeDisplayDetails !== false) {
       const detailsPool = await getMsuSchedDbPool()
       const slotRequest = detailsPool.request()
       const slotParameters = bindSeriesIds(slotRequest, seriesIds, 'slot_series_id')
@@ -1045,6 +1060,7 @@ export async function getSeriesList(params?: {
             audienceNames: audienceNamesBySeriesId.get(seriesId) ?? []
           }))
         })
+      }
       }
 
       try {
@@ -1284,7 +1300,8 @@ export async function loadSeriesPageData(
     semestr,
     typeBusinessId: params.typeBusinessId,
     formEducId: params.formEducId,
-    academicYearStart
+    academicYearStart,
+    includeDisplayDetails: params.includeSeriesDisplayDetails
   }).finally(() => {
     if (shouldLogTimings) {
       console.log(`[loadSeriesPageData] getSeriesList: ${(performance.now() - seriesStartedAt).toFixed(1)} ms`)
@@ -1334,6 +1351,47 @@ export async function loadSeriesPageData(
     plannedLoads,
     subPlanSummary
   }
+}
+
+export async function loadSubplanCoverages(
+  params: LoadSubplanCoveragesParams
+): Promise<SubplanLoadCoverage[]> {
+  const subPlanIds = Array.from(new Set(
+    (params.subPlanIds ?? [])
+      .map((value) => Number(value))
+      .filter((value) => Number.isFinite(value) && value > 0)
+  ))
+  if (!subPlanIds.length) return []
+
+  const results = new Array<SubplanLoadCoverage>(subPlanIds.length)
+  let cursor = 0
+  const workerCount = Math.min(3, subPlanIds.length)
+
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (cursor < subPlanIds.length) {
+      const index = cursor++
+      const subPlanId = subPlanIds[index]
+      try {
+        const pageData = await loadSeriesPageData({
+          ...params,
+          subPlanId,
+          includeSeriesDisplayDetails: false
+        })
+        const summary = summarizeLoadCoverage(pageData.plannedLoads)
+        results[index] = { subPlanId, ...summary }
+      } catch (error) {
+        console.error('[loadSubplanCoverages] subplan failed', { subPlanId, error })
+        results[index] = {
+          subPlanId,
+          plannedStudentHours: 0,
+          coveredStudentHours: 0,
+          coveragePercent: null
+        }
+      }
+    }
+  }))
+
+  return results
 }
 
 export async function fetchPlannedLoadsWithSeries(params: {

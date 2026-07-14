@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { Plus } from 'lucide-react'
 import AppShell from '@/components/AppShell'
 import { loadFacultyFromSession, SelectedFaculty } from '@/lib/facultySession'
+import { summarizeLoadCoverage } from '@/lib/loadCoverage'
 import { useSeriesContext } from '../../SeriesContext'
 import {
   getEducPlanSummary,
@@ -597,17 +598,10 @@ export default function SeriesList() {
     const coveredStudentHours = Number(item.coveredStudentHours)
     return sum + (Number.isFinite(coveredStudentHours) && coveredStudentHours > 0 ? 1 : 0)
   }, 0)
-  const totalPlannedStudentHours = plannedLoads.reduce((sum, item) => {
-    const value = Number(item.plannedStudentHours)
-    return sum + (Number.isFinite(value) && value > 0 ? value : 0)
-  }, 0)
-  const totalCoveredStudentHours = plannedLoads.reduce((sum, item) => {
-    const value = Number(item.coveredStudentHours)
-    return sum + (Number.isFinite(value) && value > 0 ? value : 0)
-  }, 0)
-  const fillPercent = totalPlannedStudentHours > 0
-    ? Math.min(100, Math.max(0, Math.round((totalCoveredStudentHours / totalPlannedStudentHours) * 100)))
-    : null
+  const coverageSummary = summarizeLoadCoverage(plannedLoads)
+  const totalPlannedStudentHours = coverageSummary.plannedStudentHours
+  const totalCoveredStudentHours = coverageSummary.coveredStudentHours
+  const fillPercent = coverageSummary.coveragePercent
   const fillBarPercent = fillPercent == null ? 0 : Math.max(0, Math.min(100, fillPercent))
   const fillLabel =
     isPageLoading
