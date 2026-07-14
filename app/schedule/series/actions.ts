@@ -903,28 +903,15 @@ export async function getSeriesList(params?: {
       metadataColumns.typeBusinessId ? 's.type_business_id' : null,
       metadataColumns.educYearStart ? 's.educ_year_start' : null
     ].filter(Boolean)
-    const actualPlannedHoursExpression = metadataColumns.weeksCount
-      ? `CAST(COALESCE(
-          CASE
-            WHEN s.hoursLoad IS NOT NULL AND s.weeks_count IS NOT NULL AND s.weeks_count > 0
-              THEN s.hoursLoad * s.weeks_count
-            ELSE SUM(CASE
-              WHEN sc.startDt IS NOT NULL AND sc.endDt IS NOT NULL
-                THEN DATEDIFF(MINUTE, sc.startDt, sc.endDt) / 45.0
-              ELSE 0
-            END)
-          END,
-          0
-        ) AS DECIMAL(10,1))`
-      : `CAST(COALESCE(SUM(CASE
-          WHEN sc.startDt IS NOT NULL AND sc.endDt IS NOT NULL
-            THEN DATEDIFF(MINUTE, sc.startDt, sc.endDt) / 45.0
-          ELSE 0
-        END), 0) AS DECIMAL(10,1))`
-
-    if (metadataColumns.weeksCount) {
-      optionalGroupBy.push('s.weeks_count')
-    }
+    // Покрытие должно учитывать фактически размещённые занятия, а не полный
+    // плановый объём серии. Раньше при наличии weeks_count здесь использовалось
+    // hoursLoad * weeks_count, из-за чего серия с размещёнными 36 ч. из 72 ч.
+    // считалась покрытой на 100%. Источником фактического объёма является Schedule.
+    const actualPlannedHoursExpression = `CAST(COALESCE(SUM(CASE
+      WHEN sc.startDt IS NOT NULL AND sc.endDt IS NOT NULL
+        THEN DATEDIFF(MINUTE, sc.startDt, sc.endDt) / 45.0
+      ELSE 0
+    END), 0) AS DECIMAL(10,1))`
 
     const res = await req.query(
       `

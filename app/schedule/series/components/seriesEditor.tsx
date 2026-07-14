@@ -2442,7 +2442,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                 <h2 className="text-lg font-semibold text-[#020817]">Занятие в расписании</h2>
                 <button type="button" onClick={closePlacementModal} className="flex h-7 w-7 cursor-pointer items-center justify-center text-xl font-bold text-[#475569] hover:bg-[#ece7cf] hover:text-[#111827]">×</button>
               </div>
-              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+              <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
                 <div className={`${oneCPanelClassName} flex flex-wrap items-center gap-x-6 gap-y-1 rounded-sm px-3 py-2 text-sm`}>
                   <span className="min-w-0">
                     <span className="text-[#64748b]">Предмет:</span>{' '}
@@ -2453,10 +2453,10 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                     <strong className="text-[#020817]">{formData.lessonType || '—'}</strong>
                   </span>
                 </div>
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-[92px_92px_minmax(120px,1fr)_minmax(120px,1fr)_minmax(170px,1.2fr)]">
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-[112px_54px_190px_minmax(170px,1fr)]">
                   <div className="text-sm font-semibold text-[#020817]">День
                     <div className={`${oneCPanelClassName} mt-1 flex h-9 items-center rounded-sm px-2 font-normal`}>
-                      {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'][placementDraft.day]}
+                      {['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота'][placementDraft.day]}
                     </div>
                   </div>
                   <div className="text-sm font-semibold text-[#020817]">Пара
@@ -2464,12 +2464,19 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                       {placementDraft.slot + 1}
                     </div>
                   </div>
-                  <label className="text-sm font-semibold text-[#020817]">Неделя начала
-                    <input type="number" min={1} max={formData.weeks} value={placementDraft.startWeek} onChange={(event) => setPlacementDraft((current) => current ? { ...current, startWeek: normalizeStartWeek(event.target.value, formData.weeks) } : current)} className="mt-1 h-9 w-full rounded-md border border-[#cbd5e1] px-2 font-normal" />
-                  </label>
-                  <label className="text-sm font-semibold text-[#020817]">Неделя окончания
-                    <input type="number" min={placementDraft.startWeek} max={formData.weeks} value={placementDraft.endWeek} onChange={(event) => setPlacementDraft((current) => current ? { ...current, endWeek: normalizeStartWeek(event.target.value, formData.weeks) } : current)} className="mt-1 h-9 w-full rounded-md border border-[#cbd5e1] px-2 font-normal" />
-                  </label>
+                  <div className="text-sm font-semibold text-[#020817]">
+                    Недели
+                    <div className="mt-1 flex h-9 items-center gap-2">
+                      <label className="flex items-center gap-1 text-xs font-normal text-[#475569]">
+                        нач.
+                        <input aria-label="Начальная неделя" type="number" min={1} max={formData.weeks} value={placementDraft.startWeek} onChange={(event) => setPlacementDraft((current) => current ? { ...current, startWeek: normalizeStartWeek(event.target.value, formData.weeks) } : current)} className="h-9 w-[52px] rounded-md border border-[#cbd5e1] px-1.5 text-sm text-[#020817]" />
+                      </label>
+                      <label className="flex items-center gap-1 text-xs font-normal text-[#475569]">
+                        оконч.
+                        <input aria-label="Конечная неделя" type="number" min={placementDraft.startWeek} max={formData.weeks} value={placementDraft.endWeek} onChange={(event) => setPlacementDraft((current) => current ? { ...current, endWeek: normalizeStartWeek(event.target.value, formData.weeks) } : current)} className="h-9 w-[52px] rounded-md border border-[#cbd5e1] px-1.5 text-sm text-[#020817]" />
+                      </label>
+                    </div>
+                  </div>
                   <label className="text-sm font-semibold text-[#020817]">Периодичность
                     <select value={placementDraft.skipWeeks} onChange={(event) => setPlacementDraft((current) => current ? { ...current, skipWeeks: normalizeSkipWeeks(event.target.value) } : current)} className="mt-1 h-9 w-full rounded-md border border-[#cbd5e1] px-2 font-normal">
                       <option value={0}>каждую неделю</option>
@@ -2488,8 +2495,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                   </label>
                   <button type="button" onClick={() => setIsAuditoriumModalOpen(true)} className={`${secondaryButtonClassName} self-end`}>Выбрать аудиторию</button>
                 </div>
-                <label className="block text-sm font-semibold text-[#020817]">Комментарий
-                  <textarea value={placementDraft.comment} onChange={(event) => setPlacementDraft((current) => current ? { ...current, comment: event.target.value } : current)} className="mt-1 min-h-[72px] w-full rounded-md border border-[#cbd5e1] px-2 py-1.5 font-normal" />
+                <label className="flex min-h-[96px] flex-1 flex-col text-sm font-semibold text-[#020817]">Комментарий
+                  <textarea value={placementDraft.comment} onChange={(event) => setPlacementDraft((current) => current ? { ...current, comment: event.target.value } : current)} className="mt-1 min-h-[72px] w-full flex-1 resize-none rounded-md border border-[#cbd5e1] px-2 py-1.5 font-normal" />
                 </label>
               </div>
               <div className={`${oneCFooterClassName} flex justify-end gap-2 px-4 py-3`}>
