@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import { Plus } from 'lucide-react'
 import AppShell from '@/components/AppShell'
 import { loadFacultyFromSession, SelectedFaculty } from '@/lib/facultySession'
 import { useSeriesContext } from '../../SeriesContext'
@@ -53,6 +54,14 @@ function mapSeriesSummary(item: SeriesListItem): SeriesSummary {
 function formatHours(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return '—'
   return Number.isInteger(value) ? String(value) : value.toFixed(1)
+}
+
+const WEEKDAY_SHORT_LABELS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
+
+function formatSeriesSlot(slot: PlannedLoadWithSeriesItem['series'][number]['slotSummaries'][number]): string {
+  const dayLabel = WEEKDAY_SHORT_LABELS[slot.dayOfWeek] ?? `День ${slot.dayOfWeek + 1}`
+  const pairLabel = slot.pairNumber == null ? 'пара не указана' : `${slot.pairNumber} пара`
+  return `${dayLabel} · ${pairLabel} · ${slot.roomName || 'аудитория не указана'}`
 }
 
 function getPlanHoursClasses(value: number | null | undefined): string {
@@ -183,6 +192,19 @@ function getPlannedLoadCoverage(item: PlannedLoadWithSeriesItem): string {
 
   const coveragePercent = Number(item.coveragePercent)
   return Number.isFinite(coveragePercent) ? `${Math.min(100, Math.max(0, coveragePercent))}%` : 'не рассчитано'
+}
+
+const replacementLabels: Record<Exclude<PlannedLoadWithSeriesItem['replacementKind'], 'NONE'>, string> = {
+  MFK_CHOICE: 'МФК · выбор студента',
+  STUDENT_CHOICE: 'Выбор конкретной дисциплины',
+  FUNCTIONAL_REPLACEMENT: 'Определяется по траектории',
+  REPLACEMENT: 'Заменяемая дисциплина'
+}
+
+function replacementCreateHint(item: PlannedLoadWithSeriesItem): string {
+  if (item.replacementKind === 'MFK_CHOICE') return 'Серия создаётся для конкретного МФК'
+  if (item.replacementKind === 'STUDENT_CHOICE') return 'Серия создаётся для выбранной дисциплины'
+  return 'Сначала требуется конкретизация'
 }
 
 const studentHoursFormatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
@@ -441,6 +463,7 @@ export default function SeriesList() {
   ])
 
   const openSeriesEditorForLoad = (load: PlannedLoadWithSeriesItem) => {
+    if (load.isVariableDiscipline) return
     setSeriesCtx({
       subjectId: load.subjectId,
       subjectName: load.subjectName,
@@ -761,6 +784,9 @@ export default function SeriesList() {
                     const loadKey = makeLoadRowKey(item)
                     const isExpanded = expandedLoadKeys.has(loadKey)
                     const canExpand = item.seriesCount > 0
+                    const coveragePercent = Number(item.coveragePercent)
+                    const isFullyCovered = Number.isFinite(coveragePercent) && coveragePercent >= 100
+                    const seriesActionLabel = item.seriesCount > 0 ? 'Добавить серию' : 'Создать серию'
 
                     return (
                     <Fragment key={loadKey}>
@@ -804,7 +830,16 @@ export default function SeriesList() {
                           </button>
                           <div className="text-sm font-semibold text-[#020817]">{item.subjectName}</div>
                         </div>
-                        {item.compTermId ? <div className="mt-1 text-xs text-[#64748b]">CompTerm ID: {item.compTermId}</div> : null}
+                        {item.compTermId ? (
+                          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#64748b]">
+                            <span>CompTerm ID: {item.compTermId}</span>
+                            {item.isVariableDiscipline && item.replacementKind !== 'NONE' ? (
+                              <span className="inline-flex rounded-full bg-[#eaf3fb] px-2 py-0.5 font-medium text-[#2f6f9f]">
+                                {replacementLabels[item.replacementKind]}
+                              </span>
+                            ) : null}
+                          </div>
+                        ) : null}
                       </td>
                       <td className="px-6 py-4">
                         <span className="inline-flex rounded-full bg-[#3b7fb3]/12 px-2 py-1 text-xs font-semibold text-[#2f6f9f]">{item.classTypeName}</span>
@@ -816,16 +851,26 @@ export default function SeriesList() {
                       <td className="px-6 py-4 text-sm font-semibold text-[#020817]">{item.seriesCount}</td>
                       <td className="px-6 py-4 text-sm text-[#020817]">{coverage}</td>
                       <td className="px-6 py-4 text-sm text-[#020817]">
-                        <button
-                          type="button"
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            openSeriesEditorForLoad(item)
-                          }}
-                          className={item.seriesCount > 0 ? secondaryButtonClassName : primaryButtonClassName}
-                        >
-                          {item.seriesCount > 0 ? 'Добавить серию' : 'Создать серию'}
-                        </button>
+                        {item.isVariableDiscipline ? (
+                          <div className="max-w-40 text-right text-xs leading-5 text-[#64748b]">
+                            {replacementCreateHint(item)}
+                          </div>
+                        ) : isFullyCovered && item.seriesCount > 0 ? null : (
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              title={seriesActionLabel}
+                              aria-label={seriesActionLabel}
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                openSeriesEditorForLoad(item)
+                              }}
+                              className={`${item.seriesCount > 0 ? secondaryButtonClassName : primaryButtonClassName} w-10 !px-0`}
+                            >
+                              <Plus aria-hidden="true" className="h-5 w-5" strokeWidth={2.25} />
+                            </button>
+                          </div>
+                        )}
                       </td>
                     </tr>
                     {isExpanded ? (
@@ -838,7 +883,7 @@ export default function SeriesList() {
                                   <tr>
                                     <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Серия</th>
                                     <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Преподаватель</th>
-                                    <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Студенты</th>
+                                    <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Состав слушателей</th>
                                     <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Нагрузка</th>
                                     <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Занятий</th>
                                   </tr>
@@ -860,13 +905,24 @@ export default function SeriesList() {
                                       title="Открыть редактор серии"
                                     >
                                       <td className="px-4 py-3 text-sm text-[#020817]">
-                                        <span className="font-semibold">{seriesItem.name}</span>
+                                        <div className="font-semibold">{seriesItem.name}</div>
+                                        <div className="mt-1 space-y-0.5 text-xs leading-4 text-[#64748b]">
+                                          {seriesItem.slotSummaries.length > 0
+                                            ? seriesItem.slotSummaries.map((slot, slotIndex) => (
+                                                <div key={`${seriesItem.id}-slot-${slotIndex}`}>{formatSeriesSlot(slot)}</div>
+                                              ))
+                                            : <div>День, пара и аудитория не указаны</div>}
+                                        </div>
                                       </td>
                                       <td className="px-4 py-3 text-sm text-[#475569]">
                                         {seriesItem.teacherName || 'Преподаватель не указан'}
                                       </td>
                                       <td className="px-4 py-3 text-sm text-[#475569]">
-                                        {seriesItem.studentCount == null ? '—' : seriesItem.studentCount}
+                                        {seriesItem.audienceNames.length > 0
+                                          ? seriesItem.audienceNames.map((audienceName) => (
+                                              <div key={`${seriesItem.id}-audience-${audienceName}`}>{audienceName}</div>
+                                            ))
+                                          : 'Состав не выбран'}
                                       </td>
                                       <td className="px-4 py-3 text-sm text-[#475569]">
                                         {seriesItem.plannedHours == null ? '—' : `${formatHours(seriesItem.plannedHours)} ч.`}

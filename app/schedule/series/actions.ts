@@ -4,10 +4,25 @@ import { fetchActivePlans, fetchSubplans } from '@/app/educplans/actions'
 import { getDbPool } from '@/lib/db'
 import { getGroupsBySubject } from '@/lib/groups'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata'
-import { getSubjects, type Subject } from '@/lib/subjects'
+import { getSubjects, type ReplacementKind, type Subject } from '@/lib/subjects'
+import { readFile } from 'fs/promises'
 import sql from 'mssql'
+import path from 'path'
 
 const MSU_SCHED = 'msu_sched.dbo'
+
+let fetchSeriesListSlotsSql: Promise<string> | null = null
+let fetchSeriesListAudiencesSql: Promise<string> | null = null
+
+function getFetchSeriesListSlotsSql(): Promise<string> {
+  fetchSeriesListSlotsSql ??= readFile(path.join(process.cwd(), 'sql', 'fetch_series_list_slots.sql'), 'utf8')
+  return fetchSeriesListSlotsSql
+}
+
+function getFetchSeriesListAudiencesSql(): Promise<string> {
+  fetchSeriesListAudiencesSql ??= readFile(path.join(process.cwd(), 'sql', 'fetch_series_list_audiences.sql'), 'utf8')
+  return fetchSeriesListAudiencesSql
+}
 
 function logDevTiming(action: string, stage: string, startedAt: number): void {
   if (process.env.NODE_ENV === 'development') {
@@ -44,6 +59,12 @@ export interface SeriesListItem {
   courseNumber: number | null
   typeBusinessId: number | null
   academicYearStart: number | null
+  slotSummaries: Array<{
+    dayOfWeek: number
+    pairNumber: number | null
+    roomName: string | null
+  }>
+  audienceNames: string[]
 
   timetableId: number | null
   facultetId: number | null
@@ -76,6 +97,11 @@ export interface PlanLoadItem {
   hours: number
   weeksCount: number | null
   totalHours: number | null
+  substitute: number | null
+  subjectOrderSubst: number | null
+  specialTreatmentId: number | null
+  isVariableDiscipline: boolean
+  replacementKind: ReplacementKind
 }
 
 export interface PlannedLoadWithSeriesItem extends PlanLoadItem {
@@ -94,6 +120,8 @@ export interface PlannedLoadWithSeriesItem extends PlanLoadItem {
     lessonsCount: number
     plannedHours: number | null
     createdAt: string | null
+    slotSummaries: SeriesListItem['slotSummaries']
+    audienceNames: string[]
   }>
 }
 
@@ -274,6 +302,11 @@ function buildPlanLoadItemsFromSubjects(subjects: Subject[]): PlanLoadItem[] {
     sem: LoadValue
     lab: LoadValue
     pract: LoadValue
+    substitute: number | null
+    subjectOrderSubst: number | null
+    specialTreatmentId: number | null
+    isVariableDiscipline: boolean
+    replacementKind: ReplacementKind
   }>()
 
   for (const subject of subjects) {
@@ -287,7 +320,12 @@ function buildPlanLoadItemsFromSubjects(subjects: Subject[]): PlanLoadItem[] {
       lect: emptyLoad(),
       sem: emptyLoad(),
       lab: emptyLoad(),
-      pract: emptyLoad()
+      pract: emptyLoad(),
+      substitute: subject.substitute,
+      subjectOrderSubst: subject.subjectOrderSubst,
+      specialTreatmentId: subject.specialTreatmentId,
+      isVariableDiscipline: subject.isVariableDiscipline,
+      replacementKind: subject.replacementKind
     }
 
     const weeksCount = subject.Weeks_Count == null && subject.weeksCount == null ? null : Number(subject.Weeks_Count ?? subject.weeksCount)
@@ -319,7 +357,12 @@ function buildPlanLoadItemsFromSubjects(subjects: Subject[]): PlanLoadItem[] {
         classTypeName: classTypeName(classTypeId),
         hours: load.hours,
         weeksCount: load.weeksCount,
-        totalHours: load.totalHours
+        totalHours: load.totalHours,
+        substitute: subject.substitute,
+        subjectOrderSubst: subject.subjectOrderSubst,
+        specialTreatmentId: subject.specialTreatmentId,
+        isVariableDiscipline: subject.isVariableDiscipline,
+        replacementKind: subject.replacementKind
       })
     }
   }
@@ -419,6 +462,11 @@ function buildPlannedLoadsWithSeries(
         hours: load.hours,
         weeksCount: weeksCount == null || !Number.isFinite(weeksCount) ? null : weeksCount,
         totalHours: totalHours == null || !Number.isFinite(totalHours) ? null : totalHours,
+        substitute: subject.substitute,
+        subjectOrderSubst: subject.subjectOrderSubst,
+        specialTreatmentId: subject.specialTreatmentId,
+        isVariableDiscipline: subject.isVariableDiscipline,
+        replacementKind: subject.replacementKind,
         studentCount: expectedStudents,
         seriesCount: matchingSeries.length,
         coveredStudentsCount: matchingSeries.length ? coveredStudents : 0,
@@ -433,7 +481,9 @@ function buildPlannedLoadsWithSeries(
           studentCount: item.studentCount,
           lessonsCount: item.lessonsCount,
           plannedHours: item.actualPlannedHours,
-          createdAt: item.createdAt
+          createdAt: item.createdAt,
+          slotSummaries: item.slotSummaries,
+          audienceNames: item.audienceNames
         }))
       }
     })
@@ -910,8 +960,66 @@ export async function getSeriesList(params?: {
       .map((row: any) => Number(row.id))
       .filter((id: number) => Number.isFinite(id) && id > 0)
     const studentCountBySeriesId = new Map<number, number>()
+    const slotSummariesBySeriesId = new Map<number, SeriesListItem['slotSummaries']>()
+    const audienceNamesBySeriesId = new Map<number, string[]>()
 
     if (seriesIds.length) {
+      const seriesIdsJson = JSON.stringify(seriesIds)
+      const [slotsResult, audiencesResult] = await Promise.allSettled([
+        pool.request()
+          .input('series_ids_json', sql.NVarChar(sql.MAX), seriesIdsJson)
+          .query(await getFetchSeriesListSlotsSql()),
+        pool.request()
+          .input('series_ids_json', sql.NVarChar(sql.MAX), seriesIdsJson)
+          .query(await getFetchSeriesListAudiencesSql())
+      ])
+
+      if (slotsResult.status === 'fulfilled') {
+        const slotRows = slotsResult.value.recordset ?? []
+        for (const slotRow of slotRows) {
+          const seriesId = Number(slotRow.series_id)
+          const dayOfWeek = Number(slotRow.day_of_week)
+          const pairNumber = slotRow.pair_number == null ? null : Number(slotRow.pair_number)
+          if (!Number.isFinite(seriesId) || seriesId <= 0 || !Number.isFinite(dayOfWeek)) continue
+          const slots = slotSummariesBySeriesId.get(seriesId) ?? []
+          slots.push({
+            dayOfWeek,
+            pairNumber: pairNumber != null && Number.isFinite(pairNumber) ? pairNumber : null,
+            roomName: slotRow.room_name == null ? null : String(slotRow.room_name)
+          })
+          slotSummariesBySeriesId.set(seriesId, slots)
+        }
+      } else {
+        console.error('[getSeriesList] slots SQL failed', slotsResult.reason)
+      }
+
+      if (audiencesResult.status === 'fulfilled') {
+        const audienceRows = audiencesResult.value.recordset ?? []
+        for (const audienceRow of audienceRows) {
+          const seriesId = Number(audienceRow.series_id)
+          const audienceName = String(audienceRow.audience_name ?? '').trim()
+          if (!Number.isFinite(seriesId) || seriesId <= 0 || !audienceName) continue
+          const names = audienceNamesBySeriesId.get(seriesId) ?? []
+          if (!names.includes(audienceName)) names.push(audienceName)
+          audienceNamesBySeriesId.set(seriesId, names)
+        }
+      } else {
+        console.error('[getSeriesList] audiences SQL failed', audiencesResult.reason)
+      }
+
+      if (process.env.NODE_ENV === 'development') {
+        console.log('[getSeriesList] details', {
+          seriesCount: seriesIds.length,
+          slotCount: Array.from(slotSummariesBySeriesId.values()).reduce((sum, slots) => sum + slots.length, 0),
+          audienceCount: Array.from(audienceNamesBySeriesId.values()).reduce((sum, names) => sum + names.length, 0),
+          series: seriesIds.map((seriesId) => ({
+            seriesId,
+            slots: slotSummariesBySeriesId.get(seriesId) ?? [],
+            audienceNames: audienceNamesBySeriesId.get(seriesId) ?? []
+          }))
+        })
+      }
+
       try {
         const studentReq = pool.request()
         const placeholders = seriesIds.map((id, index) => {
@@ -997,20 +1105,20 @@ export async function getSeriesList(params?: {
             END
           `)
 
-          const groupNamesBySeriesId = new Map<number, string[]>()
+          const sourceGroupNamesBySeriesId = new Map<number, string[]>()
           for (const groupRow of groupRes.recordset || []) {
             const seriesId = Number(groupRow.series_id)
             const groupName = String(groupRow.group_name ?? '').trim()
             if (!Number.isFinite(seriesId) || seriesId <= 0 || !groupName) continue
-            const list = groupNamesBySeriesId.get(seriesId) ?? []
-            list.push(groupName)
-            groupNamesBySeriesId.set(seriesId, list)
+            const list = sourceGroupNamesBySeriesId.get(seriesId) ?? []
+            if (!list.includes(groupName)) list.push(groupName)
+            sourceGroupNamesBySeriesId.set(seriesId, list)
           }
 
           const groupsByContext = new Map<string, Map<string, number>>()
           for (const row of seriesMissingStudentCounts) {
             const seriesId = Number(row.id)
-            const groupNames = groupNamesBySeriesId.get(seriesId) ?? []
+            const groupNames = sourceGroupNamesBySeriesId.get(seriesId) ?? []
             if (!groupNames.length) continue
 
             const facultyId = Number(row.facultetId)
@@ -1088,6 +1196,8 @@ export async function getSeriesList(params?: {
       courseNumber: r.kursNumber == null ? null : Number(r.kursNumber),
       typeBusinessId: r.typeBusinessId == null ? null : Number(r.typeBusinessId),
       academicYearStart: r.academicYearStart == null ? null : Number(r.academicYearStart),
+      slotSummaries: slotSummariesBySeriesId.get(Number(r.id)) ?? [],
+      audienceNames: audienceNamesBySeriesId.get(Number(r.id)) ?? [],
       timetableId: r.timetableId == null ? null : Number(r.timetableId),
       facultetId: r.facultetId == null ? null : Number(r.facultetId),
       academicYear: r.academicYear == null ? null : String(r.academicYear),

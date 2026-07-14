@@ -1873,6 +1873,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       audienceIds: formData.audiences.map((audience) => audience.id),
       subject: formData.subject,
       subjectId: formData.subjectId,
+      componentId: formData.componentId ?? null,
       lessonType: formData.lessonType,
       hours: formData.hours,
       course: formData.course,

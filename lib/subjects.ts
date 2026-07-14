@@ -5,6 +5,13 @@ import { readFile } from 'fs/promises'
 import path from 'path'
 import sql from 'mssql'
 
+export type ReplacementKind =
+  | 'NONE'
+  | 'MFK_CHOICE'
+  | 'STUDENT_CHOICE'
+  | 'FUNCTIONAL_REPLACEMENT'
+  | 'REPLACEMENT'
+
 export interface Subject {
   Subject_ID: number
   Subject_Order_ID?: number
@@ -18,6 +25,11 @@ export interface Subject {
   Hours_Per_Week?: number
   hoursPerWeek?: number
   Component_ID?: number
+  substitute: number | null
+  subjectOrderSubst: number | null
+  specialTreatmentId: number | null
+  isVariableDiscipline: boolean
+  replacementKind: ReplacementKind
   Plan_ID?: number
   Plan_Name?: string
   Sub_Plan_ID?: number
@@ -35,6 +47,18 @@ export interface Subject {
   Sub_Plan_Names?: string
   Group_Names?: string
   Display_Name?: string
+}
+
+function normalizeReplacementKind(value: unknown): ReplacementKind {
+  switch (String(value ?? '').trim()) {
+    case 'MFK_CHOICE':
+    case 'STUDENT_CHOICE':
+    case 'FUNCTIONAL_REPLACEMENT':
+    case 'REPLACEMENT':
+      return String(value).trim() as ReplacementKind
+    default:
+      return 'NONE'
+  }
 }
 
 let fetchPlanDisciplinesSql: string | null = null
@@ -140,6 +164,11 @@ export async function getSubjects(
         Hours_Per_Week: hoursPerWeek,
         hoursPerWeek,
         Component_ID: row.Component_ID == null ? undefined : Number(row.Component_ID),
+        substitute: row.Substitute == null ? null : Number(row.Substitute),
+        subjectOrderSubst: row.SubjectOrderSubst == null ? null : Number(row.SubjectOrderSubst),
+        specialTreatmentId: row.SpecialTreatmentId == null ? null : Number(row.SpecialTreatmentId),
+        isVariableDiscipline: row.IsVariableDiscipline === true || Number(row.IsVariableDiscipline) === 1,
+        replacementKind: normalizeReplacementKind(row.ReplacementKind),
         Plan_ID: normalizedPlanId,
         Sub_Plan_ID: row.Sub_Plan_ID == null ? undefined : Number(row.Sub_Plan_ID),
         Sub_Plan_Num: row.Sub_Plan_Num == null ? undefined : Number(row.Sub_Plan_Num),

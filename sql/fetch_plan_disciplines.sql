@@ -94,11 +94,14 @@ Components AS
         ct.Sem_Load,
         ct.Lab_Load,
         ct.Pract_Load,
+        ct.Substitute,
+        ct.Fk_Spec_Treat,
 
         sno.PrK_Subject_Order,
         sno.Order_Plan,
         sno.FK_Bloc,
         sno.FK_Subject_Name,
+        sno.Subst AS SubjectOrderSubst,
 
         b.Short_Name_Bloc,
         b.Name_Bloc,
@@ -143,6 +146,9 @@ ComponentRows AS
         c.Name_Bloc,
         c.FK_Subject_Name,
         c.Full_Subject_Name,
+        c.Substitute,
+        c.SubjectOrderSubst,
+        c.Fk_Spec_Treat,
 
         c.PrK_Sub_Plan,
         c.Sub_Plan_Num,
@@ -202,6 +208,22 @@ SELECT
         ELSE ISNULL(sps.Group_Count, 0)
     END AS Group_Count,
     cr.PrK_Comp_Term AS Component_ID,
+    cr.Substitute AS Substitute,
+    cr.SubjectOrderSubst AS SubjectOrderSubst,
+    cr.Fk_Spec_Treat AS SpecialTreatmentId,
+    CONVERT(bit, CASE
+        WHEN ISNULL(cr.Substitute, 0) IN (1, 2)
+          OR ISNULL(cr.SubjectOrderSubst, 0) <> 0
+        THEN 1
+        ELSE 0
+    END) AS IsVariableDiscipline,
+    CASE
+        WHEN cr.Substitute = 1 AND cr.Fk_Spec_Treat = 9 THEN 'MFK_CHOICE'
+        WHEN cr.Substitute = 1 THEN 'STUDENT_CHOICE'
+        WHEN cr.Substitute = 2 THEN 'FUNCTIONAL_REPLACEMENT'
+        WHEN ISNULL(cr.SubjectOrderSubst, 0) <> 0 THEN 'REPLACEMENT'
+        ELSE 'NONE'
+    END AS ReplacementKind,
     cr.Num_Term AS Num_Term,
     cr.Quan_Week AS Weeks_Count,
     cr.Quan_Week AS weeksCount,

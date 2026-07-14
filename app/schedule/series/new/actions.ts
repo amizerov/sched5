@@ -9,6 +9,7 @@ import sql from 'mssql';
 import path from 'path';
 
 let getTermDatesSql: string | null = null
+let checkCompTermVariableDisciplineSql: string | null = null
 
 async function getTermDatesSqlText(): Promise<string> {
   if (process.env.NODE_ENV !== 'production') {
@@ -20,6 +21,21 @@ async function getTermDatesSqlText(): Promise<string> {
   }
 
   return getTermDatesSql
+}
+
+async function getCheckCompTermVariableDisciplineSqlText(): Promise<string> {
+  if (process.env.NODE_ENV !== 'production') {
+    return readFile(path.join(process.cwd(), 'sql', 'check_comp_term_variable_discipline.sql'), 'utf8')
+  }
+
+  if (!checkCompTermVariableDisciplineSql) {
+    checkCompTermVariableDisciplineSql = await readFile(
+      path.join(process.cwd(), 'sql', 'check_comp_term_variable_discipline.sql'),
+      'utf8'
+    )
+  }
+
+  return checkCompTermVariableDisciplineSql
 }
 
 export type TermDatesResult =
@@ -117,6 +133,8 @@ export interface SeriesData {
   audienceIds?: number[]
   subject: string
   subjectId?: number  // Добавляем ID предмета
+  componentId?: number | null
+  replacementSubjectId?: number | null
   lessonType: string
   hours: string
   course: string
@@ -130,6 +148,35 @@ export interface SeriesData {
   prepodIds?: Array<number | null>  // ID преподавателей по тем же индексам, что и prepods
   typeBusiness: number
   formEducId?: number | null
+}
+
+async function validateSeriesComponentForCreation(seriesData: SeriesData): Promise<string | null> {
+  const componentId = Number(seriesData.componentId)
+  if (!Number.isFinite(componentId) || componentId <= 0) return null
+
+  const facultyId = Number(seriesData.facultetId)
+  const planId = Number(seriesData.educPlanId)
+  if (!Number.isFinite(facultyId) || facultyId <= 0) {
+    return 'Не удалось проверить компоненту учебного плана: не указан факультет.'
+  }
+
+  const pool = await getDbPool()
+  const result = await pool.request()
+    .input('NFirm', sql.Int, facultyId)
+    .input('Component_ID', sql.Int, componentId)
+    .input('Plan_ID', sql.Int, Number.isFinite(planId) && planId > 0 ? planId : null)
+    .query(await getCheckCompTermVariableDisciplineSqlText())
+  const row = result.recordset?.[0]
+  if (!row) return 'Не удалось проверить компоненту учебного плана.'
+
+  const isVariableDiscipline = row.IsVariableDiscipline === true || Number(row.IsVariableDiscipline) === 1
+  const replacementSubjectId = Number(seriesData.replacementSubjectId)
+  const hasConcreteReplacement = Number.isFinite(replacementSubjectId) && replacementSubjectId > 0
+  if (isVariableDiscipline && !hasConcreteReplacement) {
+    return 'Нельзя создать серию для обобщённой дисциплины. Сначала выберите конкретную заменяющую дисциплину.'
+  }
+
+  return null
 }
 
 export interface SeriesLesson {
@@ -1016,6 +1063,11 @@ export async function saveSeriesToDatabase(
   template?: SeriesTemplateData
 ): Promise<{ success: boolean; message: string; seriesId?: number }> {
   try {
+    const componentValidationError = await validateSeriesComponentForCreation(seriesData)
+    if (componentValidationError) {
+      return { success: false, message: componentValidationError }
+    }
+
     const pool = await getDbPool();
     const metadataColumns = await getSeriesMetadataColumns();
     
