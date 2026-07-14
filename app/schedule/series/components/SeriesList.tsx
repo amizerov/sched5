@@ -757,9 +757,6 @@ export default function SeriesList() {
                 </span>
               ) : null}
               <span><span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Учебный год</span><span className="font-semibold">{staticYear}</span></span>
-            </div>
-
-            <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-5 gap-y-1">
               <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1">
                 <span><span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Семестр</span><span className="font-semibold">{staticSemester}</span></span>
                 <span><span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Курс</span><span className="font-semibold">{staticCourse}</span></span>
