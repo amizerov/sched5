@@ -1198,7 +1198,12 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           WHERE CONVERT(INT, teacher.node.value('(@id)[1]', 'NVARCHAR(20)')) > 0;
         END;
 
-        IF @should_delete_missing = 1
+        -- При повторном применении шаблона входной список является полным снимком
+        -- автоматически созданных занятий. Устаревшие строки нужно убрать и в
+        -- безопасном режиме, иначе после смены дня/пары новые Schedule вставляются
+        -- рядом со старыми и нагрузка удваивается. Ручные исключения при этом
+        -- сохраняются согласно бизнес-правилу безопасного применения шаблона.
+        IF @should_delete_missing = 1 OR @template_safe = 1
         BEGIN
           DECLARE @ToDelete TABLE (schedule_id INT NOT NULL PRIMARY KEY);
 
@@ -1210,6 +1215,10 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
               SELECT 1
               FROM @Resolved AS resolved
               WHERE resolved.schedule_id = s.id
+            )
+            AND (
+              @template_safe = 0
+              OR ISNULL(s.is_manual_override, 0) = 0
             );
 
           IF OBJECT_ID(N'${MSU_SCHED}.x_Schedule_Prepod', N'U') IS NOT NULL
