@@ -628,6 +628,11 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       patch.totalHours = String(seriesCtx.hoursPerWeek * seriesCtx.weeksCount)
     }
 
+    if (!isEditMode && seriesCtx.defaultPrepodName) {
+      patch.prepods = [seriesCtx.defaultPrepodName]
+      patch.prepodIds = [seriesCtx.defaultPrepodId]
+    }
+
     setFormData((prev) => ({ ...prev, ...patch }))
     setIsContextApplied(true)
   }, [isContextApplied, isEditMode, seriesCtx])

@@ -11,6 +11,8 @@ import sql from 'mssql'
 
 const MSU_SCHED = 'msu_sched.dbo'
 let fetchCoverageSeriesListSql: string | null = null
+let fetchPlanLoadPrepodsSql: string | null = null
+let savePlanLoadPrepodSql: string | null = null
 
 function getFetchCoverageSeriesListSql(): string {
   if (!fetchCoverageSeriesListSql) {
@@ -20,6 +22,26 @@ function getFetchCoverageSeriesListSql(): string {
     )
   }
   return fetchCoverageSeriesListSql
+}
+
+function getFetchPlanLoadPrepodsSql(): string {
+  if (!fetchPlanLoadPrepodsSql) {
+    fetchPlanLoadPrepodsSql = readFileSync(
+      path.join(process.cwd(), 'sql', 'fetch_plan_load_prepods.sql'),
+      'utf8'
+    )
+  }
+  return fetchPlanLoadPrepodsSql
+}
+
+function getSavePlanLoadPrepodSql(): string {
+  if (!savePlanLoadPrepodSql) {
+    savePlanLoadPrepodSql = readFileSync(
+      path.join(process.cwd(), 'sql', 'save_plan_load_prepod.sql'),
+      'utf8'
+    )
+  }
+  return savePlanLoadPrepodSql
 }
 
 function bindSeriesIds(request: sql.Request, seriesIds: number[], prefix: string): string {
@@ -113,6 +135,8 @@ export interface PlanLoadItem {
 }
 
 export interface PlannedLoadWithSeriesItem extends PlanLoadItem {
+  defaultPrepodId: number | null
+  defaultPrepodName: string | null
   studentCount: number | null
   seriesCount: number
   coveredStudentsCount: number | null
@@ -167,6 +191,25 @@ export interface SubplanLoadCoverage {
 
 export interface LoadSubplanCoveragesParams extends Omit<LoadSubplanCoverageParams, 'subPlanId'> {
   subPlanIds: number[]
+}
+
+export interface SavePlanLoadPrepodInput {
+  facultyId: number
+  timetableId: number
+  educPlanId: number
+  subPlanId?: number | null
+  compTermId: number
+  subjectId: number
+  classTypeId: number
+  prepodId?: number | null
+  prepodName: string
+}
+
+interface PlanLoadPrepodSelection {
+  compTermId: number
+  classTypeId: number
+  prepodId: number | null
+  prepodName: string
 }
 
 export interface LoadSubplanCoverageParams extends Omit<LoadSeriesPageDataParams, 'subPlanId' | 'includeSeriesDisplayDetails'> {
@@ -491,6 +534,8 @@ function buildPlannedLoadsWithSeries(
         specialTreatmentId: subject.specialTreatmentId,
         isVariableDiscipline: subject.isVariableDiscipline,
         replacementKind: subject.replacementKind,
+        defaultPrepodId: null,
+        defaultPrepodName: null,
         studentCount: expectedStudents,
         seriesCount: matchingSeries.length,
         coveredStudentsCount: matchingSeries.length ? coveredStudents : 0,
@@ -512,6 +557,96 @@ function buildPlannedLoadsWithSeries(
       }
     })
     .filter((item): item is PlannedLoadWithSeriesItem => item != null)
+}
+
+function makePlanLoadPrepodKey(compTermId: number, classTypeId: number): string {
+  return `${compTermId}|${classTypeId}`
+}
+
+async function getPlanLoadPrepodSelections(params: {
+  timetableId: number
+  educPlanId: number
+  subPlanId?: number | null
+}): Promise<PlanLoadPrepodSelection[]> {
+  const timetableId = Number(params.timetableId)
+  const educPlanId = Number(params.educPlanId)
+  const subPlanId = Number(params.subPlanId)
+  if (!Number.isFinite(timetableId) || timetableId <= 0 || !Number.isFinite(educPlanId) || educPlanId <= 0) {
+    return []
+  }
+
+  const pool = await getMsuSchedDbPool()
+  const result = await pool
+    .request()
+    .input('timetable_id', sql.Int, timetableId)
+    .input('educ_plan_id', sql.Int, educPlanId)
+    .input('sub_plan_id', sql.Int, Number.isFinite(subPlanId) && subPlanId > 0 ? subPlanId : 0)
+    .query(getFetchPlanLoadPrepodsSql())
+
+  return (result.recordset ?? [])
+    .map((row: any) => ({
+      compTermId: Number(row.comp_term_id),
+      classTypeId: Number(row.class_type_id),
+      prepodId: row.prepod_id == null ? null : Number(row.prepod_id),
+      prepodName: String(row.prepod_name ?? '').trim()
+    }))
+    .filter((item) => (
+      Number.isFinite(item.compTermId)
+      && item.compTermId > 0
+      && Number.isFinite(item.classTypeId)
+      && item.classTypeId > 0
+      && (item.prepodId == null || (Number.isFinite(item.prepodId) && item.prepodId > 0))
+      && Boolean(item.prepodName)
+    ))
+}
+
+export async function savePlanLoadPrepod(input: SavePlanLoadPrepodInput): Promise<{ success: boolean; message?: string }> {
+  try {
+    const facultyId = Number(input.facultyId)
+    const timetableId = Number(input.timetableId)
+    const educPlanId = Number(input.educPlanId)
+    const subPlanId = Number(input.subPlanId)
+    const compTermId = Number(input.compTermId)
+    const subjectId = Number(input.subjectId)
+    const classTypeId = Number(input.classTypeId)
+    const rawPrepodId = Number(input.prepodId)
+    const prepodId = Number.isFinite(rawPrepodId) && rawPrepodId > 0 ? rawPrepodId : null
+    const prepodName = String(input.prepodName ?? '').trim()
+
+    if (
+      !Number.isFinite(facultyId) || facultyId <= 0
+      || !Number.isFinite(timetableId) || timetableId <= 0
+      || !Number.isFinite(educPlanId) || educPlanId <= 0
+      || !Number.isFinite(compTermId) || compTermId <= 0
+      || !Number.isFinite(subjectId) || subjectId <= 0
+      || !Number.isFinite(classTypeId) || classTypeId <= 0
+      || !prepodName
+    ) {
+      return { success: false, message: 'Некорректные параметры назначения преподавателя' }
+    }
+
+    const pool = await getMsuSchedDbPool()
+    await pool
+      .request()
+      .input('faculty_id', sql.Int, facultyId)
+      .input('timetable_id', sql.Int, timetableId)
+      .input('educ_plan_id', sql.Int, educPlanId)
+      .input('sub_plan_id', sql.Int, Number.isFinite(subPlanId) && subPlanId > 0 ? subPlanId : 0)
+      .input('comp_term_id', sql.Int, compTermId)
+      .input('subject_id', sql.Int, subjectId)
+      .input('class_type_id', sql.Int, classTypeId)
+      .input('prepod_id', sql.Int, prepodId)
+      .input('prepod_name', sql.NVarChar(255), prepodName)
+      .query(getSavePlanLoadPrepodSql())
+
+    return { success: true }
+  } catch (error) {
+    console.error('[savePlanLoadPrepod] error', error)
+    return {
+      success: false,
+      message: error instanceof Error ? error.message : 'Не удалось сохранить преподавателя нагрузки'
+    }
+  }
 }
 
 async function getSeriesStudentCoverage(seriesItems: SeriesListItem[]): Promise<SeriesStudentCoverage> {
@@ -1389,10 +1524,17 @@ export async function loadSeriesPageData(
     return coverage
   })
 
-  const [subjectsResult, seriesItems, seriesStudentCoverage] = await Promise.all([
+  const planLoadPrepodsPromise = getPlanLoadPrepodSelections({
+    timetableId: scheduleId,
+    educPlanId,
+    subPlanId: params.subPlanId
+  })
+
+  const [subjectsResult, seriesItems, seriesStudentCoverage, planLoadPrepods] = await Promise.all([
     subjectsPromise,
     seriesPromise,
-    seriesStudentsPromise
+    seriesStudentsPromise,
+    planLoadPrepodsPromise
   ])
 
   // Новые серии связываются с составами через x_Series_Audience, поэтому
@@ -1423,7 +1565,27 @@ export async function loadSeriesPageData(
   }
 
   const plannedLoadsStartedAt = performance.now()
-  const plannedLoads = buildPlannedLoadsWithSeries(subjects, seriesItemsWithAudienceCounts, seriesStudentCoverage)
+  const planLoadPrepodsByKey = new Map(
+    planLoadPrepods.map((selection) => [
+      makePlanLoadPrepodKey(selection.compTermId, selection.classTypeId),
+      selection
+    ])
+  )
+  const plannedLoads = buildPlannedLoadsWithSeries(
+    subjects,
+    seriesItemsWithAudienceCounts,
+    seriesStudentCoverage
+  ).map((load) => {
+    if (load.compTermId == null) return load
+    const selection = planLoadPrepodsByKey.get(makePlanLoadPrepodKey(load.compTermId, load.classTypeId))
+    return selection
+      ? {
+          ...load,
+          defaultPrepodId: selection.prepodId,
+          defaultPrepodName: selection.prepodName
+        }
+      : load
+  })
   const subPlanSummary = buildSubPlanSummaryFromSubjects(subjects, params.subPlanId)
   if (shouldLogTimings) {
     console.log(`[loadSeriesPageData] build planned loads: ${(performance.now() - plannedLoadsStartedAt).toFixed(1)} ms`)

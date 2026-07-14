@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Plus } from 'lucide-react'
 import AppShell from '@/components/AppShell'
+import PrepodPicker from '@/components/modals/PrepodPicker'
 import { loadFacultyFromSession, SelectedFaculty } from '@/lib/facultySession'
 import { summarizeLoadCoverage } from '@/lib/loadCoverage'
 import { useSeriesContext } from '../../SeriesContext'
@@ -12,6 +13,7 @@ import {
   getEducPlanSummary,
   getTimetablesByFaculty,
   loadSeriesPageData,
+  savePlanLoadPrepod,
   type EducStageOption,
   type PlannedLoadWithSeriesItem,
   type SeriesListItem,
@@ -242,6 +244,11 @@ interface PlanLoadSummary {
   weeksCount: number | null
   totalHours: number | null
 }
+
+interface LoadTeacherSelection {
+  id: number | null
+  name: string
+}
 const primaryButtonClassName = 'inline-flex h-10 items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
 const secondaryButtonClassName = 'inline-flex h-10 items-center justify-center rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#020817] shadow-sm transition-colors hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
 const EDUC_STAGE_OPTIONS: EducStageOption[] = [
@@ -276,6 +283,9 @@ export default function SeriesList() {
   const educStages = EDUC_STAGE_OPTIONS
   const [selectedEducStageId, setSelectedEducStageId] = useState(1)
   const [expandedLoadKeys, setExpandedLoadKeys] = useState<Set<string>>(() => new Set())
+  const [teacherSelections, setTeacherSelections] = useState<Record<string, LoadTeacherSelection>>({})
+  const [teacherPickerLoad, setTeacherPickerLoad] = useState<PlannedLoadWithSeriesItem | null>(null)
+  const [isTeacherSaving, setIsTeacherSaving] = useState(false)
   const pageDataKey = selectedFacultyId
     && selectedTimetableId
     && seriesCtx.educPlanId
@@ -300,6 +310,23 @@ export default function SeriesList() {
     setSelectedFaculty(faculty)
     setIsLoading(false)
   }, [])
+
+  useEffect(() => {
+    if (!seriesCtx.defaultPrepodLoadKey || !seriesCtx.defaultPrepodName) return
+    setTeacherSelections((current) => {
+      const existing = current[seriesCtx.defaultPrepodLoadKey!]
+      if (existing?.id === seriesCtx.defaultPrepodId && existing.name === seriesCtx.defaultPrepodName) {
+        return current
+      }
+      return {
+        ...current,
+        [seriesCtx.defaultPrepodLoadKey!]: {
+          id: seriesCtx.defaultPrepodId,
+          name: seriesCtx.defaultPrepodName!
+        }
+      }
+    })
+  }, [seriesCtx.defaultPrepodId, seriesCtx.defaultPrepodLoadKey, seriesCtx.defaultPrepodName])
 
   useEffect(() => {
     if (!selectedFacultyId) {
@@ -443,7 +470,16 @@ export default function SeriesList() {
         if (isCancelled) return
         setSeries((data.series ?? []).map(mapSeriesSummary))
         setPlanLoads(data.planLoads ?? [])
-        setPlannedLoads(data.plannedLoads ?? [])
+        const nextPlannedLoads = data.plannedLoads ?? []
+        setPlannedLoads(nextPlannedLoads)
+        setTeacherSelections(Object.fromEntries(
+          nextPlannedLoads
+            .filter((load) => load.defaultPrepodId != null && Boolean(load.defaultPrepodName))
+            .map((load) => [
+              makeLoadRowKey(load),
+              { id: load.defaultPrepodId, name: load.defaultPrepodName! }
+            ])
+        ))
         setSubPlanStudentCount(data.subPlanSummary?.studentCount ?? null)
         setSubPlanNumber(data.subPlanSummary?.subPlanNumber ?? null)
         if (data.subPlanSummary) {
@@ -490,6 +526,7 @@ export default function SeriesList() {
 
   const openSeriesEditorForLoad = (load: PlannedLoadWithSeriesItem) => {
     if (load.isVariableDiscipline) return
+    const selectedTeacher = teacherSelections[makeLoadRowKey(load)]
     setSeriesCtx({
       subjectId: load.subjectId,
       subjectName: load.subjectName,
@@ -499,6 +536,9 @@ export default function SeriesList() {
       hoursPerWeek: load.hours,
       weeksCount: load.weeksCount,
       totalHours: load.totalHours,
+      defaultPrepodId: selectedTeacher?.id ?? null,
+      defaultPrepodName: selectedTeacher?.name ?? null,
+      defaultPrepodLoadKey: makeLoadRowKey(load),
       subPlanNumber,
       studentCount: subPlanStudentCount,
       timetableName: timetables.find((item) => item.id === selectedTimetableId)?.name ?? seriesCtx.timetableName ?? null
@@ -862,12 +902,25 @@ export default function SeriesList() {
                           <div className="text-sm font-semibold text-[#020817]">{item.subjectName}</div>
                         </div>
                         {item.compTermId ? (
-                          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#64748b]">
-                            <span>CompTerm ID: {item.compTermId}</span>
+                          <div className="mt-1 flex items-center gap-2 text-xs text-[#64748b]">
+                            <span className="shrink-0">CompTerm ID: {item.compTermId}</span>
                             {item.isVariableDiscipline && item.replacementKind !== 'NONE' ? (
                               <span className="inline-flex rounded-full bg-[#eaf3fb] px-2 py-0.5 font-medium text-[#2f6f9f]">
                                 {replacementLabels[item.replacementKind]}
                               </span>
+                            ) : null}
+                            {!item.isVariableDiscipline ? (
+                              <button
+                                type="button"
+                                onClick={(event) => {
+                                  event.stopPropagation()
+                                  setTeacherPickerLoad(item)
+                                }}
+                                className="flex h-5 min-w-0 max-w-[170px] flex-1 items-center truncate rounded border border-[#e2e8f0] bg-white/70 px-2 text-left text-[11px] font-medium text-[#2f6f9f] transition-colors hover:border-[#9db8ce] hover:bg-[#f4f9fd] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
+                                title={teacherSelections[loadKey]?.name ?? 'Выбери преподавателя'}
+                              >
+                                <span className="truncate">{teacherSelections[loadKey]?.name ?? 'Выбери преподавателя'}</span>
+                              </button>
                             ) : null}
                           </div>
                         ) : null}
@@ -985,6 +1038,51 @@ export default function SeriesList() {
           )}
         </div>
         )}
+        <PrepodPicker
+          isOpen={teacherPickerLoad != null}
+          onClose={() => setTeacherPickerLoad(null)}
+          onSelect={async (prepod, prepodId) => {
+            if (
+              !teacherPickerLoad
+              || isTeacherSaving
+              || selectedFacultyId == null
+              || selectedTimetableId == null
+              || seriesCtx.educPlanId == null
+              || teacherPickerLoad.compTermId == null
+            ) return
+            const loadKey = makeLoadRowKey(teacherPickerLoad)
+            setIsTeacherSaving(true)
+            const result = await savePlanLoadPrepod({
+              facultyId: selectedFacultyId,
+              timetableId: selectedTimetableId,
+              educPlanId: seriesCtx.educPlanId,
+              subPlanId: seriesCtx.subPlanId,
+              compTermId: teacherPickerLoad.compTermId,
+              subjectId: teacherPickerLoad.subjectId,
+              classTypeId: teacherPickerLoad.classTypeId,
+              prepodId,
+              prepodName: prepod
+            })
+            setIsTeacherSaving(false)
+            if (!result.success) {
+              console.error('Failed to save plan load teacher', result.message)
+              return
+            }
+            setTeacherSelections((current) => ({
+              ...current,
+              [loadKey]: { id: prepodId ?? null, name: prepod }
+            }))
+            setSeriesCtx({
+              defaultPrepodId: prepodId ?? null,
+              defaultPrepodName: prepod,
+              defaultPrepodLoadKey: loadKey
+            })
+            setTeacherPickerLoad(null)
+          }}
+          selectedValue={teacherPickerLoad ? teacherSelections[makeLoadRowKey(teacherPickerLoad)]?.name : undefined}
+          facultyId={selectedFacultyId ?? 0}
+          subjectName={teacherPickerLoad?.subjectName ?? ''}
+        />
     </AppShell>
   )
 }

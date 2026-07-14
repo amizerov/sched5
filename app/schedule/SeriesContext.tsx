@@ -27,6 +27,9 @@ export type SeriesContextState = {
 	hoursPerWeek: number | null
 	weeksCount: number | null
 	totalHours: number | null
+	defaultPrepodId: number | null
+	defaultPrepodName: string | null
+	defaultPrepodLoadKey: string | null
 	timetableId: number | null
 	timetableName: string | null
 }
@@ -56,6 +59,9 @@ const DEFAULT_STATE: SeriesContextState = {
 	hoursPerWeek: null,
 	weeksCount: null,
 	totalHours: null,
+	defaultPrepodId: null,
+	defaultPrepodName: null,
+	defaultPrepodLoadKey: null,
 	timetableId: null,
 	timetableName: null
 }
