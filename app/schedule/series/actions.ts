@@ -10,6 +10,17 @@ import { summarizeLoadCoverage } from '@/lib/loadCoverage'
 import sql from 'mssql'
 
 const MSU_SCHED = 'msu_sched.dbo'
+let fetchCoverageSeriesListSql: string | null = null
+
+function getFetchCoverageSeriesListSql(): string {
+  if (!fetchCoverageSeriesListSql) {
+    fetchCoverageSeriesListSql = readFileSync(
+      path.join(process.cwd(), 'sql', 'fetch_coverage_series_list.sql'),
+      'utf8'
+    )
+  }
+  return fetchCoverageSeriesListSql
+}
 
 function bindSeriesIds(request: sql.Request, seriesIds: number[], prefix: string): string {
   return seriesIds
@@ -154,8 +165,12 @@ export interface SubplanLoadCoverage {
   coveragePercent: number | null
 }
 
-export interface LoadSubplanCoveragesParams extends Omit<LoadSeriesPageDataParams, 'subPlanId'> {
+export interface LoadSubplanCoveragesParams extends Omit<LoadSubplanCoverageParams, 'subPlanId'> {
   subPlanIds: number[]
+}
+
+export interface LoadSubplanCoverageParams extends Omit<LoadSeriesPageDataParams, 'subPlanId' | 'includeSeriesDisplayDetails'> {
+  subPlanId: number
 }
 
 export interface ExistingSeriesLookupParams {
@@ -803,6 +818,75 @@ export async function getTimetablesByFaculty(nFirm: number): Promise<TimetableLi
   }
 }
 
+async function getCoverageSeriesList(params: LoadSubplanCoverageParams): Promise<SeriesListItem[]> {
+  const metadataColumns = await getSeriesMetadataColumns()
+  const pool = await getMsuSchedDbPool()
+  const request = pool.request()
+    .input('timetable_id', sql.Int, params.scheduleId)
+    .input('educplan_id', sql.Int, params.educPlanId)
+
+  const filterBySubPlan = metadataColumns.subPlanId && Number.isFinite(params.subPlanId) && params.subPlanId > 0
+  const filterByKurs = metadataColumns.kurs && Number.isFinite(params.kurs) && params.kurs > 0
+  const filterByTypeBusiness = metadataColumns.typeBusinessId
+    && Number.isFinite(Number(params.typeBusinessId))
+    && Number(params.typeBusinessId) > 0
+  const filterByFormEduc = metadataColumns.formEducId
+    && Number.isFinite(Number(params.formEducId))
+    && Number(params.formEducId) > 0
+  const filterByAcademicYear = metadataColumns.educYearStart
+    && Number.isFinite(params.academicYearStart)
+    && params.academicYearStart > 1900
+
+  if (filterBySubPlan) request.input('subplan_id', sql.Int, params.subPlanId)
+  if (filterByKurs) request.input('kurs', sql.Int, params.kurs)
+  if (filterByTypeBusiness) request.input('type_business_id', sql.Int, Number(params.typeBusinessId))
+  if (filterByFormEduc) request.input('form_educ_id', sql.Int, Number(params.formEducId))
+  if (filterByAcademicYear) request.input('educ_year_start', sql.Int, params.academicYearStart)
+
+  const optionalGroupBy = [
+    metadataColumns.subPlanId ? 's.subplan_id' : null,
+    metadataColumns.kurs ? 's.kurs' : null,
+    metadataColumns.typeBusinessId ? 's.type_business_id' : null,
+    metadataColumns.educYearStart ? 's.educ_year_start' : null
+  ].filter((value): value is string => Boolean(value))
+
+  const query = getFetchCoverageSeriesListSql()
+    .replace('/*__SUBPLAN_SELECT__*/', metadataColumns.subPlanId ? 's.subplan_id AS subPlanId' : 'CAST(NULL AS INT) AS subPlanId')
+    .replace('/*__KURS_SELECT__*/', metadataColumns.kurs ? 's.kurs AS kursNumber' : 'CAST(NULL AS INT) AS kursNumber')
+    .replace('/*__TYPE_BUSINESS_SELECT__*/', metadataColumns.typeBusinessId ? 's.type_business_id AS typeBusinessId' : 'CAST(NULL AS INT) AS typeBusinessId')
+    .replace('/*__EDUC_YEAR_SELECT__*/', metadataColumns.educYearStart ? 's.educ_year_start AS academicYearStart' : 'CAST(NULL AS INT) AS academicYearStart')
+    .replace('/*__SUBPLAN_FILTER__*/', filterBySubPlan ? 'AND (s.subplan_id = @subplan_id OR s.subplan_id IS NULL)' : '')
+    .replace('/*__KURS_FILTER__*/', filterByKurs ? 'AND s.kurs = @kurs' : '')
+    .replace('/*__TYPE_BUSINESS_FILTER__*/', filterByTypeBusiness ? 'AND s.type_business_id = @type_business_id' : '')
+    .replace('/*__FORM_EDUC_FILTER__*/', filterByFormEduc ? 'AND s.form_educ_id = @form_educ_id' : '')
+    .replace('/*__EDUC_YEAR_FILTER__*/', filterByAcademicYear ? 'AND s.educ_year_start = @educ_year_start' : '')
+    .replace('/*__OPTIONAL_GROUP_BY__*/', optionalGroupBy.length ? `,\n    ${optionalGroupBy.join(',\n    ')}` : '')
+
+  const result = await request.query(query)
+  return (result.recordset ?? []).map((row: any): SeriesListItem => ({
+    id: String(row.id),
+    name: String(row.name ?? ''),
+    teacherName: null,
+    subPlanId: row.subPlanId == null ? null : Number(row.subPlanId),
+    subjectId: row.subjectId == null ? null : Number(row.subjectId),
+    classTypeId: row.classTypeId == null ? null : Number(row.classTypeId),
+    hoursLoad: row.hoursLoad == null ? null : Number(row.hoursLoad),
+    actualPlannedHours: row.actualPlannedHours == null ? null : Number(row.actualPlannedHours),
+    studentCount: null,
+    createdAt: null,
+    lessonsCount: Number(row.lessonsCount ?? 0),
+    courseNumber: row.kursNumber == null ? null : Number(row.kursNumber),
+    typeBusinessId: row.typeBusinessId == null ? null : Number(row.typeBusinessId),
+    academicYearStart: row.academicYearStart == null ? null : Number(row.academicYearStart),
+    slotSummaries: [],
+    audienceNames: [],
+    timetableId: params.scheduleId,
+    facultetId: params.facultyId,
+    academicYear: null,
+    periodName: null
+  }))
+}
+
 export async function getSeriesList(params?: {
   timetableId?: number
   educPlanId?: number | null
@@ -1341,6 +1425,86 @@ export async function loadSeriesPageData(
   }
 }
 
+export async function loadSubplanCoverage(
+  params: LoadSubplanCoverageParams
+): Promise<Omit<SubplanLoadCoverage, 'subPlanId'>> {
+  const facultyId = Number(params.facultyId)
+  const scheduleId = Number(params.scheduleId)
+  const educPlanId = Number(params.educPlanId)
+  const subPlanId = Number(params.subPlanId)
+  const academicYearStart = Number(params.academicYearStart)
+  const kurs = Number(params.kurs)
+  const semestr = Number(params.semestr)
+  const numTerm = computeNumTerm(kurs, semestr)
+
+  if (!Number.isFinite(facultyId) || facultyId <= 0) throw new Error('FacultyId is required to calculate subplan coverage')
+  if (!Number.isFinite(scheduleId) || scheduleId <= 0) throw new Error('ScheduleId is required to calculate subplan coverage')
+  if (!Number.isFinite(educPlanId) || educPlanId <= 0) throw new Error('EducPlanId is required to calculate subplan coverage')
+  if (!Number.isFinite(subPlanId) || subPlanId <= 0) throw new Error('SubPlanId is required to calculate subplan coverage')
+  if (!Number.isFinite(academicYearStart) || academicYearStart < 1950) throw new Error('AcademicYearStart is invalid')
+  if (!Number.isFinite(kurs) || kurs <= 0) throw new Error('Kurs is invalid')
+  if (!numTerm) throw new Error('Semestr is invalid')
+
+  const shouldLogTimings = process.env.NODE_ENV === 'development'
+  const startedAt = performance.now()
+  const yearEnter = academicYearStart - kurs + 1
+
+  const subjectsStartedAt = performance.now()
+  const subjectsPromise = getSubjects(
+    facultyId,
+    yearEnter,
+    academicYearStart,
+    semestr,
+    Number.isFinite(Number(params.typeBusinessId)) && Number(params.typeBusinessId) > 0
+      ? Number(params.typeBusinessId)
+      : 1,
+    params.formEducId ?? undefined,
+    subPlanId,
+    educPlanId
+  ).finally(() => {
+    if (shouldLogTimings) logDevTiming('loadSubplanCoverage', 'getSubjects', subjectsStartedAt)
+  })
+
+  const seriesStartedAt = performance.now()
+  const seriesPromise = getCoverageSeriesList(params).finally(() => {
+    if (shouldLogTimings) logDevTiming('loadSubplanCoverage', 'coverage series SQL', seriesStartedAt)
+  })
+
+  const [subjectsResult, seriesItems] = await Promise.all([subjectsPromise, seriesPromise])
+  if (!subjectsResult.success) throw new Error(subjectsResult.error || 'Failed to load subjects')
+
+  const audienceStudentsStartedAt = performance.now()
+  const seriesStudentCoverage = await getSeriesStudentCoverage(seriesItems)
+  if (shouldLogTimings) {
+    logDevTiming('loadSubplanCoverage', 'series audience students', audienceStudentsStartedAt)
+  }
+
+  const missingAudienceSeries = seriesItems.filter((item) => {
+    const seriesId = Number(item.id)
+    return Number.isFinite(seriesId) && seriesId > 0 && !seriesStudentCoverage.audienceLinkedSeriesIds.has(seriesId)
+  })
+  if (shouldLogTimings && missingAudienceSeries.length) {
+    console.warn('[loadSubplanCoverage] series without x_Series_Audience', {
+      subPlanId,
+      seriesIds: missingAudienceSeries.map((item) => Number(item.id))
+    })
+  }
+
+  const calculateStartedAt = performance.now()
+  const plannedLoads = buildPlannedLoadsWithSeries(
+    subjectsResult.subjects ?? [],
+    seriesItems,
+    seriesStudentCoverage
+  )
+  const summary = summarizeLoadCoverage(plannedLoads)
+  if (shouldLogTimings) {
+    logDevTiming('loadSubplanCoverage', 'calculate', calculateStartedAt)
+    logDevTiming('loadSubplanCoverage', 'total', startedAt)
+  }
+
+  return summary
+}
+
 export async function loadSubplanCoverages(
   params: LoadSubplanCoveragesParams
 ): Promise<SubplanLoadCoverage[]> {
@@ -1354,18 +1518,15 @@ export async function loadSubplanCoverages(
   const results = new Array<SubplanLoadCoverage>(subPlanIds.length)
   let cursor = 0
   const workerCount = Math.min(3, subPlanIds.length)
+  const { subPlanIds: _subPlanIds, ...coverageParams } = params
+  void _subPlanIds
 
   await Promise.all(Array.from({ length: workerCount }, async () => {
     while (cursor < subPlanIds.length) {
       const index = cursor++
       const subPlanId = subPlanIds[index]
       try {
-        const pageData = await loadSeriesPageData({
-          ...params,
-          subPlanId,
-          includeSeriesDisplayDetails: false
-        })
-        const summary = summarizeLoadCoverage(pageData.plannedLoads)
+        const summary = await loadSubplanCoverage({ ...coverageParams, subPlanId })
         results[index] = { subPlanId, ...summary }
       } catch (error) {
         console.error('[loadSubplanCoverages] subplan failed', { subPlanId, error })

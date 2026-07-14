@@ -61,6 +61,14 @@ export interface SeriesEditorData {
 
 const MSU_SCHED = 'msu_sched.dbo'
 
+function escapeXmlAttribute(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+}
+
 function parseId(value: string): number {
   const n = Number.parseInt(value, 10)
   return Number.isFinite(n) ? n : NaN
@@ -1015,13 +1023,36 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       }
     })
 
+    for (const lesson of lessonsPayload) {
+      const start = new Date(lesson.startDt)
+      const end = new Date(lesson.endDt)
+      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) {
+        throw new Error('Некорректные дата или время занятия')
+      }
+    }
+
+    const lessonsXml = `<lessons>${lessonsPayload.map((lesson) => `
+      <lesson
+        rowNumber="${lesson.rowNumber}"
+        existingId="${lesson.existingId ?? ''}"
+        startDt="${escapeXmlAttribute(lesson.startDt)}"
+        endDt="${escapeXmlAttribute(lesson.endDt)}"
+        prepodId="${lesson.prepodId ?? ''}"
+        roomId="${lesson.roomId}"
+        roomName="${escapeXmlAttribute(lesson.roomName)}"
+        paraNum="${lesson.paraNum}"
+        isManualOverride="${lesson.isManualOverride ? 1 : 0}"
+        manualOverrideMask="${lesson.manualOverrideMask}"
+      ><teachers>${lesson.teacherIds.map((teacherId) => `<teacher id="${teacherId}" />`).join('')}</teachers></lesson>
+    `).join('')}</lessons>`
+
     await tx
       .request()
       .input('series_id', sql.Int, idNum)
       .input('classType_id', sql.Int, classTypeId)
       .input('template_safe', sql.Bit, templateApplyMode === 'template-safe')
       .input('should_delete_missing', sql.Bit, shouldDeleteMissing)
-      .input('lessons_json', sql.NVarChar(sql.MAX), JSON.stringify(lessonsPayload))
+      .input('lessons_xml', sql.NVarChar(sql.MAX), lessonsXml)
       .query(`
         SET NOCOUNT ON;
         SET XACT_ABORT ON;
@@ -1037,8 +1068,11 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           paraNum INT NOT NULL,
           is_manual_override BIT NOT NULL,
           manual_override_mask INT NOT NULL,
-          teacher_ids_json NVARCHAR(MAX) NULL
+          teacher_ids_xml XML NULL
         );
+
+        DECLARE @lessons_document XML;
+        SET @lessons_document = CONVERT(XML, @lessons_xml);
 
         INSERT INTO @Incoming (
           row_number,
@@ -1051,34 +1085,21 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           paraNum,
           is_manual_override,
           manual_override_mask,
-          teacher_ids_json
+          teacher_ids_xml
         )
         SELECT
-          payload.rowNumber,
-          payload.existingId,
-          TRY_CONVERT(DATETIME2(0), payload.startDt, 126),
-          TRY_CONVERT(DATETIME2(0), payload.endDt, 126),
-          payload.prepodId,
-          payload.roomId,
-          NULLIF(LTRIM(RTRIM(payload.roomName)), N''),
-          payload.paraNum,
-          payload.isManualOverride,
-          payload.manualOverrideMask,
-          payload.teacherIds
-        FROM OPENJSON(@lessons_json)
-        WITH (
-          rowNumber INT '$.rowNumber',
-          existingId INT '$.existingId',
-          startDt NVARCHAR(30) '$.startDt',
-          endDt NVARCHAR(30) '$.endDt',
-          prepodId INT '$.prepodId',
-          roomId INT '$.roomId',
-          roomName NVARCHAR(200) '$.roomName',
-          paraNum INT '$.paraNum',
-          isManualOverride BIT '$.isManualOverride',
-          manualOverrideMask INT '$.manualOverrideMask',
-          teacherIds NVARCHAR(MAX) '$.teacherIds' AS JSON
-        ) AS payload;
+          CONVERT(INT, payload.node.value('(@rowNumber)[1]', 'NVARCHAR(20)')),
+          CONVERT(INT, NULLIF(payload.node.value('(@existingId)[1]', 'NVARCHAR(20)'), N'')),
+          CONVERT(DATETIME2(0), payload.node.value('(@startDt)[1]', 'NVARCHAR(30)'), 126),
+          CONVERT(DATETIME2(0), payload.node.value('(@endDt)[1]', 'NVARCHAR(30)'), 126),
+          CONVERT(INT, NULLIF(payload.node.value('(@prepodId)[1]', 'NVARCHAR(20)'), N'')),
+          CONVERT(INT, payload.node.value('(@roomId)[1]', 'NVARCHAR(20)')),
+          NULLIF(LTRIM(RTRIM(payload.node.value('(@roomName)[1]', 'NVARCHAR(200)'))), N''),
+          CONVERT(INT, payload.node.value('(@paraNum)[1]', 'NVARCHAR(20)')),
+          CONVERT(BIT, payload.node.value('(@isManualOverride)[1]', 'NVARCHAR(5)')),
+          CONVERT(INT, payload.node.value('(@manualOverrideMask)[1]', 'NVARCHAR(20)')),
+          payload.node.query('teachers')
+        FROM @lessons_document.nodes('/lessons/lesson') AS payload(node);
 
         IF EXISTS (
           SELECT 1
@@ -1086,7 +1107,8 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           WHERE startDt IS NULL OR endDt IS NULL OR endDt <= startDt
         )
         BEGIN
-          THROW 50001, N'Некорректные дата или время занятия', 1;
+          RAISERROR(N'Некорректные дата или время занятия', 16, 1);
+          RETURN;
         END;
 
         IF EXISTS (
@@ -1097,7 +1119,8 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           HAVING COUNT(*) > 1
         )
         BEGIN
-          THROW 50002, N'В списке занятий найден повторяющийся ID', 1;
+          RAISERROR(N'В списке занятий найден повторяющийся ID', 16, 1);
+          RETURN;
         END;
 
         DECLARE @Resolved TABLE (
@@ -1167,12 +1190,12 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           INSERT INTO ${MSU_SCHED}.x_Schedule_Prepod (schedule_id, prepod_id)
           SELECT DISTINCT
             resolved.schedule_id,
-            TRY_CONVERT(INT, teacher.[value])
+            CONVERT(INT, teacher.node.value('(@id)[1]', 'NVARCHAR(20)'))
           FROM @Resolved AS resolved
           INNER JOIN @Incoming AS incoming
             ON incoming.row_number = resolved.row_number
-          CROSS APPLY OPENJSON(COALESCE(incoming.teacher_ids_json, N'[]')) AS teacher
-          WHERE TRY_CONVERT(INT, teacher.[value]) > 0;
+          CROSS APPLY incoming.teacher_ids_xml.nodes('/teachers/teacher') AS teacher(node)
+          WHERE CONVERT(INT, teacher.node.value('(@id)[1]', 'NVARCHAR(20)')) > 0;
         END;
 
         IF @should_delete_missing = 1
