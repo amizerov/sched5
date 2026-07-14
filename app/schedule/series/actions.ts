@@ -1395,6 +1395,22 @@ export async function loadSeriesPageData(
     seriesStudentsPromise
   ])
 
+  // Новые серии связываются с составами через x_Series_Audience, поэтому
+  // legacy-расчёт getSeriesList через x_Series_Group может не вернуть численность.
+  // Используем тот же фактический набор уникальных AudienceMember, по которому
+  // ниже рассчитывается покрытие нагрузки.
+  const seriesItemsWithAudienceCounts = seriesItems.map((item) => {
+    const seriesId = Number(item.id)
+    if (!Number.isFinite(seriesId) || !seriesStudentCoverage.audienceLinkedSeriesIds.has(seriesId)) {
+      return item
+    }
+
+    return {
+      ...item,
+      studentCount: seriesStudentCoverage.studentsBySeriesId.get(seriesId)?.size ?? 0
+    }
+  })
+
   if (!subjectsResult.success) {
     throw new Error(subjectsResult.error || 'Failed to load subjects')
   }
@@ -1407,7 +1423,7 @@ export async function loadSeriesPageData(
   }
 
   const plannedLoadsStartedAt = performance.now()
-  const plannedLoads = buildPlannedLoadsWithSeries(subjects, seriesItems, seriesStudentCoverage)
+  const plannedLoads = buildPlannedLoadsWithSeries(subjects, seriesItemsWithAudienceCounts, seriesStudentCoverage)
   const subPlanSummary = buildSubPlanSummaryFromSubjects(subjects, params.subPlanId)
   if (shouldLogTimings) {
     console.log(`[loadSeriesPageData] build planned loads: ${(performance.now() - plannedLoadsStartedAt).toFixed(1)} ms`)
@@ -1418,7 +1434,7 @@ export async function loadSeriesPageData(
   }
 
   return {
-    series: seriesItems,
+    series: seriesItemsWithAudienceCounts,
     planLoads,
     plannedLoads,
     subPlanSummary
