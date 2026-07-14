@@ -64,6 +64,21 @@ function formatSeriesSlot(slot: PlannedLoadWithSeriesItem['series'][number]['slo
   return `${dayLabel} · ${pairLabel} · ${slot.roomName || 'аудитория не указана'}`
 }
 
+function formatStudentCount(value: number | null): string {
+  if (value == null || !Number.isFinite(value)) return 'Количество студентов не указано'
+  const normalized = Math.max(0, Math.trunc(value))
+  const mod100 = normalized % 100
+  const mod10 = normalized % 10
+  const label = mod100 >= 11 && mod100 <= 14
+    ? 'студентов'
+    : mod10 === 1
+      ? 'студент'
+      : mod10 >= 2 && mod10 <= 4
+        ? 'студента'
+        : 'студентов'
+  return `${normalized} ${label}`
+}
+
 function getPlanHoursClasses(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) {
     return 'bg-gray-100 text-gray-500'
@@ -883,7 +898,7 @@ export default function SeriesList() {
                                   <tr>
                                     <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Серия</th>
                                     <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Преподаватель</th>
-                                    <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Состав слушателей</th>
+                                    <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Группы</th>
                                     <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Нагрузка</th>
                                     <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Занятий</th>
                                   </tr>
@@ -905,8 +920,7 @@ export default function SeriesList() {
                                       title="Открыть редактор серии"
                                     >
                                       <td className="px-4 py-3 text-sm text-[#020817]">
-                                        <div className="font-semibold">{seriesItem.name}</div>
-                                        <div className="mt-1 space-y-0.5 text-xs leading-4 text-[#64748b]">
+                                        <div className="space-y-0.5 leading-5 text-[#475569]">
                                           {seriesItem.slotSummaries.length > 0
                                             ? seriesItem.slotSummaries.map((slot, slotIndex) => (
                                                 <div key={`${seriesItem.id}-slot-${slotIndex}`}>{formatSeriesSlot(slot)}</div>
@@ -918,11 +932,16 @@ export default function SeriesList() {
                                         {seriesItem.teacherName || 'Преподаватель не указан'}
                                       </td>
                                       <td className="px-4 py-3 text-sm text-[#475569]">
-                                        {seriesItem.audienceNames.length > 0
-                                          ? seriesItem.audienceNames.map((audienceName) => (
-                                              <div key={`${seriesItem.id}-audience-${audienceName}`}>{audienceName}</div>
-                                            ))
-                                          : 'Состав не выбран'}
+                                        <div className="font-medium text-[#020817]">
+                                          {seriesItem.audienceNames.length > 0
+                                            ? seriesItem.audienceNames.map((audienceName) => (
+                                                <div key={`${seriesItem.id}-audience-${audienceName}`}>{audienceName}</div>
+                                              ))
+                                            : 'Группа не выбрана'}
+                                        </div>
+                                        <div className="mt-1 text-xs text-[#64748b]">
+                                          {formatStudentCount(seriesItem.studentCount)}
+                                        </div>
                                       </td>
                                       <td className="px-4 py-3 text-sm text-[#475569]">
                                         {seriesItem.plannedHours == null ? '—' : `${formatHours(seriesItem.plannedHours)} ч.`}

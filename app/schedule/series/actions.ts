@@ -1,27 +1,22 @@
 'use server'
 
 import { fetchActivePlans, fetchSubplans } from '@/app/educplans/actions'
-import { getDbPool } from '@/lib/db'
+import { getDbPool, getMsuSchedDbPool } from '@/lib/db'
 import { getGroupsBySubject } from '@/lib/groups'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata'
 import { getSubjects, type ReplacementKind, type Subject } from '@/lib/subjects'
-import { readFile } from 'fs/promises'
 import sql from 'mssql'
-import path from 'path'
 
 const MSU_SCHED = 'msu_sched.dbo'
 
-let fetchSeriesListSlotsSql: Promise<string> | null = null
-let fetchSeriesListAudiencesSql: Promise<string> | null = null
-
-function getFetchSeriesListSlotsSql(): Promise<string> {
-  fetchSeriesListSlotsSql ??= readFile(path.join(process.cwd(), 'sql', 'fetch_series_list_slots.sql'), 'utf8')
-  return fetchSeriesListSlotsSql
-}
-
-function getFetchSeriesListAudiencesSql(): Promise<string> {
-  fetchSeriesListAudiencesSql ??= readFile(path.join(process.cwd(), 'sql', 'fetch_series_list_audiences.sql'), 'utf8')
-  return fetchSeriesListAudiencesSql
+function bindSeriesIds(request: sql.Request, seriesIds: number[], prefix: string): string {
+  return seriesIds
+    .map((seriesId, index) => {
+      const parameterName = `${prefix}_${index}`
+      request.input(parameterName, sql.Int, seriesId)
+      return `@${parameterName}`
+    })
+    .join(', ')
 }
 
 function logDevTiming(action: string, stage: string, startedAt: number): void {
@@ -964,14 +959,46 @@ export async function getSeriesList(params?: {
     const audienceNamesBySeriesId = new Map<number, string[]>()
 
     if (seriesIds.length) {
-      const seriesIdsJson = JSON.stringify(seriesIds)
+      const detailsPool = await getMsuSchedDbPool()
+      const slotRequest = detailsPool.request()
+      const slotParameters = bindSeriesIds(slotRequest, seriesIds, 'slot_series_id')
+      const audienceRequest = detailsPool.request()
+      const audienceParameters = bindSeriesIds(audienceRequest, seriesIds, 'audience_series_id')
+
+      const slotsPromise = slotRequest.query(`
+        SELECT
+          ss.series_id,
+          ss.day_of_week,
+          COALESCE(pn.[Number], ss.slot_index + 1) AS pair_number,
+          NULLIF(LTRIM(RTRIM(ss.room_name)), N'') AS room_name
+        FROM dbo.SeriesSlot AS ss
+        LEFT JOIN dbo.ParaNum AS pn ON pn.id = ss.paraNum_id
+        WHERE ss.series_id IN (${slotParameters})
+          AND ss.is_active = 1
+        ORDER BY ss.series_id, ss.day_of_week, ss.slot_index
+      `)
+
+      const audiencesPromise = audienceRequest.query(`
+        SELECT
+          xsa.series_id,
+          xsa.audience_id,
+          COALESCE(
+            NULLIF(LTRIM(RTRIM(a.[Name])), N''),
+            NULLIF(LTRIM(RTRIM(a.[ShortName])), N'')
+          ) AS audience_name,
+          xsa.role_type
+        FROM dbo.x_Series_Audience AS xsa
+        INNER JOIN dbo.Audience AS a ON a.id = xsa.audience_id
+        WHERE xsa.series_id IN (${audienceParameters})
+        ORDER BY
+          xsa.series_id,
+          CASE WHEN xsa.role_type = N'primary' THEN 0 ELSE 1 END,
+          a.[Name]
+      `)
+
       const [slotsResult, audiencesResult] = await Promise.allSettled([
-        pool.request()
-          .input('series_ids_json', sql.NVarChar(sql.MAX), seriesIdsJson)
-          .query(await getFetchSeriesListSlotsSql()),
-        pool.request()
-          .input('series_ids_json', sql.NVarChar(sql.MAX), seriesIdsJson)
-          .query(await getFetchSeriesListAudiencesSql())
+        slotsPromise,
+        audiencesPromise
       ])
 
       if (slotsResult.status === 'fulfilled') {
