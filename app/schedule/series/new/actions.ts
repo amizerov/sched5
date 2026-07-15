@@ -4,6 +4,7 @@ import { getDbPool } from '@/lib/db';
 import { syncSeriesAudiences } from '@/lib/audiences'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata';
 import { getSubjects } from '@/lib/subjects';
+import { upsertSeriesPlanLoadLink } from '@/lib/seriesPlanLoads'
 import { readFile } from 'fs/promises';
 import sql from 'mssql';
 import path from 'path';
@@ -1227,6 +1228,30 @@ export async function saveSeriesToDatabase(
           groupName
         })).filter((group) => Number.isFinite(group.groupId) && group.groupId > 0 && group.groupName)
       })
+
+      const componentId = Number(seriesData.componentId)
+      if (
+        Number.isFinite(componentId) && componentId > 0
+        && Number.isFinite(Number(educPlanId)) && Number(educPlanId) > 0
+        && Number.isFinite(Number(subPlanId)) && Number(subPlanId) > 0
+        && Number.isFinite(Number(seriesData.subjectId)) && Number(seriesData.subjectId) > 0
+      ) {
+        const semesterNumber = /вес|spring|2/i.test(String(seriesData.semester)) ? 2 : 1
+        await upsertSeriesPlanLoadLink(transaction, {
+          seriesId,
+          facultyId: seriesData.facultetId,
+          educPlanId: Number(educPlanId),
+          subPlanId: Number(subPlanId),
+          compTermId: componentId,
+          subjectId: Number(seriesData.subjectId),
+          classTypeId,
+          yearEnter: educYear - kursNumber + 1,
+          numTerm: (kursNumber - 1) * 2 + semesterNumber,
+          hoursPerWeek: Number(seriesData.hours),
+          weeksCount: Number(seriesData.weeks),
+          audienceId: seriesData.audienceIds?.[0] ?? null
+        })
+      }
 
       // 2. Сохраняем занятия в таблицу Schedule (связанную с Series через series_id)
       for (let i = 0; i < lessons.length; i++) {

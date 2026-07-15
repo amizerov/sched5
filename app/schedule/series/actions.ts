@@ -4,6 +4,7 @@ import { readFileSync } from 'fs'
 import path from 'path'
 import { getDbPool, getMsuSchedDbPool } from '@/lib/db'
 import { getGroupsBySubject } from '@/lib/groups'
+import { getRoomOptions } from '@/lib/rooms'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata'
 import { getSubjects, type ReplacementKind, type Subject } from '@/lib/subjects'
 import { summarizeLoadCoverage } from '@/lib/loadCoverage'
@@ -13,6 +14,10 @@ const MSU_SCHED = 'msu_sched.dbo'
 let fetchCoverageSeriesListSql: string | null = null
 let fetchPlanLoadPrepodsSql: string | null = null
 let savePlanLoadPrepodSql: string | null = null
+let fetchSeriesPlanLoadLinksSql: string | null = null
+let fetchCompatibleSeriesCandidatesSql: string | null = null
+let attachPlanLoadToSeriesSql: string | null = null
+let fetchCompatibleSeriesCountsSql: string | null = null
 
 function getFetchCoverageSeriesListSql(): string {
   if (!fetchCoverageSeriesListSql) {
@@ -42,6 +47,20 @@ function getSavePlanLoadPrepodSql(): string {
     )
   }
   return savePlanLoadPrepodSql
+}
+
+function getSeriesPlanLoadSql(fileName: string): string {
+  const fullPath = path.join(process.cwd(), 'sql', fileName)
+  if (fileName === 'fetch_series_plan_load_links.sql') {
+    return fetchSeriesPlanLoadLinksSql ??= readFileSync(fullPath, 'utf8')
+  }
+  if (fileName === 'fetch_compatible_series_candidates.sql') {
+    return fetchCompatibleSeriesCandidatesSql ??= readFileSync(fullPath, 'utf8')
+  }
+  if (fileName === 'fetch_compatible_series_counts.sql') {
+    return fetchCompatibleSeriesCountsSql ??= readFileSync(fullPath, 'utf8')
+  }
+  return attachPlanLoadToSeriesSql ??= readFileSync(fullPath, 'utf8')
 }
 
 function bindSeriesIds(request: sql.Request, seriesIds: number[], prefix: string): string {
@@ -143,6 +162,8 @@ export interface PlannedLoadWithSeriesItem extends PlanLoadItem {
   plannedStudentHours: number | null
   coveredStudentHours: number | null
   coveragePercent: number | null
+  compatibleSeriesCount: number
+  sharedSeriesId: string | null
   seriesIds: string[]
   series: Array<{
     id: string
@@ -193,6 +214,47 @@ export interface LoadSubplanCoveragesParams extends Omit<LoadSubplanCoveragePara
   subPlanIds: number[]
 }
 
+export interface CompatibleSeriesCandidate {
+  seriesId: number
+  seriesName: string
+  subPlanId: number | null
+  subPlanName: string | null
+  prepodId: number | null
+  prepodName: string | null
+  hoursPerWeek: number
+  weeksCount: number
+  currentStudentCount: number
+  targetStudentCount: number
+  studentCountAfterAttach: number
+  alreadyIncludedCount: number
+  conflictStudentCount: number
+  scheduleText: string | null
+  roomNames: string | null
+  roomCapacity: number | null
+  compatibility: 'full' | 'check'
+  warning: string | null
+  canAttach: boolean
+}
+
+export interface CompatibleSeriesInput {
+  timetableId: number
+  facultyId: number
+  educPlanId: number
+  subPlanId: number
+  subPlanNumber?: number | null
+  compTermId: number
+  subjectId: number
+  classTypeId: number
+  hoursPerWeek: number
+  weeksCount: number
+  academicYearStart: number
+  kurs: number
+  semestr: number
+  formEducId?: number | null
+  typeBusinessId?: number | null
+  preferredPrepodId?: number | null
+}
+
 export interface SavePlanLoadPrepodInput {
   facultyId: number
   timetableId: number
@@ -210,6 +272,60 @@ interface PlanLoadPrepodSelection {
   classTypeId: number
   prepodId: number | null
   prepodName: string
+}
+
+interface SeriesPlanLoadLink {
+  seriesId: number
+  subPlanId: number
+  compTermId: number
+  classTypeId: number
+  audienceId: number | null
+}
+
+function makeCompatibleSeriesKey(subjectId: number, classTypeId: number, hours: number, weeks: number): string {
+  return `${subjectId}|${classTypeId}|${hours}|${weeks}`
+}
+
+async function getCompatibleSeriesCounts(params: {
+  timetableId: number
+  facultyId: number
+  educPlanId: number
+  subPlanId: number
+  academicYearStart: number
+  kurs: number
+  typeBusinessId?: number | null
+}): Promise<Map<string, number>> {
+  const startedAt = performance.now()
+  try {
+    const pool = await getMsuSchedDbPool()
+    const result = await pool.request()
+      .input('timetable_id', sql.Int, params.timetableId)
+      .input('nfirm', sql.Int, params.facultyId)
+      .input('educ_plan_id', sql.Int, params.educPlanId)
+      .input('sub_plan_id', sql.Int, params.subPlanId)
+      .input('academic_year_start', sql.Int, params.academicYearStart)
+      .input('kurs', sql.Int, params.kurs)
+      .input('type_business_id', sql.Int, params.typeBusinessId ?? null)
+      .query(getSeriesPlanLoadSql('fetch_compatible_series_counts.sql'))
+    const counts = new Map((result.recordset ?? []).map((row: any) => [
+      makeCompatibleSeriesKey(Number(row.subject_id), Number(row.class_type_id), Number(row.hours_per_week), Number(row.weeks_count)),
+      Number(row.compatible_count) || 0
+    ]))
+    logDevTiming('getCompatibleSeriesCounts', `batch (${counts.size} load keys)`, startedAt)
+    return counts
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    if (message.includes('x_Series_PlanLoad')) return new Map()
+    throw error
+  }
+}
+
+export interface AttachPlanLoadResult {
+  success: boolean
+  message: string
+  seriesId?: number
+  attachedStudentCount?: number
+  coveragePercent?: number
 }
 
 export interface LoadSubplanCoverageParams extends Omit<LoadSeriesPageDataParams, 'subPlanId' | 'includeSeriesDisplayDetails'> {
@@ -542,6 +658,8 @@ function buildPlannedLoadsWithSeries(
         plannedStudentHours,
         coveredStudentHours,
         coveragePercent,
+        compatibleSeriesCount: 0,
+        sharedSeriesId: null,
         seriesIds: matchingSeries.map((item) => item.id),
         series: matchingSeries.map((item) => ({
           id: item.id,
@@ -646,6 +764,221 @@ export async function savePlanLoadPrepod(input: SavePlanLoadPrepodInput): Promis
       success: false,
       message: error instanceof Error ? error.message : 'Не удалось сохранить преподавателя нагрузки'
     }
+  }
+}
+
+async function getSeriesPlanLoadLinks(params: {
+  timetableId: number
+  educPlanId: number
+  subPlanId: number
+}): Promise<SeriesPlanLoadLink[]> {
+  try {
+    const pool = await getMsuSchedDbPool()
+    const result = await pool.request()
+      .input('timetable_id', sql.Int, params.timetableId)
+      .input('educ_plan_id', sql.Int, params.educPlanId)
+      .input('sub_plan_id', sql.Int, params.subPlanId)
+      .query(getSeriesPlanLoadSql('fetch_series_plan_load_links.sql'))
+
+    return (result.recordset ?? []).map((row: any) => ({
+      seriesId: Number(row.series_id),
+      subPlanId: Number(row.sub_plan_id),
+      compTermId: Number(row.comp_term_id),
+      classTypeId: Number(row.class_type_id),
+      audienceId: row.audience_id == null ? null : Number(row.audience_id)
+    })).filter((row) => (
+      Number.isFinite(row.seriesId) && row.seriesId > 0
+      && Number.isFinite(row.compTermId) && row.compTermId > 0
+      && Number.isFinite(row.classTypeId) && row.classTypeId > 0
+    ))
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    if (message.includes('x_Series_PlanLoad')) return []
+    throw error
+  }
+}
+
+function validateCompatibleSeriesInput(input: CompatibleSeriesInput): CompatibleSeriesInput {
+  const normalized: CompatibleSeriesInput = {
+    ...input,
+    timetableId: Number(input.timetableId),
+    facultyId: Number(input.facultyId),
+    educPlanId: Number(input.educPlanId),
+    subPlanId: Number(input.subPlanId),
+    subPlanNumber: Number(input.subPlanNumber) || 0,
+    compTermId: Number(input.compTermId),
+    subjectId: Number(input.subjectId),
+    classTypeId: Number(input.classTypeId),
+    hoursPerWeek: Number(input.hoursPerWeek),
+    weeksCount: Number(input.weeksCount),
+    academicYearStart: Number(input.academicYearStart),
+    kurs: Number(input.kurs),
+    semestr: Number(input.semestr),
+    formEducId: Number(input.formEducId) || null,
+    typeBusinessId: Number(input.typeBusinessId) || null,
+    preferredPrepodId: Number(input.preferredPrepodId) || null
+  }
+  const required = [
+    normalized.timetableId, normalized.facultyId, normalized.educPlanId,
+    normalized.subPlanId, normalized.compTermId, normalized.subjectId,
+    normalized.classTypeId, normalized.hoursPerWeek, normalized.weeksCount,
+    normalized.academicYearStart, normalized.kurs, normalized.semestr
+  ]
+  if (required.some((value) => !Number.isFinite(Number(value)) || Number(value) <= 0)) {
+    throw new Error('Некорректный контекст плановой нагрузки')
+  }
+  return normalized
+}
+
+export async function listCompatibleSeriesForPlanLoad(
+  rawInput: CompatibleSeriesInput
+): Promise<CompatibleSeriesCandidate[]> {
+  const startedAt = performance.now()
+  const input = validateCompatibleSeriesInput(rawInput)
+  const yearEnter = input.academicYearStart - input.kurs + 1
+  const numTerm = computeNumTerm(input.kurs, input.semestr)
+  if (!numTerm) throw new Error('Некорректный семестр')
+
+  const pool = await getDbPool()
+  const result = await pool.request()
+    .input('nfirm', sql.Int, input.facultyId)
+    .input('timetable_id', sql.Int, input.timetableId)
+    .input('educ_plan_id', sql.Int, input.educPlanId)
+    .input('sub_plan_id', sql.Int, input.subPlanId)
+    .input('sub_plan_num', sql.Int, input.subPlanNumber ?? 0)
+    .input('comp_term_id', sql.Int, input.compTermId)
+    .input('subject_id', sql.Int, input.subjectId)
+    .input('class_type_id', sql.Int, input.classTypeId)
+    .input('hours_per_week', sql.Decimal(10, 2), input.hoursPerWeek)
+    .input('weeks_count', sql.Int, input.weeksCount)
+    .input('year_enter', sql.Int, yearEnter)
+    .input('academic_year_start', sql.Int, input.academicYearStart)
+    .input('kurs', sql.Int, input.kurs)
+    .input('type_business_id', sql.Int, input.typeBusinessId ?? null)
+    .input('preferred_prepod_id', sql.Int, input.preferredPrepodId ?? null)
+    .query(getSeriesPlanLoadSql('fetch_compatible_series_candidates.sql'))
+
+  let roomCapacityById = new Map<number, number>()
+  try {
+    const rooms = await getRoomOptions(input.facultyId)
+    roomCapacityById = new Map(rooms
+      .filter((room) => Number.isFinite(Number(room.capacity)) && Number(room.capacity) > 0)
+      .map((room) => [Number(room.id), Number(room.capacity)]))
+  } catch (error) {
+    console.warn('[listCompatibleSeriesForPlanLoad] room catalog unavailable', error)
+  }
+
+  const candidates = (result.recordset ?? []).map((row: any): CompatibleSeriesCandidate => {
+    const currentStudentCount = Math.max(0, Number(row.current_student_count) || 0)
+    const targetStudentCount = Math.max(0, Number(row.target_student_count) || 0)
+    const alreadyIncludedCount = Math.max(0, Number(row.already_included_count) || 0)
+    const conflictStudentCount = Math.max(0, Number(row.conflict_student_count) || 0)
+    const roomIds = String(row.room_ids ?? '').split(',').map(Number).filter((id) => Number.isFinite(id) && id > 0)
+    const knownCapacities = roomIds.map((id) => roomCapacityById.get(id)).filter((value): value is number => value != null)
+    const roomCapacity = knownCapacities.length === roomIds.length && knownCapacities.length
+      ? Math.min(...knownCapacities)
+      : null
+    const studentCountAfterAttach = currentStudentCount + Math.max(0, targetStudentCount - alreadyIncludedCount)
+    let warning: string | null = null
+    if (conflictStudentCount > 0) warning = `Конфликт расписания у ${conflictStudentCount} слушателей`
+    else if (roomIds.length > 0 && roomCapacity == null) warning = 'Вместимость одной из аудиторий не определена'
+    else if (roomCapacity != null && studentCountAfterAttach > roomCapacity) warning = `В аудитории ${roomCapacity} мест, после присоединения будет ${studentCountAfterAttach}`
+
+    return {
+      seriesId: Number(row.series_id),
+      seriesName: String(row.series_name ?? ''),
+      subPlanId: row.subplan_id == null ? null : Number(row.subplan_id),
+      subPlanName: row.subplan_name == null ? null : String(row.subplan_name),
+      prepodId: row.prepod_id == null ? null : Number(row.prepod_id),
+      prepodName: row.prepod_name == null ? null : String(row.prepod_name),
+      hoursPerWeek: Number(row.hours_per_week),
+      weeksCount: Number(row.weeks_count),
+      currentStudentCount,
+      targetStudentCount,
+      studentCountAfterAttach,
+      alreadyIncludedCount,
+      conflictStudentCount,
+      scheduleText: row.slot_text == null ? null : String(row.slot_text),
+      roomNames: row.room_names == null ? null : String(row.room_names),
+      roomCapacity,
+      compatibility: warning ? 'check' : 'full',
+      warning,
+      canAttach: warning == null
+    }
+  })
+  logDevTiming('listCompatibleSeriesForPlanLoad', `total (${candidates.length} candidates)`, startedAt)
+  return candidates
+}
+
+export async function attachPlanLoadToExistingSeries(
+  rawInput: CompatibleSeriesInput & { seriesId: number; subjectName: string }
+): Promise<AttachPlanLoadResult> {
+  const startedAt = performance.now()
+  const input = validateCompatibleSeriesInput(rawInput)
+  const seriesId = Number(rawInput.seriesId)
+  if (!Number.isFinite(seriesId) || seriesId <= 0) return { success: false, message: 'Серия не выбрана' }
+
+  try {
+    const existingLinks = await getSeriesPlanLoadLinks({
+      timetableId: input.timetableId,
+      educPlanId: input.educPlanId,
+      subPlanId: input.subPlanId
+    })
+    if (existingLinks.some((link) => link.seriesId === seriesId && link.compTermId === input.compTermId && link.classTypeId === input.classTypeId)) {
+      return { success: true, message: 'Нагрузка уже присоединена к этой серии', seriesId, coveragePercent: 100 }
+    }
+
+    const candidates = await listCompatibleSeriesForPlanLoad(input)
+    const candidate = candidates.find((item) => item.seriesId === seriesId)
+    if (!candidate?.canAttach) {
+      return { success: false, message: candidate?.warning || 'Серия больше не совместима с выбранной нагрузкой' }
+    }
+
+    const yearEnter = input.academicYearStart - input.kurs + 1
+    const numTerm = computeNumTerm(input.kurs, input.semestr)!
+    const pool = await getDbPool()
+    const transaction = new sql.Transaction(pool)
+    await transaction.begin(sql.ISOLATION_LEVEL.SERIALIZABLE)
+    try {
+      const result = await transaction.request()
+        .input('series_id', sql.Int, seriesId)
+        .input('nfirm', sql.Int, input.facultyId)
+        .input('timetable_id', sql.Int, input.timetableId)
+        .input('educ_plan_id', sql.Int, input.educPlanId)
+        .input('sub_plan_id', sql.Int, input.subPlanId)
+        .input('sub_plan_num', sql.Int, input.subPlanNumber ?? 0)
+        .input('comp_term_id', sql.Int, input.compTermId)
+        .input('subject_id', sql.Int, input.subjectId)
+        .input('class_type_id', sql.Int, input.classTypeId)
+        .input('hours_per_week', sql.Decimal(10, 2), input.hoursPerWeek)
+        .input('weeks_count', sql.Int, input.weeksCount)
+        .input('year_enter', sql.Int, yearEnter)
+        .input('academic_year_start', sql.Int, input.academicYearStart)
+        .input('num_term', sql.Int, numTerm)
+        .input('kurs', sql.Int, input.kurs)
+        .input('type_business_id', sql.Int, input.typeBusinessId ?? null)
+        .input('form_educ_id', sql.Int, input.formEducId ?? null)
+        .input('max_capacity', sql.Int, candidate.roomCapacity)
+        .input('audience_name', sql.NVarChar(255), `${String(rawInput.subjectName || 'Нагрузка').trim()} · подплан ${input.subPlanNumber || input.subPlanId}`)
+        .query(getSeriesPlanLoadSql('attach_plan_load_to_series.sql'))
+      await transaction.commit()
+      const row = result.recordset?.[0]
+      const response = {
+        success: true,
+        message: 'Слушатели присоединены к общей серии',
+        seriesId,
+        attachedStudentCount: Number(row?.attached_student_count) || candidate.targetStudentCount,
+        coveragePercent: 100
+      }
+      logDevTiming('attachPlanLoadToExistingSeries', 'transaction and coverage refresh', startedAt)
+      return response
+    } catch (error) {
+      await transaction.rollback()
+      throw error
+    }
+  } catch (error) {
+    console.error('[attachPlanLoadToExistingSeries] error', error)
+    return { success: false, message: error instanceof Error ? error.message : 'Не удалось присоединить нагрузку к серии' }
   }
 }
 
@@ -990,7 +1323,14 @@ async function getCoverageSeriesList(params: LoadSubplanCoverageParams): Promise
     .replace('/*__KURS_SELECT__*/', metadataColumns.kurs ? 's.kurs AS kursNumber' : 'CAST(NULL AS INT) AS kursNumber')
     .replace('/*__TYPE_BUSINESS_SELECT__*/', metadataColumns.typeBusinessId ? 's.type_business_id AS typeBusinessId' : 'CAST(NULL AS INT) AS typeBusinessId')
     .replace('/*__EDUC_YEAR_SELECT__*/', metadataColumns.educYearStart ? 's.educ_year_start AS academicYearStart' : 'CAST(NULL AS INT) AS academicYearStart')
-    .replace('/*__SUBPLAN_FILTER__*/', filterBySubPlan ? 'AND (s.subplan_id = @subplan_id OR s.subplan_id IS NULL)' : '')
+    .replace('/*__SUBPLAN_FILTER__*/', filterBySubPlan ? `AND (
+      s.subplan_id = @subplan_id
+      OR s.subplan_id IS NULL
+      OR EXISTS (
+        SELECT 1 FROM dbo.x_Series_PlanLoad linked
+        WHERE linked.series_id = s.id AND linked.sub_plan_id = @subplan_id
+      )
+    )` : '')
     .replace('/*__KURS_FILTER__*/', filterByKurs ? 'AND s.kurs = @kurs' : '')
     .replace('/*__TYPE_BUSINESS_FILTER__*/', filterByTypeBusiness ? 'AND s.type_business_id = @type_business_id' : '')
     .replace('/*__FORM_EDUC_FILTER__*/', filterByFormEduc ? 'AND s.form_educ_id = @form_educ_id' : '')
@@ -1099,7 +1439,10 @@ export async function getSeriesList(params?: {
     const whereClauses = [
       filterByTimetable ? 's.timetable_id = @timetable_id' : null,
       filterByEducPlan ? 's.educplan_id = @educplan_id' : null,
-      filterBySubPlan ? '(s.subplan_id = @subplan_id OR s.subplan_id IS NULL)' : null,
+      filterBySubPlan ? `(s.subplan_id = @subplan_id OR s.subplan_id IS NULL OR EXISTS (
+        SELECT 1 FROM ${MSU_SCHED}.x_Series_PlanLoad linked
+        WHERE linked.series_id = s.id AND linked.sub_plan_id = @subplan_id
+      ))` : null,
       filterByKurs ? 's.kurs = @kurs' : null,
       filterByTypeBusiness ? 's.type_business_id = @type_business_id' : null,
       filterByFormEduc ? 's.form_educ_id = @form_educ_id' : null,
@@ -1530,11 +1873,29 @@ export async function loadSeriesPageData(
     subPlanId: params.subPlanId
   })
 
-  const [subjectsResult, seriesItems, seriesStudentCoverage, planLoadPrepods] = await Promise.all([
+  const normalizedSubPlanId = Number(params.subPlanId)
+  const planLoadLinksPromise = Number.isFinite(normalizedSubPlanId) && normalizedSubPlanId > 0
+    ? getSeriesPlanLoadLinks({ timetableId: scheduleId, educPlanId, subPlanId: normalizedSubPlanId })
+    : Promise.resolve([])
+  const compatibleCountsPromise = Number.isFinite(normalizedSubPlanId) && normalizedSubPlanId > 0
+    ? getCompatibleSeriesCounts({
+        timetableId: scheduleId,
+        facultyId,
+        educPlanId,
+        subPlanId: normalizedSubPlanId,
+        academicYearStart,
+        kurs,
+        typeBusinessId: params.typeBusinessId
+      })
+    : Promise.resolve(new Map<string, number>())
+
+  const [subjectsResult, seriesItems, seriesStudentCoverage, planLoadPrepods, planLoadLinks, compatibleCounts] = await Promise.all([
     subjectsPromise,
     seriesPromise,
     seriesStudentsPromise,
-    planLoadPrepodsPromise
+    planLoadPrepodsPromise,
+    planLoadLinksPromise,
+    compatibleCountsPromise
   ])
 
   // Новые серии связываются с составами через x_Series_Audience, поэтому
@@ -1571,6 +1932,10 @@ export async function loadSeriesPageData(
       selection
     ])
   )
+  const linksByLoadKey = new Map<string, SeriesPlanLoadLink>()
+  for (const link of planLoadLinks) {
+    linksByLoadKey.set(makePlanLoadPrepodKey(link.compTermId, link.classTypeId), link)
+  }
   const plannedLoads = buildPlannedLoadsWithSeries(
     subjects,
     seriesItemsWithAudienceCounts,
@@ -1578,13 +1943,17 @@ export async function loadSeriesPageData(
   ).map((load) => {
     if (load.compTermId == null) return load
     const selection = planLoadPrepodsByKey.get(makePlanLoadPrepodKey(load.compTermId, load.classTypeId))
-    return selection
-      ? {
-          ...load,
-          defaultPrepodId: selection.prepodId,
-          defaultPrepodName: selection.prepodName
-        }
-      : load
+    const link = linksByLoadKey.get(makePlanLoadPrepodKey(load.compTermId, load.classTypeId))
+    const compatibleSeriesCount = load.weeksCount == null
+      ? 0
+      : compatibleCounts.get(makeCompatibleSeriesKey(load.subjectId, load.classTypeId, load.hours, load.weeksCount)) ?? 0
+    return {
+      ...load,
+      defaultPrepodId: selection?.prepodId ?? load.defaultPrepodId,
+      defaultPrepodName: selection?.prepodName ?? load.defaultPrepodName,
+      compatibleSeriesCount,
+      sharedSeriesId: link ? String(link.seriesId) : null
+    }
   })
   const subPlanSummary = buildSubPlanSummaryFromSubjects(subjects, params.subPlanId)
   if (shouldLogTimings) {

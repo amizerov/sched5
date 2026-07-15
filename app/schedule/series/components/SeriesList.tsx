@@ -3,9 +3,11 @@
 import { Fragment, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { Plus } from 'lucide-react'
+import { Plus, WandSparkles } from 'lucide-react'
 import AppShell from '@/components/AppShell'
 import PrepodPicker from '@/components/modals/PrepodPicker'
+import CompatibleSeriesPicker from '@/components/modals/CompatibleSeriesPicker'
+import { autoFillScheduleV1 } from '@/lib/autosched/v1'
 import { loadFacultyFromSession, SelectedFaculty } from '@/lib/facultySession'
 import { summarizeLoadCoverage } from '@/lib/loadCoverage'
 import { useSeriesContext } from '../../SeriesContext'
@@ -226,6 +228,7 @@ function replacementCreateHint(item: PlannedLoadWithSeriesItem): string {
 }
 
 const studentHoursFormatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
+const SMALL_AUDIENCE_LIMIT = 3
 
 function formatStudentHours(value: number): string {
   return studentHoursFormatter.format(Math.max(0, Math.round(value)))
@@ -286,6 +289,13 @@ export default function SeriesList() {
   const [teacherSelections, setTeacherSelections] = useState<Record<string, LoadTeacherSelection>>({})
   const [teacherPickerLoad, setTeacherPickerLoad] = useState<PlannedLoadWithSeriesItem | null>(null)
   const [isTeacherSaving, setIsTeacherSaving] = useState(false)
+  const [isAutoFilling, setIsAutoFilling] = useState(false)
+  const [autoFillFeedback, setAutoFillFeedback] = useState<{
+    kind: 'success' | 'error'
+    message: string
+  } | null>(null)
+  const [pageDataRefreshVersion, setPageDataRefreshVersion] = useState(0)
+  const [compatiblePickerLoad, setCompatiblePickerLoad] = useState<PlannedLoadWithSeriesItem | null>(null)
   const pageDataKey = selectedFacultyId
     && selectedTimetableId
     && seriesCtx.educPlanId
@@ -521,7 +531,8 @@ export default function SeriesList() {
     seriesCtx.subPlanId,
     seriesCtx.typeBusinessId,
     setSeriesCtx,
-    pageDataKey
+    pageDataKey,
+    pageDataRefreshVersion
   ])
 
   const openSeriesEditorForLoad = (load: PlannedLoadWithSeriesItem) => {
@@ -677,7 +688,96 @@ export default function SeriesList() {
       ? 'Расчёт покрытия нагрузки выполняется'
       : 'Нет данных для расчёта покрытия нагрузки'
 
-        const isTheoryStage = selectedEducStageId === 1
+  const isTheoryStage = selectedEducStageId === 1
+  const canAutoFill = Boolean(
+    selectedFacultyId
+    && selectedTimetableId
+    && seriesCtx.educPlanId
+    && seriesCtx.subPlanId
+    && seriesCtx.academicYearStart
+    && seriesCtx.kurs
+    && seriesCtx.semestr
+  )
+
+  const handleAutoFill = async () => {
+    const facultyId = selectedFacultyId
+    const timetableId = selectedTimetableId
+    const educPlanId = seriesCtx.educPlanId
+    const subPlanId = seriesCtx.subPlanId
+    const academicYearStart = seriesCtx.academicYearStart
+    const kurs = seriesCtx.kurs
+    const semestr = seriesCtx.semestr
+
+    if (!facultyId || !timetableId || !educPlanId || !subPlanId || !academicYearStart || !kurs || !semestr) {
+      setAutoFillFeedback({
+        kind: 'error',
+        message: 'Не выбран полный контекст расписания, плана, подплана, курса и семестра.'
+      })
+      return
+    }
+
+    setIsAutoFilling(true)
+    setAutoFillFeedback(null)
+
+    try {
+      const result = await autoFillScheduleV1({
+        timetableId,
+        facultyId,
+        educPlanId,
+        subPlanId,
+        academicYearStart,
+        kurs,
+        semestr,
+        formEducId: seriesCtx.formEducId,
+        typeBusinessId: seriesCtx.typeBusinessId
+      })
+
+      setAutoFillFeedback({
+        kind: result.success ? 'success' : 'error',
+        message: result.message
+      })
+
+      if (result.success) {
+        setPageDataRefreshVersion((current) => current + 1)
+      }
+    } catch (error) {
+      console.error('[SeriesList] auto fill failed', error)
+      setAutoFillFeedback({
+        kind: 'error',
+        message: error instanceof Error ? error.message : 'Не удалось автоматически заполнить расписание.'
+      })
+    } finally {
+      setIsAutoFilling(false)
+    }
+  }
+
+  const buildCompatibleSeriesInput = (load: PlannedLoadWithSeriesItem) => {
+    if (
+      !selectedTimetableId || !selectedFacultyId || !seriesCtx.educPlanId || !seriesCtx.subPlanId
+      || !seriesCtx.academicYearStart || !seriesCtx.kurs || !seriesCtx.semestr
+      || load.compTermId == null || load.weeksCount == null
+    ) return null
+    const parsedSubPlanNumber = Number(String(subPlanNumber ?? '').replace(/[^0-9-]/g, ''))
+    return {
+      timetableId: selectedTimetableId,
+      facultyId: selectedFacultyId,
+      educPlanId: seriesCtx.educPlanId,
+      subPlanId: seriesCtx.subPlanId,
+      subPlanNumber: Number.isFinite(parsedSubPlanNumber) ? parsedSubPlanNumber : 0,
+      compTermId: load.compTermId,
+      subjectId: load.subjectId,
+      subjectName: load.subjectName,
+      classTypeId: load.classTypeId,
+      hoursPerWeek: load.hours,
+      weeksCount: load.weeksCount,
+      academicYearStart: seriesCtx.academicYearStart,
+      kurs: seriesCtx.kurs,
+      semestr: seriesCtx.semestr,
+      formEducId: seriesCtx.formEducId,
+      typeBusinessId: seriesCtx.typeBusinessId,
+      preferredPrepodId: teacherSelections[makeLoadRowKey(load)]?.id ?? load.defaultPrepodId
+    }
+  }
 
   return (
     <AppShell mainClassName="px-4 pb-8">
@@ -796,7 +896,33 @@ export default function SeriesList() {
                 <div className="h-full rounded-full bg-[#3b7fb3]" style={{ width: `${fillBarPercent}%` }} />
               </div>
             </div>
+            <button
+              type="button"
+              onClick={handleAutoFill}
+              disabled={!canAutoFill || !isTheoryStage || isPageLoading || isAutoFilling}
+              className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-md border border-[#2f6f9f] bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2 disabled:cursor-not-allowed disabled:border-[#94b9d2] disabled:bg-[#9fc5dc]"
+              title="Автоматически создать серии для незаполненных нагрузок"
+            >
+              <WandSparkles
+                aria-hidden="true"
+                className={`h-4 w-4 ${isAutoFilling ? 'animate-pulse' : ''}`}
+                strokeWidth={2}
+              />
+              {isAutoFilling ? 'Заполнение…' : 'Заполнить автоматом'}
+            </button>
           </div>
+          {autoFillFeedback ? (
+            <div
+              role={autoFillFeedback.kind === 'error' ? 'alert' : 'status'}
+              className={`mt-3 rounded-md border px-3 py-2 text-sm ${
+                autoFillFeedback.kind === 'success'
+                  ? 'border-[#b9ddc6] bg-[#f0f9f3] text-[#176b36]'
+                  : 'border-[#f2b8b5] bg-[#fff5f5] text-[#9f1d1d]'
+              }`}
+            >
+              {autoFillFeedback.message}
+            </div>
+          ) : null}
         </div>
 
         {!seriesCtx.educPlanId ? (
@@ -901,6 +1027,19 @@ export default function SeriesList() {
                         {item.compTermId ? (
                           <div className="mt-1 flex items-center gap-2 text-xs text-[#64748b]">
                             <span className="shrink-0">CompTerm ID: {item.compTermId}</span>
+                            {item.studentCount != null ? (
+                              <span className="shrink-0">· {formatStudentCount(item.studentCount)}</span>
+                            ) : null}
+                            {item.studentCount != null && item.studentCount <= SMALL_AUDIENCE_LIMIT && item.compatibleSeriesCount > 0 && !item.sharedSeriesId ? (
+                              <span className="inline-flex rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-700">
+                                рекомендуется общая серия
+                              </span>
+                            ) : null}
+                            {item.sharedSeriesId ? (
+                              <span className="inline-flex rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-700">
+                                общая серия
+                              </span>
+                            ) : null}
                             {item.isVariableDiscipline && item.replacementKind !== 'NONE' ? (
                               <span className="inline-flex rounded-full bg-[#eaf3fb] px-2 py-0.5 font-medium text-[#2f6f9f]">
                                 {replacementLabels[item.replacementKind]}
@@ -929,14 +1068,57 @@ export default function SeriesList() {
                         <div className="font-semibold leading-5">{formatHours(item.hours)} ч/нед</div>
                         <div className="leading-5 text-[#475569]">{item.weeksCount ?? '—'} нед</div>
                       </td>
-                      <td className="px-6 py-4 text-sm font-semibold text-[#020817]">{item.seriesCount}</td>
+                      <td className="px-6 py-4 text-sm font-semibold text-[#020817]">
+                        {item.sharedSeriesId ? '1 общая' : item.seriesCount}
+                      </td>
                       <td className="px-6 py-4 text-sm text-[#020817]">{coverage}</td>
                       <td className="px-6 py-4 text-sm text-[#020817]">
                         {item.isVariableDiscipline ? (
                           <div className="max-w-40 text-right text-xs leading-5 text-[#64748b]">
                             {replacementCreateHint(item)}
                           </div>
-                        ) : isFullyCovered && item.seriesCount > 0 ? null : (
+                        ) : item.sharedSeriesId ? (
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                openSeriesEditor(item.sharedSeriesId!)
+                              }}
+                              className="inline-flex h-9 items-center justify-center rounded-md border border-[#cbd5e1] bg-white px-3 text-xs font-semibold text-[#2f6f9f] shadow-sm hover:bg-[#f8fafc]"
+                            >
+                              Открыть
+                            </button>
+                          </div>
+                        ) : isFullyCovered && item.seriesCount > 0 ? null : item.compatibleSeriesCount > 0 ? (
+                          <div className="flex min-w-[190px] flex-col items-end gap-1.5">
+                            <span className="text-xs font-medium text-[#64748b]">
+                              Найдено совместимых: {item.compatibleSeriesCount}
+                            </span>
+                            <div className="flex items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={(event) => {
+                                  event.stopPropagation()
+                                  setCompatiblePickerLoad(item)
+                                }}
+                                className="inline-flex h-9 items-center justify-center rounded-md bg-[#3b7fb3] px-3 text-xs font-semibold text-white shadow-sm hover:bg-[#326f9d]"
+                              >
+                                Подобрать
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(event) => {
+                                  event.stopPropagation()
+                                  openSeriesEditorForLoad(item)
+                                }}
+                                className="inline-flex h-9 items-center justify-center rounded-md border border-[#cbd5e1] bg-white px-3 text-xs font-semibold text-[#475569] shadow-sm hover:bg-[#f8fafc]"
+                              >
+                                Создать отдельную
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
                           <div className="flex justify-end">
                             <button
                               type="button"
@@ -1079,6 +1261,15 @@ export default function SeriesList() {
           selectedValue={teacherPickerLoad ? teacherSelections[makeLoadRowKey(teacherPickerLoad)]?.name : undefined}
           facultyId={selectedFacultyId ?? 0}
           subjectName={teacherPickerLoad?.subjectName ?? ''}
+        />
+        <CompatibleSeriesPicker
+          open={compatiblePickerLoad != null}
+          input={compatiblePickerLoad ? buildCompatibleSeriesInput(compatiblePickerLoad) : null}
+          onClose={() => setCompatiblePickerLoad(null)}
+          onAttached={() => {
+            setCompatiblePickerLoad(null)
+            setPageDataRefreshVersion((current) => current + 1)
+          }}
         />
     </AppShell>
   )
