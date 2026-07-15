@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { ResizeHandles, useWindowChrome } from '@/components/modals/windowChrome'
 import {
   attachPlanLoadToExistingSeries,
@@ -66,23 +67,28 @@ export default function CompatibleSeriesPicker({ open, input, onClose, onAttache
     }
   }, [attachingId, onClose, open])
 
-  if (!open || !input) return null
+  if (!open || !input || typeof document === 'undefined') return null
 
   const attach = async (candidate: CompatibleSeriesCandidate) => {
     if (!candidate.canAttach || attachingId != null) return
     setAttachingId(candidate.seriesId)
     setError(null)
-    const result = await attachPlanLoadToExistingSeries({ ...input, seriesId: candidate.seriesId })
-    setAttachingId(null)
-    if (!result.success) {
-      setError(result.message)
-      return
+    try {
+      const result = await attachPlanLoadToExistingSeries({ ...input, seriesId: candidate.seriesId })
+      if (!result.success) {
+        setError(result.message)
+        return
+      }
+      onAttached(candidate.seriesId)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Не удалось присоединить нагрузку к серии')
+    } finally {
+      setAttachingId(null)
     }
-    onAttached(candidate.seriesId)
   }
 
-  return (
-    <div className="fixed inset-0 z-[100] bg-black/35">
+  return createPortal(
+    <div className="fixed inset-0 z-[1000] bg-black/35">
       <div
         ref={dialogRef}
         role="dialog"
@@ -152,5 +158,5 @@ export default function CompatibleSeriesPicker({ open, input, onClose, onAttache
         <ResizeHandles onResizeMouseDown={handleResizeMouseDown} />
       </div>
     </div>
-  )
+  , document.body)
 }

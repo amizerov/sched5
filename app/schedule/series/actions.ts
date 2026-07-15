@@ -18,6 +18,7 @@ let fetchSeriesPlanLoadLinksSql: string | null = null
 let fetchCompatibleSeriesCandidatesSql: string | null = null
 let attachPlanLoadToSeriesSql: string | null = null
 let fetchCompatibleSeriesCountsSql: string | null = null
+let fetchAutoFillAudienceCandidatesSql: string | null = null
 
 function getFetchCoverageSeriesListSql(): string {
   if (!fetchCoverageSeriesListSql) {
@@ -61,6 +62,16 @@ function getSeriesPlanLoadSql(fileName: string): string {
     return fetchCompatibleSeriesCountsSql ??= readFileSync(fullPath, 'utf8')
   }
   return attachPlanLoadToSeriesSql ??= readFileSync(fullPath, 'utf8')
+}
+
+function getFetchAutoFillAudienceCandidatesSql(): string {
+  if (!fetchAutoFillAudienceCandidatesSql) {
+    fetchAutoFillAudienceCandidatesSql = readFileSync(
+      path.join(process.cwd(), 'sql', 'fetch_autofill_audience_candidates.sql'),
+      'utf8'
+    )
+  }
+  return fetchAutoFillAudienceCandidatesSql
 }
 
 function bindSeriesIds(request: sql.Request, seriesIds: number[], prefix: string): string {
@@ -201,6 +212,7 @@ export interface SeriesPageData {
   planLoads: PlanLoadItem[]
   plannedLoads: PlannedLoadWithSeriesItem[]
   subPlanSummary: SelectedSubPlanSummary | null
+  autoFillAudienceId: number | null
 }
 
 export interface SubplanLoadCoverage {
@@ -276,10 +288,12 @@ interface PlanLoadPrepodSelection {
 
 interface SeriesPlanLoadLink {
   seriesId: number
+  seriesSubPlanId: number | null
   subPlanId: number
   compTermId: number
   classTypeId: number
   audienceId: number | null
+  linkedSubPlanCount: number
 }
 
 function makeCompatibleSeriesKey(subjectId: number, classTypeId: number, hours: number, weeks: number): string {
@@ -782,10 +796,12 @@ async function getSeriesPlanLoadLinks(params: {
 
     return (result.recordset ?? []).map((row: any) => ({
       seriesId: Number(row.series_id),
+      seriesSubPlanId: row.series_sub_plan_id == null ? null : Number(row.series_sub_plan_id),
       subPlanId: Number(row.sub_plan_id),
       compTermId: Number(row.comp_term_id),
       classTypeId: Number(row.class_type_id),
-      audienceId: row.audience_id == null ? null : Number(row.audience_id)
+      audienceId: row.audience_id == null ? null : Number(row.audience_id),
+      linkedSubPlanCount: Math.max(0, Number(row.linked_sub_plan_count) || 0)
     })).filter((row) => (
       Number.isFinite(row.seriesId) && row.seriesId > 0
       && Number.isFinite(row.compTermId) && row.compTermId > 0
@@ -796,6 +812,35 @@ async function getSeriesPlanLoadLinks(params: {
     if (message.includes('x_Series_PlanLoad')) return []
     throw error
   }
+}
+
+async function getAutoFillAudienceId(params: {
+  facultyId: number
+  timetableId: number
+  educPlanId: number
+  subPlanId: number
+  yearEnter: number
+  numTerm: number
+}): Promise<number | null> {
+  const pool = await getMsuSchedDbPool()
+  const result = await pool.request()
+    .input('faculty_id', sql.Int, params.facultyId)
+    .input('timetable_id', sql.Int, params.timetableId)
+    .input('educ_plan_id', sql.Int, params.educPlanId)
+    .input('sub_plan_id', sql.Int, params.subPlanId)
+    .input('year_enter', sql.Int, params.yearEnter)
+    .input('num_term', sql.Int, params.numTerm)
+    .query(getFetchAutoFillAudienceCandidatesSql())
+
+  const rows = result.recordset ?? []
+  if (rows.length === 0) return null
+
+  const topScore = Number(rows[0]?.match_score)
+  const topRows = rows.filter((row: any) => Number(row.match_score) === topScore)
+  if (topRows.length !== 1) return null
+
+  const audienceId = Number(topRows[0]?.id)
+  return Number.isFinite(audienceId) && audienceId > 0 ? audienceId : null
 }
 
 function validateCompatibleSeriesInput(input: CompatibleSeriesInput): CompatibleSeriesInput {
@@ -1888,14 +1933,25 @@ export async function loadSeriesPageData(
         typeBusinessId: params.typeBusinessId
       })
     : Promise.resolve(new Map<string, number>())
+  const autoFillAudiencePromise = Number.isFinite(normalizedSubPlanId) && normalizedSubPlanId > 0
+    ? getAutoFillAudienceId({
+        facultyId,
+        timetableId: scheduleId,
+        educPlanId,
+        subPlanId: normalizedSubPlanId,
+        yearEnter,
+        numTerm
+      })
+    : Promise.resolve(null)
 
-  const [subjectsResult, seriesItems, seriesStudentCoverage, planLoadPrepods, planLoadLinks, compatibleCounts] = await Promise.all([
+  const [subjectsResult, seriesItems, seriesStudentCoverage, planLoadPrepods, planLoadLinks, compatibleCounts, autoFillAudienceId] = await Promise.all([
     subjectsPromise,
     seriesPromise,
     seriesStudentsPromise,
     planLoadPrepodsPromise,
     planLoadLinksPromise,
-    compatibleCountsPromise
+    compatibleCountsPromise,
+    autoFillAudiencePromise
   ])
 
   // Новые серии связываются с составами через x_Series_Audience, поэтому
@@ -1947,12 +2003,19 @@ export async function loadSeriesPageData(
     const compatibleSeriesCount = load.weeksCount == null
       ? 0
       : compatibleCounts.get(makeCompatibleSeriesKey(load.subjectId, load.classTypeId, load.hours, load.weeksCount)) ?? 0
+    const isSharedSeries = Boolean(
+      link
+      && (
+        link.linkedSubPlanCount > 1
+        || (link.seriesSubPlanId != null && link.seriesSubPlanId !== link.subPlanId)
+      )
+    )
     return {
       ...load,
       defaultPrepodId: selection?.prepodId ?? load.defaultPrepodId,
       defaultPrepodName: selection?.prepodName ?? load.defaultPrepodName,
       compatibleSeriesCount,
-      sharedSeriesId: link ? String(link.seriesId) : null
+      sharedSeriesId: isSharedSeries && link ? String(link.seriesId) : null
     }
   })
   const subPlanSummary = buildSubPlanSummaryFromSubjects(subjects, params.subPlanId)
@@ -1968,7 +2031,8 @@ export async function loadSeriesPageData(
     series: seriesItemsWithAudienceCounts,
     planLoads,
     plannedLoads,
-    subPlanSummary
+    subPlanSummary,
+    autoFillAudienceId
   }
 }
 

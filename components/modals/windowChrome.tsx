@@ -97,14 +97,14 @@ export function useWindowChrome({ defaultState, minWidth, minHeight, storageKey 
       return
     }
 
-    const saved = localStorage.getItem(storageKey)
-    if (saved) {
-      try {
+    try {
+      const saved = window.localStorage.getItem(storageKey)
+      if (saved) {
         setWindowState(normalizeSavedWindowState(JSON.parse(saved), minWidth, minHeight))
-      } catch {
+      } else {
         setWindowState(centeredMinimum)
       }
-    } else {
+    } catch {
       setWindowState(centeredMinimum)
     }
     setIsInitialized(true)
@@ -114,7 +114,11 @@ export function useWindowChrome({ defaultState, minWidth, minHeight, storageKey 
     if (!storageKey || !isInitialized) return
 
     const timeoutId = window.setTimeout(() => {
-      localStorage.setItem(storageKey, JSON.stringify(windowState))
+      try {
+        window.localStorage.setItem(storageKey, JSON.stringify(windowState))
+      } catch {
+        // The dialog must remain usable even when browser storage is unavailable.
+      }
     }, 100)
 
     return () => window.clearTimeout(timeoutId)
