@@ -155,7 +155,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
     setExpandedKey((current) => current === key ? null : key)
   }
 
-  const openCluster = (cluster: PlanFlowCluster) => {
+  const openCluster = (cluster: PlanFlowCluster, seriesId: number | null = null) => {
     const firstLoad = cluster.loads[0]
     const teacherIds = new Set(cluster.loads.map((load) => load.prepodId).filter((id): id is number => id != null))
     const defaultTeacher = teacherIds.size === 1
@@ -165,7 +165,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
     setSeriesContext({
       source: 'plan-flow',
       planFlow: {
-        seriesId: null,
+        seriesId,
         clusterKey: cluster.key,
         compatibilityLevel: cluster.compatibilityLevel,
         originHref: `/schedule/timetable/${data.timetableId}/flows`,
@@ -214,7 +214,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
       defaultPrepodName: defaultTeacher?.prepodName ?? null,
       defaultPrepodLoadKey: null
     })
-    router.push('/schedule/series/new')
+    router.push(seriesId == null ? '/schedule/series/new' : `/schedule/series/${seriesId}`)
   }
 
   return (
@@ -364,7 +364,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                                       className="cursor-pointer transition-colors hover:bg-[#f8fafc]"
                                       onClick={(event) => {
                                         event.stopPropagation()
-                                        router.push(`/schedule/series/${series.id}`)
+                                        openCluster(cluster, series.id)
                                       }}
                                       tabIndex={0}
                                       role="button"
