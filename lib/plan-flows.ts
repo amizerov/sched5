@@ -29,6 +29,7 @@ export function buildPlanFlowClusters(
   const grouped = new Map<string, PlanFlowLoadCandidate[]>()
 
   for (const load of loads) {
+    if (!load.isSchedulable) continue
     if (!Number.isFinite(load.hoursPerWeek) || load.hoursPerWeek <= 0) continue
     if (!Number.isFinite(load.weeksCount) || load.weeksCount <= 0) continue
     const key = buildExactFlowCompatibilityKey(load)
@@ -67,7 +68,7 @@ export function buildPlanFlowClusters(
       distinctStudentCount: studentIds.size,
       hasTeacherConflict: teacherIds.size > 1,
       hasAudienceMissing: clusterLoads.some((load) => load.audienceId == null),
-      hasCoveredLoads: clusterLoads.some((load) => load.coverageStatus !== 'uncovered'),
+      hasCoveredLoads: clusterLoads.some((load) => load.coverageStatus === 'partial' || load.coverageStatus === 'covered'),
       existingSeries: existingSeriesByKey.get(key) ?? []
     }
   }).sort((left, right) => (

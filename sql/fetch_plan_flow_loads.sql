@@ -103,6 +103,7 @@ Components AS
         ct.Pract_Load,
         ct.Substitute,
         sno.Subst AS subject_order_subst,
+        sno.Sup_Property AS sup_property,
         ct.Fk_Spec_Treat AS special_treatment_id
     FROM dbo.Comp_Term AS ct
     INNER JOIN dbo.Educ_Plan AS ep
@@ -124,7 +125,6 @@ Components AS
       AND ct.Beg_Act <= @year_enter
       AND (ct.End_Act = 0 OR ct.End_Act >= @year_enter)
       AND ISNULL(sp.IsExt, 0) <> 55
-      AND ISNULL(sno.Sup_Property, 0) <> 55
 )
 SELECT
     c.comp_term_id,
@@ -144,6 +144,7 @@ SELECT
     CONVERT(DECIMAL(12, 2), v.hours_per_week * c.weeks_count) AS total_hours,
     c.Substitute AS substitute,
     c.subject_order_subst,
+    c.sup_property,
     c.special_treatment_id,
     audienceCounts.target_group_count,
     audienceCounts.target_student_count,

@@ -8,6 +8,7 @@ import { getRoomOptions } from '@/lib/rooms'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata'
 import { getSubjects, type ReplacementKind, type Subject } from '@/lib/subjects'
 import { calculateStudentHourCoverage, summarizeLoadCoverage } from '@/lib/loadCoverage'
+import type { PlanLoadResolutionState } from '@/lib/plan-load-resolution'
 import sql from 'mssql'
 
 const MSU_SCHED = 'msu_sched.dbo'
@@ -160,12 +161,17 @@ export interface PlanLoadItem {
   substitute: number | null
   subjectOrderSubst: number | null
   specialTreatmentId: number | null
+  supProperty: number | null
   requiresClarification: boolean
   isVariableDiscipline: boolean
   replacementKind: ReplacementKind
+  resolutionState: PlanLoadResolutionState
+  resolutionReason: string | null
+  isSchedulable: boolean
 }
 
 export interface PlannedLoadWithSeriesItem extends PlanLoadItem {
+  coverageStatus: 'uncovered' | 'partial' | 'covered' | 'not_applicable'
   defaultPrepodId: number | null
   defaultPrepodName: string | null
   studentCount: number | null
@@ -503,9 +509,13 @@ function buildPlanLoadItemsFromSubjects(subjects: Subject[]): PlanLoadItem[] {
     substitute: number | null
     subjectOrderSubst: number | null
     specialTreatmentId: number | null
+    supProperty: number | null
     requiresClarification: boolean
     isVariableDiscipline: boolean
     replacementKind: ReplacementKind
+    resolutionState: PlanLoadResolutionState
+    resolutionReason: string | null
+    isSchedulable: boolean
   }>()
 
   for (const subject of subjects) {
@@ -523,9 +533,13 @@ function buildPlanLoadItemsFromSubjects(subjects: Subject[]): PlanLoadItem[] {
       substitute: subject.substitute,
       subjectOrderSubst: subject.subjectOrderSubst,
       specialTreatmentId: subject.specialTreatmentId,
+      supProperty: subject.supProperty,
       requiresClarification: subject.requiresClarification,
       isVariableDiscipline: subject.isVariableDiscipline,
-      replacementKind: subject.replacementKind
+      replacementKind: subject.replacementKind,
+      resolutionState: subject.resolutionState,
+      resolutionReason: subject.resolutionReason,
+      isSchedulable: subject.isSchedulable
     }
 
     const weeksCount = subject.Weeks_Count == null && subject.weeksCount == null ? null : Number(subject.Weeks_Count ?? subject.weeksCount)
@@ -561,9 +575,13 @@ function buildPlanLoadItemsFromSubjects(subjects: Subject[]): PlanLoadItem[] {
         substitute: subject.substitute,
         subjectOrderSubst: subject.subjectOrderSubst,
         specialTreatmentId: subject.specialTreatmentId,
+        supProperty: subject.supProperty,
         requiresClarification: subject.requiresClarification,
         isVariableDiscipline: subject.isVariableDiscipline,
-        replacementKind: subject.replacementKind
+        replacementKind: subject.replacementKind,
+        resolutionState: subject.resolutionState,
+        resolutionReason: subject.resolutionReason,
+        isSchedulable: subject.isSchedulable
       })
     }
   }
@@ -650,17 +668,24 @@ function buildPlannedLoadsWithSeries(
         substitute: subject.substitute,
         subjectOrderSubst: subject.subjectOrderSubst,
         specialTreatmentId: subject.specialTreatmentId,
+        supProperty: subject.supProperty,
         requiresClarification: subject.requiresClarification,
         isVariableDiscipline: subject.isVariableDiscipline,
         replacementKind: subject.replacementKind,
+        resolutionState: subject.resolutionState,
+        resolutionReason: subject.resolutionReason,
+        isSchedulable: subject.isSchedulable,
+        coverageStatus: subject.isSchedulable
+          ? (coveragePercent != null && coveragePercent >= 100 ? 'covered' : (coveredStudentHours ?? 0) > 0 ? 'partial' : 'uncovered')
+          : 'not_applicable',
         defaultPrepodId: null,
         defaultPrepodName: null,
         studentCount: expectedStudents,
         seriesCount: matchingSeries.length,
         coveredStudentsCount: matchingSeries.length ? coveredStudents : 0,
-        plannedStudentHours,
-        coveredStudentHours,
-        coveragePercent,
+        plannedStudentHours: subject.isSchedulable ? plannedStudentHours : null,
+        coveredStudentHours: subject.isSchedulable ? coveredStudentHours : null,
+        coveragePercent: subject.isSchedulable ? coveragePercent : null,
         compatibleSeriesCount: 0,
         sharedSeriesId: null,
         seriesIds: matchingSeries.map((item) => item.id),
@@ -2096,7 +2121,7 @@ export async function loadSubplanCoverage(
     seriesItems,
     seriesStudentCoverage
   )
-  const summary = summarizeLoadCoverage(plannedLoads)
+  const summary = summarizeLoadCoverage(plannedLoads.filter((load) => load.isSchedulable))
   if (shouldLogTimings) {
     logDevTiming('loadSubplanCoverage', 'calculate', calculateStartedAt)
     logDevTiming('loadSubplanCoverage', 'total', startedAt)

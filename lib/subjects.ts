@@ -4,6 +4,7 @@ import { getDbPool } from './db'
 import { readFile } from 'fs/promises'
 import path from 'path'
 import sql from 'mssql'
+import { classifyPlanLoadResolution, type PlanLoadResolutionState } from './plan-load-resolution'
 
 export type ReplacementKind =
   | 'NONE'
@@ -11,6 +12,7 @@ export type ReplacementKind =
   | 'STUDENT_CHOICE'
   | 'FUNCTIONAL_REPLACEMENT'
   | 'REPLACEMENT'
+  | 'TECHNICAL_PLACEHOLDER'
 
 export interface Subject {
   Subject_ID: number
@@ -28,9 +30,13 @@ export interface Subject {
   substitute: number | null
   subjectOrderSubst: number | null
   specialTreatmentId: number | null
+  supProperty: number | null
   requiresClarification: boolean
   isVariableDiscipline: boolean
   replacementKind: ReplacementKind
+  resolutionState: PlanLoadResolutionState
+  resolutionReason: string | null
+  isSchedulable: boolean
   Plan_ID?: number
   Plan_Name?: string
   Sub_Plan_ID?: number
@@ -56,6 +62,7 @@ function normalizeReplacementKind(value: unknown): ReplacementKind {
     case 'STUDENT_CHOICE':
     case 'FUNCTIONAL_REPLACEMENT':
     case 'REPLACEMENT':
+    case 'TECHNICAL_PLACEHOLDER':
       return String(value).trim() as ReplacementKind
     default:
       return 'NONE'
@@ -154,6 +161,11 @@ export async function getSubjects(
         : Number(row.Total_Hours ?? row.totalHours)
       const subjectName = row.Subject_Name ?? row.Discipline_Name ?? ''
       const subPlanText = row.SubPlanSpecializationText ?? row.Subplan_Specialization
+      const substitute = row.Substitute == null ? null : Number(row.Substitute)
+      const subjectOrderSubst = row.SubjectOrderSubst == null ? null : Number(row.SubjectOrderSubst)
+      const specialTreatmentId = row.SpecialTreatmentId == null ? null : Number(row.SpecialTreatmentId)
+      const supProperty = row.SupProperty == null ? null : Number(row.SupProperty)
+      const resolution = classifyPlanLoadResolution({ substitute, subjectOrderSubst, specialTreatmentId, supProperty, subjectId: row.Subject_ID })
 
       return {
         Subject_ID: row.Subject_ID == null ? 0 : Number(row.Subject_ID),
@@ -165,12 +177,16 @@ export async function getSubjects(
         Hours_Per_Week: hoursPerWeek,
         hoursPerWeek,
         Component_ID: row.Component_ID == null ? undefined : Number(row.Component_ID),
-        substitute: row.Substitute == null ? null : Number(row.Substitute),
-        subjectOrderSubst: row.SubjectOrderSubst == null ? null : Number(row.SubjectOrderSubst),
-        specialTreatmentId: row.SpecialTreatmentId == null ? null : Number(row.SpecialTreatmentId),
-        requiresClarification: row.RequiresClarification === true || Number(row.RequiresClarification) === 1,
+        substitute,
+        subjectOrderSubst,
+        specialTreatmentId,
+        supProperty,
+        requiresClarification: resolution.requiresClarification,
         isVariableDiscipline: row.IsVariableDiscipline === true || Number(row.IsVariableDiscipline) === 1,
         replacementKind: normalizeReplacementKind(row.ReplacementKind),
+        resolutionState: resolution.state,
+        resolutionReason: resolution.reason,
+        isSchedulable: resolution.isSchedulable,
         Plan_ID: normalizedPlanId,
         Sub_Plan_ID: row.Sub_Plan_ID == null ? undefined : Number(row.Sub_Plan_ID),
         Sub_Plan_Num: row.Sub_Plan_Num == null ? undefined : Number(row.Sub_Plan_Num),

@@ -102,6 +102,7 @@ Components AS
         sno.FK_Bloc,
         sno.FK_Subject_Name,
         sno.Subst AS SubjectOrderSubst,
+        sno.Sup_Property AS SupProperty,
 
         b.Short_Name_Bloc,
         b.Name_Bloc,
@@ -131,7 +132,6 @@ Components AS
       AND ct.Beg_Act <= @YearEnter
       AND (ct.End_Act = 0 OR ct.End_Act >= @YearEnter)
       AND ISNULL(sp.IsExt, 0) <> 55
-      AND ISNULL(sno.Sup_Property, 0) <> 55
 ),
 ComponentRows AS
 (
@@ -149,6 +149,7 @@ ComponentRows AS
         c.Substitute,
         c.SubjectOrderSubst,
         c.Fk_Spec_Treat,
+        c.SupProperty,
 
         c.PrK_Sub_Plan,
         c.Sub_Plan_Num,
@@ -211,6 +212,7 @@ SELECT
     cr.Substitute AS Substitute,
     cr.SubjectOrderSubst AS SubjectOrderSubst,
     cr.Fk_Spec_Treat AS SpecialTreatmentId,
+    cr.SupProperty AS SupProperty,
     CONVERT(bit, CASE
         WHEN ISNULL(cr.Substitute, 0) IN (1, 2) THEN 1
         ELSE 0
@@ -222,6 +224,7 @@ SELECT
         ELSE 0
     END) AS IsVariableDiscipline,
     CASE
+        WHEN ISNULL(cr.SupProperty, 0) = 55 THEN 'TECHNICAL_PLACEHOLDER'
         WHEN cr.Substitute = 1 AND cr.Fk_Spec_Treat = 9 THEN 'MFK_CHOICE'
         WHEN cr.Substitute = 1 THEN 'STUDENT_CHOICE'
         WHEN cr.Substitute = 2 THEN 'FUNCTIONAL_REPLACEMENT'

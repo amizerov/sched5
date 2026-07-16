@@ -21,6 +21,7 @@ function load(overrides: Partial<PlanFlowLoadCandidate> = {}): PlanFlowLoadCandi
     coveredHours: 0, requiredHours: 36, remainingHours: 36, coverageStatus: 'uncovered',
     linkedSeriesIds: [],
     prepodId: 1, prepodName: 'Иванов', replacementKind: 'NONE', specialTreatmentId: 1,
+    resolutionState: 'schedulable', resolutionReason: null,
     isSchedulable: true, notSchedulableReason: null,
     ...overrides
   }
@@ -78,6 +79,15 @@ test('keeps replacement kinds in separate clusters', () => {
     load({ subPlanId: 2, replacementKind: 'STUDENT_CHOICE' })
   ])
   assert.equal(clusters.length, 2)
+})
+
+test('excludes a load requiring clarification from creatable clusters', () => {
+  const clusters = buildPlanFlowClusters([
+    load(),
+    load({ subPlanId: 2, isSchedulable: false, resolutionState: 'student_choice', resolutionReason: 'Требуется выбрать конкретную дисциплину', coverageStatus: 'not_applicable' })
+  ])
+  assert.equal(clusters.length, 1)
+  assert.equal(clusters[0].loads.length, 1)
 })
 
 test('does not use the small-flow threshold as a compatibility restriction', () => {

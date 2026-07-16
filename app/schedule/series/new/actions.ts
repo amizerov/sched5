@@ -9,6 +9,7 @@ import type { CommonSeriesPlanLoadInput } from '@/lib/plan-flow-types'
 import { readFile } from 'fs/promises';
 import sql from 'mssql';
 import path from 'path';
+import { classifyPlanLoadResolution, getPlanLoadCreationError } from '@/lib/plan-load-resolution'
 
 let getTermDatesSql: string | null = null
 let checkCompTermVariableDisciplineSql: string | null = null
@@ -171,13 +172,13 @@ async function validateSeriesComponentForCreation(seriesData: SeriesData): Promi
   const row = result.recordset?.[0]
   if (!row) return 'Не удалось проверить компоненту учебного плана.'
 
-  const requiresClarification = row.RequiresClarification === true || Number(row.RequiresClarification) === 1
-  const isVariableDiscipline = row.IsVariableDiscipline === true || Number(row.IsVariableDiscipline) === 1
-  if (requiresClarification || isVariableDiscipline) {
-    return 'Нельзя создать серию для компоненты, которая требует уточнения. В рабочем плане должна быть указана конкретная дисциплина.'
-  }
-
-  return null
+  return getPlanLoadCreationError(classifyPlanLoadResolution({
+    substitute: row.Substitute == null ? null : Number(row.Substitute),
+    specialTreatmentId: row.SpecialTreatmentId == null ? null : Number(row.SpecialTreatmentId),
+    subjectOrderSubst: row.SubjectOrderSubst == null ? null : Number(row.SubjectOrderSubst),
+    supProperty: row.SupProperty == null ? null : Number(row.SupProperty),
+    subjectId: row.SubjectId == null ? null : Number(row.SubjectId)
+  }))
 }
 
 export interface SeriesLesson {

@@ -208,6 +208,7 @@ function getPlanLoadTotalHours(item: PlanLoadSummary): number {
 }
 
 function getPlannedLoadCoverage(item: PlannedLoadWithSeriesItem): string {
+  if (!item.isSchedulable || item.coverageStatus === 'not_applicable') return '—'
   if (item.seriesCount <= 0) return '—'
   if (item.coveragePercent == null) return 'не рассчитано'
 
@@ -219,7 +220,8 @@ const replacementLabels: Record<Exclude<PlannedLoadWithSeriesItem['replacementKi
   MFK_CHOICE: 'МФК · выбор студента',
   STUDENT_CHOICE: 'Выбор конкретной дисциплины',
   FUNCTIONAL_REPLACEMENT: 'Определяется по траектории',
-  REPLACEMENT: 'Заменяемая дисциплина'
+  REPLACEMENT: 'Требуется замена',
+  TECHNICAL_PLACEHOLDER: 'Техническая компонента'
 }
 
 function replacementCreateHint(item: PlannedLoadWithSeriesItem): string {
@@ -229,7 +231,7 @@ function replacementCreateHint(item: PlannedLoadWithSeriesItem): string {
 }
 
 function isClarificationRequired(item: PlannedLoadWithSeriesItem): boolean {
-  return item.requiresClarification || item.isVariableDiscipline || item.replacementKind !== 'NONE'
+  return !item.isSchedulable
 }
 
 const studentHoursFormatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
@@ -251,6 +253,7 @@ interface PlanLoadSummary {
   hours: number
   weeksCount: number | null
   totalHours: number | null
+  isSchedulable: boolean
 }
 
 interface LoadTeacherSelection {
@@ -673,17 +676,19 @@ export default function SeriesList() {
     return map
   }, new Map<string, number>())
 
-  const totalPlanHours = planLoads.reduce((sum, item) => sum + getPlanLoadTotalHours(item), 0)
-  const totalActualHours = planLoads.reduce((sum, item) => {
+  const schedulablePlanLoads = planLoads.filter((item) => item.isSchedulable)
+  const schedulablePlannedLoads = plannedLoads.filter((item) => item.isSchedulable)
+  const totalPlanHours = schedulablePlanLoads.reduce((sum, item) => sum + getPlanLoadTotalHours(item), 0)
+  const totalActualHours = schedulablePlanLoads.reduce((sum, item) => {
     const key = makePlanLoadKey(item.subjectId, item.subjectName, item.classTypeId)
     const actual = seriesActualByPlanKey.get(key) ?? 0
     return sum + Math.min(getPlanLoadTotalHours(item), actual)
   }, 0)
-  const coveredPlanItems = plannedLoads.reduce((sum, item) => {
+  const coveredPlanItems = schedulablePlannedLoads.reduce((sum, item) => {
     const coveredStudentHours = Number(item.coveredStudentHours)
     return sum + (Number.isFinite(coveredStudentHours) && coveredStudentHours > 0 ? 1 : 0)
   }, 0)
-  const coverageSummary = summarizeLoadCoverage(plannedLoads)
+  const coverageSummary = summarizeLoadCoverage(schedulablePlannedLoads)
   const totalPlannedStudentHours = coverageSummary.plannedStudentHours
   const totalCoveredStudentHours = coverageSummary.coveredStudentHours
   const fillPercent = coverageSummary.coveragePercent
@@ -695,7 +700,7 @@ export default function SeriesList() {
         ? 'нет данных по плану'
         : `${fillPercent}%`
   const coverageTooltip = !isPageLoading && fillPercent != null
-    ? `${formatStudentHours(totalCoveredStudentHours)} из ${formatStudentHours(totalPlannedStudentHours)} студенто-часов · плановый объём: ${formatHours(totalActualHours)} / ${formatHours(totalPlanHours)} ч · позиций: ${coveredPlanItems}/${plannedLoads.length} · серий: ${series.length}`
+    ? `${formatStudentHours(totalCoveredStudentHours)} из ${formatStudentHours(totalPlannedStudentHours)} студенто-часов · плановый объём: ${formatHours(totalActualHours)} / ${formatHours(totalPlanHours)} ч · позиций: ${coveredPlanItems}/${schedulablePlannedLoads.length} · серий: ${series.length}`
     : isPageLoading
       ? 'Расчёт покрытия нагрузки выполняется'
       : 'Нет данных для расчёта покрытия нагрузки'
@@ -1119,7 +1124,7 @@ export default function SeriesList() {
                               ) : null}
                               {isClarificationRequired(item) ? (
                                 <span className="inline-flex shrink-0 rounded-full bg-[#eaf3fb] px-2 py-0.5 font-medium text-[#2f6f9f]">
-                                  Требует уточнения{item.replacementKind !== 'NONE' ? ` · ${replacementLabels[item.replacementKind]}` : ''}
+                                  {item.replacementKind !== 'NONE' ? replacementLabels[item.replacementKind] : 'Не планируется'}
                                 </span>
                               ) : null}
                             </div>
@@ -1164,14 +1169,14 @@ export default function SeriesList() {
                         <div className="leading-5 text-[#475569]">{item.weeksCount ?? '—'} нед</div>
                       </td>
                       <td className="px-4 py-4 text-sm font-semibold text-[#020817]">
-                        {item.sharedSeriesId ? 1 : item.seriesCount}
+                        {item.isSchedulable ? (item.sharedSeriesId ? 1 : item.seriesCount) : '—'}
                       </td>
                       <td className="px-4 py-4 text-sm text-[#020817]">{coverage}</td>
                       {showLoadActionColumn ? (
                         <td className="w-px whitespace-nowrap px-2 py-4 text-sm text-[#020817]">
                           {isClarificationRequired(item) ? (
                             <div className="max-w-40 whitespace-normal text-right text-xs leading-5 text-[#64748b]">
-                              {replacementCreateHint(item)}
+                              {item.resolutionReason ?? replacementCreateHint(item)}
                             </div>
                           ) : item.sharedSeriesId || (isFullyCovered && item.seriesCount > 0) ? null : (
                             <div className="flex justify-end">

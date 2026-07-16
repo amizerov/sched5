@@ -1332,7 +1332,7 @@ async function executeAutoScheduleV1(input: AutoScheduleV1Input): Promise<AutoSc
       continue
     }
 
-    if (load.requiresClarification || load.isVariableDiscipline || load.replacementKind !== 'NONE') {
+    if (!load.isSchedulable) {
       skippedUnsupported.push(skipped(load, 'Обобщённая, заменяемая или выбираемая дисциплина'))
       continue
     }

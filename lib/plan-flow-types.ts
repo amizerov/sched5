@@ -1,6 +1,8 @@
 export type PlanLoadKind = 'lecture' | 'seminar' | 'laboratory' | 'practice'
 
-export type PlanFlowCoverageStatus = 'uncovered' | 'partial' | 'covered'
+import type { PlanLoadResolutionState } from './plan-load-resolution'
+
+export type PlanFlowCoverageStatus = 'uncovered' | 'partial' | 'covered' | 'not_applicable'
 
 export type PlanFlowLoadCandidate = {
   nfirm: number
@@ -39,6 +41,8 @@ export type PlanFlowLoadCandidate = {
   prepodId: number | null
   prepodName: string | null
   replacementKind: string
+  resolutionState: PlanLoadResolutionState
+  resolutionReason: string | null
   specialTreatmentId: number | null
   isSchedulable: boolean
   notSchedulableReason: string | null

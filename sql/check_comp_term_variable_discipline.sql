@@ -5,6 +5,8 @@ SELECT TOP (1)
     ct.Substitute AS Substitute,
     sno.Subst AS SubjectOrderSubst,
     ct.Fk_Spec_Treat AS SpecialTreatmentId,
+    sno.Sup_Property AS SupProperty,
+    sno.FK_Subject_Name AS SubjectId,
     CONVERT(bit, CASE
         WHEN ISNULL(ct.Substitute, 0) IN (1, 2) THEN 1
         ELSE 0
@@ -16,6 +18,7 @@ SELECT TOP (1)
         ELSE 0
     END) AS IsVariableDiscipline,
     CASE
+        WHEN ISNULL(sno.Sup_Property, 0) = 55 THEN 'TECHNICAL_PLACEHOLDER'
         WHEN ct.Substitute = 1 AND ct.Fk_Spec_Treat = 9 THEN 'MFK_CHOICE'
         WHEN ct.Substitute = 1 THEN 'STUDENT_CHOICE'
         WHEN ct.Substitute = 2 THEN 'FUNCTIONAL_REPLACEMENT'

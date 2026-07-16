@@ -6,6 +6,7 @@ import sql from 'mssql'
 import { getDbPool, getMsuSchedDbPool } from './db'
 import { calculateStudentHourCoverage } from './loadCoverage'
 import { buildExactFlowCompatibilityKey, buildPlanFlowClusters } from './plan-flows'
+import { classifyPlanLoadResolution, resolutionStateToReplacementKind } from './plan-load-resolution'
 import type {
   PlanFlowExistingSeries,
   PlanFlowLoadCandidate,
@@ -191,7 +192,16 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       ? Math.min(requiredHours, coveredStudentHours / targetStudentCount)
       : 0
     const remainingHours = Math.max(0, requiredHours - coveredHours)
-    const coverageStatus = coveredStudentHours == null || coveredStudentHours <= 0
+    const resolution = classifyPlanLoadResolution({
+      substitute: row.substitute == null ? null : Number(row.substitute),
+      specialTreatmentId: row.special_treatment_id == null ? null : Number(row.special_treatment_id),
+      subjectOrderSubst: row.subject_order_subst == null ? null : Number(row.subject_order_subst),
+      supProperty: row.sup_property == null ? null : Number(row.sup_property),
+      subjectId
+    })
+    const coverageStatus = !resolution.isSchedulable
+      ? 'not_applicable'
+      : coveredStudentHours == null || coveredStudentHours <= 0
       ? 'uncovered'
       : plannedStudentHours != null && coveredStudentHours >= plannedStudentHours
         ? 'covered'
@@ -203,7 +213,9 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       ? { audience: linkedAudience, ambiguous: false }
       : chooseAudience(audienceBuckets, subPlanId, subjectId)
     const prepod = prepodsByLoadKey.get(makeLoadKey(compTermId, classTypeId))
-    const replacementKind = String(row.replacement_kind ?? 'NONE')
+    const replacementKind = Number(row.substitute) === 1 && Number(row.special_treatment_id) === 9
+      ? 'MFK_CHOICE'
+      : resolutionStateToReplacementKind(resolution.state)
     const subPlanNum = row.sub_plan_num == null ? null : Number(row.sub_plan_num)
     const groupKeys = Array.from(groupKeysBySubPlanId.get(subPlanId) ?? [])
     const groupStudentIds = Array.from(new Set(
@@ -213,7 +225,7 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
     ))
 
     let notSchedulableReason: string | null = null
-    if (replacementKind !== 'NONE') notSchedulableReason = 'Компонента требует конкретизации или является заменяемой'
+    if (!resolution.isSchedulable) notSchedulableReason = resolution.reason
     else if (coverageStatus === 'covered') notSchedulableReason = 'Нагрузка уже покрыта'
     else if (coverageStatus === 'uncovered' && linkedSeriesIds.size > 0) notSchedulableReason = 'Нагрузка уже связана с серией. Завершите размещение этой серии.'
     else if (selected.ambiguous) notSchedulableReason = 'Для подплана найдено несколько составов. Требуется выбрать один в плановых нагрузках.'
@@ -249,9 +261,9 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       groupKeys,
       groupStudentIds,
       targetStudentCount,
-      plannedStudentHours,
-      coveredStudentHours,
-      coveragePercent,
+      plannedStudentHours: resolution.isSchedulable ? plannedStudentHours : null,
+      coveredStudentHours: resolution.isSchedulable ? coveredStudentHours : null,
+      coveragePercent: resolution.isSchedulable ? coveragePercent : null,
       coveredHours,
       requiredHours,
       remainingHours,
@@ -260,6 +272,8 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       prepodId: positiveInt(prepod?.prepod_id),
       prepodName: prepod?.prepod_name == null ? null : String(prepod.prepod_name).trim() || null,
       replacementKind,
+      resolutionState: resolution.state,
+      resolutionReason: resolution.reason,
       specialTreatmentId: positiveInt(row.special_treatment_id),
       isSchedulable: notSchedulableReason == null,
       notSchedulableReason
