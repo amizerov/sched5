@@ -5,6 +5,8 @@ import { getSeriesAudienceSelections, syncSeriesAudiences } from '@/lib/audience
 import { resolveRoomLabelById } from '@/lib/rooms'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata'
 import type { AudienceSummary } from '@/lib/audienceTypes'
+import type { CommonSeriesPlanLoadInput } from '@/lib/plan-flow-types'
+import { deleteSeriesPlanLoadLinks, upsertSeriesPlanLoadLink } from '@/lib/seriesPlanLoads'
 import type { LessonRecord } from '../components/LessonsTable'
 import { ensureTeacherRefs, enrichTemplateSlotsWithResolvedRooms, syncSeriesTemplate, type SeriesTemplateSlot, type SeriesWeekParity } from '../new/actions'
 import sql from 'mssql'
@@ -53,6 +55,7 @@ export interface SeriesEditorData {
     startWeek?: number | null
     skipWeeks?: number | null
     weekParity?: SeriesWeekParity | null
+    planLoads?: CommonSeriesPlanLoadInput[]
   }
   lessons: LessonRecord[]
   templateSlots?: SeriesTemplateSlot[]
@@ -1022,6 +1025,26 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         teacherIds: lessonTeacherIds
       }
     })
+
+    if (data.series.planLoads) {
+      await deleteSeriesPlanLoadLinks(tx, idNum)
+      for (const planLoad of data.series.planLoads) {
+        await upsertSeriesPlanLoadLink(tx, {
+          seriesId: idNum,
+          facultyId: planLoad.nfirm,
+          educPlanId: Number(data.series.educPlanId),
+          subPlanId: planLoad.subPlanId,
+          compTermId: planLoad.compTermId,
+          subjectId: planLoad.subjectId,
+          classTypeId: planLoad.classTypeId,
+          yearEnter: planLoad.yearEnter,
+          numTerm: planLoad.numTerm,
+          hoursPerWeek: planLoad.hoursPerWeek,
+          weeksCount: planLoad.weeksCount,
+          audienceId: planLoad.audienceId
+        })
+      }
+    }
 
     for (const lesson of lessonsPayload) {
       const start = new Date(lesson.startDt)

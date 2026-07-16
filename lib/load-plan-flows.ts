@@ -1,0 +1,289 @@
+import 'server-only'
+
+import { readFileSync } from 'fs'
+import path from 'path'
+import sql from 'mssql'
+import { getDbPool, getMsuSchedDbPool } from './db'
+import { calculateStudentHourCoverage } from './loadCoverage'
+import { buildExactFlowCompatibilityKey, buildPlanFlowClusters } from './plan-flows'
+import type {
+  PlanFlowExistingSeries,
+  PlanFlowLoadCandidate,
+  PlanFlowsPageData,
+  PlanLoadKind
+} from './plan-flow-types'
+
+type LoadPlanFlowsInput = {
+  timetableId: number
+  timetableName: string
+  facultyId: number
+  facultyName: string | null
+  educPlanId: number
+  academicYearStart: number
+  kurs: number
+  semestr: number
+}
+
+type AudienceBucket = {
+  id: number
+  name: string
+  subPlanId: number
+  subjectId: number | null
+  studentIds: Set<number>
+}
+
+const fetchLoadsSql = readFileSync(path.join(process.cwd(), 'sql', 'fetch_plan_flow_loads.sql'), 'utf8')
+const fetchRuntimeSql = readFileSync(path.join(process.cwd(), 'sql', 'fetch_plan_flow_runtime.sql'), 'utf8')
+
+function positiveInt(value: unknown): number | null {
+  const numeric = Number(value)
+  return Number.isFinite(numeric) && numeric > 0 ? Math.trunc(numeric) : null
+}
+
+function valueNumber(value: unknown): number {
+  const numeric = Number(value)
+  return Number.isFinite(numeric) ? numeric : 0
+}
+
+function chooseAudience(
+  buckets: AudienceBucket[],
+  subPlanId: number,
+  subjectId: number
+): { audience: AudienceBucket | null; ambiguous: boolean } {
+  const scoped = buckets.filter((bucket) => bucket.subPlanId === subPlanId)
+  const exact = scoped.filter((bucket) => bucket.subjectId === subjectId)
+  if (exact.length === 1) return { audience: exact[0], ambiguous: false }
+  if (exact.length > 1) return { audience: null, ambiguous: true }
+
+  const generic = scoped.filter((bucket) => bucket.subjectId == null)
+  if (generic.length === 1) return { audience: generic[0], ambiguous: false }
+  if (generic.length > 1) return { audience: null, ambiguous: true }
+  if (scoped.length === 1) return { audience: scoped[0], ambiguous: false }
+  return { audience: null, ambiguous: scoped.length > 1 }
+}
+
+function makeLoadKey(compTermId: number, classTypeId: number): string {
+  return `${compTermId}|${classTypeId}`
+}
+
+export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlowsPageData> {
+  const totalStartedAt = performance.now()
+  const yearEnter = input.academicYearStart - input.kurs + 1
+  const numTerm = (input.kurs - 1) * 2 + input.semestr
+
+  const loadsStartedAt = performance.now()
+  const mainPool = await getDbPool()
+  const rawLoadsResult = await mainPool.request()
+    .input('nfirm', sql.Int, input.facultyId)
+    .input('educ_plan_id', sql.Int, input.educPlanId)
+    .input('year_enter', sql.Int, yearEnter)
+    .input('num_term', sql.Int, numTerm)
+    .query(fetchLoadsSql)
+  if (process.env.NODE_ENV === 'development') {
+    console.log(`[plan-flows] load loads: ${(performance.now() - loadsStartedAt).toFixed(1)} ms`)
+  }
+
+  const runtimeStartedAt = performance.now()
+  const detailsPool = await getMsuSchedDbPool()
+  const runtime = await detailsPool.request()
+    .input('nfirm', sql.Int, input.facultyId)
+    .input('timetable_id', sql.Int, input.timetableId)
+    .input('educ_plan_id', sql.Int, input.educPlanId)
+    .input('year_enter', sql.Int, yearEnter)
+    .input('num_term', sql.Int, numTerm)
+    .input('academic_year_start', sql.Int, input.academicYearStart)
+    .input('kurs', sql.Int, input.kurs)
+    .query(fetchRuntimeSql)
+
+  const recordsets = (runtime.recordsets ?? []) as any[]
+  const audienceRows = (recordsets[0] ?? []) as any[]
+  const linkRows = (recordsets[1] ?? []) as any[]
+  const prepodRows = (recordsets[2] ?? []) as any[]
+  const existingSeriesRows = (recordsets[3] ?? []) as any[]
+  if (process.env.NODE_ENV === 'development') {
+    console.log(`[plan-flows] load audiences: ${(performance.now() - runtimeStartedAt).toFixed(1)} ms`)
+  }
+
+  const audiencesById = new Map<number, AudienceBucket>()
+  for (const row of audienceRows) {
+    const audienceId = positiveInt(row.audience_id)
+    const subPlanId = positiveInt(row.subplan_id)
+    if (!audienceId || !subPlanId) continue
+    const bucket = audiencesById.get(audienceId) ?? {
+      id: audienceId,
+      name: String(row.audience_name ?? '').trim() || `Состав #${audienceId}`,
+      subPlanId,
+      subjectId: positiveInt(row.subject_id),
+      studentIds: new Set<number>()
+    }
+    const studentId = positiveInt(row.student_id)
+    if (studentId) bucket.studentIds.add(studentId)
+    audiencesById.set(audienceId, bucket)
+  }
+  const audienceBuckets = Array.from(audiencesById.values())
+
+  const linksByLoadKey = new Map<string, any[]>()
+  for (const row of linkRows) {
+    const key = makeLoadKey(Number(row.comp_term_id), Number(row.class_type_id))
+    const rows = linksByLoadKey.get(key) ?? []
+    rows.push(row)
+    linksByLoadKey.set(key, rows)
+  }
+  const prepodsByLoadKey = new Map<string, any>()
+  for (const row of prepodRows) {
+    prepodsByLoadKey.set(makeLoadKey(Number(row.comp_term_id), Number(row.class_type_id)), row)
+  }
+
+  const coverageStartedAt = performance.now()
+  const loads: PlanFlowLoadCandidate[] = (rawLoadsResult.recordset ?? []).map((row: any) => {
+    const compTermId = Number(row.comp_term_id)
+    const classTypeId = Number(row.class_type_id)
+    const subPlanId = Number(row.sub_plan_id)
+    const subjectId = Number(row.subject_id)
+    const hoursPerWeek = valueNumber(row.hours_per_week)
+    const weeksCount = Math.trunc(valueNumber(row.weeks_count))
+    const requiredHours = hoursPerWeek * weeksCount
+    const targetStudentCount = Math.max(0, Math.trunc(valueNumber(row.target_student_count)))
+    const existingLinks = linksByLoadKey.get(makeLoadKey(compTermId, classTypeId)) ?? []
+    const linkedSeriesIds = new Set<number>()
+    const seriesCoverage = new Map<number, { actualHours: number; studentIds: Set<number> }>()
+    for (const link of existingLinks) {
+      const seriesId = positiveInt(link.series_id)
+      if (!seriesId) continue
+      linkedSeriesIds.add(seriesId)
+      const coverage = seriesCoverage.get(seriesId) ?? {
+        actualHours: Math.min(requiredHours, Math.max(0, valueNumber(link.actual_hours))),
+        studentIds: new Set<number>()
+      }
+      const studentId = positiveInt(link.student_id)
+      if (studentId) coverage.studentIds.add(studentId)
+      seriesCoverage.set(seriesId, coverage)
+    }
+    const { plannedStudentHours, coveredStudentHours, coveragePercent } = calculateStudentHourCoverage({
+      requiredHours,
+      targetStudentCount,
+      series: seriesCoverage.values()
+    })
+    const coveredHours = targetStudentCount > 0 && coveredStudentHours != null
+      ? Math.min(requiredHours, coveredStudentHours / targetStudentCount)
+      : 0
+    const remainingHours = Math.max(0, requiredHours - coveredHours)
+    const coverageStatus = coveredStudentHours == null || coveredStudentHours <= 0
+      ? 'uncovered'
+      : plannedStudentHours != null && coveredStudentHours >= plannedStudentHours
+        ? 'covered'
+        : 'partial'
+
+    const linkedAudienceId = existingLinks.map((link) => positiveInt(link.audience_id)).find(Boolean) ?? null
+    const linkedAudience = linkedAudienceId ? audiencesById.get(linkedAudienceId) ?? null : null
+    const selected = linkedAudience
+      ? { audience: linkedAudience, ambiguous: false }
+      : chooseAudience(audienceBuckets, subPlanId, subjectId)
+    const prepod = prepodsByLoadKey.get(makeLoadKey(compTermId, classTypeId))
+    const replacementKind = String(row.replacement_kind ?? 'NONE')
+
+    let notSchedulableReason: string | null = null
+    if (replacementKind !== 'NONE') notSchedulableReason = 'Компонента требует конкретизации или является заменяемой'
+    else if (coverageStatus === 'partial') notSchedulableReason = 'Нагрузка уже покрыта частично. Требуется ручная проверка.'
+    else if (coverageStatus === 'covered') notSchedulableReason = 'Нагрузка уже покрыта'
+    else if (linkedSeriesIds.size > 0) notSchedulableReason = 'Нагрузка уже связана с серией. Завершите размещение этой серии.'
+    else if (selected.ambiguous) notSchedulableReason = 'Для подплана найдено несколько составов. Требуется выбрать один в плановых нагрузках.'
+    else if (!selected.audience) notSchedulableReason = 'Состав не выбран'
+
+    if (!notSchedulableReason && selected.audience && selected.audience.studentIds.size === 0) {
+      notSchedulableReason = 'В составе нет участников'
+    }
+
+    return {
+      nfirm: input.facultyId,
+      timetableId: input.timetableId,
+      educPlanId: input.educPlanId,
+      subPlanId,
+      subPlanName: String(row.sub_plan_name ?? '').trim(),
+      subPlanNum: row.sub_plan_num == null ? null : Number(row.sub_plan_num),
+      compTermId,
+      codOrderId: Number(row.cod_order_id),
+      subjectId,
+      subjectName: String(row.subject_name ?? '').trim(),
+      classTypeId,
+      classTypeName: String(row.class_type_name ?? '').trim(),
+      kind: String(row.load_kind) as PlanLoadKind,
+      yearEnter,
+      numTerm,
+      hoursPerWeek,
+      weeksCount,
+      totalHours: requiredHours,
+      audienceId: selected.audience?.id ?? null,
+      audienceName: selected.audience?.name ?? null,
+      studentCount: selected.audience?.studentIds.size ?? 0,
+      studentIds: selected.audience ? Array.from(selected.audience.studentIds) : [],
+      targetStudentCount,
+      plannedStudentHours,
+      coveredStudentHours,
+      coveragePercent,
+      coveredHours,
+      requiredHours,
+      remainingHours,
+      coverageStatus,
+      linkedSeriesIds: Array.from(linkedSeriesIds),
+      prepodId: positiveInt(prepod?.prepod_id),
+      prepodName: prepod?.prepod_name == null ? null : String(prepod.prepod_name).trim() || null,
+      replacementKind,
+      specialTreatmentId: positiveInt(row.special_treatment_id),
+      isSchedulable: notSchedulableReason == null,
+      notSchedulableReason
+    }
+  })
+  if (process.env.NODE_ENV === 'development') {
+    console.log(`[plan-flows] load coverage: ${(performance.now() - coverageStartedAt).toFixed(1)} ms`)
+  }
+
+  const clusterStartedAt = performance.now()
+  const existingSeriesByKey = new Map<string, PlanFlowExistingSeries[]>()
+  for (const row of existingSeriesRows) {
+    for (const load of loads) {
+      if (
+        Number(row.subject_id) !== load.subjectId
+        || Number(row.class_type_id) !== load.classTypeId
+        || valueNumber(row.hours_per_week) !== load.hoursPerWeek
+        || Number(row.weeks_count) !== load.weeksCount
+      ) continue
+      const key = buildExactFlowCompatibilityKey(load)
+      const items = existingSeriesByKey.get(key) ?? []
+      const seriesId = Number(row.series_id)
+      if (items.some((item) => item.id === seriesId)) continue
+      items.push({
+        id: seriesId,
+        name: String(row.series_name ?? '').trim(),
+        teacherName: row.prepod_name == null ? null : String(row.prepod_name).trim() || null,
+        studentCount: Math.max(0, Number(row.student_count) || 0),
+        audienceNames: String(row.audience_names ?? '').split(',').map((name) => name.trim()).filter(Boolean)
+      })
+      existingSeriesByKey.set(key, items)
+    }
+  }
+  const clusters = buildPlanFlowClusters(loads, existingSeriesByKey)
+  if (process.env.NODE_ENV === 'development') {
+    console.log(`[plan-flows] build clusters: ${(performance.now() - clusterStartedAt).toFixed(1)} ms`)
+    console.log(`[plan-flows] total: ${(performance.now() - totalStartedAt).toFixed(1)} ms`, {
+      loadCount: loads.length,
+      clusterCount: clusters.length
+    })
+  }
+
+  return {
+    timetableId: input.timetableId,
+    timetableName: input.timetableName,
+    facultyId: input.facultyId,
+    facultyName: input.facultyName,
+    educPlanId: input.educPlanId,
+    educPlanName: String(rawLoadsResult.recordset?.[0]?.educ_plan_name ?? `План ID ${input.educPlanId}`).trim(),
+    academicYearStart: input.academicYearStart,
+    kurs: input.kurs,
+    semestr: input.semestr,
+    yearEnter,
+    numTerm,
+    clusters,
+    loadCount: loads.length
+  }
+}

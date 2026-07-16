@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { ChevronDown, ChevronRight } from 'lucide-react'
 import { fetchEducPlanDictionaries, fetchSchedulableSubplans, type EducPlanDictionaryOption, type SubPlanRow } from '@/app/educplans/actions'
 import { loadFacultyFromSession } from '@/lib/facultySession'
 import { useSeriesContext } from '@/app/schedule/SeriesContext'
@@ -265,26 +266,28 @@ export function EducPlansTable(props: {
 		: null
 	const activePlanForLegacyBlock = false ? currentActivePlan : null
 
-	const goToSeriesList = (plan?: EducPlanListRow, subplan?: SubPlanRow | null) => {
-		if (props.timetableId == null) return
+	const setPlanNavigationContext = (plan: EducPlanListRow, subplan: SubPlanRow | null) => {
+		if (props.timetableId == null) return false
+
 		const faculty = loadFacultyFromSession()
-		const typeBusinessName = plan?.typeName ?? plan?.typeShortName ?? null
-		const formEducName = plan?.formName ?? plan?.formShortName ?? null
+		const typeBusinessName = plan.typeName ?? plan.typeShortName ?? null
+		const formEducName = plan.formName ?? plan.formShortName ?? null
 		const subPlanNumber = subplan?.subPlanNumber ?? null
 		const studentCount = String(subPlanNumber ?? '').trim() === '0'
-			? plan?.activeStudentsCnt ?? subplan?.activeStudents ?? null
-			: subplan?.activeStudents ?? null
+			? plan.activeStudentsCnt ?? subplan?.activeStudents ?? null
+			: subplan?.activeStudents ?? plan.activeStudentsCnt ?? null
+
 		setSeriesContext({
 			faculty,
 			academicYearStart: props.academicYearStart,
 			semestr: props.semestr,
 			kurs: props.kurs,
-			formEducId: plan?.formId ?? null,
+			formEducId: plan.formId ?? null,
 			formEducName,
-			typeBusinessId: plan?.typeId ?? null,
+			typeBusinessId: plan.typeId ?? null,
 			typeBusinessName,
-			educPlanId: plan?.id ?? null,
-			educPlanName: plan?.name ?? null,
+			educPlanId: plan.id,
+			educPlanName: plan.name,
 			subPlanId: subplan?.subPlanId ?? null,
 			subPlanName: subplan?.subPlanName ?? null,
 			subPlanNumber,
@@ -293,9 +296,28 @@ export function EducPlansTable(props: {
 			subjectName: null,
 			lessonTypeId: null,
 			lessonTypeName: null,
+			compTermId: null,
+			hoursPerWeek: null,
+			weeksCount: null,
+			totalHours: null,
+			defaultPrepodId: null,
+			defaultPrepodName: null,
+			defaultPrepodLoadKey: null,
 			timetableId: props.timetableId,
 			timetableName: props.timetableName ?? null
 		})
+
+		return true
+	}
+
+	const goToPlanLoads = (plan: EducPlanListRow) => {
+		if (!setPlanNavigationContext(plan, null) || props.timetableId == null) return
+
+		router.push(`/schedule/timetable/${props.timetableId}/flows`)
+	}
+
+	const goToSeriesList = (plan: EducPlanListRow, subplan: SubPlanRow | null) => {
+		if (!setPlanNavigationContext(plan, subplan)) return
 		router.push('/schedule/series')
 	}
 
@@ -345,6 +367,18 @@ export function EducPlansTable(props: {
 			.finally(() => setIsSubplansLoading(false))
 	}
 
+	const togglePlanSubplans = (plan: EducPlanListRow) => {
+		if (currentActivePlan?.id === plan.id) {
+			setActivePlan(null)
+			setSubplans([])
+			setCoverageBySubplanId(new Map())
+			setSubplansError('')
+			return
+		}
+
+		loadPlanSubplans(plan)
+	}
+
 	const handleSubplanClick = (plan: EducPlanListRow, subplan: SubPlanRow) => {
 		if (subplan.canSchedule === false) return
 		goToSeriesList(plan, subplan)
@@ -356,9 +390,11 @@ export function EducPlansTable(props: {
 	}, [props.academicYearStart, props.kurs, props.semestr])
 
 	return (
-		<div className="mt-6">
+		<div>
 			<div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-				<h2 className="text-lg font-semibold text-black">Учебные планы</h2>
+				<div>
+					<h2 className="text-lg font-semibold text-black">Учебные планы</h2>
+				</div>
 				<div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center">
 					<div className="flex items-center gap-2">
 						<div className="text-sm font-semibold text-[#475569]">Курс:</div>
@@ -420,6 +456,7 @@ export function EducPlansTable(props: {
 				<table className="w-full">
 					<thead className="border-b border-[#e2e8f0] bg-[#f8fafc]">
 						<tr>
+							<th className="w-12 px-2 py-3" aria-label="Подпланы" />
 							<th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Название учебного плана</th>
 							<th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Уровень</th>
 							<th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Форма</th>
@@ -430,13 +467,13 @@ export function EducPlansTable(props: {
 					<tbody className="divide-y divide-[#e2e8f0]">
 						{isPlansLoading ? (
 							<tr>
-								<td className="px-4 py-6 text-sm text-[#64748b]" colSpan={5}>
+								<td className="px-4 py-6 text-sm text-[#64748b]" colSpan={6}>
 									Загрузка…
 								</td>
 							</tr>
 						) : plans.length === 0 ? (
 							<tr>
-								<td className="px-4 py-4 text-sm text-[#64748b]" colSpan={5}>
+								<td className="px-4 py-4 text-sm text-[#64748b]" colSpan={6}>
 									{props.nFirm && props.academicYearStart ? 'Нет учебных планов для выбранного периода.' : 'Выберите корректный учебный год.'}
 								</td>
 							</tr>
@@ -452,10 +489,36 @@ export function EducPlansTable(props: {
 												props.onSelectEducPlanId?.(p.id)
 												return
 											}
-											loadPlanSubplans(p)
+											goToPlanLoads(p)
 										}}
-										title={mode === 'select' ? 'Выбрать учебный план' : 'Показать подпланы и серии'}
+										onKeyDown={(event) => {
+											if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
+											event.preventDefault()
+											if (mode === 'select') props.onSelectEducPlanId?.(p.id)
+											else goToPlanLoads(p)
+										}}
+										tabIndex={0}
+										role={mode === 'select' ? 'button' : 'link'}
+										title={mode === 'select' ? 'Выбрать учебный план' : 'Открыть плановые нагрузки всего учебного плана'}
 									>
+										<td className="w-12 px-2 py-3 text-center">
+											{mode === 'series' ? (
+												<button
+													type="button"
+													onClick={(event) => {
+														event.stopPropagation()
+														togglePlanSubplans(p)
+													}}
+													onKeyDown={(event) => event.stopPropagation()}
+													aria-expanded={currentActivePlan?.id === p.id}
+													aria-label={currentActivePlan?.id === p.id ? 'Скрыть подпланы' : 'Показать подпланы'}
+													title={currentActivePlan?.id === p.id ? 'Скрыть подпланы' : 'Показать подпланы'}
+													className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[#315f85] transition-colors hover:bg-[#e6f2fb] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]"
+												>
+													{currentActivePlan?.id === p.id ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
+												</button>
+											) : null}
+										</td>
 										<td className="px-4 py-3">
 											<div className="text-sm font-semibold text-[#020817]">{p.name}</div>
 											<div className="text-xs text-[#64748b]">ID: {p.id}</div>
@@ -475,7 +538,7 @@ export function EducPlansTable(props: {
 									</tr>
 									{mode === 'series' && currentActivePlan?.id === p.id ? (
 										<tr className="bg-white">
-											<td className="px-4 pb-4 pt-0" colSpan={5}>
+											<td className="px-4 pb-4 pt-0" colSpan={6}>
 												<div className="bg-white">
 													{isSubplansLoading ? (
 														<div className="py-6 text-center">
@@ -487,13 +550,7 @@ export function EducPlansTable(props: {
 													) : subplans.length === 0 ? (
 														<div className="rounded-lg border border-dashed border-[#cbd5e1] bg-[#f8fafc] px-4 py-5">
 															<p className="text-sm text-[#475569]">Для выбранного курса и семестра нет подпланов с активными студентами.</p>
-															<button
-																type="button"
-																onClick={() => goToSeriesList(activePlan!, null)}
-																className={`${primaryButtonClassName} mt-3`}
-															>
-																Открыть серии общего плана
-															</button>
+																<p className="mt-1 text-xs text-[#64748b]">Нагрузки всего плана открываются кликом по строке учебного плана.</p>
 														</div>
 													) : (
 														<div className="overflow-x-auto rounded-lg border border-[#e2e8f0] bg-white">
@@ -625,4 +682,3 @@ export function EducPlansTable(props: {
 		</div>
 	)
 }
-

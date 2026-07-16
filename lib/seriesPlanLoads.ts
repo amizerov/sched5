@@ -3,9 +3,21 @@ import path from 'path'
 import sql from 'mssql'
 
 let upsertSql: string | null = null
+let deleteSql: string | null = null
 
 function getUpsertSql(): string {
   return upsertSql ??= readFileSync(path.join(process.cwd(), 'sql', 'upsert_series_plan_load_link.sql'), 'utf8')
+}
+
+function getDeleteSql(): string {
+  return deleteSql ??= readFileSync(path.join(process.cwd(), 'sql', 'delete_series_plan_load_links.sql'), 'utf8')
+}
+
+export async function deleteSeriesPlanLoadLinks(transaction: sql.Transaction, seriesId: number): Promise<void> {
+  if (!Number.isFinite(seriesId) || seriesId <= 0) return
+  await transaction.request()
+    .input('series_id', sql.Int, seriesId)
+    .query(getDeleteSql())
 }
 
 export async function upsertSeriesPlanLoadLink(transaction: sql.Transaction, input: {

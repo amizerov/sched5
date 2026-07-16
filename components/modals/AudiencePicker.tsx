@@ -47,6 +47,8 @@ type AudiencePickerProps = {
   timetableId?: number | null
   subjectName?: string | null
   plannedStudentCount?: number | null
+  allowedSubPlanIds?: number[]
+  allowedAudienceIds?: number[]
 }
 
 const DEFAULT_MODAL_WIDTH = 900
@@ -218,7 +220,9 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     subjectId,
     timetableId,
     subjectName,
-    plannedStudentCount
+    plannedStudentCount,
+    allowedSubPlanIds,
+    allowedAudienceIds
   } = props
 
   const [groups, setGroups] = useState<SourceGroupSummary[]>([])
@@ -265,6 +269,14 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   }, [selectedAudience?.id, selectedAudienceId, selectedAudienceIds])
   const initialSelectionKey = normalizedSelectedGroupIds.join(',')
   const selectedAudienceKey = normalizedSelectedAudienceIds.join(',')
+  const allowedSubPlanKey = useMemo(
+    () => Array.from(new Set((allowedSubPlanIds ?? []).filter((id) => Number.isFinite(id) && id > 0))).sort((a, b) => a - b).join(','),
+    [allowedSubPlanIds]
+  )
+  const allowedAudienceKey = useMemo(
+    () => Array.from(new Set((allowedAudienceIds ?? []).filter((id) => Number.isFinite(id) && id > 0))).sort((a, b) => a - b).join(','),
+    [allowedAudienceIds]
+  )
   const primarySelectedAudienceId = normalizedSelectedAudienceIds[0] ?? null
   const normalizedSelectedGroups = useMemo(() => {
     const selectedGroupMap = new Map<number, SourceGroupSummary>()
@@ -456,8 +468,16 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     })
       .then((result) => {
         if (!cancelled) {
+          const allowedSubPlans = new Set(allowedSubPlanKey.split(',').map(Number).filter(Boolean))
+          const allowedAudiences = new Set(allowedAudienceKey.split(',').map(Number).filter(Boolean))
+          const scopedResult = allowedSubPlans.size || allowedAudiences.size
+            ? result.filter((audience) => (
+                allowedAudiences.has(audience.id)
+                || (audience.subPlanId != null && allowedSubPlans.has(audience.subPlanId))
+              ))
+            : result
           const merged = new Map<number, AudienceSummary>()
-          for (const audience of result) {
+          for (const audience of scopedResult) {
             merged.set(audience.id, audience)
           }
           setSavedAudiences(Array.from(merged.values()))
@@ -476,7 +496,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     return () => {
       cancelled = true
     }
-  }, [activeTab, facultyId, isOpen, isTabReady, numTerm, planId, primarySelectedAudienceId, savedAudiencesRevision, subjectId, subPlanId, yearEnter])
+  }, [activeTab, allowedAudienceKey, allowedSubPlanKey, facultyId, isOpen, isTabReady, numTerm, planId, primarySelectedAudienceId, savedAudiencesRevision, subjectId, subPlanId, yearEnter])
 
   const renderGroups = useMemo(() => {
     const mergedGroups = new Map<number, SourceGroupSummary>()

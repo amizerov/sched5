@@ -545,6 +545,8 @@ export default function SeriesList() {
     if (load.isVariableDiscipline) return
     const selectedTeacher = teacherSelections[makeLoadRowKey(load)]
     setSeriesCtx({
+      source: 'subplan',
+      planFlow: null,
       subjectId: load.subjectId,
       subjectName: load.subjectName,
       lessonTypeId: load.classTypeId,

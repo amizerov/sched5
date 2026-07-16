@@ -142,7 +142,7 @@ export default function TimetableEditorClient(props: {
   }
 
   return (
-    <section className="bg-white px-6 py-6">
+    <section className="mx-auto w-full max-w-[1120px] py-6">
       <TimetableDetailsForm
         timetable={props.timetable}
         form={form}
@@ -155,20 +155,18 @@ export default function TimetableEditorClient(props: {
         onDelete={remove}
       />
 
-      <div className="my-6">
-        <div className="h-px w-full bg-[#e2e8f0]" />
+      <div className="mt-5 rounded-xl border border-[#dbe3ec] bg-white p-5 shadow-sm">
+        <EducPlansTable
+          timetableId={props.timetable.id}
+          timetableName={form.name || props.timetable.name}
+          nFirm={nFirm}
+          academicYearStart={academicYearStart}
+          semestr={semestr}
+          kurs={kurs}
+          setKurs={setKurs}
+          selectedEducPlanId={form.educPlanId}
+        />
       </div>
-
-      <EducPlansTable
-        timetableId={props.timetable.id}
-        timetableName={form.name || props.timetable.name}
-        nFirm={nFirm}
-        academicYearStart={academicYearStart}
-        semestr={semestr}
-        kurs={kurs}
-        setKurs={setKurs}
-        selectedEducPlanId={form.educPlanId}
-      />
 
       <Alert
         isOpen={isDeleteAlertOpen}

@@ -96,9 +96,9 @@ export function TimetableDetailsForm(props: {
 
 	return (
 		<>
-			<div className="flex items-start justify-between gap-4">
+			<div className="flex items-start justify-between gap-4 px-1">
 				<div>
-					<h1 className="text-2xl font-bold leading-8 text-black">Редактор расписания ID: {props.timetable.id}</h1>
+					<h1 className="text-2xl font-bold leading-8 text-black">Параметры расписания ID: {props.timetable.id}</h1>
 					<div className="mt-0.5 text-xs font-medium uppercase tracking-wide text-[#94a3b8]">{props.timetable.facultyName ?? '—'} ID: {props.timetable.facultetId ?? '—'}</div>
 				</div>
 
@@ -120,7 +120,8 @@ export function TimetableDetailsForm(props: {
 				autoCloseDelay={15000}
 			/>
 
-			<div className="mt-6 grid grid-cols-1 gap-3 lg:grid-cols-[minmax(260px,1fr)_180px_160px] lg:items-end">
+			<div className="mt-5 rounded-xl border border-[#dbe3ec] bg-white px-5 pb-5 pt-1 shadow-sm">
+			<div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-[minmax(260px,1fr)_180px_160px] lg:items-end">
 				<div>
 					<label className={labelClassName}>Название расписания</label>
 					<input
@@ -177,6 +178,8 @@ export function TimetableDetailsForm(props: {
 					{props.isPending ? 'Сохранение…' : 'Сохранить'}
 				</button>
 				</div>
+			</div>
+			
 			</div>
 
 			{isDescriptionOpen ? (

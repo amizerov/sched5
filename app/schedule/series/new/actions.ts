@@ -5,6 +5,7 @@ import { syncSeriesAudiences } from '@/lib/audiences'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata';
 import { getSubjects } from '@/lib/subjects';
 import { upsertSeriesPlanLoadLink } from '@/lib/seriesPlanLoads'
+import type { CommonSeriesPlanLoadInput } from '@/lib/plan-flow-types'
 import { readFile } from 'fs/promises';
 import sql from 'mssql';
 import path from 'path';
@@ -149,6 +150,7 @@ export interface SeriesData {
   prepodIds?: Array<number | null>  // ID преподавателей по тем же индексам, что и prepods
   typeBusiness: number
   formEducId?: number | null
+  planLoads?: CommonSeriesPlanLoadInput[]
 }
 
 async function validateSeriesComponentForCreation(seriesData: SeriesData): Promise<string | null> {
@@ -1230,7 +1232,24 @@ export async function saveSeriesToDatabase(
       })
 
       const componentId = Number(seriesData.componentId)
-      if (
+      if (seriesData.planLoads?.length) {
+        for (const planLoad of seriesData.planLoads) {
+          await upsertSeriesPlanLoadLink(transaction, {
+            seriesId,
+            facultyId: planLoad.nfirm,
+            educPlanId: Number(educPlanId),
+            subPlanId: planLoad.subPlanId,
+            compTermId: planLoad.compTermId,
+            subjectId: planLoad.subjectId,
+            classTypeId: planLoad.classTypeId,
+            yearEnter: planLoad.yearEnter,
+            numTerm: planLoad.numTerm,
+            hoursPerWeek: planLoad.hoursPerWeek,
+            weeksCount: planLoad.weeksCount,
+            audienceId: planLoad.audienceId
+          })
+        }
+      } else if (
         Number.isFinite(componentId) && componentId > 0
         && Number.isFinite(Number(educPlanId)) && Number(educPlanId) > 0
         && Number.isFinite(Number(subPlanId)) && Number(subPlanId) > 0

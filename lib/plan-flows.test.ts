@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+// @ts-ignore Node's type-stripping test runner requires explicit TypeScript extensions.
+import { buildExactFlowCompatibilityKey, buildPlanFlowClusters } from './plan-flows.ts'
+// @ts-ignore Node's type-stripping test runner requires explicit TypeScript extensions.
+import { calculateStudentHourCoverage } from './loadCoverage.ts'
+// @ts-ignore Node's type-stripping test runner requires explicit TypeScript extensions.
+import type { PlanFlowLoadCandidate } from './plan-flow-types.ts'
+
+function load(overrides: Partial<PlanFlowLoadCandidate> = {}): PlanFlowLoadCandidate {
+  return {
+    nfirm: 5, timetableId: 2190, educPlanId: 866,
+    subPlanId: 1, subPlanName: 'A', subPlanNum: 1,
+    compTermId: 10, codOrderId: 100, subjectId: 186, subjectName: 'Биофизика',
+    classTypeId: 1, classTypeName: 'Лекция', kind: 'lecture',
+    yearEnter: 2023, numTerm: 5, hoursPerWeek: 2, weeksCount: 18, totalHours: 36,
+    audienceId: 1, audienceName: 'A', studentCount: 1, studentIds: [1],
+    targetStudentCount: 1, plannedStudentHours: 36, coveredStudentHours: 0, coveragePercent: 0,
+    coveredHours: 0, requiredHours: 36, remainingHours: 36, coverageStatus: 'uncovered',
+    linkedSeriesIds: [],
+    prepodId: 1, prepodName: 'Иванов', replacementKind: 'NONE', specialTreatmentId: 1,
+    isSchedulable: true, notSchedulableReason: null,
+    ...overrides
+  }
+}
+
+test('groups compatible loads from different subplans despite different CompTerm and CodOrder', () => {
+  const clusters = buildPlanFlowClusters([
+    load(),
+    load({ subPlanId: 2, compTermId: 11, codOrderId: 101, audienceId: 2, studentIds: [1, 2] })
+  ])
+  assert.equal(clusters.length, 1)
+  assert.equal(clusters[0].loads.length, 2)
+  assert.equal(clusters[0].distinctStudentCount, 2)
+})
+
+test('subject, class type, weekly hours and weeks split clusters', () => {
+  const base = load()
+  assert.notEqual(buildExactFlowCompatibilityKey(base), buildExactFlowCompatibilityKey(load({ subjectId: 187 })))
+  assert.notEqual(buildExactFlowCompatibilityKey(base), buildExactFlowCompatibilityKey(load({ classTypeId: 2 })))
+  assert.notEqual(buildExactFlowCompatibilityKey(base), buildExactFlowCompatibilityKey(load({ hoursPerWeek: 3 })))
+  assert.notEqual(buildExactFlowCompatibilityKey(base), buildExactFlowCompatibilityKey(load({ weeksCount: 16 })))
+  assert.notEqual(buildExactFlowCompatibilityKey(base), buildExactFlowCompatibilityKey(load({ timetableId: 2191 })))
+  assert.notEqual(buildExactFlowCompatibilityKey(base), buildExactFlowCompatibilityKey(load({ educPlanId: 867 })))
+  assert.notEqual(buildExactFlowCompatibilityKey(base), buildExactFlowCompatibilityKey(load({ yearEnter: 2024 })))
+  assert.notEqual(buildExactFlowCompatibilityKey(base), buildExactFlowCompatibilityKey(load({ numTerm: 6 })))
+  assert.notEqual(buildExactFlowCompatibilityKey(base), buildExactFlowCompatibilityKey(load({ specialTreatmentId: 2 })))
+})
+
+test('ignores zero loads and exposes teacher, audience and coverage flags', () => {
+  const clusters = buildPlanFlowClusters([
+    load({ hoursPerWeek: 0 }),
+    load(),
+    load({ subPlanId: 2, audienceId: null, prepodId: 2, coverageStatus: 'covered', studentIds: [1] })
+  ])
+  assert.equal(clusters.length, 1)
+  assert.equal(clusters[0].loads.length, 2)
+  assert.equal(clusters[0].hasTeacherConflict, true)
+  assert.equal(clusters[0].hasAudienceMissing, true)
+  assert.equal(clusters[0].hasCoveredLoads, true)
+  assert.equal(clusters[0].distinctStudentCount, 1)
+})
+
+test('keeps replacement kinds in separate clusters', () => {
+  const clusters = buildPlanFlowClusters([
+    load(),
+    load({ subPlanId: 2, replacementKind: 'STUDENT_CHOICE' })
+  ])
+  assert.equal(clusters.length, 2)
+})
+
+test('does not use the small-flow threshold as a compatibility restriction', () => {
+  const clusters = buildPlanFlowClusters([
+    load({ studentCount: 15, studentIds: Array.from({ length: 15 }, (_, index) => index + 1) }),
+    load({ subPlanId: 2, compTermId: 11, audienceId: 2, studentCount: 16, studentIds: Array.from({ length: 16 }, (_, index) => index + 20) })
+  ])
+  assert.equal(clusters.length, 1)
+  assert.equal(clusters[0].loads.length, 2)
+  assert.equal(clusters[0].distinctStudentCount, 31)
+})
+
+test('caps coverage of the same student at the planned hours', () => {
+  const coverage = calculateStudentHourCoverage({
+    requiredHours: 36,
+    targetStudentCount: 2,
+    series: [
+      { actualHours: 36, studentIds: [1] },
+      { actualHours: 36, studentIds: [1] }
+    ]
+  })
+  assert.deepEqual(coverage, {
+    plannedStudentHours: 72,
+    coveredStudentHours: 36,
+    coveragePercent: 50
+  })
+})
+
+test('keeps the legacy fallback when a series has no audience membership rows', () => {
+  const coverage = calculateStudentHourCoverage({
+    requiredHours: 36,
+    targetStudentCount: 4,
+    series: [{ actualHours: 18, fallbackStudentCount: 4 }]
+  })
+  assert.equal(coverage.coveredStudentHours, 72)
+  assert.equal(coverage.coveragePercent, 50)
+})

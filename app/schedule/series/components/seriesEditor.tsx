@@ -463,6 +463,9 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   const editSeriesId = mode === 'edit' ? seriesId : null
   const isEditMode = Boolean(editSeriesId)
   const { state: seriesCtx, setState: setSeriesCtx } = useSeriesContext()
+  const activePlanFlow = seriesCtx.source === 'plan-flow'
+    && seriesCtx.planFlow != null
+    && (!isEditMode || seriesCtx.planFlow.seriesId === Number(editSeriesId))
   const [isPending, startTransition] = useTransition()
   const [isDeletePending, startDeleteTransition] = useTransition()
   const [validationState, setValidationState] = useState<{ isValid: boolean; errors: string[] } | null>(null)
@@ -626,6 +629,10 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       patch.totalHours = String(seriesCtx.totalHours)
     } else if (seriesCtx.hoursPerWeek != null && seriesCtx.weeksCount != null) {
       patch.totalHours = String(seriesCtx.hoursPerWeek * seriesCtx.weeksCount)
+    }
+
+    if (activePlanFlow) {
+      patch.expectedStudentCount = seriesCtx.studentCount
     }
 
     if (!isEditMode && seriesCtx.defaultPrepodName) {
@@ -803,8 +810,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
           timetableName: data.series.timetableName ?? prev.timetableName ?? null,
           educPlanId: data.series.educPlanId ?? prev.educPlanId ?? null,
           educPlanName: prev.educPlanName ?? null,
-          subPlanId: data.series.subPlanId ?? prev.subPlanId ?? null,
-          subPlanName: data.series.subPlanName ?? prev.subPlanName ?? null,
+          subPlanId: data.series.subPlanId,
+          subPlanName: data.series.subPlanId == null ? null : (data.series.subPlanName ?? prev.subPlanName ?? null),
           typeBusinessId: data.series.typeBusinessId ?? prev.typeBusinessId ?? null,
           typeBusinessName: prev.typeBusinessName ?? null,
           formEducId: data.series.formEducId ?? prev.formEducId ?? null,
@@ -1530,7 +1537,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
             startWeek: templatePayload.startWeek,
             skipWeeks: templatePayload.skipWeeks,
             prepods: [...formData.prepods],
-            prepodIds: [...formData.prepodIds]
+            prepodIds: [...formData.prepodIds],
+            planLoads: seriesData.planLoads
           },
           lessons: recordsForSave,
           templateSlots: templatePayload.slots,
@@ -1562,6 +1570,9 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
       setOperationMessage(result.message)
       if (result.seriesId) {
+        if (activePlanFlow && seriesCtx.planFlow) {
+          setSeriesCtx({ planFlow: { ...seriesCtx.planFlow, seriesId: Number(result.seriesId) } })
+        }
         router.push(`/schedule/series/${result.seriesId}?view=list`)
       } else {
         router.push('/schedule/series')
@@ -1630,6 +1641,13 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       }
 
       const seriesData = convertToSeriesData(formData)
+      if (activePlanFlow && !seriesData.planLoads?.length) {
+        setValidationState({
+          isValid: false,
+          errors: ['Выберите хотя бы один состав слушателей из совместимых подпланов.']
+        })
+        return
+      }
       const validation = await validateScheduleData(seriesData)
 
       if (!validation.isValid) {
@@ -1746,6 +1764,31 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
   // Функция преобразования ScheduleFormData в SeriesData
   const convertToSeriesData = (formData: ScheduleFormData): SeriesData => {
+    const planLoads = activePlanFlow && seriesCtx.planFlow
+      ? seriesCtx.planFlow.loads.flatMap((load) => {
+          if (!load.isSchedulable) return []
+          const audience = formData.audiences.find((item) => (
+            item.id === load.audienceId
+            || (item.subPlanId != null && item.subPlanId === load.subPlanId)
+          ))
+          if (!audience) return []
+          return [{
+            nfirm: load.nfirm,
+            subPlanId: load.subPlanId,
+            compTermId: load.compTermId,
+            codOrderId: load.codOrderId,
+            subjectId: load.subjectId,
+            classTypeId: load.classTypeId,
+            yearEnter: load.yearEnter,
+            numTerm: load.numTerm,
+            hoursPerWeek: load.hoursPerWeek,
+            weeksCount: load.weeksCount,
+            specialTreatmentId: load.specialTreatmentId,
+            audienceId: audience.id
+          }]
+        })
+      : undefined
+
     return {
       facultet: formData.facultet,
       facultetId: formData.facultetId,
@@ -1768,7 +1811,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       prepods: formData.prepods,
       prepodIds: formData.prepodIds,
       typeBusiness: formData.typeBusiness,
-      formEducId: seriesCtx.formEducId ?? null
+      formEducId: seriesCtx.formEducId ?? null,
+      planLoads
     };
   };
 
@@ -1866,7 +1910,9 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
             </div>
           </div>
           <Link
-            href="/schedule/series"
+            href={activePlanFlow && seriesCtx.planFlow
+              ? seriesCtx.planFlow.originHref
+              : '/schedule/series'}
             className="inline-flex items-center rounded-md text-sm font-semibold text-[#475569] transition-colors hover:text-[#020817] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
           >
             ← Назад
@@ -1892,14 +1938,21 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                 <span className="font-semibold text-[#020817]">{seriesCtx.educPlanName ?? '—'}</span>
                 {seriesCtx.educPlanId != null ? <span className="text-[#64748b]"> (ID: {seriesCtx.educPlanId})</span> : null}
               </span>
-              <span className="min-w-0">
-                <span className="font-semibold text-[#64748b]">Подплан:</span>{' '}
-                <span className="font-semibold text-[#020817]">
-                  {seriesCtx.subPlanName ?? '—'}
-                  {subPlanNumber != null ? <span className="text-[#64748b]"> №{subPlanNumber}</span> : null}
-                  {seriesCtx.subPlanId != null ? <span className="text-[#64748b]"> (ID: {seriesCtx.subPlanId})</span> : null}
+              {activePlanFlow && seriesCtx.planFlow ? (
+                <span className="min-w-0">
+                  <span className="font-semibold text-[#64748b]">Совместимый набор:</span>{' '}
+                  <span className="font-semibold text-[#020817]">{seriesCtx.planFlow.loads.length} нагрузок из {new Set(seriesCtx.planFlow.loads.map((load) => load.subPlanId)).size} подпланов</span>
                 </span>
-              </span>
+              ) : (
+                <span className="min-w-0">
+                  <span className="font-semibold text-[#64748b]">Подплан:</span>{' '}
+                  <span className="font-semibold text-[#020817]">
+                    {seriesCtx.subPlanName ?? '—'}
+                    {subPlanNumber != null ? <span className="text-[#64748b]"> №{subPlanNumber}</span> : null}
+                    {seriesCtx.subPlanId != null ? <span className="text-[#64748b]"> (ID: {seriesCtx.subPlanId})</span> : null}
+                  </span>
+                </span>
+              )}
               <span>
                 <span className="font-semibold text-[#64748b]">Студенты:</span>{' '}
                 <span className="font-semibold text-[#020817]">{subPlanStudentCount ?? '—'}</span>
@@ -2455,6 +2508,12 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         timetableId={seriesCtx.timetableId ?? null}
         subjectName={formData.subject}
         plannedStudentCount={formData.expectedStudentCount ?? null}
+        allowedSubPlanIds={activePlanFlow
+          ? seriesCtx.planFlow?.loads.map((load) => load.subPlanId)
+          : undefined}
+        allowedAudienceIds={activePlanFlow
+          ? seriesCtx.planFlow?.loads.map((load) => load.audienceId).filter((id): id is number => id != null)
+          : undefined}
         onSelect={(audience) => {
           applyAudienceSelection(() => [audience])
           setIsAudiencePickerOpen(false)

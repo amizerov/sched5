@@ -22,8 +22,17 @@ function initialsFromName(value: string): string {
   return trimmed ? trimmed.slice(0, 1).toUpperCase() : 'П'
 }
 
+function getTimetableIdFromPathname(pathname: string): number | null {
+  const match = pathname.match(/^\/schedule\/timetable\/(\d+)(?:\/|$)/)
+  if (!match) return null
+
+  const timetableId = Number(match[1])
+  return Number.isFinite(timetableId) && timetableId > 0 ? timetableId : null
+}
+
 function getScheduleStep(pathname: string): number | null {
   if (pathname === '/schedule/timetable') return 0
+  if (/^\/schedule\/timetable\/\d+\/flows(?:\/|$)/.test(pathname)) return 2
   if (pathname.startsWith('/schedule/timetable/')) return 1
   if (pathname === '/schedule/series') return 2
   if (pathname.startsWith('/schedule/series/')) return 3
@@ -73,9 +82,10 @@ function ScheduleHeaderSteps({
   const activeStep = getScheduleStep(pathname)
 
   if (activeStep !== null) {
+    const timetableId = getTimetableIdFromPathname(pathname) ?? seriesTimetableId
     const steps = [
       { href: '/schedule/timetable', title: 'Расписания', subtitle: 'список' },
-      { href: seriesTimetableId ? `/schedule/timetable/${seriesTimetableId}` : undefined, title: 'Расписание', subtitle: 'редактор' },
+      { href: timetableId ? `/schedule/timetable/${timetableId}` : undefined, title: 'Расписание', subtitle: 'редактор' },
       { href: '/schedule/series', title: 'Плановые', subtitle: 'нагрузки' },
       { href: undefined, title: 'Серия', subtitle: 'редактор' }
     ]

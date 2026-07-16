@@ -3,8 +3,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { Semestr } from '@/app/schedule/timetable/actions'
 import { loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
+import type { PlanFlowSeriesContext } from '@/lib/plan-flow-types'
 
 export type SeriesContextState = {
+	source: 'subplan' | 'plan-flow'
+	planFlow: PlanFlowSeriesContext | null
 	faculty: SelectedFaculty | null
 	academicYearStart: number | null
 	semestr: Semestr | null
@@ -37,6 +40,8 @@ export type SeriesContextState = {
 const STORAGE_KEY = 'sched5.seriesContext.v1'
 
 const DEFAULT_STATE: SeriesContextState = {
+	source: 'subplan',
+	planFlow: null,
 	faculty: null,
 	academicYearStart: null,
 	semestr: null,
@@ -82,6 +87,7 @@ function safeParseState(raw: string | null): SeriesContextState | null {
 
 type SeriesContextValue = {
 	state: SeriesContextState
+	isHydrated: boolean
 	setState: (patch: Partial<SeriesContextState> | ((prev: SeriesContextState) => Partial<SeriesContextState>)) => void
 	reset: () => void
 }
@@ -93,6 +99,7 @@ export function SeriesContextProvider(props: { children: React.ReactNode }) {
 		// SSR-safe init
 		return DEFAULT_STATE
 	})
+	const [isHydrated, setIsHydrated] = useState(false)
 
 	// Hydrate from sessionStorage and faculty session
 	useEffect(() => {
@@ -107,16 +114,18 @@ export function SeriesContextProvider(props: { children: React.ReactNode }) {
 			}
 			return next
 		})
+		setIsHydrated(true)
 	}, [])
 
-	// Persist to sessionStorage
+	// Persist to sessionStorage only after the initial hydration.
 	useEffect(() => {
+		if (!isHydrated) return
 		try {
 			window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state))
 		} catch {
 			// ignore
 		}
-	}, [state])
+	}, [isHydrated, state])
 
 
 	const setState = useCallback<SeriesContextValue['setState']>((patch) => {
@@ -128,7 +137,7 @@ export function SeriesContextProvider(props: { children: React.ReactNode }) {
 
 	const reset = useCallback(() => setStateInternal(DEFAULT_STATE), [])
 
-	const api = useMemo<SeriesContextValue>(() => ({ state, setState, reset }), [state, setState, reset])
+	const api = useMemo<SeriesContextValue>(() => ({ state, isHydrated, setState, reset }), [state, isHydrated, setState, reset])
 
 	return <SeriesContext.Provider value={api}>{props.children}</SeriesContext.Provider>
 }

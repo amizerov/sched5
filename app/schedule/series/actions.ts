@@ -7,7 +7,7 @@ import { getGroupsBySubject } from '@/lib/groups'
 import { getRoomOptions } from '@/lib/rooms'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata'
 import { getSubjects, type ReplacementKind, type Subject } from '@/lib/subjects'
-import { summarizeLoadCoverage } from '@/lib/loadCoverage'
+import { calculateStudentHourCoverage, summarizeLoadCoverage } from '@/lib/loadCoverage'
 import sql from 'mssql'
 
 const MSU_SCHED = 'msu_sched.dbo'
@@ -614,41 +614,25 @@ function buildPlannedLoadsWithSeries(
         && expectedStudents > 0
         ? normalizedPlanHours * expectedStudents
         : null
-      const coveredHoursByStudentId = new Map<number, number>()
-      let fallbackCoveredStudentHours = 0
-
-      if (normalizedPlanHours != null && normalizedPlanHours > 0) {
-        for (const seriesItem of matchingSeries) {
+      const calculatedCoverage = calculateStudentHourCoverage({
+        requiredHours: normalizedPlanHours ?? 0,
+        targetStudentCount: expectedStudents ?? 0,
+        series: matchingSeries.map((seriesItem) => {
           const seriesId = Number(seriesItem.id)
           const seriesHoursValue = Number(seriesItem.actualPlannedHours)
-          const seriesHours = Number.isFinite(seriesHoursValue) && seriesHoursValue > 0
-            ? Math.min(normalizedPlanHours, seriesHoursValue)
-            : 0
-          if (seriesHours <= 0) continue
-
+          const actualHours = Number.isFinite(seriesHoursValue) ? seriesHoursValue : 0
           const isAudienceLinked = seriesStudentCoverage?.audienceLinkedSeriesIds.has(seriesId) ?? false
-          if (isAudienceLinked) {
-            for (const studentId of seriesStudentCoverage?.studentsBySeriesId.get(seriesId) ?? []) {
-              coveredHoursByStudentId.set(studentId, (coveredHoursByStudentId.get(studentId) ?? 0) + seriesHours)
-            }
-            continue
+          return {
+            actualHours,
+            studentIds: isAudienceLinked
+              ? seriesStudentCoverage?.studentsBySeriesId.get(seriesId) ?? []
+              : [],
+            fallbackStudentCount: isAudienceLinked ? 0 : Number(seriesItem.studentCount) || 0
           }
-
-          const seriesStudents = Number(seriesItem.studentCount)
-          if (Number.isFinite(seriesStudents) && seriesStudents > 0) {
-            fallbackCoveredStudentHours += seriesHours * seriesStudents
-          }
-        }
-      }
-
-      const uniqueCoveredStudentHours = Array.from(coveredHoursByStudentId.values())
-        .reduce((sum, studentHours) => sum + Math.min(normalizedPlanHours ?? 0, studentHours), 0)
-      const coveredStudentHours = plannedStudentHours == null
-        ? null
-        : Math.min(plannedStudentHours, uniqueCoveredStudentHours + fallbackCoveredStudentHours)
-      const coveragePercent = plannedStudentHours != null && plannedStudentHours > 0 && coveredStudentHours != null
-        ? Math.min(100, Math.max(0, Math.round((coveredStudentHours / plannedStudentHours) * 100)))
-        : null
+        })
+      })
+      const coveredStudentHours = calculatedCoverage.coveredStudentHours
+      const coveragePercent = calculatedCoverage.coveragePercent
 
       return {
         compTermId: subject.Component_ID ?? null,
