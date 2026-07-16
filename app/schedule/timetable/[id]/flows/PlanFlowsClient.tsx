@@ -1,11 +1,18 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { loadPlanFlowsAction } from './actions'
-import { SMALL_FLOW_STUDENT_THRESHOLD } from '@/lib/plan-flows'
 import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import type { PlanFlowCluster, PlanFlowsPageData } from '@/lib/plan-flow-types'
+
+type SortColumn = 'discipline' | 'students' | 'type' | 'load' | 'coverage'
+type SortDirection = 'asc' | 'desc'
+type SortState = { column: SortColumn; direction: SortDirection }
+
+const SORT_STORAGE_KEY = 'schedule.planFlows.sort.v1'
+const DEFAULT_SORT: SortState = { column: 'students', direction: 'desc' }
+const SORT_COLUMNS = new Set<SortColumn>(['discipline', 'students', 'type', 'load', 'coverage'])
 
 function peopleLabel(value: number): string {
   const mod10 = value % 10
@@ -15,91 +22,138 @@ function peopleLabel(value: number): string {
   return `${value} студентов`
 }
 
-function ClusterCard(props: {
-  cluster: PlanFlowCluster
-  onOpen: () => void
-  onOpenSeries: (seriesId: number) => void
-}) {
-  const uncoveredCount = props.cluster.loads.filter((load) => load.coverageStatus !== 'covered').length
-  const schedulableCount = props.cluster.loads.filter((load) => load.isSchedulable).length
+function groupsLabel(value: number): string {
+  const mod10 = value % 10
+  const mod100 = value % 100
+  if (mod10 === 1 && mod100 !== 11) return `${value} группа`
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${value} группы`
+  return `${value} групп`
+}
 
-  return (
-    <article
-      role="button"
-      tabIndex={0}
-      onClick={props.onOpen}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault()
-          props.onOpen()
-        }
-      }}
-      className="grid cursor-pointer grid-cols-[minmax(0,1fr)_auto] gap-4 rounded-xl border border-[#dbe3ec] bg-white px-5 py-4 shadow-sm transition hover:border-[#9dc4df] hover:bg-[#f8fbfe] focus:outline-none focus:ring-2 focus:ring-[#3b82b8]"
-    >
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="truncate text-base font-semibold text-[#0f2f55]">{props.cluster.subjectName}</h2>
-          <span className="rounded-full bg-[#e6f2fb] px-2 py-0.5 text-xs font-medium text-[#2d6f9f]">{props.cluster.classTypeName}</span>
-          {props.cluster.hasTeacherConflict || props.cluster.hasAudienceMissing ? (
-            <span className="rounded-full bg-[#fff4df] px-2 py-0.5 text-xs font-medium text-[#a16207]">требует проверки</span>
-          ) : null}
-        </div>
-        <p className="mt-1 text-sm text-[#475569]">
-          {props.cluster.hoursPerWeek} ч/нед · {props.cluster.weeksCount} нед · {props.cluster.totalHours} ч
-        </p>
-        <p className="mt-2 text-xs text-[#64748b]">
-          {props.cluster.subPlanCount} подпланов · {props.cluster.loads.length} нагрузок · {peopleLabel(props.cluster.distinctStudentCount)}
-          {uncoveredCount ? ` · не покрыто ${uncoveredCount}` : ' · покрыто полностью'}
-        </p>
-      </div>
-      <div className="flex min-w-[180px] flex-col items-end justify-center gap-2 text-right">
-        <span className="text-sm font-medium text-[#315f85]">Открыть в редакторе →</span>
-        <span className="text-xs text-[#64748b]">Доступно нагрузок: {schedulableCount}</span>
-        {props.cluster.existingSeries.slice(0, 2).map((series) => (
-          <button
-            key={series.id}
-            type="button"
-            onClick={(event) => {
-              event.stopPropagation()
-              props.onOpenSeries(series.id)
-            }}
-            className="text-xs font-medium text-[#2d6f9f] hover:underline"
-          >
-            Серия №{series.id} · {peopleLabel(series.studentCount)}
-          </button>
-        ))}
-      </div>
-    </article>
-  )
+function seriesLabel(value: number): string {
+  const mod10 = value % 10
+  const mod100 = value % 100
+  if (mod10 === 1 && mod100 !== 11) return `${value} серия`
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${value} серии`
+  return `${value} серий`
+}
+
+function formatHours(value: number): string {
+  return Number.isInteger(value) ? String(value) : value.toFixed(1)
+}
+
+function coveragePercent(cluster: PlanFlowCluster): number | null {
+  const planned = cluster.loads.reduce((sum, load) => sum + Math.max(0, load.plannedStudentHours ?? 0), 0)
+  if (planned <= 0) return null
+  const covered = cluster.loads.reduce((sum, load) => sum + Math.max(0, load.coveredStudentHours ?? 0), 0)
+  return Math.min(100, Math.round((covered / planned) * 100))
+}
+
+function isSortState(value: unknown): value is SortState {
+  if (!value || typeof value !== 'object') return false
+  const candidate = value as Partial<SortState>
+  return SORT_COLUMNS.has(candidate.column as SortColumn)
+    && (candidate.direction === 'asc' || candidate.direction === 'desc')
+}
+
+function defaultDirection(column: SortColumn): SortDirection {
+  return column === 'discipline' || column === 'type' ? 'asc' : 'desc'
+}
+
+const WEEKDAY_SHORT_LABELS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
+
+function formatSeriesSlot(slot: PlanFlowCluster['existingSeries'][number]['slotSummaries'][number]): string {
+  const day = WEEKDAY_SHORT_LABELS[slot.dayOfWeek] ?? `День ${slot.dayOfWeek + 1}`
+  const pair = slot.pairNumber == null ? 'пара не указана' : `${slot.pairNumber} пара`
+  return `${day} · ${pair} · ${slot.roomName || 'аудитория не указана'}`
 }
 
 function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
   const router = useRouter()
-  const { setState: setSeriesContext } = useSeriesContext()
-  const [search, setSearch] = useState('')
-  const [classTypeId, setClassTypeId] = useState(0)
-  const [onlyUncovered, setOnlyUncovered] = useState(true)
-  const [smallOnly, setSmallOnly] = useState(false)
-  const [multipleOnly, setMultipleOnly] = useState(true)
-  const [reviewOnly, setReviewOnly] = useState(false)
+  const { state: seriesContext, setState: setSeriesContext } = useSeriesContext()
+  const [expandedKey, setExpandedKey] = useState<string | null>(null)
+  const [sort, setSort] = useState<SortState>(DEFAULT_SORT)
+  const [isSortRestored, setIsSortRestored] = useState(false)
 
-  const visibleClusters = useMemo(() => {
-    const normalizedSearch = search.trim().toLowerCase()
-    return data.clusters.filter((cluster) => {
-      if (normalizedSearch && !cluster.subjectName.toLowerCase().includes(normalizedSearch)) return false
-      if (classTypeId && cluster.classTypeId !== classTypeId) return false
-      if (onlyUncovered && !cluster.loads.some((load) => load.coverageStatus === 'uncovered')) return false
-      if (smallOnly && !cluster.loads.some((load) => load.studentCount <= SMALL_FLOW_STUDENT_THRESHOLD)) return false
-      if (multipleOnly && cluster.subPlanCount < 2) return false
-      if (reviewOnly && !(
-        cluster.hasTeacherConflict
-        || cluster.hasAudienceMissing
-        || cluster.hasCoveredLoads
-        || cluster.loads.some((load) => !load.isSchedulable)
-      )) return false
-      return true
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(SORT_STORAGE_KEY)
+      if (saved) {
+        const parsed: unknown = JSON.parse(saved)
+        if (isSortState(parsed)) setSort(parsed)
+      }
+    } catch (sortError) {
+      console.warn('Failed to restore plan flows sorting', sortError)
+    } finally {
+      setIsSortRestored(true)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!isSortRestored) return
+    try {
+      window.localStorage.setItem(SORT_STORAGE_KEY, JSON.stringify(sort))
+    } catch (sortError) {
+      console.warn('Failed to save plan flows sorting', sortError)
+    }
+  }, [isSortRestored, sort])
+
+  const planSummary = useMemo(() => {
+    const loads = data.clusters.flatMap((cluster) => cluster.loads)
+    const studentIds = new Set(loads.flatMap((load) => load.groupStudentIds))
+    const planned = loads.reduce((sum, load) => sum + Math.max(0, load.plannedStudentHours ?? 0), 0)
+    const covered = loads.reduce((sum, load) => sum + Math.max(0, load.coveredStudentHours ?? 0), 0)
+    return {
+      studentCount: studentIds.size,
+      coveragePercent: planned > 0 ? Math.min(100, Math.round((covered / planned) * 100)) : null
+    }
+  }, [data.clusters])
+
+  const sortedClusters = useMemo(() => {
+    const direction = sort.direction === 'asc' ? 1 : -1
+    return [...data.clusters].sort((left, right) => {
+      let comparison = 0
+      switch (sort.column) {
+        case 'discipline':
+          comparison = left.subjectName.localeCompare(right.subjectName, 'ru')
+          break
+        case 'students':
+          comparison = left.distinctStudentCount - right.distinctStudentCount
+            || left.groupCount - right.groupCount
+          break
+        case 'type':
+          comparison = left.classTypeName.localeCompare(right.classTypeName, 'ru')
+          break
+        case 'load':
+          comparison = left.hoursPerWeek - right.hoursPerWeek
+            || left.weeksCount - right.weeksCount
+          break
+        case 'coverage':
+          comparison = (coveragePercent(left) ?? -1) - (coveragePercent(right) ?? -1)
+          break
+      }
+      return comparison * direction
+        || left.subjectName.localeCompare(right.subjectName, 'ru')
+        || left.classTypeName.localeCompare(right.classTypeName, 'ru')
     })
-  }, [classTypeId, data.clusters, multipleOnly, onlyUncovered, reviewOnly, search, smallOnly])
+  }, [data.clusters, sort])
+
+  const changeSort = (column: SortColumn) => {
+    setSort((current) => ({
+      column,
+      direction: current.column === column
+        ? (current.direction === 'asc' ? 'desc' : 'asc')
+        : defaultDirection(column)
+    }))
+  }
+
+  const sortArrow = (column: SortColumn) => sort.column === column
+    ? (sort.direction === 'asc' ? '↑' : '↓')
+    : '↕'
+
+  const toggleExpanded = (key: string) => {
+    setExpandedKey((current) => current === key ? null : key)
+  }
 
   const openCluster = (cluster: PlanFlowCluster) => {
     const firstLoad = cluster.loads[0]
@@ -167,9 +221,13 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
     <section className="mx-auto w-full max-w-[1220px] px-4 py-6">
       <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-[#020817]">Рабочий план</h1>
-          <p className="mt-2 text-sm text-[#334155]">
-            {data.educPlanName} ID: {data.educPlanId} · {data.academicYearStart}-{data.academicYearStart + 1} · {data.kurs} курс · семестр {data.semestr}
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-2xl font-bold text-[#020817]">Рабочий план</h1>
+            <span className="text-xs uppercase tracking-wider text-[#64748b]">Расписание</span>
+            <span className="text-sm font-semibold text-[#020817]">{data.timetableName} ID: {data.timetableId}</span>
+          </div>
+          <p className="mt-1 text-sm font-medium text-[#64748b]">
+            Плановые нагрузки учебного плана{data.facultyName ? ` · ${data.facultyName} ID: ${data.facultyId}` : ''}
           </p>
         </div>
         <button
@@ -181,46 +239,178 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
         </button>
       </div>
 
-      <div className="mb-5 rounded-xl border border-[#dbe3ec] bg-white p-4 shadow-sm">
-        <div className="flex flex-wrap items-center gap-3">
-          <input
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Поиск по предмету"
-            className="h-10 min-w-[240px] flex-1 rounded-md border border-[#cbd5e1] px-3 text-sm outline-none focus:border-[#3b82b8]"
-          />
-          <select
-            value={classTypeId}
-            onChange={(event) => setClassTypeId(Number(event.target.value))}
-            className="h-10 rounded-md border border-[#cbd5e1] bg-white px-3 text-sm"
-          >
-            <option value={0}>Все виды занятий</option>
-            <option value={1}>Лекция</option>
-            <option value={2}>Семинар</option>
-            <option value={3}>Лабораторная работа</option>
-            <option value={4}>Практикум</option>
-          </select>
-          <label className="flex items-center gap-2 text-sm text-[#334155]"><input type="checkbox" checked={onlyUncovered} onChange={(e) => setOnlyUncovered(e.target.checked)} /> Только непокрытые</label>
-          <label className="flex items-center gap-2 text-sm text-[#334155]"><input type="checkbox" checked={smallOnly} onChange={(e) => setSmallOnly(e.target.checked)} /> Малые нагрузки</label>
-          <label className="flex items-center gap-2 text-sm text-[#334155]"><input type="checkbox" checked={multipleOnly} onChange={(e) => setMultipleOnly(e.target.checked)} /> Несколько подпланов</label>
-          <label className="flex items-center gap-2 text-sm text-[#334155]"><input type="checkbox" checked={reviewOnly} onChange={(e) => setReviewOnly(e.target.checked)} /> Требуют проверки</label>
+      <div className="mb-6 rounded-lg border border-[#e2e8f0] bg-white px-5 py-3 shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1 text-sm text-[#020817]">
+          <span className="min-w-0">
+            <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Учебный план</span>
+            <span className="font-semibold">{data.educPlanName} (ID: {data.educPlanId})</span>
+          </span>
+          <span><span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Учебный год</span><span className="font-semibold">{data.academicYearStart}-{data.academicYearStart + 1}</span></span>
+          <span><span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Семестр</span><span className="font-semibold">{data.semestr === 1 ? 'Осенний' : 'Весенний'}</span></span>
+          <span><span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Курс</span><span className="font-semibold">{data.kurs}</span></span>
+          <span><span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Уровень</span><span className="font-semibold">{seriesContext.typeBusinessName || '—'}</span></span>
+          <span><span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Форма</span><span className="font-semibold">{seriesContext.formEducName || '—'}</span></span>
+          <span><span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Студентов</span><span className="font-semibold">{planSummary.studentCount}</span></span>
+          <span className="ml-auto"><span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Стадия</span><span className="font-semibold">теоретическое обучение</span></span>
+        </div>
+        <div className="mt-3 flex items-center gap-3 border-t border-[#e2e8f0] pt-3">
+          <div>
+            <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Покрытие нагрузок всего уч. плана</span>
+            <span className="text-sm font-semibold text-[#020817]">{planSummary.coveragePercent == null ? '—' : `${planSummary.coveragePercent}%`}</span>
+          </div>
+          <div className="h-2 w-full max-w-[220px] overflow-hidden rounded-full bg-[#e2e8f0]">
+            <div className="h-full rounded-full bg-[#3b7fb3]" style={{ width: `${planSummary.coveragePercent ?? 0}%` }} />
+          </div>
         </div>
       </div>
 
-      <div className="space-y-4">
-        {visibleClusters.map((cluster) => (
-          <ClusterCard
-            key={cluster.key}
-            cluster={cluster}
-            onOpen={() => openCluster(cluster)}
-            onOpenSeries={(seriesId) => router.push(`/schedule/series/${seriesId}`)}
-          />
-        ))}
-        {!visibleClusters.length ? (
-          <div className="rounded-xl border border-dashed border-[#cbd5e1] bg-white px-6 py-12 text-center text-[#64748b]">
-            Совместимые нагрузки по выбранным фильтрам не найдены.
-          </div>
-        ) : null}
+      <div className="overflow-hidden rounded-lg border border-[#e2e8f0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
+        <div className="overflow-x-auto">
+          <table className="w-full table-fixed">
+            <colgroup>
+              <col style={{ width: '37%' }} />
+              <col style={{ width: '18%' }} />
+              <col style={{ width: '16%' }} />
+              <col style={{ width: '14%' }} />
+              <col style={{ width: '15%' }} />
+            </colgroup>
+            <thead className="border-b border-[#e2e8f0] bg-[#f8fafc]">
+              <tr>
+                <th aria-sort={sort.column === 'discipline' ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'} className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">
+                  <button type="button" onClick={() => changeSort('discipline')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]">Дисциплина <span aria-hidden>{sortArrow('discipline')}</span></button>
+                </th>
+                <th aria-sort={sort.column === 'students' ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'} className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">
+                  <button type="button" onClick={() => changeSort('students')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]">Группы / студенты <span aria-hidden>{sortArrow('students')}</span></button>
+                </th>
+                <th aria-sort={sort.column === 'type' ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'} className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">
+                  <button type="button" onClick={() => changeSort('type')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]">Тип <span aria-hidden>{sortArrow('type')}</span></button>
+                </th>
+                <th aria-sort={sort.column === 'load' ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'} className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">
+                  <button type="button" onClick={() => changeSort('load')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]">Нагрузка <span aria-hidden>{sortArrow('load')}</span></button>
+                </th>
+                <th aria-sort={sort.column === 'coverage' ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'} className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">
+                  <button type="button" onClick={() => changeSort('coverage')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]">Покрытие <span aria-hidden>{sortArrow('coverage')}</span></button>
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#e2e8f0] bg-white">
+              {sortedClusters.map((cluster) => {
+                const isExpanded = expandedKey === cluster.key
+                const percent = coveragePercent(cluster)
+                const isInMainSubPlan = cluster.loads.some((load) => load.subPlanNum === 0)
+                return (
+                  <Fragment key={cluster.key}>
+                    <tr
+                      className={`cursor-pointer border-l-4 transition-colors ${isExpanded ? 'border-l-[#3b7fb3] bg-[#edf4fb]' : 'border-l-transparent hover:border-l-[#3b7fb3] hover:bg-[#f8fafc]'}`}
+                      onClick={() => toggleExpanded(cluster.key)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault()
+                          toggleExpanded(cluster.key)
+                        }
+                      }}
+                      tabIndex={0}
+                      role="button"
+                      aria-expanded={isExpanded}
+                      title={isExpanded ? 'Свернуть серии' : 'Показать серии'}
+                    >
+                      <td className="px-4 py-4">
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex h-6 w-6 items-center justify-center text-[#64748b]">{isExpanded ? '⌄' : '›'}</span>
+                          <span className="text-sm font-semibold text-[#020817]">{cluster.subjectName}</span>
+                        </div>
+                        <div className="ml-8 mt-1 flex flex-wrap items-center gap-2 text-xs text-[#64748b]">
+                          <span>Subj_Id: {cluster.subjectId}</span>
+                          {isInMainSubPlan ? (
+                            <span className="rounded-full bg-[#e7f2fb] px-2 py-0.5 font-medium text-[#2f6f9f]">основной подплан</span>
+                          ) : null}
+                        </div>
+                      </td>
+                      <td className="px-4 py-4 text-sm text-[#020817]">
+                        <div className="font-semibold">{groupsLabel(cluster.groupCount)}</div>
+                        <div className="text-[#64748b]">{cluster.distinctStudentCount} студ.</div>
+                      </td>
+                      <td className="px-4 py-4">
+                        <span className="inline-flex rounded-full bg-[#3b7fb3]/12 px-2 py-1 text-xs font-semibold text-[#2f6f9f]">{cluster.classTypeName}</span>
+                      </td>
+                      <td className="px-4 py-4 text-sm text-[#020817]">
+                        <div className="font-semibold">{formatHours(cluster.hoursPerWeek)} ч/нед</div>
+                        <div className="text-[#475569]">{cluster.weeksCount} нед</div>
+                      </td>
+                      <td className="px-4 py-4 text-sm text-[#020817]">
+                        <div>{percent == null ? '—' : `${percent}%`}</div>
+                        <div className="mt-1 text-xs text-[#64748b]">{seriesLabel(cluster.existingSeries.length)}</div>
+                      </td>
+                    </tr>
+                    {isExpanded ? (
+                      <tr className="bg-[#fbfdff]">
+                        <td className="px-4 pb-4 pt-0" colSpan={5}>
+                          <div className="ml-10 overflow-hidden rounded-lg border border-[#dbe7f2] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.06)]">
+                            {cluster.existingSeries.length ? (
+                              <table className="w-full">
+                                <thead className="border-b border-[#e2e8f0] bg-[#f8fafc]">
+                                  <tr>
+                                    <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Серия</th>
+                                    <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Преподаватель</th>
+                                    <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Группы</th>
+                                    <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Нагрузка</th>
+                                    <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Занятий</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-[#e2e8f0]">
+                                  {cluster.existingSeries.map((series) => (
+                                    <tr
+                                      key={series.id}
+                                      className="cursor-pointer transition-colors hover:bg-[#f8fafc]"
+                                      onClick={(event) => {
+                                        event.stopPropagation()
+                                        router.push(`/schedule/series/${series.id}`)
+                                      }}
+                                      tabIndex={0}
+                                      role="button"
+                                      title="Открыть редактор серии"
+                                    >
+                                      <td className="px-4 py-3 text-sm text-[#475569]">
+                                        {series.slotSummaries.length
+                                          ? series.slotSummaries.map((slot, index) => <div key={`${series.id}-${index}`}>{formatSeriesSlot(slot)}</div>)
+                                          : 'День, пара и аудитория не указаны'}
+                                      </td>
+                                      <td className="px-4 py-3 text-sm text-[#475569]">{series.teacherName || 'Преподаватель не указан'}</td>
+                                      <td className="px-4 py-3 text-sm text-[#475569]">
+                                        <div className="font-medium text-[#020817]">{series.audienceNames.length ? series.audienceNames.map((name) => <div key={`${series.id}-${name}`}>{name}</div>) : 'Группа не выбрана'}</div>
+                                        <div className="mt-1 text-xs text-[#64748b]">{peopleLabel(series.studentCount)}</div>
+                                      </td>
+                                      <td className="px-4 py-3 text-sm text-[#475569]">{formatHours(series.plannedHours)} ч.</td>
+                                      <td className="px-4 py-3 text-sm text-[#475569]">{series.lessonsCount} зан.</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            ) : <div className="px-4 py-3 text-sm text-[#64748b]">Серии пока не созданы</div>}
+                            {percent == null || percent < 100 ? (
+                              <div className="flex justify-end border-t border-[#e2e8f0] bg-[#f8fafc] px-4 py-2.5">
+                                <button
+                                  type="button"
+                                  onClick={(event) => {
+                                    event.stopPropagation()
+                                    openCluster(cluster)
+                                  }}
+                                  className="rounded-md border border-[#9db8ce] bg-white px-3 py-1.5 text-xs font-semibold text-[#2f6f9f] hover:bg-[#f4f9fd]"
+                                >
+                                  {cluster.existingSeries.length ? 'Добавить серию' : 'Создать серию'}
+                                </button>
+                              </div>
+                            ) : null}
+                          </div>
+                        </td>
+                      </tr>
+                    ) : null}
+                  </Fragment>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
       </div>
     </section>
   )

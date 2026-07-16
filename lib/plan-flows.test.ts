@@ -15,6 +15,8 @@ function load(overrides: Partial<PlanFlowLoadCandidate> = {}): PlanFlowLoadCandi
     classTypeId: 1, classTypeName: 'Лекция', kind: 'lecture',
     yearEnter: 2023, numTerm: 5, hoursPerWeek: 2, weeksCount: 18, totalHours: 36,
     audienceId: 1, audienceName: 'A', studentCount: 1, studentIds: [1],
+    groupKeys: ['1|1'],
+    groupStudentIds: [1],
     targetStudentCount: 1, plannedStudentHours: 36, coveredStudentHours: 0, coveragePercent: 0,
     coveredHours: 0, requiredHours: 36, remainingHours: 36, coverageStatus: 'uncovered',
     linkedSeriesIds: [],
@@ -27,11 +29,20 @@ function load(overrides: Partial<PlanFlowLoadCandidate> = {}): PlanFlowLoadCandi
 test('groups compatible loads from different subplans despite different CompTerm and CodOrder', () => {
   const clusters = buildPlanFlowClusters([
     load(),
-    load({ subPlanId: 2, compTermId: 11, codOrderId: 101, audienceId: 2, studentIds: [1, 2] })
+    load({ subPlanId: 2, compTermId: 11, codOrderId: 101, audienceId: 2, studentIds: [1, 2], groupStudentIds: [1, 2] })
   ])
   assert.equal(clusters.length, 1)
   assert.equal(clusters[0].loads.length, 2)
   assert.equal(clusters[0].distinctStudentCount, 2)
+  assert.equal(clusters[0].groupCount, 1)
+})
+
+test('counts unique study groups across compatible subplans', () => {
+  const clusters = buildPlanFlowClusters([
+    load({ groupKeys: ['1|10', '1|11'] }),
+    load({ subPlanId: 2, compTermId: 11, groupKeys: ['1|11', '1|12'] })
+  ])
+  assert.equal(clusters[0].groupCount, 3)
 })
 
 test('subject, class type, weekly hours and weeks split clusters', () => {
@@ -51,7 +62,7 @@ test('ignores zero loads and exposes teacher, audience and coverage flags', () =
   const clusters = buildPlanFlowClusters([
     load({ hoursPerWeek: 0 }),
     load(),
-    load({ subPlanId: 2, audienceId: null, prepodId: 2, coverageStatus: 'covered', studentIds: [1] })
+    load({ subPlanId: 2, audienceId: null, prepodId: 2, coverageStatus: 'covered', studentIds: [1], groupStudentIds: [1] })
   ])
   assert.equal(clusters.length, 1)
   assert.equal(clusters[0].loads.length, 2)
@@ -71,8 +82,8 @@ test('keeps replacement kinds in separate clusters', () => {
 
 test('does not use the small-flow threshold as a compatibility restriction', () => {
   const clusters = buildPlanFlowClusters([
-    load({ studentCount: 15, studentIds: Array.from({ length: 15 }, (_, index) => index + 1) }),
-    load({ subPlanId: 2, compTermId: 11, audienceId: 2, studentCount: 16, studentIds: Array.from({ length: 16 }, (_, index) => index + 20) })
+    load({ studentCount: 15, studentIds: Array.from({ length: 15 }, (_, index) => index + 1), groupStudentIds: Array.from({ length: 15 }, (_, index) => index + 1) }),
+    load({ subPlanId: 2, compTermId: 11, audienceId: 2, studentCount: 16, studentIds: Array.from({ length: 16 }, (_, index) => index + 20), groupStudentIds: Array.from({ length: 16 }, (_, index) => index + 20) })
   ])
   assert.equal(clusters.length, 1)
   assert.equal(clusters[0].loads.length, 2)

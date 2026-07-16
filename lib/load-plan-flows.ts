@@ -79,6 +79,29 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
     .input('year_enter', sql.Int, yearEnter)
     .input('num_term', sql.Int, numTerm)
     .query(fetchLoadsSql)
+  const loadRecordsets = (rawLoadsResult.recordsets ?? []) as any[]
+  const rawLoadRows = (loadRecordsets[0] ?? rawLoadsResult.recordset ?? []) as any[]
+  const activeGroupRows = (loadRecordsets[1] ?? []) as any[]
+  const allActiveGroupKeys = new Set<string>()
+  const activeGroupKeysBySubPlanId = new Map<number, Set<string>>()
+  const activeStudentIdsByGroupKey = new Map<string, Set<number>>()
+  for (const row of activeGroupRows) {
+    const groupId = positiveInt(row.group_id)
+    if (!groupId) continue
+    const groupKey = `${String(row.group_owner ?? '')}|${groupId}`
+    allActiveGroupKeys.add(groupKey)
+    const studentId = positiveInt(row.student_id)
+    if (studentId) {
+      const studentIds = activeStudentIdsByGroupKey.get(groupKey) ?? new Set<number>()
+      studentIds.add(studentId)
+      activeStudentIdsByGroupKey.set(groupKey, studentIds)
+    }
+    const subPlanId = positiveInt(row.sub_plan_id)
+    if (!subPlanId) continue
+    const keys = activeGroupKeysBySubPlanId.get(subPlanId) ?? new Set<string>()
+    keys.add(groupKey)
+    activeGroupKeysBySubPlanId.set(subPlanId, keys)
+  }
   if (process.env.NODE_ENV === 'development') {
     console.log(`[plan-flows] load loads: ${(performance.now() - loadsStartedAt).toFixed(1)} ms`)
   }
@@ -100,6 +123,7 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
   const linkRows = (recordsets[1] ?? []) as any[]
   const prepodRows = (recordsets[2] ?? []) as any[]
   const existingSeriesRows = (recordsets[3] ?? []) as any[]
+  const existingSeriesSlotRows = (recordsets[4] ?? []) as any[]
   if (process.env.NODE_ENV === 'development') {
     console.log(`[plan-flows] load audiences: ${(performance.now() - runtimeStartedAt).toFixed(1)} ms`)
   }
@@ -135,7 +159,7 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
   }
 
   const coverageStartedAt = performance.now()
-  const loads: PlanFlowLoadCandidate[] = (rawLoadsResult.recordset ?? []).map((row: any) => {
+  const loads: PlanFlowLoadCandidate[] = rawLoadRows.map((row: any) => {
     const compTermId = Number(row.comp_term_id)
     const classTypeId = Number(row.class_type_id)
     const subPlanId = Number(row.sub_plan_id)
@@ -181,12 +205,18 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       : chooseAudience(audienceBuckets, subPlanId, subjectId)
     const prepod = prepodsByLoadKey.get(makeLoadKey(compTermId, classTypeId))
     const replacementKind = String(row.replacement_kind ?? 'NONE')
+    const subPlanNum = row.sub_plan_num == null ? null : Number(row.sub_plan_num)
+    const groupKeys = subPlanNum === 0
+      ? Array.from(allActiveGroupKeys)
+      : Array.from(activeGroupKeysBySubPlanId.get(subPlanId) ?? [])
+    const groupStudentIds = Array.from(new Set(
+      groupKeys.flatMap((groupKey) => Array.from(activeStudentIdsByGroupKey.get(groupKey) ?? []))
+    ))
 
     let notSchedulableReason: string | null = null
     if (replacementKind !== 'NONE') notSchedulableReason = 'Компонента требует конкретизации или является заменяемой'
-    else if (coverageStatus === 'partial') notSchedulableReason = 'Нагрузка уже покрыта частично. Требуется ручная проверка.'
     else if (coverageStatus === 'covered') notSchedulableReason = 'Нагрузка уже покрыта'
-    else if (linkedSeriesIds.size > 0) notSchedulableReason = 'Нагрузка уже связана с серией. Завершите размещение этой серии.'
+    else if (coverageStatus === 'uncovered' && linkedSeriesIds.size > 0) notSchedulableReason = 'Нагрузка уже связана с серией. Завершите размещение этой серии.'
     else if (selected.ambiguous) notSchedulableReason = 'Для подплана найдено несколько составов. Требуется выбрать один в плановых нагрузках.'
     else if (!selected.audience) notSchedulableReason = 'Состав не выбран'
 
@@ -200,7 +230,7 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       educPlanId: input.educPlanId,
       subPlanId,
       subPlanName: String(row.sub_plan_name ?? '').trim(),
-      subPlanNum: row.sub_plan_num == null ? null : Number(row.sub_plan_num),
+      subPlanNum,
       compTermId,
       codOrderId: Number(row.cod_order_id),
       subjectId,
@@ -217,6 +247,8 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       audienceName: selected.audience?.name ?? null,
       studentCount: selected.audience?.studentIds.size ?? 0,
       studentIds: selected.audience ? Array.from(selected.audience.studentIds) : [],
+      groupKeys,
+      groupStudentIds,
       targetStudentCount,
       plannedStudentHours,
       coveredStudentHours,
@@ -239,6 +271,18 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
   }
 
   const clusterStartedAt = performance.now()
+  const slotSummariesBySeriesId = new Map<number, PlanFlowExistingSeries['slotSummaries']>()
+  for (const row of existingSeriesSlotRows) {
+    const seriesId = positiveInt(row.series_id)
+    if (!seriesId) continue
+    const slots = slotSummariesBySeriesId.get(seriesId) ?? []
+    slots.push({
+      dayOfWeek: Math.max(0, Math.trunc(valueNumber(row.day_of_week))),
+      pairNumber: positiveInt(row.pair_number),
+      roomName: row.room_name == null ? null : String(row.room_name).trim() || null
+    })
+    slotSummariesBySeriesId.set(seriesId, slots)
+  }
   const existingSeriesByKey = new Map<string, PlanFlowExistingSeries[]>()
   for (const row of existingSeriesRows) {
     for (const load of loads) {
@@ -257,7 +301,10 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
         name: String(row.series_name ?? '').trim(),
         teacherName: row.prepod_name == null ? null : String(row.prepod_name).trim() || null,
         studentCount: Math.max(0, Number(row.student_count) || 0),
-        audienceNames: String(row.audience_names ?? '').split(',').map((name) => name.trim()).filter(Boolean)
+        audienceNames: String(row.audience_names ?? '').split(',').map((name) => name.trim()).filter(Boolean),
+        plannedHours: Math.max(0, valueNumber(row.planned_hours)),
+        lessonsCount: Math.max(0, Math.trunc(valueNumber(row.lessons_count))),
+        slotSummaries: slotSummariesBySeriesId.get(seriesId) ?? []
       })
       existingSeriesByKey.set(key, items)
     }
@@ -277,7 +324,7 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
     facultyId: input.facultyId,
     facultyName: input.facultyName,
     educPlanId: input.educPlanId,
-    educPlanName: String(rawLoadsResult.recordset?.[0]?.educ_plan_name ?? `План ID ${input.educPlanId}`).trim(),
+    educPlanName: String(rawLoadRows[0]?.educ_plan_name ?? `План ID ${input.educPlanId}`).trim(),
     academicYearStart: input.academicYearStart,
     kurs: input.kurs,
     semestr: input.semestr,

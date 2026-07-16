@@ -41,7 +41,8 @@ export function buildPlanFlowClusters(
     const first = clusterLoads[0]
     const subPlanIds = new Set(clusterLoads.map((load) => load.subPlanId))
     const audienceIds = new Set(clusterLoads.map((load) => load.audienceId).filter((id): id is number => id != null))
-    const studentIds = new Set(clusterLoads.flatMap((load) => load.studentIds))
+    const studentIds = new Set(clusterLoads.flatMap((load) => load.groupStudentIds))
+    const groupKeys = new Set(clusterLoads.flatMap((load) => load.groupKeys))
     const teacherIds = new Set(clusterLoads.map((load) => load.prepodId).filter((id): id is number => id != null))
 
     return {
@@ -61,6 +62,7 @@ export function buildPlanFlowClusters(
         || left.subPlanName.localeCompare(right.subPlanName, 'ru')
       )),
       subPlanCount: subPlanIds.size,
+      groupCount: groupKeys.size,
       sourceAudienceCount: audienceIds.size,
       distinctStudentCount: studentIds.size,
       hasTeacherConflict: teacherIds.size > 1,

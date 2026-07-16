@@ -47,12 +47,29 @@ LEFT JOIN AudienceStudents AS ast
     ON ast.audience_id = ma.audience_id
 ORDER BY ma.subplan_id, ma.subject_id, ma.updated_at DESC, ma.audience_id, ast.student_id;
 
-;WITH RelevantPlanLoadLinks AS
+;WITH SeriesAudienceSummary AS
 (
-    SELECT link.*
+    SELECT
+        xsa.series_id,
+        MIN(xsa.audience_id) AS single_audience_id,
+        COUNT(DISTINCT xsa.audience_id) AS audience_count
+    FROM dbo.x_Series_Audience AS xsa
+    GROUP BY xsa.series_id
+),
+RelevantPlanLoadLinks AS
+(
+    SELECT
+        link.*,
+        CASE
+            WHEN link.audience_id IS NOT NULL THEN link.audience_id
+            WHEN audienceSummary.audience_count = 1 THEN audienceSummary.single_audience_id
+            ELSE NULL
+        END AS effective_audience_id
     FROM dbo.x_Series_PlanLoad AS link
     INNER JOIN dbo.Series AS linkedSeries
         ON linkedSeries.id = link.series_id
+    LEFT JOIN SeriesAudienceSummary AS audienceSummary
+        ON audienceSummary.series_id = link.series_id
     WHERE linkedSeries.timetable_id = @timetable_id
       AND link.nfirm = @nfirm
       AND link.educ_plan_id = @educ_plan_id
@@ -64,7 +81,7 @@ LinkedAudienceStudents AS
     SELECT relevantLink.id AS link_id, member.student_id
     FROM RelevantPlanLoadLinks AS relevantLink
     INNER JOIN dbo.AudienceMember AS member
-        ON member.audience_id = relevantLink.audience_id
+        ON member.audience_id = relevantLink.effective_audience_id
        AND (member.valid_from IS NULL OR member.valid_from <= SYSUTCDATETIME())
        AND (member.valid_to IS NULL OR member.valid_to >= SYSUTCDATETIME())
 
@@ -73,7 +90,7 @@ LinkedAudienceStudents AS
     SELECT relevantLink.id AS link_id, childMember.student_id
     FROM RelevantPlanLoadLinks AS relevantLink
     INNER JOIN dbo.AudiencePart AS part
-        ON part.parent_audience_id = relevantLink.audience_id
+        ON part.parent_audience_id = relevantLink.effective_audience_id
     INNER JOIN dbo.AudienceMember AS childMember
         ON childMember.audience_id = part.child_audience_id
        AND (childMember.valid_from IS NULL OR childMember.valid_from <= SYSUTCDATETIME())
@@ -101,7 +118,7 @@ SELECT
     link.class_type_id,
     link.hours_per_week,
     link.weeks_count,
-    link.audience_id,
+    link.effective_audience_id AS audience_id,
     s.[Name] AS series_name,
     s.prepod_id,
     p.[Name] AS prepod_name,
@@ -173,6 +190,15 @@ SeriesAudiences AS
         ) AS audience_names
     FROM dbo.x_Series_Audience AS xsa
     GROUP BY xsa.series_id
+),
+SeriesScheduleStats AS
+(
+    SELECT
+        scheduleRow.series_id,
+        COUNT(*) AS lessons_count,
+        CAST(SUM(DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt) / 45.0) AS DECIMAL(10, 2)) AS planned_hours
+    FROM dbo.Schedule AS scheduleRow
+    GROUP BY scheduleRow.series_id
 )
 SELECT
     s.id AS series_id,
@@ -184,11 +210,14 @@ SELECT
     s.prepod_id,
     p.[Name] AS prepod_name,
     COUNT(DISTINCT sas.student_id) AS student_count,
-    sa.audience_names
+    sa.audience_names,
+    ISNULL(scheduleStats.planned_hours, 0) AS planned_hours,
+    ISNULL(scheduleStats.lessons_count, 0) AS lessons_count
 FROM dbo.Series AS s
 LEFT JOIN dbo.Prepod AS p ON p.id = s.prepod_id
 LEFT JOIN SeriesAudienceStudents AS sas ON sas.series_id = s.id
 LEFT JOIN SeriesAudiences AS sa ON sa.series_id = s.id
+LEFT JOIN SeriesScheduleStats AS scheduleStats ON scheduleStats.series_id = s.id
 WHERE s.timetable_id = @timetable_id
   AND s.educplan_id = @educ_plan_id
   AND s.educ_year_start = @academic_year_start
@@ -205,5 +234,36 @@ WHERE s.timetable_id = @timetable_id
   )
 GROUP BY
     s.id, s.[Name], s.subject_id, s.classType_id, s.hoursLoad,
-    s.weeks_count, s.prepod_id, p.[Name], sa.audience_names
+    s.weeks_count, s.prepod_id, p.[Name], sa.audience_names,
+    scheduleStats.planned_hours, scheduleStats.lessons_count
 ORDER BY s.subject_id, s.classType_id, s.id;
+
+SELECT
+    seriesSlot.series_id,
+    seriesSlot.day_of_week,
+    COALESCE(paraNum.[Number], seriesSlot.slot_index + 1) AS pair_number,
+    NULLIF(LTRIM(RTRIM(seriesSlot.room_name)), N'') AS room_name
+FROM dbo.SeriesSlot AS seriesSlot
+INNER JOIN dbo.Series AS seriesRow
+    ON seriesRow.id = seriesSlot.series_id
+LEFT JOIN dbo.ParaNum AS paraNum
+    ON paraNum.id = seriesSlot.paraNum_id
+WHERE seriesRow.timetable_id = @timetable_id
+  AND seriesRow.educplan_id = @educ_plan_id
+  AND seriesRow.educ_year_start = @academic_year_start
+  AND seriesRow.kurs = @kurs
+  AND seriesSlot.is_active = 1
+  AND EXISTS
+  (
+      SELECT 1
+      FROM dbo.x_Series_PlanLoad AS contextLink
+      WHERE contextLink.series_id = seriesRow.id
+        AND contextLink.nfirm = @nfirm
+        AND contextLink.educ_plan_id = @educ_plan_id
+        AND contextLink.year_enter = @year_enter
+        AND contextLink.num_term = @num_term
+  )
+ORDER BY
+    seriesSlot.series_id,
+    seriesSlot.day_of_week,
+    seriesSlot.slot_index;

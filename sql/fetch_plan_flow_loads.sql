@@ -14,15 +14,14 @@ SET NOCOUNT ON;
     FROM dbo.Status AS statusRow
     WHERE statusRow.NFirm = @nfirm
       AND DATEDIFF(YEAR, statusRow.Status_Date, GETDATE()) < 3
-),
-ActiveEntrants AS
-(
-    SELECT FK_Entrant, NFirm
-    FROM LastStatus
-    WHERE rn = 1
-      AND FK_Status_Type IN (1, 2, 3, 4, 5, 9)
-),
-PlanStudents AS
+)
+SELECT FK_Entrant, NFirm
+INTO #ActiveEntrants
+FROM LastStatus
+WHERE rn = 1
+  AND FK_Status_Type IN (1, 2, 3, 4, 5, 9);
+
+;WITH PlanStudents AS
 (
     SELECT
         pye.NFirm,
@@ -36,7 +35,7 @@ PlanStudents AS
         ON entrant.NFirm = studentGroup.NFirm
        AND entrant.FK_Group_Stud = studentGroup.PrK_Group_Stud
        AND entrant.Owner_Group = studentGroup.Owner
-    INNER JOIN ActiveEntrants AS activeEntrant
+    INNER JOIN #ActiveEntrants AS activeEntrant
         ON activeEntrant.NFirm = entrant.NFirm
        AND activeEntrant.FK_Entrant = entrant.PrK_Entrant
     WHERE pye.NFirm = @nfirm
@@ -59,7 +58,7 @@ SubPlanStudents AS
         ON entrant.NFirm = studentGroup.NFirm
        AND entrant.FK_Group_Stud = studentGroup.PrK_Group_Stud
        AND entrant.Owner_Group = studentGroup.Owner
-    INNER JOIN ActiveEntrants AS activeEntrant
+    INNER JOIN #ActiveEntrants AS activeEntrant
         ON activeEntrant.NFirm = entrant.NFirm
        AND activeEntrant.FK_Entrant = entrant.PrK_Entrant
     WHERE pye.NFirm = @nfirm
@@ -163,3 +162,36 @@ ORDER BY
     v.class_type_id,
     c.sub_plan_num,
     c.sub_plan_name;
+
+/*
+  Active study groups for the same plan and admission year.
+  TypeScript applies the subplan rule when assembling a load cluster:
+  - subplan No. 0 uses every row from this result set;
+  - subplan No. > 0 uses only rows with the exact sub_plan_id.
+*/
+SELECT DISTINCT
+    studentGroup.PrK_Group_Stud AS group_id,
+    studentGroup.Owner AS group_owner,
+    studentGroup.FK_Sub_Plan AS sub_plan_id,
+    LTRIM(RTRIM(studentGroup.Group_Name)) AS group_name,
+    entrant.PrK_Entrant AS student_id
+FROM dbo.Plan_Year_Enter AS pye
+INNER JOIN dbo.Group_Stud AS studentGroup
+    ON studentGroup.NFirm = pye.NFirm
+   AND studentGroup.FK_Plan_Year = pye.PrK_Plan_Year
+INNER JOIN dbo.Entrant AS entrant
+    ON entrant.NFirm = studentGroup.NFirm
+   AND entrant.FK_Group_Stud = studentGroup.PrK_Group_Stud
+   AND entrant.Owner_Group = studentGroup.Owner
+INNER JOIN #ActiveEntrants AS activeEntrant
+    ON activeEntrant.NFirm = entrant.NFirm
+   AND activeEntrant.FK_Entrant = entrant.PrK_Entrant
+WHERE pye.NFirm = @nfirm
+  AND pye.FK_Plan = @educ_plan_id
+  AND pye.Year_Enter = @year_enter
+ORDER BY
+    group_name,
+    group_id,
+    student_id;
+
+DROP TABLE #ActiveEntrants;

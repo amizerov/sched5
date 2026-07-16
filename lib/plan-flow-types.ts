@@ -25,6 +25,8 @@ export type PlanFlowLoadCandidate = {
   audienceName: string | null
   studentCount: number
   studentIds: number[]
+  groupKeys: string[]
+  groupStudentIds: number[]
   targetStudentCount: number
   plannedStudentHours: number | null
   coveredStudentHours: number | null
@@ -48,6 +50,13 @@ export type PlanFlowExistingSeries = {
   teacherName: string | null
   studentCount: number
   audienceNames: string[]
+  plannedHours: number
+  lessonsCount: number
+  slotSummaries: Array<{
+    dayOfWeek: number
+    pairNumber: number | null
+    roomName: string | null
+  }>
 }
 
 export type PlanFlowCluster = {
@@ -64,6 +73,7 @@ export type PlanFlowCluster = {
   compatibilityLevel: 'exact' | 'recommended'
   loads: PlanFlowLoadCandidate[]
   subPlanCount: number
+  groupCount: number
   sourceAudienceCount: number
   distinctStudentCount: number
   hasTeacherConflict: boolean
