@@ -212,6 +212,10 @@ SELECT
     cr.SubjectOrderSubst AS SubjectOrderSubst,
     cr.Fk_Spec_Treat AS SpecialTreatmentId,
     CONVERT(bit, CASE
+        WHEN ISNULL(cr.Substitute, 0) IN (1, 2) THEN 1
+        ELSE 0
+    END) AS RequiresClarification,
+    CONVERT(bit, CASE
         WHEN ISNULL(cr.Substitute, 0) IN (1, 2)
           OR ISNULL(cr.SubjectOrderSubst, 0) <> 0
         THEN 1

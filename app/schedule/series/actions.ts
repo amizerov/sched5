@@ -160,6 +160,7 @@ export interface PlanLoadItem {
   substitute: number | null
   subjectOrderSubst: number | null
   specialTreatmentId: number | null
+  requiresClarification: boolean
   isVariableDiscipline: boolean
   replacementKind: ReplacementKind
 }
@@ -502,6 +503,7 @@ function buildPlanLoadItemsFromSubjects(subjects: Subject[]): PlanLoadItem[] {
     substitute: number | null
     subjectOrderSubst: number | null
     specialTreatmentId: number | null
+    requiresClarification: boolean
     isVariableDiscipline: boolean
     replacementKind: ReplacementKind
   }>()
@@ -521,6 +523,7 @@ function buildPlanLoadItemsFromSubjects(subjects: Subject[]): PlanLoadItem[] {
       substitute: subject.substitute,
       subjectOrderSubst: subject.subjectOrderSubst,
       specialTreatmentId: subject.specialTreatmentId,
+      requiresClarification: subject.requiresClarification,
       isVariableDiscipline: subject.isVariableDiscipline,
       replacementKind: subject.replacementKind
     }
@@ -558,6 +561,7 @@ function buildPlanLoadItemsFromSubjects(subjects: Subject[]): PlanLoadItem[] {
         substitute: subject.substitute,
         subjectOrderSubst: subject.subjectOrderSubst,
         specialTreatmentId: subject.specialTreatmentId,
+        requiresClarification: subject.requiresClarification,
         isVariableDiscipline: subject.isVariableDiscipline,
         replacementKind: subject.replacementKind
       })
@@ -646,6 +650,7 @@ function buildPlannedLoadsWithSeries(
         substitute: subject.substitute,
         subjectOrderSubst: subject.subjectOrderSubst,
         specialTreatmentId: subject.specialTreatmentId,
+        requiresClarification: subject.requiresClarification,
         isVariableDiscipline: subject.isVariableDiscipline,
         replacementKind: subject.replacementKind,
         defaultPrepodId: null,

@@ -28,6 +28,7 @@ export interface Subject {
   substitute: number | null
   subjectOrderSubst: number | null
   specialTreatmentId: number | null
+  requiresClarification: boolean
   isVariableDiscipline: boolean
   replacementKind: ReplacementKind
   Plan_ID?: number
@@ -167,6 +168,7 @@ export async function getSubjects(
         substitute: row.Substitute == null ? null : Number(row.Substitute),
         subjectOrderSubst: row.SubjectOrderSubst == null ? null : Number(row.SubjectOrderSubst),
         specialTreatmentId: row.SpecialTreatmentId == null ? null : Number(row.SpecialTreatmentId),
+        requiresClarification: row.RequiresClarification === true || Number(row.RequiresClarification) === 1,
         isVariableDiscipline: row.IsVariableDiscipline === true || Number(row.IsVariableDiscipline) === 1,
         replacementKind: normalizeReplacementKind(row.ReplacementKind),
         Plan_ID: normalizedPlanId,

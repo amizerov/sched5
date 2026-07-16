@@ -228,6 +228,10 @@ function replacementCreateHint(item: PlannedLoadWithSeriesItem): string {
   return 'Сначала требуется конкретизация'
 }
 
+function isClarificationRequired(item: PlannedLoadWithSeriesItem): boolean {
+  return item.requiresClarification || item.isVariableDiscipline || item.replacementKind !== 'NONE'
+}
+
 const studentHoursFormatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
 const SMALL_AUDIENCE_LIMIT = 3
 
@@ -542,7 +546,7 @@ export default function SeriesList() {
   ])
 
   const openSeriesEditorForLoad = (load: PlannedLoadWithSeriesItem) => {
-    if (load.isVariableDiscipline) return
+    if (isClarificationRequired(load)) return
     const selectedTeacher = teacherSelections[makeLoadRowKey(load)]
     setSeriesCtx({
       source: 'subplan',
@@ -709,8 +713,7 @@ export default function SeriesList() {
   const autoFillEligibleLoads = plannedLoads.filter((load) => {
     const coveragePercent = Number(load.coveragePercent)
     const isFullyCovered = Number.isFinite(coveragePercent) && coveragePercent >= 100
-    return !load.isVariableDiscipline
-      && load.replacementKind === 'NONE'
+    return !isClarificationRequired(load)
       && load.seriesCount === 0
       && !isFullyCovered
   })
@@ -836,7 +839,7 @@ export default function SeriesList() {
   }
 
   const showLoadActionColumn = plannedLoads.some((item) => {
-    if (item.isVariableDiscipline) return true
+    if (isClarificationRequired(item)) return true
     const coveragePercent = Number(item.coveragePercent)
     const isFullyCovered = Number.isFinite(coveragePercent) && coveragePercent >= 100
     return !item.sharedSeriesId && !(isFullyCovered && item.seriesCount > 0)
@@ -1114,13 +1117,13 @@ export default function SeriesList() {
                                   общая серия
                                 </span>
                               ) : null}
-                              {item.isVariableDiscipline && item.replacementKind !== 'NONE' ? (
+                              {isClarificationRequired(item) ? (
                                 <span className="inline-flex shrink-0 rounded-full bg-[#eaf3fb] px-2 py-0.5 font-medium text-[#2f6f9f]">
-                                  {replacementLabels[item.replacementKind]}
+                                  Требует уточнения{item.replacementKind !== 'NONE' ? ` · ${replacementLabels[item.replacementKind]}` : ''}
                                 </span>
                               ) : null}
                             </div>
-                            {item.studentCount != null && item.studentCount <= SMALL_AUDIENCE_LIMIT && item.compatibleSeriesCount > 0 && !item.sharedSeriesId && !item.isVariableDiscipline ? (
+                            {item.studentCount != null && item.studentCount <= SMALL_AUDIENCE_LIMIT && item.compatibleSeriesCount > 0 && !item.sharedSeriesId && !isClarificationRequired(item) ? (
                               <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-2">
                                 <button
                                   type="button"
@@ -1135,7 +1138,7 @@ export default function SeriesList() {
                                 </button>
                               </div>
                             ) : null}
-                            {!item.isVariableDiscipline ? (
+                            {!isClarificationRequired(item) ? (
                               <div className="mt-1.5 min-w-0">
                                 <button
                                   type="button"
@@ -1166,7 +1169,7 @@ export default function SeriesList() {
                       <td className="px-4 py-4 text-sm text-[#020817]">{coverage}</td>
                       {showLoadActionColumn ? (
                         <td className="w-px whitespace-nowrap px-2 py-4 text-sm text-[#020817]">
-                          {item.isVariableDiscipline ? (
+                          {isClarificationRequired(item) ? (
                             <div className="max-w-40 whitespace-normal text-right text-xs leading-5 text-[#64748b]">
                               {replacementCreateHint(item)}
                             </div>

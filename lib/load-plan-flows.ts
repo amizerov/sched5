@@ -81,26 +81,25 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
     .query(fetchLoadsSql)
   const loadRecordsets = (rawLoadsResult.recordsets ?? []) as any[]
   const rawLoadRows = (loadRecordsets[0] ?? rawLoadsResult.recordset ?? []) as any[]
-  const activeGroupRows = (loadRecordsets[1] ?? []) as any[]
-  const allActiveGroupKeys = new Set<string>()
-  const activeGroupKeysBySubPlanId = new Map<number, Set<string>>()
-  const activeStudentIdsByGroupKey = new Map<string, Set<number>>()
-  for (const row of activeGroupRows) {
+  const listenerRows = (loadRecordsets[1] ?? []) as any[]
+  const groupKeysBySubPlanId = new Map<number, Set<string>>()
+  const studentIdsBySubPlanGroupKey = new Map<string, Set<number>>()
+  for (const row of listenerRows) {
+    const subPlanId = positiveInt(row.sub_plan_id)
     const groupId = positiveInt(row.group_id)
-    if (!groupId) continue
+    if (!subPlanId || !groupId) continue
     const groupKey = `${String(row.group_owner ?? '')}|${groupId}`
-    allActiveGroupKeys.add(groupKey)
+    const groupKeys = groupKeysBySubPlanId.get(subPlanId) ?? new Set<string>()
+    groupKeys.add(groupKey)
+    groupKeysBySubPlanId.set(subPlanId, groupKeys)
+
     const studentId = positiveInt(row.student_id)
     if (studentId) {
-      const studentIds = activeStudentIdsByGroupKey.get(groupKey) ?? new Set<number>()
+      const subPlanGroupKey = `${subPlanId}|${groupKey}`
+      const studentIds = studentIdsBySubPlanGroupKey.get(subPlanGroupKey) ?? new Set<number>()
       studentIds.add(studentId)
-      activeStudentIdsByGroupKey.set(groupKey, studentIds)
+      studentIdsBySubPlanGroupKey.set(subPlanGroupKey, studentIds)
     }
-    const subPlanId = positiveInt(row.sub_plan_id)
-    if (!subPlanId) continue
-    const keys = activeGroupKeysBySubPlanId.get(subPlanId) ?? new Set<string>()
-    keys.add(groupKey)
-    activeGroupKeysBySubPlanId.set(subPlanId, keys)
   }
   if (process.env.NODE_ENV === 'development') {
     console.log(`[plan-flows] load loads: ${(performance.now() - loadsStartedAt).toFixed(1)} ms`)
@@ -206,11 +205,11 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
     const prepod = prepodsByLoadKey.get(makeLoadKey(compTermId, classTypeId))
     const replacementKind = String(row.replacement_kind ?? 'NONE')
     const subPlanNum = row.sub_plan_num == null ? null : Number(row.sub_plan_num)
-    const groupKeys = subPlanNum === 0
-      ? Array.from(allActiveGroupKeys)
-      : Array.from(activeGroupKeysBySubPlanId.get(subPlanId) ?? [])
+    const groupKeys = Array.from(groupKeysBySubPlanId.get(subPlanId) ?? [])
     const groupStudentIds = Array.from(new Set(
-      groupKeys.flatMap((groupKey) => Array.from(activeStudentIdsByGroupKey.get(groupKey) ?? []))
+      groupKeys.flatMap((groupKey) => (
+        Array.from(studentIdsBySubPlanGroupKey.get(`${subPlanId}|${groupKey}`) ?? [])
+      ))
     ))
 
     let notSchedulableReason: string | null = null

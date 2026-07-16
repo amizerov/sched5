@@ -136,7 +136,6 @@ export interface SeriesData {
   subject: string
   subjectId?: number  // Добавляем ID предмета
   componentId?: number | null
-  replacementSubjectId?: number | null
   lessonType: string
   hours: string
   course: string
@@ -172,11 +171,10 @@ async function validateSeriesComponentForCreation(seriesData: SeriesData): Promi
   const row = result.recordset?.[0]
   if (!row) return 'Не удалось проверить компоненту учебного плана.'
 
+  const requiresClarification = row.RequiresClarification === true || Number(row.RequiresClarification) === 1
   const isVariableDiscipline = row.IsVariableDiscipline === true || Number(row.IsVariableDiscipline) === 1
-  const replacementSubjectId = Number(seriesData.replacementSubjectId)
-  const hasConcreteReplacement = Number.isFinite(replacementSubjectId) && replacementSubjectId > 0
-  if (isVariableDiscipline && !hasConcreteReplacement) {
-    return 'Нельзя создать серию для обобщённой дисциплины. Сначала выберите конкретную заменяющую дисциплину.'
+  if (requiresClarification || isVariableDiscipline) {
+    return 'Нельзя создать серию для компоненты, которая требует уточнения. В рабочем плане должна быть указана конкретная дисциплина.'
   }
 
   return null

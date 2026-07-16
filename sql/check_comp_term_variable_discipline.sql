@@ -6,6 +6,10 @@ SELECT TOP (1)
     sno.Subst AS SubjectOrderSubst,
     ct.Fk_Spec_Treat AS SpecialTreatmentId,
     CONVERT(bit, CASE
+        WHEN ISNULL(ct.Substitute, 0) IN (1, 2) THEN 1
+        ELSE 0
+    END) AS RequiresClarification,
+    CONVERT(bit, CASE
         WHEN ISNULL(ct.Substitute, 0) IN (1, 2)
           OR ISNULL(sno.Subst, 0) <> 0
         THEN 1

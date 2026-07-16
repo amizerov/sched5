@@ -8,12 +8,11 @@ SET NOCOUNT ON;
         statusRow.FK_Status_Type,
         ROW_NUMBER() OVER
         (
-            PARTITION BY statusRow.FK_Entrant, statusRow.NFirm
+            PARTITION BY statusRow.NFirm, statusRow.FK_Entrant
             ORDER BY statusRow.Status_Date DESC, statusRow.PrK_Status DESC
         ) AS rn
     FROM dbo.Status AS statusRow
     WHERE statusRow.NFirm = @nfirm
-      AND DATEDIFF(YEAR, statusRow.Status_Date, GETDATE()) < 3
 )
 SELECT FK_Entrant, NFirm
 INTO #ActiveEntrants
@@ -21,51 +20,69 @@ FROM LastStatus
 WHERE rn = 1
   AND FK_Status_Type IN (1, 2, 3, 4, 5, 9);
 
-;WITH PlanStudents AS
+SELECT DISTINCT
+    studentGroup.PrK_Group_Stud AS group_id,
+    studentGroup.Owner AS group_owner,
+    studentGroup.FK_Sub_Plan AS physical_sub_plan_id,
+    LTRIM(RTRIM(studentGroup.Group_Name)) AS group_name,
+    entrant.PrK_Entrant AS student_id
+INTO #PlanActiveStudents
+FROM dbo.Plan_Year_Enter AS pye
+INNER JOIN dbo.Group_Stud AS studentGroup
+    ON studentGroup.NFirm = pye.NFirm
+   AND studentGroup.FK_Plan_Year = pye.PrK_Plan_Year
+INNER JOIN dbo.Entrant AS entrant
+    ON entrant.NFirm = studentGroup.NFirm
+   AND entrant.FK_Group_Stud = studentGroup.PrK_Group_Stud
+   AND entrant.Owner_Group = studentGroup.Owner
+INNER JOIN #ActiveEntrants AS activeEntrant
+    ON activeEntrant.NFirm = entrant.NFirm
+   AND activeEntrant.FK_Entrant = entrant.PrK_Entrant
+WHERE pye.NFirm = @nfirm
+  AND pye.FK_Plan = @educ_plan_id
+  AND pye.Year_Enter = @year_enter;
+
+SELECT DISTINCT
+    subPlan.PrK_Sub_Plan AS sub_plan_id,
+    planStudent.group_id,
+    planStudent.group_owner,
+    planStudent.group_name,
+    planStudent.student_id
+INTO #SubPlanListeners
+FROM dbo.Sub_Plan AS subPlan
+CROSS JOIN #PlanActiveStudents AS planStudent
+WHERE subPlan.NFirm = @nfirm
+  AND subPlan.FK_Plan = @educ_plan_id
+  AND ISNULL(subPlan.IsExt, 0) <> 55
+  AND
+  (
+      subPlan.Sub_Plan_Num = 0
+      OR
+      (
+          subPlan.Sub_Plan_Num <> 0
+          AND
+          (
+              planStudent.physical_sub_plan_id = subPlan.PrK_Sub_Plan
+              OR EXISTS
+              (
+                  SELECT 1
+                  FROM dbo.Entrant_Subplan AS entrantSubPlan
+                  WHERE entrantSubPlan.Nfirm = @nfirm
+                    AND entrantSubPlan.FK_Entrant = planStudent.student_id
+                    AND entrantSubPlan.FK_Sub_Plan = subPlan.PrK_Sub_Plan
+              )
+          )
+      )
+  );
+
+;WITH SubPlanAudienceCounts AS
 (
     SELECT
-        pye.NFirm,
-        pye.FK_Plan,
-        COUNT(DISTINCT entrant.PrK_Entrant) AS student_count
-    FROM dbo.Plan_Year_Enter AS pye
-    INNER JOIN dbo.Group_Stud AS studentGroup
-        ON studentGroup.NFirm = pye.NFirm
-       AND studentGroup.FK_Plan_Year = pye.PrK_Plan_Year
-    INNER JOIN dbo.Entrant AS entrant
-        ON entrant.NFirm = studentGroup.NFirm
-       AND entrant.FK_Group_Stud = studentGroup.PrK_Group_Stud
-       AND entrant.Owner_Group = studentGroup.Owner
-    INNER JOIN #ActiveEntrants AS activeEntrant
-        ON activeEntrant.NFirm = entrant.NFirm
-       AND activeEntrant.FK_Entrant = entrant.PrK_Entrant
-    WHERE pye.NFirm = @nfirm
-      AND pye.FK_Plan = @educ_plan_id
-      AND pye.Year_Enter = @year_enter
-    GROUP BY pye.NFirm, pye.FK_Plan
-),
-SubPlanStudents AS
-(
-    SELECT
-        pye.NFirm,
-        pye.FK_Plan,
-        studentGroup.FK_Sub_Plan,
-        COUNT(DISTINCT entrant.PrK_Entrant) AS student_count
-    FROM dbo.Plan_Year_Enter AS pye
-    INNER JOIN dbo.Group_Stud AS studentGroup
-        ON studentGroup.NFirm = pye.NFirm
-       AND studentGroup.FK_Plan_Year = pye.PrK_Plan_Year
-    INNER JOIN dbo.Entrant AS entrant
-        ON entrant.NFirm = studentGroup.NFirm
-       AND entrant.FK_Group_Stud = studentGroup.PrK_Group_Stud
-       AND entrant.Owner_Group = studentGroup.Owner
-    INNER JOIN #ActiveEntrants AS activeEntrant
-        ON activeEntrant.NFirm = entrant.NFirm
-       AND activeEntrant.FK_Entrant = entrant.PrK_Entrant
-    WHERE pye.NFirm = @nfirm
-      AND pye.FK_Plan = @educ_plan_id
-      AND pye.Year_Enter = @year_enter
-      AND studentGroup.FK_Sub_Plan IS NOT NULL
-    GROUP BY pye.NFirm, pye.FK_Plan, studentGroup.FK_Sub_Plan
+        listener.sub_plan_id,
+        COUNT(DISTINCT listener.group_id) AS target_group_count,
+        COUNT(DISTINCT listener.student_id) AS target_student_count
+    FROM #SubPlanListeners AS listener
+    GROUP BY listener.sub_plan_id
 ),
 Components AS
 (
@@ -128,10 +145,8 @@ SELECT
     c.Substitute AS substitute,
     c.subject_order_subst,
     c.special_treatment_id,
-    CASE
-        WHEN c.sub_plan_num = 0 THEN ISNULL(planStudents.student_count, 0)
-        ELSE ISNULL(subPlanStudents.student_count, 0)
-    END AS target_student_count,
+    audienceCounts.target_group_count,
+    audienceCounts.target_student_count,
     CASE
         WHEN c.Substitute = 1 AND c.special_treatment_id = 9 THEN 'MFK_CHOICE'
         WHEN c.Substitute = 1 THEN 'STUDENT_CHOICE'
@@ -140,13 +155,8 @@ SELECT
         ELSE 'NONE'
     END AS replacement_kind
 FROM Components AS c
-LEFT JOIN PlanStudents AS planStudents
-    ON planStudents.NFirm = @nfirm
-   AND planStudents.FK_Plan = @educ_plan_id
-LEFT JOIN SubPlanStudents AS subPlanStudents
-    ON subPlanStudents.NFirm = @nfirm
-   AND subPlanStudents.FK_Plan = @educ_plan_id
-   AND subPlanStudents.FK_Sub_Plan = c.sub_plan_id
+INNER JOIN SubPlanAudienceCounts AS audienceCounts
+    ON audienceCounts.sub_plan_id = c.sub_plan_id
 CROSS APPLY
 (
     VALUES
@@ -157,41 +167,27 @@ CROSS APPLY
 ) AS v(class_type_id, class_type_name, load_kind, hours_per_week)
 WHERE ISNULL(v.hours_per_week, 0) > 0
   AND ISNULL(c.weeks_count, 0) > 0
+  AND audienceCounts.target_group_count > 0
+  AND audienceCounts.target_student_count > 0
 ORDER BY
     c.subject_name,
     v.class_type_id,
     c.sub_plan_num,
     c.sub_plan_name;
 
-/*
-  Active study groups for the same plan and admission year.
-  TypeScript applies the subplan rule when assembling a load cluster:
-  - subplan No. 0 uses every row from this result set;
-  - subplan No. > 0 uses only rows with the exact sub_plan_id.
-*/
 SELECT DISTINCT
-    studentGroup.PrK_Group_Stud AS group_id,
-    studentGroup.Owner AS group_owner,
-    studentGroup.FK_Sub_Plan AS sub_plan_id,
-    LTRIM(RTRIM(studentGroup.Group_Name)) AS group_name,
-    entrant.PrK_Entrant AS student_id
-FROM dbo.Plan_Year_Enter AS pye
-INNER JOIN dbo.Group_Stud AS studentGroup
-    ON studentGroup.NFirm = pye.NFirm
-   AND studentGroup.FK_Plan_Year = pye.PrK_Plan_Year
-INNER JOIN dbo.Entrant AS entrant
-    ON entrant.NFirm = studentGroup.NFirm
-   AND entrant.FK_Group_Stud = studentGroup.PrK_Group_Stud
-   AND entrant.Owner_Group = studentGroup.Owner
-INNER JOIN #ActiveEntrants AS activeEntrant
-    ON activeEntrant.NFirm = entrant.NFirm
-   AND activeEntrant.FK_Entrant = entrant.PrK_Entrant
-WHERE pye.NFirm = @nfirm
-  AND pye.FK_Plan = @educ_plan_id
-  AND pye.Year_Enter = @year_enter
+    listener.group_id,
+    listener.group_owner,
+    listener.sub_plan_id,
+    listener.group_name,
+    listener.student_id
+FROM #SubPlanListeners AS listener
 ORDER BY
-    group_name,
-    group_id,
-    student_id;
+    listener.sub_plan_id,
+    listener.group_name,
+    listener.group_id,
+    listener.student_id;
 
+DROP TABLE #SubPlanListeners;
+DROP TABLE #PlanActiveStudents;
 DROP TABLE #ActiveEntrants;
