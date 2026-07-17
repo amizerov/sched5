@@ -11,6 +11,7 @@ import type { EducPlanListRow, Semestr } from '../actions'
 import { listEducPlansForTimetable } from '../actions'
 
 const FILTERS_STORAGE_KEY = 'sched5.educPlans.filters.v2'
+const PLAN_SORT_STORAGE_KEY = 'sched5.educPlans.sort.v1'
 
 const fieldClassName = 'h-10 rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-sm text-[#020817] shadow-sm transition-colors focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25 disabled:cursor-not-allowed disabled:bg-gray-100'
 const primaryButtonClassName = 'inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
@@ -32,6 +33,21 @@ function CoverageCell({ coverage }: { coverage: SubplanLoadCoverage | undefined 
 type StoredEducPlanFilters = {
 	educLevelFilter: number
 	fkFormEducFilter: number
+}
+
+type EducPlanSortColumn = 'name' | 'level' | 'form' | 'standard' | 'students'
+type EducPlanSortState = {
+	column: EducPlanSortColumn
+	direction: 'asc' | 'desc'
+}
+
+const DEFAULT_PLAN_SORT: EducPlanSortState = { column: 'students', direction: 'desc' }
+
+function isEducPlanSortState(value: unknown): value is EducPlanSortState {
+	if (!value || typeof value !== 'object') return false
+	const candidate = value as Partial<EducPlanSortState>
+	return ['name', 'level', 'form', 'standard', 'students'].includes(String(candidate.column))
+		&& (candidate.direction === 'asc' || candidate.direction === 'desc')
 }
 
 function loadStoredFilters(): StoredEducPlanFilters | null {
@@ -119,6 +135,8 @@ export function EducPlansTable(props: {
 	const [fkFormEducFilter, setFkFormEducFilter] = useState<number>(() => loadStoredFilters()?.fkFormEducFilter ?? 0)
 	const [dictionaryEducLevelOptions, setDictionaryEducLevelOptions] = useState<EducPlanDictionaryOption[]>([])
 	const [dictionaryFormOptions, setDictionaryFormOptions] = useState<EducPlanDictionaryOption[]>([])
+	const [planSort, setPlanSort] = useState<EducPlanSortState>(DEFAULT_PLAN_SORT)
+	const [isPlanSortRestored, setIsPlanSortRestored] = useState(false)
 
 	const numTerm = useMemo(() => {
 		const k = Number(props.kurs)
@@ -162,6 +180,67 @@ export function EducPlansTable(props: {
 			.map(([value, label]) => ({ value, label }))
 			.sort((a, b) => a.label.localeCompare(b.label, 'ru'))
 	}, [facetPlans])
+
+	const sortedPlans = useMemo(() => {
+		const direction = planSort.direction === 'asc' ? 1 : -1
+		return [...plans].sort((left, right) => {
+			let comparison = 0
+			switch (planSort.column) {
+				case 'name':
+					comparison = left.name.localeCompare(right.name, 'ru')
+					break
+				case 'level':
+					comparison = String(left.typeName ?? left.typeShortName ?? '').localeCompare(String(right.typeName ?? right.typeShortName ?? ''), 'ru')
+					break
+				case 'form':
+					comparison = String(left.formName ?? left.formShortName ?? '').localeCompare(String(right.formName ?? right.formShortName ?? ''), 'ru')
+					break
+				case 'standard':
+					comparison = formatStandardShort(left.standartNameShort, left.standartGeneration)
+						.localeCompare(formatStandardShort(right.standartNameShort, right.standartGeneration), 'ru')
+					break
+				case 'students':
+					comparison = (left.activeStudentsCnt ?? 0) - (right.activeStudentsCnt ?? 0)
+					break
+			}
+
+			return comparison * direction || left.name.localeCompare(right.name, 'ru') || left.id - right.id
+		})
+	}, [planSort, plans])
+
+	const changePlanSort = (column: EducPlanSortColumn) => {
+		setPlanSort((current) => ({
+			column,
+			direction: current.column === column && current.direction === 'asc' ? 'desc' : 'asc'
+		}))
+	}
+
+	const planSortArrow = (column: EducPlanSortColumn) => planSort.column === column
+		? (planSort.direction === 'asc' ? '↑' : '↓')
+		: '↕'
+
+	useEffect(() => {
+		try {
+			const saved = window.localStorage.getItem(PLAN_SORT_STORAGE_KEY)
+			if (saved) {
+				const parsed: unknown = JSON.parse(saved)
+				if (isEducPlanSortState(parsed)) setPlanSort(parsed)
+			}
+		} catch {
+			// Keep the default sort when localStorage is unavailable or invalid.
+		} finally {
+			setIsPlanSortRestored(true)
+		}
+	}, [])
+
+	useEffect(() => {
+		if (!isPlanSortRestored) return
+		try {
+			window.localStorage.setItem(PLAN_SORT_STORAGE_KEY, JSON.stringify(planSort))
+		} catch {
+			// Ignore storage errors; sorting still works for the current page.
+		}
+	}, [isPlanSortRestored, planSort])
 
 	useEffect(() => {
 		setDidHydrateStoredFilters(true)
@@ -495,11 +574,21 @@ export function EducPlansTable(props: {
 					<thead className="border-b border-[#e2e8f0] bg-[#f8fafc]">
 						<tr>
 							<th className="w-12 px-2 py-3" aria-label="Подпланы" />
-							<th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Название учебного плана</th>
-							<th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Уровень</th>
-							<th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Форма</th>
-							<th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Стандарт</th>
-							<th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Студенты</th>
+							<th aria-sort={planSort.column === 'name' ? (planSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'} className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">
+								<button type="button" onClick={() => changePlanSort('name')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]">Название учебного плана <span aria-hidden>{planSortArrow('name')}</span></button>
+							</th>
+							<th aria-sort={planSort.column === 'level' ? (planSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'} className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">
+								<button type="button" onClick={() => changePlanSort('level')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]">Уровень <span aria-hidden>{planSortArrow('level')}</span></button>
+							</th>
+							<th aria-sort={planSort.column === 'form' ? (planSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'} className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">
+								<button type="button" onClick={() => changePlanSort('form')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]">Форма <span aria-hidden>{planSortArrow('form')}</span></button>
+							</th>
+							<th aria-sort={planSort.column === 'standard' ? (planSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'} className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">
+								<button type="button" onClick={() => changePlanSort('standard')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]">Стандарт <span aria-hidden>{planSortArrow('standard')}</span></button>
+							</th>
+							<th aria-sort={planSort.column === 'students' ? (planSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'} className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">
+								<button type="button" onClick={() => changePlanSort('students')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]">Студенты <span aria-hidden>{planSortArrow('students')}</span></button>
+							</th>
 						</tr>
 					</thead>
 					<tbody className="divide-y divide-[#e2e8f0]">
@@ -516,7 +605,7 @@ export function EducPlansTable(props: {
 								</td>
 							</tr>
 						) : (
-							plans.map((p) => {
+							sortedPlans.map((p) => {
 								const isSelected = activePlan?.id === p.id || (props.selectedEducPlanId != null && p.id === props.selectedEducPlanId)
 								return (
 									<Fragment key={p.id}>
