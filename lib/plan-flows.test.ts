@@ -81,13 +81,32 @@ test('keeps replacement kinds in separate clusters', () => {
   assert.equal(clusters.length, 2)
 })
 
-test('excludes a load requiring clarification from creatable clusters', () => {
+test('keeps a load requiring clarification as a separate non-creatable cluster', () => {
   const clusters = buildPlanFlowClusters([
     load(),
-    load({ subPlanId: 2, isSchedulable: false, resolutionState: 'student_choice', resolutionReason: 'Требуется выбрать конкретную дисциплину', coverageStatus: 'not_applicable' })
+    load({ subPlanId: 2, replacementKind: 'STUDENT_CHOICE', isSchedulable: false, resolutionState: 'student_choice', resolutionReason: 'Требуется выбрать конкретную дисциплину', coverageStatus: 'not_applicable' })
   ])
+  assert.equal(clusters.length, 2)
+  const unresolved = clusters.find((cluster) => cluster.loads[0].resolutionState === 'student_choice')
+  assert.ok(unresolved)
+  assert.equal(unresolved.loads.length, 1)
+  assert.equal(unresolved.loads[0].isSchedulable, false)
+})
+
+test('keeps a concrete load visible when its runtime audience is not selected yet', () => {
+  const clusters = buildPlanFlowClusters([
+    load({
+      audienceId: null,
+      audienceName: null,
+      isSchedulable: false,
+      notSchedulableReason: 'Состав не выбран'
+    })
+  ])
+
   assert.equal(clusters.length, 1)
   assert.equal(clusters[0].loads.length, 1)
+  assert.equal(clusters[0].loads[0].resolutionState, 'schedulable')
+  assert.equal(clusters[0].hasAudienceMissing, true)
 })
 
 test('does not use the small-flow threshold as a compatibility restriction', () => {

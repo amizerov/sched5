@@ -29,7 +29,6 @@ export function buildPlanFlowClusters(
   const grouped = new Map<string, PlanFlowLoadCandidate[]>()
 
   for (const load of loads) {
-    if (!load.isSchedulable) continue
     if (!Number.isFinite(load.hoursPerWeek) || load.hoursPerWeek <= 0) continue
     if (!Number.isFinite(load.weeksCount) || load.weeksCount <= 0) continue
     const key = buildExactFlowCompatibilityKey(load)

@@ -42,6 +42,15 @@ function formatHours(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(1)
 }
 
+function resolutionLabel(state: PlanFlowCluster['loads'][number]['resolutionState']): string {
+  if (state === 'student_choice') return 'Выбор студента'
+  if (state === 'functional_replacement') return 'Требуется конкретизация'
+  if (state === 'replacement') return 'Требуется замена'
+  if (state === 'technical_placeholder') return 'Техническая компонента'
+  if (state === 'not_schedulable') return 'Не планируется'
+  return 'Конкретная дисциплина'
+}
+
 function coveragePercent(cluster: PlanFlowCluster): number | null {
   const planned = cluster.loads.reduce((sum, load) => sum + Math.max(0, load.plannedStudentHours ?? 0), 0)
   if (planned <= 0) return null
@@ -298,33 +307,48 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                 const isExpanded = expandedKey === cluster.key
                 const percent = coveragePercent(cluster)
                 const isInMainSubPlan = cluster.loads.some((load) => load.subPlanNum === 0)
+                const unresolvedLoad = cluster.loads.find((load) => load.resolutionState !== 'schedulable') ?? null
+                const isUnresolved = unresolvedLoad != null
                 return (
                   <Fragment key={cluster.key}>
                     <tr
-                      className={`cursor-pointer border-l-4 transition-colors ${isExpanded ? 'border-l-[#3b7fb3] bg-[#edf4fb]' : 'border-l-transparent hover:border-l-[#3b7fb3] hover:bg-[#f8fafc]'}`}
-                      onClick={() => toggleExpanded(cluster.key)}
+                      className={isUnresolved
+                        ? 'cursor-default border-l-4 border-l-[#cbd5e1] bg-[#f1f5f9] text-[#64748b]'
+                        : `cursor-pointer border-l-4 transition-colors ${isExpanded ? 'border-l-[#3b7fb3] bg-[#edf4fb]' : 'border-l-transparent hover:border-l-[#3b7fb3] hover:bg-[#f8fafc]'}`}
+                      onClick={() => {
+                        if (!isUnresolved) toggleExpanded(cluster.key)
+                      }}
                       onKeyDown={(event) => {
+                        if (isUnresolved) return
                         if (event.key === 'Enter' || event.key === ' ') {
                           event.preventDefault()
                           toggleExpanded(cluster.key)
                         }
                       }}
-                      tabIndex={0}
-                      role="button"
-                      aria-expanded={isExpanded}
-                      title={isExpanded ? 'Свернуть серии' : 'Показать серии'}
+                      tabIndex={isUnresolved ? undefined : 0}
+                      role={isUnresolved ? undefined : 'button'}
+                      aria-expanded={isUnresolved ? undefined : isExpanded}
+                      title={isUnresolved ? unresolvedLoad.resolutionReason ?? 'Компонента требует уточнения' : isExpanded ? 'Свернуть серии' : 'Показать серии'}
                     >
                       <td className="px-4 py-4">
                         <div className="flex items-center gap-2">
-                          <span className="inline-flex h-6 w-6 items-center justify-center text-[#64748b]">{isExpanded ? '⌄' : '›'}</span>
-                          <span className="text-sm font-semibold text-[#020817]">{cluster.subjectName}</span>
+                          <span className="inline-flex h-6 w-6 items-center justify-center text-[#64748b]">{isUnresolved ? '•' : isExpanded ? '⌄' : '›'}</span>
+                          <span className={`text-sm font-semibold ${isUnresolved ? 'text-[#475569]' : 'text-[#020817]'}`}>{cluster.subjectName}</span>
                         </div>
                         <div className="ml-8 mt-1 flex flex-wrap items-center gap-2 text-xs text-[#64748b]">
                           <span>Subj_Id: {cluster.subjectId}</span>
+                          {isUnresolved ? (
+                            <span className="rounded-full bg-[#e2e8f0] px-2 py-0.5 font-semibold text-[#475569]">
+                              {resolutionLabel(unresolvedLoad.resolutionState)}
+                            </span>
+                          ) : null}
                           {isInMainSubPlan ? (
                             <span className="rounded-full bg-[#e7f2fb] px-2 py-0.5 font-medium text-[#2f6f9f]">основной подплан</span>
                           ) : null}
                         </div>
+                        {isUnresolved && unresolvedLoad.resolutionReason ? (
+                          <div className="ml-8 mt-1 text-xs leading-5 text-[#64748b]">{unresolvedLoad.resolutionReason}</div>
+                        ) : null}
                       </td>
                       <td className="px-4 py-4 text-sm text-[#020817]">
                         <div className="font-semibold">{groupsLabel(cluster.groupCount)}</div>
@@ -342,7 +366,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                         <div className="mt-1 text-xs text-[#64748b]">{seriesLabel(cluster.existingSeries.length)}</div>
                       </td>
                     </tr>
-                    {isExpanded ? (
+                    {isExpanded && !isUnresolved ? (
                       <tr className="bg-[#fbfdff]">
                         <td className="px-4 pb-4 pt-0" colSpan={5}>
                           <div className="ml-10 overflow-hidden rounded-lg border border-[#dbe7f2] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.06)]">
