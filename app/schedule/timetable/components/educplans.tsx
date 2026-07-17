@@ -438,7 +438,7 @@ export function EducPlansTable(props: {
 						<div className="text-sm font-semibold text-[#475569]">Курс:</div>
 						<input
 							type="number"
-							className={`${fieldClassName} w-[80px]`}
+							className={`${fieldClassName} w-16`}
 							min={1}
 							max={6}
 							step={1}
@@ -453,7 +453,7 @@ export function EducPlansTable(props: {
 					<div className="flex items-center gap-2">
 						<div className="text-sm font-semibold text-[#475569]">Уровень образования:</div>
 						<select
-							className={`${fieldClassName} min-w-[220px]`}
+							className={fieldClassName}
 							value={String(educLevelFilter)}
 							onChange={(e) => {
 								const v = Number.parseInt(e.target.value, 10)
