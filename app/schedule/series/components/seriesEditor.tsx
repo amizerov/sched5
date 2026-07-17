@@ -1955,7 +1955,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
               )}
               <span>
                 <span className="font-semibold text-[#64748b]">Студенты:</span>{' '}
-                <span className="font-semibold text-[#020817]">{subPlanStudentCount ?? '—'}</span>
+                <span className="font-semibold text-[#020817]">{(activePlanFlow ? seriesCtx.studentCount : subPlanStudentCount) ?? '—'}</span>
               </span>
             </div>
 

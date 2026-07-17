@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { Plus, WandSparkles } from 'lucide-react'
+import { WandSparkles } from 'lucide-react'
 import AppShell from '@/components/AppShell'
 import PrepodPicker from '@/components/modals/PrepodPicker'
 import CompatibleSeriesPicker from '@/components/modals/CompatibleSeriesPicker'
@@ -230,6 +230,20 @@ function replacementCreateHint(item: PlannedLoadWithSeriesItem): string {
   return 'Сначала требуется конкретизация'
 }
 
+function formatSeriesCount(value: number): string {
+  const normalized = Math.max(0, Math.trunc(value))
+  const mod100 = normalized % 100
+  const mod10 = normalized % 10
+  const label = mod100 >= 11 && mod100 <= 14
+    ? 'серий'
+    : mod10 === 1
+      ? 'серия'
+      : mod10 >= 2 && mod10 <= 4
+        ? 'серии'
+        : 'серий'
+  return `${normalized} ${label}`
+}
+
 function isClarificationRequired(item: PlannedLoadWithSeriesItem): boolean {
   return !item.isSchedulable
 }
@@ -295,7 +309,7 @@ export default function SeriesList() {
   const [subPlanNumber, setSubPlanNumber] = useState<string | null>(null)
   const educStages = EDUC_STAGE_OPTIONS
   const [selectedEducStageId, setSelectedEducStageId] = useState(1)
-  const [expandedLoadKeys, setExpandedLoadKeys] = useState<Set<string>>(() => new Set())
+  const [expandedLoadKey, setExpandedLoadKey] = useState<string | null>(null)
   const [teacherSelections, setTeacherSelections] = useState<Record<string, LoadTeacherSelection>>({})
   const [teacherPickerLoad, setTeacherPickerLoad] = useState<PlannedLoadWithSeriesItem | null>(null)
   const [isTeacherSaving, setIsTeacherSaving] = useState(false)
@@ -586,17 +600,9 @@ export default function SeriesList() {
   }
 
   const toggleLoadExpanded = (load: PlannedLoadWithSeriesItem) => {
-    if (load.seriesCount <= 0) return
+    if (isClarificationRequired(load)) return
     const key = makeLoadRowKey(load)
-    setExpandedLoadKeys((current) => {
-      const next = new Set(current)
-      if (next.has(key)) {
-        next.delete(key)
-      } else {
-        next.add(key)
-      }
-      return next
-    })
+    setExpandedLoadKey((current) => current === key ? null : key)
   }
 
   if (isLoading) {
@@ -843,13 +849,6 @@ export default function SeriesList() {
     setCompatiblePickerInput(input)
   }
 
-  const showLoadActionColumn = plannedLoads.some((item) => {
-    if (isClarificationRequired(item)) return true
-    const coveragePercent = Number(item.coveragePercent)
-    const isFullyCovered = Number.isFinite(coveragePercent) && coveragePercent >= 100
-    return !item.sharedSeriesId && !(isFullyCovered && item.seriesCount > 0)
-  })
-
   return (
     <AppShell mainClassName="px-4 pb-8">
         <div className="mb-3 flex items-start justify-between gap-4 pb-3 pt-6">
@@ -1036,36 +1035,31 @@ export default function SeriesList() {
             <div className="overflow-x-auto">
               <table className="w-full table-fixed">
                 <colgroup>
-                  <col style={{ width: '44%' }} />
-                  <col style={{ width: '13%' }} />
-                  <col style={{ width: '11%' }} />
-                  <col style={{ width: '7%' }} />
-                  <col style={{ width: '10%' }} />
-                  {showLoadActionColumn ? <col style={{ width: '52px' }} /> : null}
+                  <col style={{ width: '50%' }} />
+                  <col style={{ width: '16%' }} />
+                  <col style={{ width: '17%' }} />
+                  <col style={{ width: '17%' }} />
                 </colgroup>
                 <thead className="border-b border-[#e2e8f0] bg-[#f8fafc]">
                   <tr>
                     <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Дисциплина</th>
                     <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Тип</th>
                     <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Нагрузка</th>
-                    <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Серий</th>
                     <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Покрытие</th>
-                    {showLoadActionColumn ? (
-                      <th className="w-px px-2 py-3">
-                        <span className="sr-only">Действие</span>
-                      </th>
-                    ) : null}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#e2e8f0] bg-white">
                   {plannedLoads.map((item) => {
                     const coverage = getPlannedLoadCoverage(item)
                     const loadKey = makeLoadRowKey(item)
-                    const isExpanded = expandedLoadKeys.has(loadKey)
-                    const canExpand = item.seriesCount > 0
+                    const isExpanded = expandedLoadKey === loadKey
+                    const isUnresolved = isClarificationRequired(item)
+                    const canExpand = !isUnresolved
                     const coveragePercent = Number(item.coveragePercent)
                     const isFullyCovered = Number.isFinite(coveragePercent) && coveragePercent >= 100
                     const seriesActionLabel = item.seriesCount > 0 ? 'Добавить серию' : 'Создать серию'
+                    const canCreateSeries = !item.sharedSeriesId && !(isFullyCovered && item.seriesCount > 0)
+                    const clarificationReason = item.resolutionReason ?? replacementCreateHint(item)
                     const firstSeriesTeacherName = String(item.series[0]?.teacherName ?? '').trim()
                     const displayedTeacherName = firstSeriesTeacherName
                       || teacherSelections[loadKey]?.name
@@ -1077,7 +1071,9 @@ export default function SeriesList() {
                       className={[
                         'border-l-4 transition-colors',
                         canExpand ? 'cursor-pointer' : '',
-                        isExpanded
+                        isUnresolved
+                          ? 'cursor-default border-l-[#cbd5e1] bg-[#f1f5f9] text-[#64748b]'
+                          : isExpanded
                           ? 'border-l-[#3b7fb3] bg-[#edf4fb]'
                           : 'border-l-transparent hover:border-l-[#3b7fb3] hover:bg-[#f8fafc]'
                       ].filter(Boolean).join(' ')}
@@ -1092,44 +1088,48 @@ export default function SeriesList() {
                       tabIndex={canExpand ? 0 : undefined}
                       role={canExpand ? 'button' : undefined}
                       aria-expanded={canExpand ? isExpanded : undefined}
-                      title={canExpand ? (isExpanded ? 'Свернуть серии' : 'Показать серии') : undefined}
+                      title={isUnresolved ? clarificationReason : isExpanded ? 'Свернуть серии' : 'Показать серии'}
                     >
                       <td className="px-4 py-4">
                         <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={(event) => {
-                              event.stopPropagation()
-                              toggleLoadExpanded(item)
-                            }}
-                            disabled={!canExpand}
-                            className={[
-                              'inline-flex h-6 w-6 items-center justify-center rounded text-[#64748b] transition-colors',
-                              canExpand ? 'hover:bg-white hover:text-[#2f6f9f]' : 'opacity-30'
-                            ].join(' ')}
-                            aria-label={isExpanded ? 'Свернуть серии' : 'Показать серии'}
-                          >
-                            {canExpand ? (isExpanded ? '⌄' : '›') : '•'}
-                          </button>
-                          <div className="text-sm font-semibold text-[#020817]">{item.subjectName}</div>
+                          <span className="inline-flex h-6 w-6 items-center justify-center text-[#64748b]">
+                            {isUnresolved ? '•' : isExpanded ? '⌄' : '›'}
+                          </span>
+                          <div className={`text-sm font-semibold ${isUnresolved ? 'text-[#475569]' : 'text-[#020817]'}`}>{item.subjectName}</div>
                         </div>
                         {item.compTermId ? (
                           <>
-                            <div className="mt-1 flex min-w-0 flex-wrap items-center gap-2 text-xs text-[#64748b]">
+                            <div className="ml-8 mt-1 flex min-w-0 flex-wrap items-center gap-2 text-xs text-[#64748b]">
                               <span className="shrink-0">CompTerm ID: {item.compTermId}</span>
                               {item.sharedSeriesId ? (
                                 <span className="inline-flex shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-700">
                                   общая серия
                                 </span>
                               ) : null}
-                              {isClarificationRequired(item) ? (
-                                <span className="inline-flex shrink-0 rounded-full bg-[#eaf3fb] px-2 py-0.5 font-medium text-[#2f6f9f]">
+                              {isUnresolved ? (
+                                <span className="inline-flex shrink-0 rounded-full bg-[#e2e8f0] px-2 py-0.5 font-semibold text-[#475569]">
                                   {item.replacementKind !== 'NONE' ? replacementLabels[item.replacementKind] : 'Не планируется'}
                                 </span>
                               ) : null}
+                              {!isUnresolved ? (
+                                <button
+                                  type="button"
+                                  onClick={(event) => {
+                                    event.stopPropagation()
+                                    setTeacherPickerLoad(item)
+                                  }}
+                                  className="ml-auto flex h-6 w-[220px] max-w-full items-center truncate rounded border border-[#e2e8f0] bg-white/70 px-2 text-left text-[11px] font-medium text-[#2f6f9f] transition-colors hover:border-[#9db8ce] hover:bg-[#f4f9fd] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
+                                  title={displayedTeacherName}
+                                >
+                                  <span className="truncate">{displayedTeacherName}</span>
+                                </button>
+                              ) : null}
                             </div>
+                            {isUnresolved ? (
+                              <div className="ml-8 mt-1 text-xs leading-5 text-[#64748b]">{clarificationReason}</div>
+                            ) : null}
                             {item.studentCount != null && item.studentCount <= SMALL_AUDIENCE_LIMIT && item.compatibleSeriesCount > 0 && !item.sharedSeriesId && !isClarificationRequired(item) ? (
-                              <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-2">
+                              <div className="ml-8 mt-1.5 flex min-w-0 flex-wrap items-center gap-2">
                                 <button
                                   type="button"
                                   onClick={(event) => {
@@ -1143,21 +1143,6 @@ export default function SeriesList() {
                                 </button>
                               </div>
                             ) : null}
-                            {!isClarificationRequired(item) ? (
-                              <div className="mt-1.5 min-w-0">
-                                <button
-                                  type="button"
-                                  onClick={(event) => {
-                                    event.stopPropagation()
-                                    setTeacherPickerLoad(item)
-                                  }}
-                                  className="flex h-6 w-full max-w-[220px] items-center truncate rounded border border-[#e2e8f0] bg-white/70 px-2 text-left text-[11px] font-medium text-[#2f6f9f] transition-colors hover:border-[#9db8ce] hover:bg-[#f4f9fd] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
-                                  title={displayedTeacherName}
-                                >
-                                  <span className="truncate">{displayedTeacherName}</span>
-                                </button>
-                              </div>
-                            ) : null}
                           </>
                         ) : null}
                       </td>
@@ -1168,38 +1153,14 @@ export default function SeriesList() {
                         <div className="font-semibold leading-5">{formatHours(item.hours)} ч/нед</div>
                         <div className="leading-5 text-[#475569]">{item.weeksCount ?? '—'} нед</div>
                       </td>
-                      <td className="px-4 py-4 text-sm font-semibold text-[#020817]">
-                        {item.isSchedulable ? (item.sharedSeriesId ? 1 : item.seriesCount) : '—'}
+                      <td className="px-4 py-4 text-sm text-[#020817]">
+                        <div>{coverage}</div>
+                        <div className="mt-1 text-xs text-[#64748b]">{formatSeriesCount(item.sharedSeriesId ? 1 : item.seriesCount)}</div>
                       </td>
-                      <td className="px-4 py-4 text-sm text-[#020817]">{coverage}</td>
-                      {showLoadActionColumn ? (
-                        <td className="w-px whitespace-nowrap px-2 py-4 text-sm text-[#020817]">
-                          {isClarificationRequired(item) ? (
-                            <div className="max-w-40 whitespace-normal text-right text-xs leading-5 text-[#64748b]">
-                              {item.resolutionReason ?? replacementCreateHint(item)}
-                            </div>
-                          ) : item.sharedSeriesId || (isFullyCovered && item.seriesCount > 0) ? null : (
-                            <div className="flex justify-end">
-                              <button
-                                type="button"
-                                title={item.compatibleSeriesCount > 0 ? 'Создать отдельную серию' : seriesActionLabel}
-                                aria-label={item.compatibleSeriesCount > 0 ? 'Создать отдельную серию' : seriesActionLabel}
-                                onClick={(event) => {
-                                  event.stopPropagation()
-                                  openSeriesEditorForLoad(item)
-                                }}
-                                className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-[#cbd5e1] bg-white p-0 text-[#2f6f9f] shadow-sm transition-colors hover:border-[#9db8ce] hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
-                              >
-                                <Plus aria-hidden="true" className="h-5 w-5" strokeWidth={2.25} />
-                              </button>
-                            </div>
-                          )}
-                        </td>
-                      ) : null}
                     </tr>
                     {isExpanded ? (
                       <tr key={`${loadKey}-details`} className="bg-[#fbfdff]">
-                        <td className="px-4 pb-4 pt-0" colSpan={showLoadActionColumn ? 6 : 5}>
+                        <td className="px-4 pb-4 pt-0" colSpan={4}>
                           <div className="ml-10 overflow-hidden rounded-lg border border-[#dbe7f2] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.06)]">
                             {item.series.length > 0 ? (
                               <table className="w-full">
@@ -1265,6 +1226,21 @@ export default function SeriesList() {
                             ) : (
                               <div className="px-4 py-3 text-sm text-[#64748b]">Серии пока не созданы</div>
                             )}
+                            {canCreateSeries ? (
+                              <div className="flex justify-end border-t border-[#e2e8f0] bg-[#f8fafc] px-4 py-2.5">
+                                <button
+                                  type="button"
+                                  title={item.compatibleSeriesCount > 0 ? 'Создать отдельную серию' : seriesActionLabel}
+                                  onClick={(event) => {
+                                    event.stopPropagation()
+                                    openSeriesEditorForLoad(item)
+                                  }}
+                                  className="rounded-md border border-[#9db8ce] bg-white px-3 py-1.5 text-xs font-semibold text-[#2f6f9f] transition-colors hover:bg-[#f4f9fd] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
+                                >
+                                  {seriesActionLabel}
+                                </button>
+                              </div>
+                            ) : null}
                           </div>
                         </td>
                       </tr>
