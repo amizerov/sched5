@@ -804,26 +804,36 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         setCurrentStep(initialStep)
         setTimetableName(data.series.timetableName ?? seriesCtx.timetableName ?? null)
 
-        setSeriesCtx((prev) => ({
-          faculty: prev.faculty,
-          timetableId: data.series.timetableId ?? prev.timetableId ?? null,
-          timetableName: data.series.timetableName ?? prev.timetableName ?? null,
-          educPlanId: data.series.educPlanId ?? prev.educPlanId ?? null,
-          educPlanName: prev.educPlanName ?? null,
-          subPlanId: data.series.subPlanId,
-          subPlanName: data.series.subPlanId == null ? null : (data.series.subPlanName ?? prev.subPlanName ?? null),
-          typeBusinessId: data.series.typeBusinessId ?? prev.typeBusinessId ?? null,
-          typeBusinessName: prev.typeBusinessName ?? null,
-          formEducId: data.series.formEducId ?? prev.formEducId ?? null,
-          formEducName: prev.formEducName ?? null,
-          kurs: data.series.kursNumber ?? prev.kurs ?? null,
-          academicYearStart: data.series.academicYearStart ?? prev.academicYearStart ?? null,
-          semestr: data.series.semestr ?? prev.semestr ?? null,
-          subjectId: data.series.subjectId ?? prev.subjectId ?? null,
-          subjectName: data.series.subject || prev.subjectName || null,
-          lessonTypeId: data.series.classTypeId ?? prev.lessonTypeId ?? null,
-          lessonTypeName: data.series.lessonType || prev.lessonTypeName || null
-        }))
+        setSeriesCtx((prev) => {
+          const isReturningToPlanFlow = prev.source === 'plan-flow'
+            && prev.planFlow != null
+            && prev.planFlow.seriesId === Number(editSeriesId)
+
+          // Контекст потока является адресом возврата. Данные загруженной серии
+          // не должны подменять в нём учебный план или курс.
+          if (isReturningToPlanFlow) return {}
+
+          return {
+            faculty: prev.faculty,
+            timetableId: data.series.timetableId ?? prev.timetableId ?? null,
+            timetableName: data.series.timetableName ?? prev.timetableName ?? null,
+            educPlanId: data.series.educPlanId ?? prev.educPlanId ?? null,
+            educPlanName: prev.educPlanName ?? null,
+            subPlanId: data.series.subPlanId,
+            subPlanName: data.series.subPlanId == null ? null : (data.series.subPlanName ?? prev.subPlanName ?? null),
+            typeBusinessId: data.series.typeBusinessId ?? prev.typeBusinessId ?? null,
+            typeBusinessName: prev.typeBusinessName ?? null,
+            formEducId: data.series.formEducId ?? prev.formEducId ?? null,
+            formEducName: prev.formEducName ?? null,
+            kurs: data.series.kursNumber ?? prev.kurs ?? null,
+            academicYearStart: data.series.academicYearStart ?? prev.academicYearStart ?? null,
+            semestr: data.series.semestr ?? prev.semestr ?? null,
+            subjectId: data.series.subjectId ?? prev.subjectId ?? null,
+            subjectName: data.series.subject || prev.subjectName || null,
+            lessonTypeId: data.series.classTypeId ?? prev.lessonTypeId ?? null,
+            lessonTypeName: data.series.lessonType || prev.lessonTypeName || null
+          }
+        })
 
         if (data.loadError) {
           setOperationMessage(`Часть данных серии не удалось загрузить: ${data.loadError}`)

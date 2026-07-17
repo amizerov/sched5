@@ -37,7 +37,7 @@ export default function TimetableEditorClient(props: {
   timetable: TimetableDetails
 }) {
   const router = useRouter()
-  const { state: seriesContext } = useSeriesContext()
+  const { state: seriesContext, isHydrated: isSeriesContextHydrated } = useSeriesContext()
   const [isPending, startTransition] = useTransition()
   const [message, setMessage] = useState<string>('')
   const [isDeleteAlertOpen, setIsDeleteAlertOpen] = useState(false)
@@ -56,6 +56,7 @@ export default function TimetableEditorClient(props: {
   const [form, setForm] = useState<TimetableFormState>(initialState)
 
   const [kurs, setKurs] = useState<number>(1)
+  const [isKursHydrated, setIsKursHydrated] = useState(false)
 
   const academicYearStart = useMemo(() => form.yearStart, [form.yearStart])
   const semestr = useMemo(() => form.semestr, [form.semestr])
@@ -66,12 +67,13 @@ export default function TimetableEditorClient(props: {
   }, [form, initialState])
 
   useEffect(() => {
-    if (typeof window === 'undefined') return
+    if (typeof window === 'undefined' || !isSeriesContextHydrated) return
 
     const storageKey = getKursStorageKey(props.timetable.id)
 
     if (seriesContext.timetableId === props.timetable.id && seriesContext.kurs != null) {
       setKurs(normalizeKurs(seriesContext.kurs))
+      setIsKursHydrated(true)
       return
     }
 
@@ -79,6 +81,7 @@ export default function TimetableEditorClient(props: {
       const stored = window.sessionStorage.getItem(storageKey)
       if (stored != null) {
         setKurs(normalizeKurs(stored))
+        setIsKursHydrated(true)
         return
       }
     } catch {
@@ -88,17 +91,18 @@ export default function TimetableEditorClient(props: {
     if (seriesContext.kurs != null) {
       setKurs(normalizeKurs(seriesContext.kurs))
     }
-  }, [props.timetable.id, seriesContext.timetableId, seriesContext.kurs])
+    setIsKursHydrated(true)
+  }, [isSeriesContextHydrated, props.timetable.id, seriesContext.timetableId, seriesContext.kurs])
 
   useEffect(() => {
-    if (typeof window === 'undefined') return
+    if (typeof window === 'undefined' || !isKursHydrated) return
 
     try {
       window.sessionStorage.setItem(getKursStorageKey(props.timetable.id), String(normalizeKurs(kurs)))
     } catch {
       // ignore storage errors
     }
-  }, [props.timetable.id, kurs])
+  }, [isKursHydrated, props.timetable.id, kurs])
 
   const save = () => {
     setMessage('')
@@ -156,16 +160,20 @@ export default function TimetableEditorClient(props: {
       />
 
       <div className="mt-5 rounded-xl border border-[#dbe3ec] bg-white p-5 shadow-sm">
-        <EducPlansTable
-          timetableId={props.timetable.id}
-          timetableName={form.name || props.timetable.name}
-          nFirm={nFirm}
-          academicYearStart={academicYearStart}
-          semestr={semestr}
-          kurs={kurs}
-          setKurs={setKurs}
-          selectedEducPlanId={form.educPlanId}
-        />
+        {isKursHydrated ? (
+          <EducPlansTable
+            timetableId={props.timetable.id}
+            timetableName={form.name || props.timetable.name}
+            nFirm={nFirm}
+            academicYearStart={academicYearStart}
+            semestr={semestr}
+            kurs={kurs}
+            setKurs={setKurs}
+            selectedEducPlanId={form.educPlanId}
+          />
+        ) : (
+          <div className="py-10 text-center text-sm text-[#64748b]">Восстановление выбранного курса…</div>
+        )}
       </div>
 
       <Alert

@@ -107,6 +107,7 @@ export function EducPlansTable(props: {
 	const mode = props.mode ?? 'series'
 	const [didHydrateStoredFilters, setDidHydrateStoredFilters] = useState(false)
 	const [plans, setPlans] = useState<EducPlanListRow[]>([])
+	const [loadedPlansRequestKey, setLoadedPlansRequestKey] = useState<string | null>(null)
 	const [facetPlans, setFacetPlans] = useState<EducPlanListRow[]>([])
 	const [isPlansLoading, setIsPlansLoading] = useState(false)
 	const [activePlan, setActivePlan] = useState<EducPlanListRow | null>(null)
@@ -124,6 +125,13 @@ export function EducPlansTable(props: {
 		if (!Number.isFinite(k) || k < 1) return NaN
 		return (k - 1) * 2 + props.semestr
 	}, [props.kurs, props.semestr])
+	const plansRequestKey = [
+		props.nFirm ?? 0,
+		props.academicYearStart,
+		numTerm,
+		educLevelFilter,
+		fkFormEducFilter
+	].join('|')
 
 	const typeOptions = useMemo(() => {
 		const map = new Map<number, string>()
@@ -200,6 +208,8 @@ export function EducPlansTable(props: {
 	}, [didHydrateStoredFilters, educLevelFilter, fkFormEducFilter])
 
 	useEffect(() => {
+		let cancelled = false
+
 		if (!props.nFirm || !Number.isFinite(props.academicYearStart) || props.academicYearStart <= 1900 || !Number.isFinite(numTerm)) {
 			setFacetPlans([])
 			return
@@ -213,18 +223,36 @@ export function EducPlansTable(props: {
 			educLevelId: 0,
 			fkFormEduc: 0
 		})
-			.then((items) => setFacetPlans(items || []))
-			.catch(() => setFacetPlans([]))
+			.then((items) => {
+				if (!cancelled) setFacetPlans(items || [])
+			})
+			.catch(() => {
+				if (!cancelled) setFacetPlans([])
+			})
+
+		return () => {
+			cancelled = true
+		}
 	}, [props.nFirm, props.academicYearStart, numTerm])
 
 	useEffect(() => {
 		if (!props.nFirm || !Number.isFinite(props.academicYearStart) || props.academicYearStart <= 1900 || !Number.isFinite(numTerm)) {
 			setPlans([])
+			setLoadedPlansRequestKey(null)
 			setActivePlan(null)
 			setSubplans([])
+			setIsPlansLoading(false)
 			return
 		}
 
+		let cancelled = false
+		const requestKey = plansRequestKey
+		setPlans([])
+		setLoadedPlansRequestKey(null)
+		setActivePlan(null)
+		setSubplans([])
+		setCoverageBySubplanId(new Map())
+		setSubplansError('')
 		setIsPlansLoading(true)
 		listEducPlansForTimetable({
 			nFirm: props.nFirm,
@@ -234,15 +262,25 @@ export function EducPlansTable(props: {
 			fkFormEduc: fkFormEducFilter
 		})
 			.then((items) => {
+				if (cancelled) return
 				const list = items || []
 				setPlans(list)
+				setLoadedPlansRequestKey(requestKey)
 				props.onPlansLoaded?.(list)
 			})
 			.catch((e) => {
+				if (cancelled) return
 				console.error('Failed to load study plans', e)
 				setPlans([])
+				setLoadedPlansRequestKey(requestKey)
 			})
-			.finally(() => setIsPlansLoading(false))
+			.finally(() => {
+				if (!cancelled) setIsPlansLoading(false)
+			})
+
+		return () => {
+			cancelled = true
+		}
 	}, [props.nFirm, props.academicYearStart, numTerm, educLevelFilter, fkFormEducFilter])
 
 	useEffect(() => {
@@ -465,7 +503,7 @@ export function EducPlansTable(props: {
 						</tr>
 					</thead>
 					<tbody className="divide-y divide-[#e2e8f0]">
-						{isPlansLoading ? (
+						{isPlansLoading || loadedPlansRequestKey !== plansRequestKey ? (
 							<tr>
 								<td className="px-4 py-6 text-sm text-[#64748b]" colSpan={6}>
 									Загрузка…
