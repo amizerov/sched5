@@ -1950,8 +1950,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
               </span>
               {activePlanFlow && seriesCtx.planFlow ? (
                 <span className="min-w-0">
-                  <span className="font-semibold text-[#64748b]">Совместимый набор:</span>{' '}
-                  <span className="font-semibold text-[#020817]">{seriesCtx.planFlow.loads.length} нагрузок из {new Set(seriesCtx.planFlow.loads.map((load) => load.subPlanId)).size} подпланов</span>
+                  <span className="font-semibold text-[#64748b]">Группы:</span>{' '}
+                  <span className="font-semibold text-[#020817]">{seriesCtx.planFlow.groupCount ?? '—'}</span>
                 </span>
               ) : (
                 <span className="min-w-0">

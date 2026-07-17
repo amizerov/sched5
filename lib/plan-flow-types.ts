@@ -139,6 +139,7 @@ export type PlanFlowSeriesContext = {
   clusterKey: string
   compatibilityLevel: PlanFlowCluster['compatibilityLevel']
   originHref: string
+  groupCount: number
   loads: Array<Omit<CommonSeriesPlanLoadInput, 'audienceId'> & {
     subPlanName: string
     subPlanNum: number | null

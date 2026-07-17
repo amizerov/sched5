@@ -178,6 +178,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
         clusterKey: cluster.key,
         compatibilityLevel: cluster.compatibilityLevel,
         originHref: `/schedule/timetable/${data.timetableId}/flows`,
+        groupCount: cluster.groupCount,
         loads: cluster.loads.map((load) => ({
           nfirm: load.nfirm,
           subPlanId: load.subPlanId,
