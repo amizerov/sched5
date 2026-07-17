@@ -4,6 +4,13 @@ import type { PlanLoadResolutionState } from './plan-load-resolution'
 
 export type PlanFlowCoverageStatus = 'uncovered' | 'partial' | 'covered' | 'not_applicable'
 
+export type PlanFlowListenerGroup = {
+  groupId: number
+  groupOwner: string
+  groupName: string
+  studentIds: number[]
+}
+
 export type PlanFlowLoadCandidate = {
   nfirm: number
   timetableId: number
@@ -29,6 +36,7 @@ export type PlanFlowLoadCandidate = {
   studentIds: number[]
   groupKeys: string[]
   groupStudentIds: number[]
+  listenerGroups: PlanFlowListenerGroup[]
   targetStudentCount: number
   plannedStudentHours: number | null
   coveredStudentHours: number | null
@@ -140,6 +148,7 @@ export type PlanFlowSeriesContext = {
   compatibilityLevel: PlanFlowCluster['compatibilityLevel']
   originHref: string
   groupCount: number
+  groups: PlanFlowListenerGroup[]
   loads: Array<Omit<CommonSeriesPlanLoadInput, 'audienceId'> & {
     subPlanName: string
     subPlanNum: number | null
@@ -149,5 +158,8 @@ export type PlanFlowSeriesContext = {
     prepodId: number | null
     prepodName: string | null
     isSchedulable: boolean
+    resolutionState?: PlanLoadResolutionState
+    coverageStatus?: PlanFlowCoverageStatus
+    linkedSeriesIds?: number[]
   }>
 }

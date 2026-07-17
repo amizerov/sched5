@@ -17,6 +17,7 @@ function load(overrides: Partial<PlanFlowLoadCandidate> = {}): PlanFlowLoadCandi
     audienceId: 1, audienceName: 'A', studentCount: 1, studentIds: [1],
     groupKeys: ['1|1'],
     groupStudentIds: [1],
+    listenerGroups: [{ groupId: 1, groupOwner: '1', groupName: '101', studentIds: [1] }],
     targetStudentCount: 1, plannedStudentHours: 36, coveredStudentHours: 0, coveragePercent: 0,
     coveredHours: 0, requiredHours: 36, remainingHours: 36, coverageStatus: 'uncovered',
     linkedSeriesIds: [],

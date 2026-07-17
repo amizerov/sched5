@@ -1774,13 +1774,23 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
   // Функция преобразования ScheduleFormData в SeriesData
   const convertToSeriesData = (formData: ScheduleFormData): SeriesData => {
+    // A single audience selected from the flow editor belongs to the whole
+    // series, even when the saved audience is not tied to one subplan.
+    const flowWideAudience = activePlanFlow && formData.audiences.length === 1
+      ? formData.audiences[0]
+      : null
     const planLoads = activePlanFlow && seriesCtx.planFlow
       ? seriesCtx.planFlow.loads.flatMap((load) => {
-          if (!load.isSchedulable) return []
+          // A missing/ambiguous source audience is resolved by the audience the
+          // user has just selected in this editor. Exclude only unresolved plan
+          // components and loads that must be handled by an existing series.
+          if (load.resolutionState && load.resolutionState !== 'schedulable') return []
+          if (load.coverageStatus === 'covered') return []
+          if (load.coverageStatus === 'uncovered' && (load.linkedSeriesIds?.length ?? 0) > 0) return []
           const audience = formData.audiences.find((item) => (
             item.id === load.audienceId
             || (item.subPlanId != null && item.subPlanId === load.subPlanId)
-          ))
+          )) ?? flowWideAudience
           if (!audience) return []
           return [{
             nfirm: load.nfirm,
@@ -2524,6 +2534,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         allowedAudienceIds={activePlanFlow
           ? seriesCtx.planFlow?.loads.map((load) => load.audienceId).filter((id): id is number => id != null)
           : undefined}
+        flowGroups={activePlanFlow ? seriesCtx.planFlow?.groups : undefined}
         onSelect={(audience) => {
           applyAudienceSelection(() => [audience])
           setIsAudiencePickerOpen(false)

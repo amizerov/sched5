@@ -165,6 +165,7 @@ export interface CreateAudienceFromSourceGroupsInput {
   timetableId?: number | null
   scopeType?: AudienceScopeType | null
   groups: AudienceGroupSeed[]
+  memberIds?: number[]
 }
 
 export interface CreateAudienceManualInput {

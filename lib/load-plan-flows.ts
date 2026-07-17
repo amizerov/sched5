@@ -85,17 +85,34 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
   const listenerRows = (loadRecordsets[1] ?? []) as any[]
   const groupKeysBySubPlanId = new Map<number, Set<string>>()
   const studentIdsBySubPlanGroupKey = new Map<string, Set<number>>()
+  const listenerGroupsBySubPlanId = new Map<number, Map<string, {
+    groupId: number
+    groupOwner: string
+    groupName: string
+    studentIds: Set<number>
+  }>>()
   for (const row of listenerRows) {
     const subPlanId = positiveInt(row.sub_plan_id)
     const groupId = positiveInt(row.group_id)
     if (!subPlanId || !groupId) continue
     const groupKey = `${String(row.group_owner ?? '')}|${groupId}`
+    const groupOwner = String(row.group_owner ?? '')
+    const groupsByKey = listenerGroupsBySubPlanId.get(subPlanId) ?? new Map()
+    const listenerGroup = groupsByKey.get(groupKey) ?? {
+      groupId,
+      groupOwner,
+      groupName: String(row.group_name ?? '').trim() || `Группа ${groupId}`,
+      studentIds: new Set<number>()
+    }
+    groupsByKey.set(groupKey, listenerGroup)
+    listenerGroupsBySubPlanId.set(subPlanId, groupsByKey)
     const groupKeys = groupKeysBySubPlanId.get(subPlanId) ?? new Set<string>()
     groupKeys.add(groupKey)
     groupKeysBySubPlanId.set(subPlanId, groupKeys)
 
     const studentId = positiveInt(row.student_id)
     if (studentId) {
+      listenerGroup.studentIds.add(studentId)
       const subPlanGroupKey = `${subPlanId}|${groupKey}`
       const studentIds = studentIdsBySubPlanGroupKey.get(subPlanGroupKey) ?? new Set<number>()
       studentIds.add(studentId)
@@ -223,6 +240,12 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
         Array.from(studentIdsBySubPlanGroupKey.get(`${subPlanId}|${groupKey}`) ?? [])
       ))
     ))
+    const listenerGroups = Array.from(listenerGroupsBySubPlanId.get(subPlanId)?.values() ?? []).map((group) => ({
+      groupId: group.groupId,
+      groupOwner: group.groupOwner,
+      groupName: group.groupName,
+      studentIds: Array.from(group.studentIds)
+    }))
 
     let notSchedulableReason: string | null = null
     if (!resolution.isSchedulable) notSchedulableReason = resolution.reason
@@ -260,6 +283,7 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       studentIds: selected.audience ? Array.from(selected.audience.studentIds) : [],
       groupKeys,
       groupStudentIds,
+      listenerGroups,
       targetStudentCount,
       plannedStudentHours: resolution.isSchedulable ? plannedStudentHours : null,
       coveredStudentHours: resolution.isSchedulable ? coveredStudentHours : null,

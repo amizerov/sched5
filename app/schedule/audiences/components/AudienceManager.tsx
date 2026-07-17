@@ -162,6 +162,12 @@ type AudienceManagerProps = {
     subPlanId?: number | null
     numTerm?: number | null
     yearEnter?: number | null
+    flowGroups?: Array<{
+      groupId: number
+      groupOwner: string
+      groupName: string
+      studentIds: number[]
+    }>
   }
   onSaved?: () => void
   onDeleted?: () => void
@@ -240,6 +246,25 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   const participantsGroupIdsSnapshotRef = useRef<Set<number>>(new Set())
   const participantsGroupsInitializedForAudienceRef = useRef<number | null>(null)
   const [loadedDetail, setLoadedDetail] = useState<AudienceDetail | null>(null)
+  const flowGroupMemberIds = useMemo(() => {
+    const result = new Map<number, Set<number>>()
+    for (const group of createContext?.flowGroups ?? []) {
+      const groupId = Number(group.groupId)
+      if (!Number.isFinite(groupId) || groupId <= 0) continue
+      const memberIds = result.get(groupId) ?? new Set<number>()
+      for (const studentId of group.studentIds ?? []) {
+        const normalizedStudentId = Number(studentId)
+        if (Number.isFinite(normalizedStudentId) && normalizedStudentId > 0) memberIds.add(normalizedStudentId)
+      }
+      result.set(groupId, memberIds)
+    }
+    return result
+  }, [createContext?.flowGroups])
+  const flowGroupsKey = Array.from(flowGroupMemberIds.entries())
+    .map(([groupId, memberIds]) => `${groupId}:${Array.from(memberIds).sort((a, b) => a - b).join('.')}`)
+    .sort()
+    .join('|')
+  const hasPlanFlowContext = flowGroupMemberIds.size > 0
   const {
     windowStyle: participantsWindowStyle,
     handleHeaderMouseDown: handleParticipantsHeaderMouseDown,
@@ -286,6 +311,60 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
 
   useEffect(() => {
     if (!participantsOpen || !facultyId) return
+    if (hasPlanFlowContext) {
+      let cancelled = false
+      setParticipantsLoading(true)
+      setGroupUsageById({})
+
+      Promise.all((createContext?.flowGroups ?? []).map(async (group) => {
+        const allowedIds = flowGroupMemberIds.get(Number(group.groupId)) ?? new Set<number>()
+        const students = (await getAudienceSourceGroupStudentsAction({ facultyId, groupId: Number(group.groupId) }))
+          .filter((student) => allowedIds.has(memberKey(student)))
+        return { group, students }
+      }))
+        .then((loadedGroups) => {
+          if (cancelled) return
+          const groups: SourceGroupSummary[] = loadedGroups.map(({ group, students }) => ({
+            groupId: Number(group.groupId),
+            groupName: group.groupName,
+            facultyId,
+            yearEnter: createContext?.yearEnter ?? null,
+            planId: createContext?.educPlanId ?? null,
+            planName: null,
+            subPlanId: null,
+            subPlanName: null,
+            studentCount: students.length,
+            sourceLabel: `Точный состав потока, Group_Stud #${group.groupId}`
+          }))
+          const memberIdsByGroup = Object.fromEntries(loadedGroups.map(({ group, students }) => [
+            Number(group.groupId),
+            students.map((student) => memberKey(student))
+          ]))
+          const students = uniqueMembers(loadedGroups.flatMap(({ students }) => students))
+          setContextGroups(groups)
+          setContextStudents(students)
+          setContextGroupMemberIds(memberIdsByGroup)
+
+          if (loadedDetail && participantsGroupsInitializedForAudienceRef.current !== loadedDetail.id) {
+            const selectedGroups = selectedGroupStateFromDetail(loadedDetail, groups)
+            setSelectedContextGroupIds(selectedGroups.groupIds)
+            participantsGroupIdsSnapshotRef.current = new Set(selectedGroups.groupIds)
+            participantsGroupsInitializedForAudienceRef.current = loadedDetail.id
+          }
+        })
+        .catch(() => {
+          if (cancelled) return
+          setContextGroups([])
+          setContextStudents([])
+        })
+        .finally(() => {
+          if (!cancelled) setParticipantsLoading(false)
+        })
+
+      return () => {
+        cancelled = true
+      }
+    }
     const context = {
       facultyId,
       planId: loadedDetail?.educPlanId ?? createContext?.educPlanId ?? null,
@@ -361,7 +440,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       else setContextStudents([])
     }).finally(() => { if (!cancelled) setParticipantsLoading(false) })
     return () => { cancelled = true }
-  }, [createContext?.educPlanId, createContext?.numTerm, createContext?.subPlanId, createContext?.yearEnter, facultyId, loadedDetail?.educPlanId, loadedDetail?.numTerm, loadedDetail?.subPlanId, loadedDetail?.yearEnter, participantsOpen, participantsTab])
+  }, [createContext?.educPlanId, createContext?.numTerm, createContext?.subPlanId, createContext?.yearEnter, facultyId, flowGroupsKey, hasPlanFlowContext, loadedDetail?.educPlanId, loadedDetail?.numTerm, loadedDetail?.subPlanId, loadedDetail?.yearEnter, participantsOpen, participantsTab])
   const [saving, setSaving] = useState(false)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [message, setMessage] = useState('')
@@ -636,7 +715,9 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   const toggleContextGroup = async (group: SourceGroupSummary, checked: boolean) => {
     if (!facultyId) return
     try {
+      const allowedFlowMemberIds = flowGroupMemberIds.get(group.groupId) ?? null
       const students = (await getAudienceSourceGroupStudentsAction({ facultyId, groupId: group.groupId }))
+        .filter((student) => !allowedFlowMemberIds || allowedFlowMemberIds.has(memberKey(student)))
         .map((student) => ({ ...student, memberSource: 'group' as const }))
       const studentIds = students.map((student) => memberKey(student))
       const assignedStudentIds = checked
@@ -737,7 +818,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       yearEnter: loadedDetail?.yearEnter ?? createContext?.yearEnter ?? null,
       numTerm: loadedDetail?.numTerm ?? createContext?.numTerm ?? null
     }
-    if (!context.planId || !context.subPlanId || !context.yearEnter || !context.numTerm) return
+    if (!context.planId || (!context.subPlanId && !hasPlanFlowContext) || !context.yearEnter || !context.numTerm) return
 
     setParticipantsLoading(true)
     try {
@@ -745,6 +826,10 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         visibleContextGroups.map(async (group) => ({
           groupId: group.groupId,
           students: (await getAudienceSourceGroupStudentsAction({ facultyId, groupId: group.groupId }))
+            .filter((student) => {
+              const allowedFlowMemberIds = flowGroupMemberIds.get(group.groupId)
+              return !allowedFlowMemberIds || allowedFlowMemberIds.has(memberKey(student))
+            })
             .map((student) => ({ ...student, memberSource: 'group' as const }))
         }))
       )

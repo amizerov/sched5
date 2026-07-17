@@ -2058,7 +2058,10 @@ async function findAudienceByExactSourceGroups(
         WHERE src.group_id IS NOT NULL
           AND (a.faculty_id = @faculty_id OR a.faculty_id IS NULL)
           AND (@educplan_id IS NULL OR a.educplan_id = @educplan_id)
-          AND (@subplan_id IS NULL OR a.subplan_id = @subplan_id)
+          AND (
+            (@subplan_id IS NULL AND a.subplan_id IS NULL)
+            OR a.subplan_id = @subplan_id
+          )
           AND (@year_enter IS NULL OR a.year_enter = @year_enter)
           AND (@num_term IS NULL OR a.num_term = @num_term)
           AND (@subject_id IS NULL OR a.subject_id = @subject_id)
@@ -2131,18 +2134,22 @@ export async function createAudienceFromSourceGroups(input: CreateAudienceFromSo
   }
 
   const groupIds = uniqueGroups.map((group) => group.groupId)
-  const sourceStudents: SourceStudentSummary[] = []
-  for (const group of uniqueGroups) {
-    sourceStudents.push(...await getSourceGroupStudents({ facultyId, groupId: group.groupId }))
-  }
+  const exactMemberIds = parseNumericArray(input.memberIds ?? [])
+  let memberIds = exactMemberIds
+  if (memberIds.length === 0) {
+    const sourceStudents: SourceStudentSummary[] = []
+    for (const group of uniqueGroups) {
+      sourceStudents.push(...await getSourceGroupStudents({ facultyId, groupId: group.groupId }))
+    }
 
-  const memberIds = Array.from(
-    new Set(
-      sourceStudents
-        .map((student) => Number(student.studentId))
-        .filter((studentId) => Number.isFinite(studentId) && studentId > 0)
+    memberIds = Array.from(
+      new Set(
+        sourceStudents
+          .map((student) => Number(student.studentId))
+          .filter((studentId) => Number.isFinite(studentId) && studentId > 0)
+      )
     )
-  )
+  }
   const expectedCount = memberIds.length || uniqueGroups.reduce((sum, group) => sum + Math.max(0, Number(group.studentCount ?? 0)), 0)
   const resolvedName = String(input.name ?? '').trim() || uniqueGroups.map((group) => group.groupName).join(' + ')
   const isSingleGroup = uniqueGroups.length === 1

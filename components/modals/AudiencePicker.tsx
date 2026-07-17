@@ -49,6 +49,12 @@ type AudiencePickerProps = {
   plannedStudentCount?: number | null
   allowedSubPlanIds?: number[]
   allowedAudienceIds?: number[]
+  flowGroups?: Array<{
+    groupId: number
+    groupOwner: string
+    groupName: string
+    studentIds: number[]
+  }>
 }
 
 const DEFAULT_MODAL_WIDTH = 900
@@ -222,7 +228,8 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     subjectName,
     plannedStudentCount,
     allowedSubPlanIds,
-    allowedAudienceIds
+    allowedAudienceIds,
+    flowGroups
   } = props
 
   const [groups, setGroups] = useState<SourceGroupSummary[]>([])
@@ -252,10 +259,43 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   const isEditAudienceOpenRef = useRef(false)
   const [savedAudiencesRevision, setSavedAudiencesRevision] = useState(0)
   const [error, setError] = useState('')
-  const normalizedSelectedGroupIds = useMemo(
-    () => Array.from(new Set((selectedGroupIds ?? []).map((groupId) => normalizeGroupId(Number(groupId))).filter((groupId): groupId is number => groupId != null))).sort((left, right) => left - right),
-    [selectedGroupIds]
-  )
+  const normalizedFlowGroups = useMemo(() => {
+    const groupsById = new Map<number, {
+      groupId: number
+      groupOwner: string
+      groupName: string
+      studentIds: Set<number>
+    }>()
+    for (const group of flowGroups ?? []) {
+      const groupId = normalizeGroupId(Number(group.groupId))
+      if (!groupId) continue
+      const current = groupsById.get(groupId) ?? {
+        groupId,
+        groupOwner: String(group.groupOwner ?? ''),
+        groupName: String(group.groupName ?? '').trim() || `Группа ${groupId}`,
+        studentIds: new Set<number>()
+      }
+      for (const studentId of group.studentIds ?? []) {
+        const normalizedStudentId = normalizeGroupId(Number(studentId))
+        if (normalizedStudentId) current.studentIds.add(normalizedStudentId)
+      }
+      groupsById.set(groupId, current)
+    }
+    return Array.from(groupsById.values())
+  }, [flowGroups])
+  const flowGroupsKey = normalizedFlowGroups
+    .map((group) => `${group.groupId}:${Array.from(group.studentIds).sort((a, b) => a - b).join('.')}`)
+    .sort()
+    .join('|')
+  const isPlanFlowContext = normalizedFlowGroups.length > 0
+    && Boolean(facultyId && Number(facultyId) > 0 && planId && Number(planId) > 0 && yearEnter && Number(yearEnter) > 0)
+  const normalizedSelectedGroupIds = useMemo(() => {
+    const explicitIds = (selectedGroupIds ?? [])
+      .map((groupId) => normalizeGroupId(Number(groupId)))
+      .filter((groupId): groupId is number => groupId != null)
+    const ids = explicitIds.length > 0 ? explicitIds : normalizedFlowGroups.map((group) => group.groupId)
+    return Array.from(new Set(ids)).sort((left, right) => left - right)
+  }, [normalizedFlowGroups, selectedGroupIds])
   const normalizedSelectedAudienceIds = useMemo(() => {
     const ids = [
       selectedAudienceId,
@@ -318,7 +358,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     storageKey: 'audiencePickerModal'
   })
 
-  const hasContext = Boolean(
+  const hasSingleSubPlanContext = Boolean(
     facultyId &&
     Number(facultyId) > 0 &&
     planId &&
@@ -328,6 +368,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     yearEnter &&
     Number(yearEnter) > 0
   )
+  const hasContext = hasSingleSubPlanContext || isPlanFlowContext
 
   useEffect(() => {
     if (!isOpen) {
@@ -367,6 +408,27 @@ export default function AudiencePicker(props: AudiencePickerProps) {
 
   useEffect(() => {
     if (!isOpen || !isTabReady || activeTab !== 'plan') return
+    if (isPlanFlowContext) {
+      setGroups(normalizedFlowGroups.map((group) => ({
+        groupId: group.groupId,
+        groupName: group.groupName,
+        facultyId: facultyId ?? 0,
+        yearEnter: yearEnter ?? null,
+        planId: planId ?? null,
+        planName: planName ?? null,
+        subPlanId: null,
+        subPlanName: null,
+        studentCount: group.studentIds.size,
+        specialityName: null,
+        specialityCount: null,
+        specializationName: null,
+        specializationCount: null,
+        sourceLabel: `Точный состав потока, Group_Stud #${group.groupId}`
+      })))
+      setIsLoading(false)
+      setError('')
+      return
+    }
     if (!hasContext || !facultyId || !planId || !subPlanId || !yearEnter) {
       setGroups([])
       return
@@ -399,10 +461,15 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     return () => {
       cancelled = true
     }
-  }, [activeTab, facultyId, hasContext, isOpen, isTabReady, numTerm, planId, subPlanId, yearEnter])
+  }, [activeTab, facultyId, flowGroupsKey, hasContext, isOpen, isPlanFlowContext, isTabReady, normalizedFlowGroups, numTerm, planId, planName, subPlanId, yearEnter])
 
   useEffect(() => {
     if (!isOpen || !isTabReady || activeTab !== 'plan') return
+    if (isPlanFlowContext) {
+      setStudents([])
+      setIsStudentsLoading(false)
+      return
+    }
     if (!hasContext || !facultyId || !planId || !subPlanId || !yearEnter) {
       setStudents([])
       return
@@ -431,7 +498,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     return () => {
       cancelled = true
     }
-  }, [activeTab, facultyId, hasContext, isOpen, isTabReady, numTerm, planId, subPlanId, yearEnter])
+  }, [activeTab, facultyId, flowGroupsKey, hasContext, isOpen, isPlanFlowContext, isTabReady, numTerm, planId, subPlanId, yearEnter])
 
   useEffect(() => {
     if (!isOpen || !isTabReady || activeTab !== 'saved') return
@@ -470,10 +537,12 @@ export default function AudiencePicker(props: AudiencePickerProps) {
         if (!cancelled) {
           const allowedSubPlans = new Set(allowedSubPlanKey.split(',').map(Number).filter(Boolean))
           const allowedAudiences = new Set(allowedAudienceKey.split(',').map(Number).filter(Boolean))
+          for (const audienceId of selectedAudienceKey.split(',').map(Number).filter(Boolean)) allowedAudiences.add(audienceId)
           const scopedResult = allowedSubPlans.size || allowedAudiences.size
             ? result.filter((audience) => (
                 allowedAudiences.has(audience.id)
                 || (audience.subPlanId != null && allowedSubPlans.has(audience.subPlanId))
+                || (isPlanFlowContext && audience.subPlanId == null)
               ))
             : result
           const merged = new Map<number, AudienceSummary>()
@@ -496,7 +565,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     return () => {
       cancelled = true
     }
-  }, [activeTab, allowedAudienceKey, allowedSubPlanKey, facultyId, isOpen, isTabReady, numTerm, planId, primarySelectedAudienceId, savedAudiencesRevision, subjectId, subPlanId, yearEnter])
+  }, [activeTab, allowedAudienceKey, allowedSubPlanKey, facultyId, isOpen, isPlanFlowContext, isTabReady, numTerm, planId, primarySelectedAudienceId, savedAudiencesRevision, selectedAudienceKey, subjectId, subPlanId, yearEnter])
 
   const renderGroups = useMemo(() => {
     const mergedGroups = new Map<number, SourceGroupSummary>()
@@ -673,6 +742,12 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     setError('')
 
     try {
+      const selectedGroupIds = new Set(selectedRows.map((group) => group.groupId))
+      const exactFlowMemberIds = isPlanFlowContext
+        ? Array.from(new Set(normalizedFlowGroups
+            .filter((group) => selectedGroupIds.has(group.groupId))
+            .flatMap((group) => Array.from(group.studentIds))))
+        : undefined
       const created = await createAudienceFromSourceGroupsAction({
         facultyId,
         name: audienceName,
@@ -683,6 +758,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
         subjectId: subjectId ?? null,
         timetableId: timetableId ?? null,
         scopeType: 'plan',
+        memberIds: exactFlowMemberIds,
         groups: selectedRows.map((group) => ({
           groupId: group.groupId,
           groupName: group.groupName,
@@ -789,7 +865,10 @@ export default function AudiencePicker(props: AudiencePickerProps) {
             <h3 className="text-lg font-semibold text-[#020817]">Состав слушателей</h3>
             <div className="mt-3 grid gap-2 text-xs text-[#475569] sm:grid-cols-2">
               <span className="rounded-md bg-white px-2 py-1">Учебный план: <strong>{contextValue(planName ?? planId)}</strong></span>
-              <span className="rounded-md bg-white px-2 py-1">Подплан: <strong>{contextValue(subPlanName ?? subPlanId)}</strong></span>
+              <span className="rounded-md bg-white px-2 py-1">
+                {isPlanFlowContext ? 'Подпланы' : 'Подплан'}:{' '}
+                <strong>{isPlanFlowContext ? `${new Set(allowedSubPlanIds ?? []).size}` : contextValue(subPlanName ?? subPlanId)}</strong>
+              </span>
             </div>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-xs text-[#475569]">
               <div className="min-w-0">
@@ -813,7 +892,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
 
         {!hasContext ? (
           <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-[#64748b]">
-            Сначала выберите учебный план, подплан и год набора. После этого можно будет выбрать группы слушателей.
+            Сначала выберите учебный план, подплан или поток и год набора. После этого можно будет выбрать группы слушателей.
           </div>
         ) : (
           <>
@@ -1284,7 +1363,15 @@ export default function AudiencePicker(props: AudiencePickerProps) {
           educPlanId: planId ?? null,
           subPlanId: subPlanId ?? null,
           numTerm: numTerm ?? null,
-          yearEnter: yearEnter ?? null
+          yearEnter: yearEnter ?? null,
+          flowGroups: isPlanFlowContext
+            ? normalizedFlowGroups.map((group) => ({
+                groupId: group.groupId,
+                groupOwner: group.groupOwner,
+                groupName: group.groupName,
+                studentIds: Array.from(group.studentIds)
+              }))
+            : undefined
         }}
         onClose={() => setIsCreateAudienceOpen(false)}
         onSaved={() => setSavedAudiencesRevision((revision) => revision + 1)}
@@ -1294,6 +1381,20 @@ export default function AudiencePicker(props: AudiencePickerProps) {
         open={editAudienceId != null}
         mode="edit"
         audienceId={editAudienceId}
+        defaultContext={isPlanFlowContext ? {
+          facultyId: facultyId ?? null,
+          courseNo: numTerm ? Math.ceil(numTerm / 2) : null,
+          educPlanId: planId ?? null,
+          subPlanId: null,
+          numTerm: numTerm ?? null,
+          yearEnter: yearEnter ?? null,
+          flowGroups: normalizedFlowGroups.map((group) => ({
+            groupId: group.groupId,
+            groupOwner: group.groupOwner,
+            groupName: group.groupName,
+            studentIds: Array.from(group.studentIds)
+          }))
+        } : undefined}
         onClose={() => setEditAudienceId(null)}
         onSaved={() => setSavedAudiencesRevision((revision) => revision + 1)}
         onDeleted={() => setSavedAudiencesRevision((revision) => revision + 1)}

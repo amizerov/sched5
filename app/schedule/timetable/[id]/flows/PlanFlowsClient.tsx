@@ -166,6 +166,25 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
 
   const openCluster = (cluster: PlanFlowCluster, seriesId: number | null = null) => {
     const firstLoad = cluster.loads[0]
+    const listenerGroups = new Map<string, {
+      groupId: number
+      groupOwner: string
+      groupName: string
+      studentIds: Set<number>
+    }>()
+    for (const load of cluster.loads) {
+      for (const group of load.listenerGroups) {
+        const key = `${group.groupOwner}|${group.groupId}`
+        const merged = listenerGroups.get(key) ?? {
+          groupId: group.groupId,
+          groupOwner: group.groupOwner,
+          groupName: group.groupName,
+          studentIds: new Set<number>()
+        }
+        for (const studentId of group.studentIds) merged.studentIds.add(studentId)
+        listenerGroups.set(key, merged)
+      }
+    }
     const teacherIds = new Set(cluster.loads.map((load) => load.prepodId).filter((id): id is number => id != null))
     const defaultTeacher = teacherIds.size === 1
       ? cluster.loads.find((load) => load.prepodId != null) ?? null
@@ -179,6 +198,12 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
         compatibilityLevel: cluster.compatibilityLevel,
         originHref: `/schedule/timetable/${data.timetableId}/flows`,
         groupCount: cluster.groupCount,
+        groups: Array.from(listenerGroups.values()).map((group) => ({
+          groupId: group.groupId,
+          groupOwner: group.groupOwner,
+          groupName: group.groupName,
+          studentIds: Array.from(group.studentIds)
+        })),
         loads: cluster.loads.map((load) => ({
           nfirm: load.nfirm,
           subPlanId: load.subPlanId,
@@ -198,7 +223,10 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
           studentCount: load.studentCount,
           prepodId: load.prepodId,
           prepodName: load.prepodName,
-          isSchedulable: load.isSchedulable
+          isSchedulable: load.isSchedulable,
+          resolutionState: load.resolutionState,
+          coverageStatus: load.coverageStatus,
+          linkedSeriesIds: load.linkedSeriesIds
         }))
       },
       timetableId: data.timetableId,
@@ -276,29 +304,29 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
 
       <div className="overflow-hidden rounded-lg border border-[#e2e8f0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
         <div className="overflow-x-auto">
-          <table className="w-full table-fixed">
+          <table className="w-full table-auto">
             <colgroup>
-              <col style={{ width: '37%' }} />
-              <col style={{ width: '18%' }} />
-              <col style={{ width: '16%' }} />
-              <col style={{ width: '14%' }} />
-              <col style={{ width: '15%' }} />
+              <col />
+              <col style={{ width: '1%' }} />
+              <col style={{ width: '1%' }} />
+              <col style={{ width: '1%' }} />
+              <col style={{ width: '1%' }} />
             </colgroup>
             <thead className="border-b border-[#e2e8f0] bg-[#f8fafc]">
               <tr>
                 <th aria-sort={sort.column === 'discipline' ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'} className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">
                   <button type="button" onClick={() => changeSort('discipline')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]">Дисциплина <span aria-hidden>{sortArrow('discipline')}</span></button>
                 </th>
-                <th aria-sort={sort.column === 'students' ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'} className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">
-                  <button type="button" onClick={() => changeSort('students')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]">Группы / студенты <span aria-hidden>{sortArrow('students')}</span></button>
+                <th aria-sort={sort.column === 'students' ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'} className="whitespace-nowrap px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">
+                  <button type="button" onClick={() => changeSort('students')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]">Студенты <span aria-hidden>{sortArrow('students')}</span></button>
                 </th>
-                <th aria-sort={sort.column === 'type' ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'} className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">
+                <th aria-sort={sort.column === 'type' ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'} className="whitespace-nowrap px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">
                   <button type="button" onClick={() => changeSort('type')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]">Тип <span aria-hidden>{sortArrow('type')}</span></button>
                 </th>
-                <th aria-sort={sort.column === 'load' ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'} className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">
+                <th aria-sort={sort.column === 'load' ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'} className="whitespace-nowrap px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">
                   <button type="button" onClick={() => changeSort('load')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]">Нагрузка <span aria-hidden>{sortArrow('load')}</span></button>
                 </th>
-                <th aria-sort={sort.column === 'coverage' ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'} className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">
+                <th aria-sort={sort.column === 'coverage' ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'} className="whitespace-nowrap px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">
                   <button type="button" onClick={() => changeSort('coverage')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]">Покрытие <span aria-hidden>{sortArrow('coverage')}</span></button>
                 </th>
               </tr>
@@ -351,18 +379,18 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                           <div className="ml-8 mt-1 text-xs leading-5 text-[#64748b]">{unresolvedLoad.resolutionReason}</div>
                         ) : null}
                       </td>
-                      <td className="px-4 py-4 text-sm text-[#020817]">
+                      <td className="whitespace-nowrap px-4 py-4 text-sm text-[#020817]">
                         <div className="font-semibold">{groupsLabel(cluster.groupCount)}</div>
                         <div className="text-[#64748b]">{cluster.distinctStudentCount} студ.</div>
                       </td>
-                      <td className="px-4 py-4">
+                      <td className="whitespace-nowrap px-4 py-4">
                         <span className="inline-flex rounded-full bg-[#3b7fb3]/12 px-2 py-1 text-xs font-semibold text-[#2f6f9f]">{cluster.classTypeName}</span>
                       </td>
-                      <td className="px-4 py-4 text-sm text-[#020817]">
+                      <td className="whitespace-nowrap px-4 py-4 text-sm text-[#020817]">
                         <div className="font-semibold">{formatHours(cluster.hoursPerWeek)} ч/нед</div>
                         <div className="text-[#475569]">{cluster.weeksCount} нед</div>
                       </td>
-                      <td className="px-4 py-4 text-sm text-[#020817]">
+                      <td className="whitespace-nowrap px-4 py-4 text-sm text-[#020817]">
                         <div>{percent == null ? '—' : `${percent}%`}</div>
                         <div className="mt-1 text-xs text-[#64748b]">{seriesLabel(cluster.existingSeries.length)}</div>
                       </td>
