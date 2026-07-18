@@ -230,6 +230,10 @@ function replacementCreateHint(item: PlannedLoadWithSeriesItem): string {
   return 'Сначала требуется конкретизация'
 }
 
+function compactClassTypeLabel(name: string): string {
+  return name.trim().toLocaleLowerCase('ru-RU') === 'лабораторная работа' ? 'Лаб. раб.' : name
+}
+
 function formatSeriesCount(value: number): string {
   const normalized = Math.max(0, Math.trunc(value))
   const mod100 = normalized % 100
@@ -1063,7 +1067,7 @@ export default function SeriesList() {
                     const firstSeriesTeacherName = String(item.series[0]?.teacherName ?? '').trim()
                     const displayedTeacherName = firstSeriesTeacherName
                       || teacherSelections[loadKey]?.name
-                      || 'Выбери преподавателя'
+                      || 'Преподаватель ...'
 
                     return (
                     <Fragment key={loadKey}>
@@ -1147,7 +1151,7 @@ export default function SeriesList() {
                         ) : null}
                       </td>
                       <td className="px-4 py-4">
-                        <span className="inline-flex rounded-full bg-[#3b7fb3]/12 px-2 py-1 text-xs font-semibold text-[#2f6f9f]">{item.classTypeName}</span>
+                        <span className="inline-flex rounded-full bg-[#3b7fb3]/12 px-2 py-1 text-xs font-semibold text-[#2f6f9f]">{compactClassTypeLabel(item.classTypeName)}</span>
                       </td>
                       <td className="px-4 py-4 text-sm text-[#020817]">
                         <div className="font-semibold leading-5">{formatHours(item.hours)} ч/нед</div>

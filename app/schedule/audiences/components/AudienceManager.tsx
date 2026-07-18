@@ -155,6 +155,8 @@ type AudienceManagerProps = {
   mode?: 'page' | 'modal'
   createContext?: {
     facultyId?: number | null
+    timetableId?: number | null
+    scopeType?: 'faculty' | 'plan' | 'subject' | 'timetable' | 'series' | null
     courseNo?: number | null
     educationFormId?: number | null
     educationLevelId?: number | null
@@ -390,6 +392,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
           }),
           listCompatibleAudiencesForSeriesAction({
             facultyId,
+            timetableId: loadedDetail?.timetableId ?? createContext?.timetableId ?? null,
             planId: context.planId,
             subPlanId: context.subPlanId,
             yearEnter: context.yearEnter,
@@ -440,7 +443,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       else setContextStudents([])
     }).finally(() => { if (!cancelled) setParticipantsLoading(false) })
     return () => { cancelled = true }
-  }, [createContext?.educPlanId, createContext?.numTerm, createContext?.subPlanId, createContext?.yearEnter, facultyId, flowGroupsKey, hasPlanFlowContext, loadedDetail?.educPlanId, loadedDetail?.numTerm, loadedDetail?.subPlanId, loadedDetail?.yearEnter, participantsOpen, participantsTab])
+  }, [createContext?.educPlanId, createContext?.numTerm, createContext?.subPlanId, createContext?.timetableId, createContext?.yearEnter, facultyId, flowGroupsKey, hasPlanFlowContext, loadedDetail?.educPlanId, loadedDetail?.numTerm, loadedDetail?.subPlanId, loadedDetail?.timetableId, loadedDetail?.yearEnter, participantsOpen, participantsTab])
   const [saving, setSaving] = useState(false)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [message, setMessage] = useState('')
@@ -456,8 +459,10 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     const saved = Number.parseInt(localStorage.getItem('selectedFacultyId') ?? '', 10)
     if (createContext?.facultyId && createContext.facultyId > 0) setFacultyId(createContext.facultyId)
     else if (Number.isFinite(saved) && saved > 0) setFacultyId(saved)
-    if (isModal && initialAudienceId == null) setEditor({ ...emptyEditor, type: 'virtual' })
-  }, [createContext?.facultyId, initialAudienceId, isModal])
+    if (isModal && initialAudienceId == null) {
+      setEditor({ ...emptyEditor, type: createContext?.flowGroups?.length ? 'virtual' : 'group' })
+    }
+  }, [createContext?.facultyId, createContext?.flowGroups?.length, initialAudienceId, isModal])
 
   const loadItems = async () => {
     if (!facultyId) return
@@ -489,6 +494,25 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     const timeoutId = window.setTimeout(() => void loadItems(), 250)
     return () => window.clearTimeout(timeoutId)
   }, [isModal, query])
+
+  useEffect(() => {
+    if (!isModal || editor.type !== 'stream' || !facultyId) return
+
+    let cancelled = false
+    listCompatibleAudiencesForSeriesAction({
+      facultyId,
+      timetableId: loadedDetail?.timetableId ?? createContext?.timetableId ?? null,
+      planId: loadedDetail?.educPlanId ?? createContext?.educPlanId ?? null,
+      subPlanId: loadedDetail?.subPlanId ?? createContext?.subPlanId ?? null,
+      yearEnter: loadedDetail?.yearEnter ?? createContext?.yearEnter ?? null,
+      numTerm: loadedDetail?.numTerm ?? createContext?.numTerm ?? null,
+      includeAllFaculty: false
+    })
+      .then((result) => { if (!cancelled) setAllItems(result) })
+      .catch(() => { if (!cancelled) setAllItems([]) })
+
+    return () => { cancelled = true }
+  }, [createContext?.educPlanId, createContext?.numTerm, createContext?.subPlanId, createContext?.timetableId, createContext?.yearEnter, editor.type, facultyId, isModal, loadedDetail?.educPlanId, loadedDetail?.numTerm, loadedDetail?.subPlanId, loadedDetail?.timetableId, loadedDetail?.yearEnter])
 
   useEffect(() => {
     if (!facultyId) return
@@ -529,9 +553,14 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       .catch(() => setSourceGroupStudents([]))
   }, [editor.baseGroup?.groupId, editor.type, facultyId])
 
+  const editorTimetableId = loadedDetail?.timetableId ?? createContext?.timetableId ?? null
   const partOptions = useMemo(
-    () => allItems.filter((item) => item.id !== editor.id && item.type !== 'stream'),
-    [allItems, editor.id]
+    () => allItems.filter((item) => (
+      item.id !== editor.id
+      && item.type !== 'stream'
+      && (!editorTimetableId || item.timetableId === editorTimetableId)
+    )),
+    [allItems, editor.id, editorTimetableId]
   )
 
   const totalCount = useMemo(() => {
@@ -886,6 +915,8 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         courseNo: loadedDetail?.courseNo ?? createContext?.courseNo ?? null,
         educationFormId: loadedDetail?.educationFormId ?? createContext?.educationFormId ?? null,
         educationLevelId: loadedDetail?.educationLevelId ?? createContext?.educationLevelId ?? null,
+        timetableId: loadedDetail?.timetableId ?? createContext?.timetableId ?? null,
+        scopeType: loadedDetail?.scopeType ?? createContext?.scopeType ?? (createContext?.timetableId ? 'timetable' : null),
         educPlanId: loadedDetail?.educPlanId ?? createContext?.educPlanId ?? null,
         subPlanId: loadedDetail?.subPlanId ?? createContext?.subPlanId ?? null,
         numTerm: loadedDetail?.numTerm ?? createContext?.numTerm ?? null,

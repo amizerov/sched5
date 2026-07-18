@@ -44,11 +44,15 @@ function formatHours(value: number): string {
 
 function resolutionLabel(state: PlanFlowCluster['loads'][number]['resolutionState']): string {
   if (state === 'student_choice') return 'Выбор студента'
-  if (state === 'functional_replacement') return 'Требуется конкретизация'
+  if (state === 'functional_replacement') return 'функц. замена'
   if (state === 'replacement') return 'Требуется замена'
   if (state === 'technical_placeholder') return 'Техническая компонента'
   if (state === 'not_schedulable') return 'Не планируется'
   return 'Конкретная дисциплина'
+}
+
+function classTypeLabel(name: string): string {
+  return name.trim().toLocaleLowerCase('ru-RU') === 'лабораторная работа' ? 'Лаб. раб.' : name
 }
 
 function coveragePercent(cluster: PlanFlowCluster): number | null {
@@ -372,10 +376,15 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                             </span>
                           ) : null}
                           {isInMainSubPlan ? (
-                            <span className="rounded-full bg-[#e7f2fb] px-2 py-0.5 font-medium text-[#2f6f9f]">основной подплан</span>
+                            <span
+                              className="ml-auto shrink-0 rounded-full bg-[#e7f2fb] px-2 py-0.5 font-medium text-[#2f6f9f]"
+                              title="Основной подплан"
+                            >
+                              осн. пп
+                            </span>
                           ) : null}
                         </div>
-                        {isUnresolved && unresolvedLoad.resolutionReason ? (
+                        {isUnresolved && unresolvedLoad.resolutionState !== 'functional_replacement' && unresolvedLoad.resolutionReason ? (
                           <div className="ml-8 mt-1 text-xs leading-5 text-[#64748b]">{unresolvedLoad.resolutionReason}</div>
                         ) : null}
                       </td>
@@ -384,7 +393,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                         <div className="text-[#64748b]">{cluster.distinctStudentCount} студ.</div>
                       </td>
                       <td className="whitespace-nowrap px-4 py-4">
-                        <span className="inline-flex rounded-full bg-[#3b7fb3]/12 px-2 py-1 text-xs font-semibold text-[#2f6f9f]">{cluster.classTypeName}</span>
+                        <span className="inline-flex rounded-full bg-[#3b7fb3]/12 px-2 py-1 text-xs font-semibold text-[#2f6f9f]">{classTypeLabel(cluster.classTypeName)}</span>
                       </td>
                       <td className="whitespace-nowrap px-4 py-4 text-sm text-[#020817]">
                         <div className="font-semibold">{formatHours(cluster.hoursPerWeek)} ч/нед</div>

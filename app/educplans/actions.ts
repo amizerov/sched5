@@ -44,6 +44,7 @@ export interface SubPlanRow {
   specialtyTypeName: string | null
   specialtyName: string | null
   activeStudents: number
+  individualStudents: number
   subjectCount?: number
   canSchedule?: boolean
   reason?: string | null
@@ -280,7 +281,8 @@ export async function fetchSubplans(planId: number, yearStart: number, course: n
       specialtyTypeId: row.Specialty_Type_ID == null ? null : Number(row.Specialty_Type_ID),
       specialtyTypeName: row.Specialty_Type_Name == null ? null : String(row.Specialty_Type_Name).trim(),
       specialtyName: row.Specialty_Name == null ? null : String(row.Specialty_Name).trim(),
-      activeStudents: row.Active_Students == null ? 0 : Number(row.Active_Students)
+      activeStudents: row.Active_Students == null ? 0 : Number(row.Active_Students),
+      individualStudents: row.Individual_Students == null ? 0 : Number(row.Individual_Students)
     }))
   } catch (error) {
     console.error('fetchSubplans error', error)

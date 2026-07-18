@@ -76,6 +76,7 @@ export type AudienceRegistryYearFilter = number | 'all' | 'unbound';
 
 export async function listAudienceRegistryAction(args: {
   facultyId: number;
+  timetableId?: number | 'all' | 'unbound' | null;
   yearEnter?: AudienceRegistryYearFilter | null;
   query?: string | null;
   educationLevelId?: number | null;
@@ -84,6 +85,7 @@ export async function listAudienceRegistryAction(args: {
   subPlanId?: number | null;
   course?: number | null;
   numTerm?: number | null;
+  type?: 'all' | 'group' | 'subgroup' | 'stream' | 'virtual' | null;
   status?: 'all' | 'used' | 'unused' | 'empty' | null;
   limit?: number | null;
   offset?: number | null;

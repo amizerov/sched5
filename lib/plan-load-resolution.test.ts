@@ -14,4 +14,50 @@ test('classifies replacement row', () => assert.equal(classify({ subjectOrderSub
 test('classifies technical placeholder first', () => assert.equal(classify({ substitute: 1, supProperty: 55 }).state, 'technical_placeholder'))
 test('classifies a concrete discipline as schedulable', () => assert.deepEqual(classify(), { state: 'schedulable', requiresClarification: false, isSchedulable: true, reason: null }))
 test('server creation error blocks unresolved load', () => assert.match(getPlanLoadCreationError(classify({ substitute: 1 })) ?? '', /^Нельзя создать серию:/))
-test('concrete English-like discipline is not blocked', () => assert.equal(getPlanLoadCreationError(classify({ subjectId: 83 })), null))
+test('real MFK flag combination requires student choice', () => {
+  const resolution = classify({
+    substitute: 1,
+    specialTreatmentId: 9,
+    subjectOrderSubst: true,
+    supProperty: 0,
+    subjectId: 25621
+  })
+  assert.equal(resolution.state, 'student_choice')
+  assert.equal(resolution.isSchedulable, false)
+})
+
+test('real generic foreign-language flag combination requires student choice', () => {
+  const resolution = classify({
+    substitute: 1,
+    specialTreatmentId: 8,
+    subjectOrderSubst: true,
+    supProperty: 0,
+    subjectId: 98
+  })
+  assert.equal(resolution.state, 'student_choice')
+  assert.equal(resolution.isSchedulable, false)
+})
+
+test('real concrete English discipline flag combination is schedulable', () => {
+  const resolution = classify({
+    substitute: 0,
+    specialTreatmentId: 1,
+    subjectOrderSubst: false,
+    supProperty: 0,
+    subjectId: 32505
+  })
+  assert.equal(resolution.state, 'schedulable')
+  assert.equal(getPlanLoadCreationError(resolution), null)
+})
+
+test('real concrete French discipline flag combination is schedulable', () => {
+  const resolution = classify({
+    substitute: 0,
+    specialTreatmentId: 8,
+    subjectOrderSubst: false,
+    supProperty: 0,
+    subjectId: 134
+  })
+  assert.equal(resolution.state, 'schedulable')
+  assert.equal(getPlanLoadCreationError(resolution), null)
+})

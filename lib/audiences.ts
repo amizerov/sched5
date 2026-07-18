@@ -738,17 +738,26 @@ export async function searchSourceGroups(args: {
   facultyId: number
   query?: string | null
   limit?: number
+  planId?: number | null
+  subPlanId?: number | null
+  yearEnter?: number | null
 }): Promise<SourceGroupSummary[]> {
   const facultyId = Number(args.facultyId)
   if (!Number.isFinite(facultyId) || facultyId <= 0) return []
 
   const limit = Number.isFinite(Number(args.limit)) && Number(args.limit) > 0 ? Math.min(100, Number(args.limit)) : 50
   const query = String(args.query ?? '').trim()
+  const planId = normalizeOptionalId(args.planId)
+  const subPlanId = normalizeOptionalId(args.subPlanId)
+  const yearEnter = normalizeOptionalId(args.yearEnter)
   const pool = await getDbPool()
   const result = await pool.request()
     .input('Nfirm', sql.Int, facultyId)
     .input('Limit', sql.Int, limit)
     .input('Query', sql.NVarChar(120), query || null)
+    .input('Plan_ID', sql.Int, planId)
+    .input('Sub_Plan_ID', sql.Int, subPlanId)
+    .input('Year_Enter', sql.Int, yearEnter)
     .query(`
       WITH latest_status AS (
         SELECT
@@ -778,6 +787,9 @@ export async function searchSourceGroups(args: {
       LEFT JOIN dbo.Entrant en ON en.FK_Group_Stud = gs.PrK_Group_Stud AND en.Owner_Group = gs.Owner AND en.NFirm = gs.Nfirm
       LEFT JOIN latest_status ls ON ls.FK_Entrant = en.PrK_Entrant AND ls.rn = 1
       WHERE gs.Nfirm = @Nfirm
+        AND (@Plan_ID IS NULL OR py.FK_Plan = @Plan_ID)
+        AND (@Sub_Plan_ID IS NULL OR gs.FK_Sub_Plan = @Sub_Plan_ID)
+        AND (@Year_Enter IS NULL OR py.Year_Enter = @Year_Enter)
         AND (
           @Query IS NULL
           OR gs.Group_Name LIKE N'%' + @Query + N'%'
@@ -1068,6 +1080,7 @@ export async function listAudiences(args?: {
 
 export async function listAudienceRegistry(args: {
   facultyId: number
+  timetableId?: number | 'all' | 'unbound' | null
   yearEnter?: number | 'all' | 'unbound' | null
   query?: string | null
   educationLevelId?: number | null
@@ -1076,6 +1089,7 @@ export async function listAudienceRegistry(args: {
   subPlanId?: number | null
   course?: number | null
   numTerm?: number | null
+  type?: AudienceType | 'all' | null
   status?: 'all' | 'used' | 'unused' | 'empty' | null
   limit?: number | null
   offset?: number | null
@@ -1088,6 +1102,7 @@ export async function listAudienceRegistry(args: {
   if (!facultyId) return { items: [], totalCount: 0, limit, offset }
 
   const query = String(args.query ?? '').trim().toLocaleLowerCase('ru')
+  const timetableId = args.timetableId ?? 'all'
   const yearEnter = args.yearEnter ?? 'all'
   const educationLevelId = normalizeOptionalId(args.educationLevelId)
   const educationFormId = normalizeOptionalId(args.educationFormId)
@@ -1096,9 +1111,11 @@ export async function listAudienceRegistry(args: {
   const course = normalizeOptionalId(args.course)
   const numTerm = normalizeOptionalId(args.numTerm)
   const status = args.status ?? 'all'
+  const type = args.type ?? 'all'
   const pool = await getDbPool()
   const request = pool.request()
     .input('faculty_id', sql.Int, facultyId)
+  if (timetableId !== 'all' && timetableId !== 'unbound' && timetableId != null) request.input('timetable_id', sql.Int, Number(timetableId))
   if (yearEnter !== 'all' && yearEnter !== 'unbound' && yearEnter != null) request.input('year_enter', sql.Int, Number(yearEnter))
   if (query) request.input('query', sql.NVarChar(200), `%${query}%`)
   if (educationLevelId) request.input('education_level_id', sql.Int, educationLevelId)
@@ -1165,6 +1182,7 @@ export async function listAudienceRegistry(args: {
       LEFT JOIN series_counts sc ON sc.audience_id = a.id
       WHERE a.faculty_id = @faculty_id
         ${yearEnter === 'unbound' ? 'AND a.year_enter IS NULL' : yearEnter !== 'all' && yearEnter != null ? 'AND a.year_enter = @year_enter' : ''}
+        ${timetableId === 'unbound' ? 'AND a.timetable_id IS NULL' : timetableId !== 'all' && timetableId != null ? 'AND (a.timetable_id = @timetable_id OR a.timetable_id IS NULL)' : ''}
         ${query ? 'AND LOWER(a.[Name]) LIKE @query' : ''}
         ${educationLevelId ? 'AND (a.education_level_id IS NULL OR a.education_level_id = @education_level_id)' : ''}
         ${educationFormId ? 'AND (a.education_form_id IS NULL OR a.education_form_id = @education_form_id)' : ''}
@@ -1172,6 +1190,7 @@ export async function listAudienceRegistry(args: {
         ${subPlanId ? 'AND a.subplan_id = @subplan_id' : ''}
         ${course ? 'AND (a.course_no = @course_no OR (a.course_no IS NULL AND CEILING(a.num_term / 2.0) = @course_no))' : ''}
         ${numTerm ? 'AND a.num_term = @num_term' : ''}
+        ${type !== 'all' && isAudienceType(type) ? `AND a.[AudienceType] = N'${type}'` : ''}
         AND COALESCE(a.is_active, 1) = 1
         ${status === 'used' ? 'AND COALESCE(sc.usage_count, 0) > 0' : ''}
         ${status === 'unused' ? 'AND COALESCE(sc.usage_count, 0) = 0' : ''}
@@ -1220,6 +1239,7 @@ export async function listAudienceRegistryYears(facultyId: number): Promise<numb
 
 export async function listCompatibleAudiencesForSeries(args: {
   facultyId: number
+  timetableId?: number | null
   planId?: number | null
   subPlanId?: number | null
   yearEnter?: number | null
@@ -1236,6 +1256,7 @@ export async function listCompatibleAudiencesForSeries(args: {
     if (!facultyId) return []
 
     const planId = normalizeOptionalId(args.planId)
+    const timetableId = normalizeOptionalId(args.timetableId)
     const subPlanId = normalizeOptionalId(args.subPlanId)
     const yearEnter = normalizeOptionalId(args.yearEnter)
     const numTerm = normalizeOptionalId(args.numTerm)
@@ -1245,6 +1266,7 @@ export async function listCompatibleAudiencesForSeries(args: {
     const compatibilityFilters: string[] = []
 
     if (!includeAllFaculty) {
+      if (timetableId) compatibilityFilters.push('a.timetable_id = @timetable_id')
       if (planId) compatibilityFilters.push('a.educplan_id = @plan_id')
       if (subPlanId) compatibilityFilters.push('a.subplan_id = @subplan_id')
       if (yearEnter) compatibilityFilters.push('a.year_enter = @year_enter')
@@ -1253,6 +1275,7 @@ export async function listCompatibleAudiencesForSeries(args: {
 
     const mainStartedAt = performance.now()
     const mainRequest = pool.request().input('faculty_id', sql.Int, facultyId)
+    if (timetableId) mainRequest.input('timetable_id', sql.Int, timetableId)
     if (planId) mainRequest.input('plan_id', sql.Int, planId)
     if (subPlanId) mainRequest.input('subplan_id', sql.Int, subPlanId)
     if (yearEnter) mainRequest.input('year_enter', sql.Int, yearEnter)
@@ -1980,6 +2003,7 @@ export async function createAudienceFromGroups(input: CreateAudienceFromGroupsIn
 }
 
 type AudienceContextKey = {
+  timetableId: number | null
   planId: number | null
   subPlanId: number | null
   yearEnter: number | null
@@ -1990,6 +2014,7 @@ type AudienceContextKey = {
 function buildSourceGroupsAudienceCode(groupIds: number[], context: AudienceContextKey): string {
   const baseCode = groupIds.length === 1 ? `group:${groupIds[0]}` : `groups:${groupIds.join('+')}`
   const contextParts = [
+    context.timetableId ? `tt${context.timetableId}` : null,
     context.planId ? `p${context.planId}` : null,
     context.subPlanId ? `sp${context.subPlanId}` : null,
     context.yearEnter ? `y${context.yearEnter}` : null,
@@ -2027,6 +2052,7 @@ async function findAudienceByExactSourceGroups(
   const result = await pool.request()
     .input('faculty_id', sql.Int, facultyId)
     .input('group_count', sql.Int, safeGroupIds.length)
+    .input('timetable_id', sql.Int, context.timetableId)
     .input('educplan_id', sql.Int, context.planId)
     .input('subplan_id', sql.Int, context.subPlanId)
     .input('year_enter', sql.Int, context.yearEnter)
@@ -2057,6 +2083,10 @@ async function findAudienceByExactSourceGroups(
         JOIN desired d ON d.group_id = src.group_id
         WHERE src.group_id IS NOT NULL
           AND (a.faculty_id = @faculty_id OR a.faculty_id IS NULL)
+          AND (
+            (@timetable_id IS NULL AND a.timetable_id IS NULL)
+            OR a.timetable_id = @timetable_id
+          )
           AND (@educplan_id IS NULL OR a.educplan_id = @educplan_id)
           AND (
             (@subplan_id IS NULL AND a.subplan_id IS NULL)
@@ -2160,7 +2190,7 @@ export async function createAudienceFromSourceGroups(input: CreateAudienceFromSo
   const subjectId = normalizeOptionalId(input.subjectId)
   const timetableId = normalizeOptionalId(input.timetableId)
   const scopeType = input.scopeType ?? 'plan'
-  const audienceContext = { planId, subPlanId, yearEnter, numTerm, subjectId }
+  const audienceContext = { timetableId, planId, subPlanId, yearEnter, numTerm, subjectId }
   const existingId = await findAudienceByExactSourceGroups(facultyId, groupIds, audienceContext)
 
   if (!isSingleGroup && expectedCount <= 0) {

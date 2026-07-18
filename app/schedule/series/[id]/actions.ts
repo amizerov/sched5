@@ -7,6 +7,7 @@ import { getSeriesMetadataColumns } from '@/lib/seriesMetadata'
 import type { AudienceSummary } from '@/lib/audienceTypes'
 import type { CommonSeriesPlanLoadInput } from '@/lib/plan-flow-types'
 import { deleteSeriesPlanLoadLinks, upsertSeriesPlanLoadLink } from '@/lib/seriesPlanLoads'
+import { selectPlanLoadsRequiringValidation, validatePlanLoadsForScheduling } from '@/lib/plan-load-validation'
 import type { LessonRecord } from '../components/LessonsTable'
 import { ensureTeacherRefs, enrichTemplateSlotsWithResolvedRooms, syncSeriesTemplate, type SeriesTemplateSlot, type SeriesWeekParity } from '../new/actions'
 import sql from 'mssql'
@@ -865,6 +866,45 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
   await tx.begin()
 
   try {
+    if (data.series.planLoads) {
+      const existingLinksResult = await tx.request()
+        .input('series_id', sql.Int, idNum)
+        .query(`
+          SELECT
+            nfirm,
+            sub_plan_id,
+            comp_term_id,
+            subject_id,
+            class_type_id,
+            year_enter,
+            num_term,
+            hours_per_week,
+            weeks_count,
+            audience_id
+          FROM ${MSU_SCHED}.x_Series_PlanLoad WITH (UPDLOCK, HOLDLOCK)
+          WHERE series_id = @series_id
+        `)
+
+      const existingLinks = (existingLinksResult.recordset ?? []).map((row: any) => ({
+        nfirm: Number(row.nfirm),
+        subPlanId: Number(row.sub_plan_id),
+        compTermId: Number(row.comp_term_id),
+        subjectId: Number(row.subject_id),
+        classTypeId: Number(row.class_type_id),
+        yearEnter: Number(row.year_enter),
+        numTerm: Number(row.num_term),
+        hoursPerWeek: Number(row.hours_per_week),
+        weeksCount: Number(row.weeks_count),
+        audienceId: row.audience_id == null ? null : Number(row.audience_id)
+      }))
+      const planLoadsToValidate = selectPlanLoadsRequiringValidation(data.series.planLoads, existingLinks)
+      const planLoadsValidationError = await validatePlanLoadsForScheduling(tx, {
+        educPlanId: Number(data.series.educPlanId),
+        planLoads: planLoadsToValidate
+      })
+      if (planLoadsValidationError) throw new Error(planLoadsValidationError)
+    }
+
     const metadataColumns = await getSeriesMetadataColumns()
 
     // 1) Обновляем Series (минимально: Name, hoursLoad, classType_id)

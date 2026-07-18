@@ -83,6 +83,7 @@ export async function listAudiencesAction(args?: {
 
 export async function listCompatibleAudiencesForSeriesAction(args: {
   facultyId: number
+  timetableId?: number | null
   planId?: number | null
   subPlanId?: number | null
   yearEnter?: number | null
@@ -145,6 +146,9 @@ export async function searchAudienceSourceGroupsAction(args: {
   facultyId: number
   query?: string | null
   limit?: number
+  planId?: number | null
+  subPlanId?: number | null
+  yearEnter?: number | null
 }): Promise<SourceGroupSummary[]> {
   return searchSourceGroups(args)
 }

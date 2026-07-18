@@ -10,6 +10,7 @@ type TableGroupsProps = {
   selectedFac: number | null
   planName?: string | null
   subPlanName?: string | null
+  timetableName?: string | null
   onOpen: (audienceId: number) => void
   onDelete: (audience: AudienceRegistryItem) => void
 }
@@ -25,7 +26,14 @@ function formatUpdatedAt(value: string | null): string | null {
   return new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(date)
 }
 
-export default function TableGroups({ groups, totalCount, loading, selectedFac, planName, subPlanName, onOpen, onDelete }: TableGroupsProps) {
+function audienceTypeLabel(type: AudienceRegistryItem['type']): string {
+  if (type === 'group') return 'Учебная группа'
+  if (type === 'subgroup') return 'Подгруппа'
+  if (type === 'stream') return 'Поток'
+  return 'Индивидуальный состав'
+}
+
+export default function TableGroups({ groups, totalCount, loading, selectedFac, planName, subPlanName, timetableName, onOpen, onDelete }: TableGroupsProps) {
   const [menuId, setMenuId] = useState<number | null>(null)
 
   if (loading) {
@@ -60,6 +68,7 @@ export default function TableGroups({ groups, totalCount, loading, selectedFac, 
             const updatedAt = formatUpdatedAt(audience.updatedAt)
             const rowPlanName = audience.educPlanId && planName ? planName : audience.educPlanId ? `План ID ${audience.educPlanId}` : 'без плана'
             const rowSubPlanName = audience.subPlanId && subPlanName ? subPlanName : audience.subPlanId ? `Подплан ID ${audience.subPlanId}` : 'без подплана'
+            const rowTimetableName = audience.timetableId && timetableName ? timetableName : audience.timetableId ? `Расписание ID ${audience.timetableId}` : 'без расписания'
             const course = audience.courseNo ?? (audience.numTerm ? Math.ceil(audience.numTerm / 2) : null)
 
             return (
@@ -80,11 +89,13 @@ export default function TableGroups({ groups, totalCount, loading, selectedFac, 
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="truncate text-base font-bold text-[#0b2b50]">{audience.name}</span>
+                      <span className="rounded-full bg-[#e7f1fb] px-2 py-0.5 text-xs font-semibold text-[#2f6f9f]">{audienceTypeLabel(audience.type)}</span>
+                      {!audience.timetableId ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">Требуется расписание</span> : null}
                       {!audience.isActive ? <span className="rounded-full bg-[#f1f5f9] px-2 py-0.5 text-xs font-semibold text-[#64748b]">Архивный</span> : null}
                       {count === 0 ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">Пустой состав</span> : null}
                     </div>
                     <div className="mt-1 text-sm text-[#64748b]">
-                      {rowPlanName} · {rowSubPlanName}
+                      {rowTimetableName} · {rowPlanName} · {rowSubPlanName}
                       {course ? ` · ${course} курс` : ''}{audience.numTerm ? ` · семестр ${audience.numTerm}` : ''}
                     </div>
                     <div className="mt-1 text-xs text-[#667a96]">

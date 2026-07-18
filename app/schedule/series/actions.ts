@@ -9,6 +9,7 @@ import { getSeriesMetadataColumns } from '@/lib/seriesMetadata'
 import { getSubjects, type ReplacementKind, type Subject } from '@/lib/subjects'
 import { calculateStudentHourCoverage, summarizeLoadCoverage } from '@/lib/loadCoverage'
 import type { PlanLoadResolutionState } from '@/lib/plan-load-resolution'
+import { validatePlanLoadsForScheduling } from '@/lib/plan-load-validation'
 import sql from 'mssql'
 
 const MSU_SCHED = 'msu_sched.dbo'
@@ -999,6 +1000,22 @@ export async function attachPlanLoadToExistingSeries(
     const transaction = new sql.Transaction(pool)
     await transaction.begin(sql.ISOLATION_LEVEL.SERIALIZABLE)
     try {
+      const planLoadsValidationError = await validatePlanLoadsForScheduling(transaction, {
+        educPlanId: input.educPlanId,
+        planLoads: [{
+          nfirm: input.facultyId,
+          subPlanId: input.subPlanId,
+          compTermId: input.compTermId,
+          subjectId: input.subjectId,
+          classTypeId: input.classTypeId,
+          yearEnter,
+          numTerm,
+          hoursPerWeek: input.hoursPerWeek,
+          weeksCount: input.weeksCount
+        }]
+      })
+      if (planLoadsValidationError) throw new Error(planLoadsValidationError)
+
       const result = await transaction.request()
         .input('series_id', sql.Int, seriesId)
         .input('nfirm', sql.Int, input.facultyId)

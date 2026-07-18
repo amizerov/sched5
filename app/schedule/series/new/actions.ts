@@ -5,6 +5,7 @@ import { syncSeriesAudiences } from '@/lib/audiences'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata';
 import { getSubjects } from '@/lib/subjects';
 import { upsertSeriesPlanLoadLink } from '@/lib/seriesPlanLoads'
+import { validatePlanLoadsForScheduling } from '@/lib/plan-load-validation'
 import type { CommonSeriesPlanLoadInput } from '@/lib/plan-flow-types'
 import { readFile } from 'fs/promises';
 import sql from 'mssql';
@@ -1065,7 +1066,9 @@ export async function saveSeriesToDatabase(
   template?: SeriesTemplateData
 ): Promise<{ success: boolean; message: string; seriesId?: number }> {
   try {
-    const componentValidationError = await validateSeriesComponentForCreation(seriesData)
+    const componentValidationError = seriesData.planLoads?.length
+      ? null
+      : await validateSeriesComponentForCreation(seriesData)
     if (componentValidationError) {
       return { success: false, message: componentValidationError }
     }
@@ -1078,6 +1081,14 @@ export async function saveSeriesToDatabase(
     await transaction.begin();
 
     try {
+      if (seriesData.planLoads?.length) {
+        const planLoadsValidationError = await validatePlanLoadsForScheduling(transaction, {
+          educPlanId: Number(seriesData.educPlanId),
+          planLoads: seriesData.planLoads
+        })
+        if (planLoadsValidationError) throw new Error(planLoadsValidationError)
+      }
+
       // 1. Сохраняем серию в таблицу Series
       const seriesRequest = transaction.request();
       

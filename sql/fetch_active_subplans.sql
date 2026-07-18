@@ -136,6 +136,22 @@ CREATE UNIQUE CLUSTERED INDEX IX_Activity
         ON ns.PrK_Name_Spec = spec.FK_Name_Spec
     LEFT JOIN dbo.Type_Spec AS ts
         ON ts.PrK_Type_Spec = spec.FK_Type_Spec
+),
+IndividualInfo AS
+(
+    SELECT
+        esp.NFirm,
+        esp.FK_Sub_Plan,
+        COUNT(DISTINCT esp.FK_Entrant) AS Individual_Students
+    FROM dbo.Entrant_Subplan AS esp
+    INNER JOIN dbo.Sub_Plan AS individual_sp
+        ON individual_sp.NFirm = esp.NFirm
+       AND individual_sp.PrK_Sub_Plan = esp.FK_Sub_Plan
+       AND individual_sp.FK_Plan = @PrK_Plan
+       AND individual_sp.IsExt <> 55
+    GROUP BY
+        esp.NFirm,
+        esp.FK_Sub_Plan
 )
 SELECT
     sp.FK_Plan AS Plan_ID,
@@ -162,7 +178,9 @@ SELECT
         WHEN sp.Sub_Plan_Num = 0
             THEN ISNULL(pa.Active_Students, 0)
         ELSE ISNULL(sa.Active_Students, 0)
-    END AS Active_Students
+    END AS Active_Students,
+
+    ISNULL(ii.Individual_Students, 0) AS Individual_Students
 FROM dbo.Sub_Plan AS sp
 LEFT JOIN #Activity AS pa
     ON pa.NFirm = sp.NFirm
@@ -176,6 +194,9 @@ LEFT JOIN SpecialtyInfo AS si
     ON si.NFirm = sp.NFirm
    AND si.FK_Sub_Plan = sp.PrK_Sub_Plan
    AND si.rn = 1
+LEFT JOIN IndividualInfo AS ii
+    ON ii.NFirm = sp.NFirm
+   AND ii.FK_Sub_Plan = sp.PrK_Sub_Plan
 WHERE sp.FK_Plan = @PrK_Plan
   AND sp.IsExt <> 55
   AND

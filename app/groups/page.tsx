@@ -11,8 +11,13 @@ import {
   type SubPlanRow
 } from '@/app/educplans/actions'
 import AppShell from '@/components/AppShell'
-import { deleteAudienceAction } from '@/app/schedule/audiences/actions'
-import type { AudienceRegistryItem } from '@/lib/audienceTypes'
+import {
+  createAudienceFromSourceGroupsAction,
+  deleteAudienceAction,
+  searchAudienceSourceGroupsAction
+} from '@/app/schedule/audiences/actions'
+import { getTimetablesByFaculty, type TimetableListItem } from '@/app/schedule/series/actions'
+import type { AudienceRegistryItem, AudienceType, SourceGroupSummary } from '@/lib/audienceTypes'
 import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
 import { listAudienceRegistryAction } from './actions'
 import TableGroups from './TableGroups'
@@ -21,6 +26,7 @@ import AudienceEditorModal from './components/AudienceEditorModal'
 const CONTEXT_STORAGE_KEY = 'sched5.groups.editorContext.v1'
 
 type StoredContext = {
+  timetableId?: number | 'all' | 'unbound'
   academicYearStart?: number
   course?: number
   semester?: SemesterOption
@@ -51,6 +57,7 @@ function loadStoredContext(): StoredContext {
     if (!scheduleContext) return {}
     const parsed = JSON.parse(scheduleContext) as Record<string, unknown>
     return {
+      timetableId: positiveNumber(parsed.scheduleId as number) ?? positiveNumber(parsed.timetableId as number) ?? 'all',
       academicYearStart: positiveNumber(parsed.academicYearStart as number) ?? undefined,
       course: positiveNumber(parsed.kurs as number) ?? undefined,
       semester: Number(parsed.semestr) === 2 ? 2 : 1,
@@ -71,13 +78,16 @@ export default function GroupsPage() {
   const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
   const [contextReady, setContextReady] = useState(false)
   const [academicYearStart, setAcademicYearStart] = useState(initialAcademicYear)
+  const [timetableId, setTimetableId] = useState<number | 'all' | 'unbound'>('all')
+  const [timetables, setTimetables] = useState<TimetableListItem[]>([])
+  const [timetablesLoading, setTimetablesLoading] = useState(false)
   const [course, setCourse] = useState(1)
   const [semester, setSemester] = useState<SemesterOption>(1)
   const [educLevelId, setEducLevelId] = useState('')
   const [formEducId, setFormEducId] = useState('')
   const [planId, setPlanId] = useState<number | null>(null)
   const [subPlanId, setSubPlanId] = useState<number | null>(null)
-  const [plans, setPlans] = useState<StudyPlanRow[]>([])
+  const [allPlans, setAllPlans] = useState<StudyPlanRow[]>([])
   const [subPlans, setSubPlans] = useState<SubPlanRow[]>([])
   const [educLevels, setEducLevels] = useState<EducPlanDictionaryOption[]>([])
   const [educForms, setEducForms] = useState<EducPlanDictionaryOption[]>([])
@@ -89,19 +99,51 @@ export default function GroupsPage() {
   const [registryTotal, setRegistryTotal] = useState(0)
   const [registryOffset, setRegistryOffset] = useState(0)
   const [statusFilter, setStatusFilter] = useState<'all' | 'used' | 'unused' | 'empty'>('all')
+  const [typeFilter, setTypeFilter] = useState<AudienceType | 'all'>('all')
   const [query, setQuery] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
   const [editingAudienceId, setEditingAudienceId] = useState<number | null>(null)
   const [registryRevision, setRegistryRevision] = useState(0)
+  const [sourceGroups, setSourceGroups] = useState<SourceGroupSummary[]>([])
+  const [sourceGroupsLoading, setSourceGroupsLoading] = useState(false)
+  const [connectingGroupId, setConnectingGroupId] = useState<number | null>(null)
 
   const numTerm = (course - 1) * 2 + semester
   const yearEnter = academicYearStart - course + 1
+  const selectedEducLevelId = positiveNumber(educLevelId)
+  const selectedFormEducId = positiveNumber(formEducId)
+  const plans = useMemo(() => allPlans.filter((plan) => {
+    if (selectedEducLevelId && plan.educLevelId !== selectedEducLevelId) return false
+    if (selectedFormEducId && plan.formId !== selectedFormEducId) return false
+    return true
+  }), [allPlans, selectedEducLevelId, selectedFormEducId])
+  const availableEducLevelIds = useMemo(() => new Set(
+    allPlans
+      .filter((plan) => !selectedFormEducId || plan.formId === selectedFormEducId)
+      .map((plan) => plan.educLevelId)
+      .filter((value): value is number => value != null)
+  ), [allPlans, selectedFormEducId])
+  const availableFormEducIds = useMemo(() => new Set(
+    allPlans
+      .filter((plan) => !selectedEducLevelId || plan.educLevelId === selectedEducLevelId)
+      .map((plan) => plan.formId)
+      .filter((value): value is number => value != null)
+  ), [allPlans, selectedEducLevelId])
   const selectedPlan = useMemo(() => plans.find((plan) => plan.planId === planId) ?? null, [planId, plans])
+  const selectedTimetable = useMemo(
+    () => typeof timetableId === 'number' ? timetables.find((item) => item.id === timetableId) ?? null : null,
+    [timetableId, timetables]
+  )
   const selectedSubPlan = useMemo(() => subPlans.find((subPlan) => subPlan.subPlanId === subPlanId) ?? null, [subPlanId, subPlans])
-  const plannedStudentCount = selectedSubPlan?.activeStudents ?? selectedPlan?.activeStudentsCnt ?? null
+  const plannedStudentCount = plansLoading
+    ? null
+    : selectedSubPlan?.activeStudents
+      ?? selectedPlan?.activeStudentsCnt
+      ?? plans.reduce((total, plan) => total + Math.max(0, plan.activeStudentsCnt), 0)
 
   useEffect(() => {
     const stored = loadStoredContext()
+    setTimetableId(stored.timetableId ?? 'all')
     setAcademicYearStart(stored.academicYearStart ?? initialAcademicYear)
     setCourse(stored.course && stored.course >= 1 && stored.course <= 6 ? stored.course : 1)
     setSemester(stored.semester === 2 ? 2 : 1)
@@ -114,6 +156,8 @@ export default function GroupsPage() {
 
     const handleFacultyChanged = () => {
       setSelectedFaculty(loadFacultyFromSession())
+      setTimetableId('all')
+      setTimetables([])
       setPlanId(null)
       setSubPlanId(null)
     }
@@ -124,6 +168,45 @@ export default function GroupsPage() {
       window.removeEventListener('storage', handleFacultyChanged)
     }
   }, [initialAcademicYear])
+
+  useEffect(() => {
+    if (!contextReady || !selectedFaculty?.id) {
+      setTimetables([])
+      return
+    }
+
+    let cancelled = false
+    setTimetablesLoading(true)
+    getTimetablesByFaculty(selectedFaculty.id)
+      .then((result) => {
+        if (cancelled) return
+        setTimetables(result)
+        setTimetableId((current) => {
+          if (current === 'unbound') return current
+          if (typeof current === 'number' && result.some((item) => item.id === current)) return current
+          return result[0]?.id ?? 'all'
+        })
+      })
+      .catch(() => {
+        if (cancelled) return
+        setTimetables([])
+        setTimetableId('all')
+      })
+      .finally(() => { if (!cancelled) setTimetablesLoading(false) })
+    return () => { cancelled = true }
+  }, [contextReady, selectedFaculty?.id])
+
+  useEffect(() => {
+    if (!selectedTimetable) return
+    const year = Number.parseInt(String(selectedTimetable.academicYear).slice(0, 4), 10)
+    if (Number.isFinite(year)) setAcademicYearStart(year)
+    const period = String(selectedTimetable.periodName ?? '').toLocaleLowerCase('ru-RU')
+    setSemester(period === '1' || period.includes('осен') || period.includes('перв') ? 1 : 2)
+    if (selectedTimetable.educPlanId) {
+      setPlanId(selectedTimetable.educPlanId)
+      setSubPlanId(null)
+    }
+  }, [selectedTimetable])
 
   useEffect(() => {
     let cancelled = false
@@ -143,7 +226,7 @@ export default function GroupsPage() {
 
   useEffect(() => {
     if (!contextReady || !selectedFaculty?.id) {
-      setPlans([])
+      setAllPlans([])
       return
     }
 
@@ -153,22 +236,44 @@ export default function GroupsPage() {
       nFirm: selectedFaculty.id,
       yearStart: academicYearStart,
       numTerm,
-      educLevelId: positiveNumber(educLevelId),
-      fkFormEduc: positiveNumber(formEducId)
+      educLevelId: null,
+      fkFormEduc: null
     })
       .then((result) => {
         if (cancelled) return
-        setPlans(result)
-        setPlanId((current) => result.some((plan) => plan.planId === current) ? current : null)
+        setAllPlans(result)
       })
       .catch(() => {
         if (cancelled) return
-        setPlans([])
+        setAllPlans([])
         setPlanId(null)
       })
       .finally(() => { if (!cancelled) setPlansLoading(false) })
     return () => { cancelled = true }
-  }, [academicYearStart, contextReady, educLevelId, formEducId, numTerm, selectedFaculty?.id])
+  }, [academicYearStart, contextReady, numTerm, selectedFaculty?.id])
+
+  useEffect(() => {
+    if (plansLoading || allPlans.length === 0) return
+
+    if (selectedEducLevelId && !allPlans.some((plan) => (
+      plan.educLevelId === selectedEducLevelId
+      && (!selectedFormEducId || plan.formId === selectedFormEducId)
+    ))) {
+      setEducLevelId('')
+      return
+    }
+
+    if (selectedFormEducId && !allPlans.some((plan) => (
+      plan.formId === selectedFormEducId
+      && (!selectedEducLevelId || plan.educLevelId === selectedEducLevelId)
+    ))) {
+      setFormEducId('')
+    }
+  }, [allPlans, plansLoading, selectedEducLevelId, selectedFormEducId])
+
+  useEffect(() => {
+    setPlanId((current) => plans.some((plan) => plan.planId === current) ? current : null)
+  }, [plans])
 
   useEffect(() => {
     if (!planId || !selectedPlan) {
@@ -205,6 +310,7 @@ export default function GroupsPage() {
     try {
       window.sessionStorage.setItem(CONTEXT_STORAGE_KEY, JSON.stringify({
         academicYearStart,
+        timetableId,
         course,
         semester,
         educLevelId,
@@ -215,7 +321,7 @@ export default function GroupsPage() {
     } catch {
       // The editor remains usable when session storage is unavailable.
     }
-  }, [academicYearStart, contextReady, course, educLevelId, formEducId, planId, semester, subPlanId])
+  }, [academicYearStart, contextReady, course, educLevelId, formEducId, planId, semester, subPlanId, timetableId])
 
   useEffect(() => {
     if (!contextReady || !selectedFaculty?.id) {
@@ -229,6 +335,7 @@ export default function GroupsPage() {
       setRegistryError('')
       listAudienceRegistryAction({
         facultyId: selectedFaculty.id,
+        timetableId,
         yearEnter,
         query: query.trim() || null,
         educationLevelId: positiveNumber(educLevelId),
@@ -238,6 +345,7 @@ export default function GroupsPage() {
         course,
         numTerm,
         status: statusFilter,
+        type: typeFilter,
         limit: 50,
         offset: registryOffset
       })
@@ -259,11 +367,42 @@ export default function GroupsPage() {
       cancelled = true
       window.clearTimeout(timeoutId)
     }
-  }, [contextReady, course, educLevelId, formEducId, numTerm, planId, query, registryOffset, registryRevision, selectedFaculty?.id, statusFilter, subPlanId, yearEnter])
+  }, [contextReady, course, educLevelId, formEducId, numTerm, planId, query, registryOffset, registryRevision, selectedFaculty?.id, statusFilter, subPlanId, timetableId, typeFilter, yearEnter])
 
   useEffect(() => {
     setRegistryOffset(0)
-  }, [course, educLevelId, formEducId, numTerm, planId, query, statusFilter, subPlanId, yearEnter])
+  }, [course, educLevelId, formEducId, numTerm, planId, query, statusFilter, subPlanId, timetableId, typeFilter, yearEnter])
+
+  useEffect(() => {
+    const showSourceGroups = typeof timetableId === 'number'
+      && (typeFilter === 'all' || typeFilter === 'group')
+      && (statusFilter === 'all' || statusFilter === 'unused')
+    if (!showSourceGroups || !selectedFaculty?.id) {
+      setSourceGroups([])
+      return
+    }
+
+    let cancelled = false
+    const timeoutId = window.setTimeout(() => {
+      setSourceGroupsLoading(true)
+      searchAudienceSourceGroupsAction({
+        facultyId: selectedFaculty.id,
+        query: query.trim() || null,
+        limit: 300,
+        planId,
+        subPlanId: selectedSubPlan?.subPlanNumber === '0' ? null : subPlanId,
+        yearEnter
+      })
+        .then((result) => { if (!cancelled) setSourceGroups(result) })
+        .catch(() => { if (!cancelled) setSourceGroups([]) })
+        .finally(() => { if (!cancelled) setSourceGroupsLoading(false) })
+    }, 250)
+
+    return () => {
+      cancelled = true
+      window.clearTimeout(timeoutId)
+    }
+  }, [planId, query, registryRevision, selectedFaculty?.id, selectedSubPlan?.subPlanNumber, statusFilter, subPlanId, timetableId, typeFilter, yearEnter])
 
   const handleDelete = async (audience: AudienceRegistryItem) => {
     if (audience.usageCount > 0) {
@@ -280,13 +419,64 @@ export default function GroupsPage() {
     }
   }
 
+  const linkedAudienceBySourceGroupId = useMemo(() => {
+    const result = new Map<number, AudienceRegistryItem>()
+    for (const audience of registry) {
+      const groupId = audience.sourceGroupId ?? audience.baseGroupId
+      if (groupId && !result.has(groupId)) result.set(groupId, audience)
+    }
+    return result
+  }, [registry])
+
+  const connectSourceGroup = async (group: SourceGroupSummary) => {
+    if (!selectedFaculty?.id || typeof timetableId !== 'number') return
+
+    setConnectingGroupId(group.groupId)
+    try {
+      const saved = await createAudienceFromSourceGroupsAction({
+        facultyId: selectedFaculty.id,
+        timetableId,
+        scopeType: 'timetable',
+        planId: planId ?? group.planId,
+        subPlanId: subPlanId ?? group.subPlanId,
+        yearEnter: group.yearEnter ?? yearEnter,
+        numTerm,
+        groups: [{ groupId: group.groupId, groupName: group.groupName, studentCount: group.studentCount }]
+      })
+      setRegistryRevision((revision) => revision + 1)
+      setEditingAudienceId(saved.id)
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Не удалось подключить группу к расписанию')
+    } finally {
+      setConnectingGroupId(null)
+    }
+  }
+
   return (
     <AppShell mainClassName="px-6 py-6">
       <section className="mb-4 rounded-lg border border-[var(--app-border)] bg-white/92 p-4 shadow-[var(--app-shadow-lg)]">
+        <label className="mb-3 block text-xs font-bold uppercase tracking-wide text-[#667a96]">
+          Расписание
+          <select
+            className={`${selectClassName} mt-1`}
+            value={timetableId}
+            disabled={timetablesLoading || !selectedFaculty?.id}
+            onChange={(event) => {
+              const value = event.target.value
+              setTimetableId(value === 'all' || value === 'unbound' ? value : Number(value))
+            }}
+          >
+            <option value="all">Все расписания</option>
+            <option value="unbound">Без расписания — требуется привязка</option>
+            {timetables.map((item) => (
+              <option key={item.id} value={item.id}>{item.name} (ID: {item.id})</option>
+            ))}
+          </select>
+        </label>
         <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-[7rem_calc(3rem+5px)_7rem_9rem_9rem_minmax(20rem,1fr)]">
           <label className="text-xs font-bold uppercase tracking-wide text-[#667a96]">
             Учебный год
-            <select className={`${selectClassName} mt-1`} value={academicYearStart} onChange={(event) => setAcademicYearStart(Number(event.target.value))}>
+            <select className={`${selectClassName} mt-1`} value={academicYearStart} disabled={Boolean(selectedTimetable)} onChange={(event) => setAcademicYearStart(Number(event.target.value))}>
               {Array.from({ length: 7 }, (_, index) => initialAcademicYear + 1 - index).map((year) => <option key={year} value={year}>{year}-{year + 1}</option>)}
             </select>
           </label>
@@ -298,7 +488,7 @@ export default function GroupsPage() {
           </label>
           <label className="text-xs font-bold uppercase tracking-wide text-[#667a96]">
             Семестр
-            <select className={`${selectClassName} mt-1`} value={semester} onChange={(event) => setSemester(Number(event.target.value) === 2 ? 2 : 1)}>
+            <select className={`${selectClassName} mt-1`} value={semester} disabled={Boolean(selectedTimetable)} onChange={(event) => setSemester(Number(event.target.value) === 2 ? 2 : 1)}>
               <option value={1}>Осенний</option>
               <option value={2}>Весенний</option>
             </select>
@@ -307,14 +497,30 @@ export default function GroupsPage() {
             Уровень обр.
             <select className={`${selectClassName} mt-1`} value={educLevelId} onChange={(event) => setEducLevelId(event.target.value)}>
               <option value="">Все</option>
-              {educLevels.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+              {educLevels.map((option) => (
+                <option
+                  key={option.value}
+                  value={option.value}
+                  disabled={!plansLoading && allPlans.length > 0 && !availableEducLevelIds.has(Number(option.value))}
+                >
+                  {option.label}
+                </option>
+              ))}
             </select>
           </label>
           <label className="text-xs font-bold uppercase tracking-wide text-[#667a96]">
             Форма обучения
             <select className={`${selectClassName} mt-1`} value={formEducId} onChange={(event) => setFormEducId(event.target.value)}>
               <option value="">Все</option>
-              {educForms.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+              {educForms.map((option) => (
+                <option
+                  key={option.value}
+                  value={option.value}
+                  disabled={!plansLoading && allPlans.length > 0 && !availableFormEducIds.has(Number(option.value))}
+                >
+                  {option.label}
+                </option>
+              ))}
             </select>
           </label>
           <div className="rounded-md bg-[#f8fafc] px-3 py-2 text-xs text-[#64748b]">
@@ -323,10 +529,7 @@ export default function GroupsPage() {
                 Год поступления: <strong className="text-[#0b2b50]">{yearEnter}</strong>
                 {' · '}Семестр: <strong className="text-[#0b2b50]">{numTerm}</strong>
               </span>
-              <span>Студентов: <strong className="text-[#0b2b50]">{plannedStudentCount ?? '—'}</strong></span>
-            </div>
-            <div className="mt-1 truncate" title={selectedSubPlan?.specialtyName ?? undefined}>
-              Специальность: <strong className="text-[#0b2b50]">{selectedSubPlan?.specialtyName ?? '—'}</strong>
+              <span>Студентов на курсе: <strong className="text-[#0b2b50]">{plannedStudentCount ?? '—'}</strong></span>
             </div>
           </div>
         </div>
@@ -354,6 +557,17 @@ export default function GroupsPage() {
       </section>
 
       <div className="mb-3 flex flex-wrap items-center gap-2" role="group" aria-label="Фильтры составов">
+        {([['all', 'Все типы'], ['group', 'Учебные группы'], ['subgroup', 'Подгруппы'], ['stream', 'Потоки'], ['virtual', 'Индив.']] as const).map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            onClick={() => setTypeFilter(value)}
+            className={`h-9 cursor-pointer rounded-md border px-3 text-sm font-semibold transition ${typeFilter === value ? 'border-[#3b7fb3] bg-[#e7f1fb] text-[#2f6f9f]' : 'border-[#dbe4ee] bg-white text-[#64748b] hover:bg-[#f8fafc]'}`}
+          >
+            {label}
+          </button>
+        ))}
+        <span className="mx-1 h-6 w-px bg-[#dbe4ee]" aria-hidden />
         {([
           ['all', 'Все'],
           ['used', 'Используемые'],
@@ -379,7 +593,8 @@ export default function GroupsPage() {
         <button
           type="button"
           onClick={() => setCreateOpen(true)}
-          disabled={!selectedFaculty?.id}
+          disabled={!selectedFaculty?.id || typeof timetableId !== 'number'}
+          title={typeof timetableId !== 'number' ? 'Сначала выберите расписание' : undefined}
           className="inline-flex h-9 shrink-0 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-5 text-sm font-semibold text-white shadow-sm hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:opacity-50"
         >
           Создать состав
@@ -392,6 +607,42 @@ export default function GroupsPage() {
           <button type="button" onClick={() => setRegistryRevision((revision) => revision + 1)} className="cursor-pointer rounded border border-red-300 bg-white px-3 py-1 font-semibold">Повторить</button>
         </div>
       ) : null}
+      {(sourceGroupsLoading || sourceGroups.length > 0) ? (
+        <section className="mb-3 overflow-hidden rounded-lg border border-[var(--app-border)] bg-white/92 shadow-[var(--app-shadow-lg)]">
+          <div className="flex items-center justify-between border-b border-[#e8edf3] px-5 py-3">
+            <div>
+              <h3 className="text-lg font-bold text-[#0b2b50]">Учебные группы из АИС Студент</h3>
+              <p className="mt-0.5 text-xs text-[#667a96]">Подключение создаёт состав этого расписания и копирует актуальных студентов группы.</p>
+            </div>
+            <span className="rounded-full bg-[#e7f1fb] px-3 py-1 text-sm font-bold text-[#2f6f9f]">{sourceGroups.length}</span>
+          </div>
+          {sourceGroupsLoading ? <div className="py-8 text-center text-sm text-[#667a96]">Загрузка учебных групп...</div> : (
+            <div className="max-h-64 divide-y divide-[#edf0f4] overflow-auto">
+              {sourceGroups.map((group) => {
+                const linkedAudience = linkedAudienceBySourceGroupId.get(group.groupId)
+                return (
+                  <div key={group.groupId} className="flex items-center justify-between gap-4 px-5 py-3 hover:bg-[var(--app-accent-hover)]">
+                    <div className="min-w-0">
+                      <div className="truncate font-bold text-[#0b2b50]">{group.groupName}</div>
+                      <div className="mt-0.5 truncate text-xs text-[#667a96]">
+                        {group.studentCount ?? 0} студентов · {group.planName ?? `План ID ${group.planId ?? '—'}`} · {group.subPlanName ?? `Подплан ID ${group.subPlanId ?? '—'}`}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={connectingGroupId === group.groupId}
+                      onClick={() => linkedAudience ? setEditingAudienceId(linkedAudience.id) : void connectSourceGroup(group)}
+                      className="h-9 shrink-0 cursor-pointer rounded-md border border-[#3b7fb3] bg-white px-4 text-sm font-semibold text-[#2f6f9f] hover:bg-[#eaf3fb] disabled:cursor-wait disabled:opacity-60"
+                    >
+                      {connectingGroupId === group.groupId ? 'Подключение...' : linkedAudience ? 'Открыть состав' : 'Подключить'}
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </section>
+      ) : null}
       <TableGroups
         groups={registry}
         totalCount={registryTotal}
@@ -399,6 +650,7 @@ export default function GroupsPage() {
         selectedFac={selectedFaculty?.id ?? null}
         planName={selectedPlan?.planName ?? null}
         subPlanName={selectedSubPlan?.subPlanName ?? null}
+        timetableName={selectedTimetable?.name ?? null}
         onOpen={setEditingAudienceId}
         onDelete={(audience) => void handleDelete(audience)}
       />
@@ -416,6 +668,8 @@ export default function GroupsPage() {
         audienceId={editingAudienceId}
         defaultContext={{
           facultyId: selectedFaculty?.id ?? null,
+          timetableId: typeof timetableId === 'number' ? timetableId : null,
+          scopeType: typeof timetableId === 'number' ? 'timetable' : null,
           courseNo: course,
           educationFormId: positiveNumber(formEducId),
           educationLevelId: positiveNumber(educLevelId),

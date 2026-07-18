@@ -39,6 +39,8 @@ const cardClassName = 'rounded-lg border border-[#e2e8f0] bg-white shadow-[0_1px
 type PlanModalTab = 'properties' | 'subplans' | 'disciplines'
 type DictionaryOption = { value: string; label: string }
 type ResizeEdge = 'top' | 'right' | 'bottom' | 'left' | 'top-left' | 'top-right' | 'bottom-right' | 'bottom-left'
+type PlanSortKey = 'planName' | 'educLevelName' | 'formName' | 'standartName' | 'activeStudentsCnt'
+type SubplanSortKey = 'subPlanNumber' | 'subPlanName' | 'specialtyCount' | 'activeStudents' | 'individualStudents'
 type DisciplineSortKey = 'blockName' | 'disciplineName' | 'activityType' | 'hoursPerWeek' | 'subplanSpecialization' | 'studentCount' | 'groupCount'
 type SortDirection = 'asc' | 'desc'
 type PlanModalGeometry = {
@@ -147,6 +149,7 @@ function PlanModal({
 	const [size, setSize] = useState<{ width: number; height: number } | null>(null)
 	const [isMaximized, setIsMaximized] = useState(false)
 	const [isSpecialtyAlertOpen, setIsSpecialtyAlertOpen] = useState(false)
+	const [subplanSort, setSubplanSort] = useState<{ key: SubplanSortKey; direction: SortDirection } | null>(null)
 	const [disciplineSort, setDisciplineSort] = useState<{ key: DisciplineSortKey; direction: SortDirection } | null>(null)
 	const dragRef = useRef<{
 		pointerId: number
@@ -175,6 +178,7 @@ function PlanModal({
 			dragRef.current = null
 			resizeRef.current = null
 			setIsSpecialtyAlertOpen(false)
+			setSubplanSort(null)
 		}
 	}, [isOpen, plan?.planId])
 
@@ -199,6 +203,27 @@ function PlanModal({
 			setIsSpecialtyAlertOpen(true)
 		}
 	}, [isOpen, isLoadingSubplans, subplans])
+
+	const sortedSubplans = useMemo(() => {
+		if (!subplanSort) return subplans
+
+		return subplans
+			.map((subplan, index) => ({ subplan, index }))
+			.sort((left, right) => {
+				const leftValue = left.subplan[subplanSort.key] ?? ''
+				const rightValue = right.subplan[subplanSort.key] ?? ''
+				const directionMultiplier = subplanSort.direction === 'asc' ? 1 : -1
+
+				if (typeof leftValue === 'number' && typeof rightValue === 'number') {
+					const diff = leftValue - rightValue
+					return diff === 0 ? left.index - right.index : diff * directionMultiplier
+				}
+
+				const diff = String(leftValue).localeCompare(String(rightValue), 'ru', { sensitivity: 'base', numeric: true })
+				return diff === 0 ? left.index - right.index : diff * directionMultiplier
+			})
+			.map(({ subplan }) => subplan)
+	}, [subplanSort, subplans])
 
 	const sortedDisciplines = useMemo(() => {
 		if (!disciplineSort) return disciplines
@@ -408,6 +433,36 @@ function PlanModal({
 		})
 	}
 
+	const handleSubplanSort = (key: SubplanSortKey) => {
+		setSubplanSort((current) => {
+			if (current?.key !== key) {
+				return { key, direction: 'asc' }
+			}
+
+			return {
+				key,
+				direction: current.direction === 'asc' ? 'desc' : 'asc'
+			}
+		})
+	}
+
+	const renderSubplanSortHeader = (key: SubplanSortKey, label: string, align: 'left' | 'right' = 'left') => {
+		const isActive = subplanSort?.key === key
+		const indicator = isActive ? (subplanSort.direction === 'asc' ? '▲' : '▼') : '↕'
+
+		return (
+			<button
+				type="button"
+				className={`flex w-full items-center gap-1 text-[13px] font-normal text-[#4b5563] hover:text-[#111827] ${align === 'right' ? 'justify-end text-right' : 'justify-start text-left'}`}
+				onClick={() => handleSubplanSort(key)}
+				title={`Сортировать: ${label}`}
+			>
+				<span>{label}</span>
+				<span className={`text-[10px] ${isActive ? 'text-[#111827]' : 'text-[#9ca3af]'}`}>{indicator}</span>
+			</button>
+		)
+	}
+
 	const renderDisciplineSortHeader = (key: DisciplineSortKey, label: string, align: 'left' | 'right' = 'left') => {
 		const isActive = disciplineSort?.key === key
 		const indicator = isActive ? (disciplineSort.direction === 'asc' ? '▲' : '▼') : '↕'
@@ -565,19 +620,21 @@ function PlanModal({
 										<table className="w-full border-collapse text-[13px]">
 											<thead className="sticky top-0 z-10 bg-[#eeeeee] text-[#4b5563]">
 												<tr>
-													<th className="border-b border-r border-[#c8c8c8] px-2 py-2 text-left font-normal">Номер подплана</th>
-													<th className="border-b border-r border-[#c8c8c8] px-2 py-2 text-left font-normal">Тип подплана</th>
-													<th className="border-b border-r border-[#c8c8c8] px-2 py-2 text-left font-normal">Наименование</th>
-													<th className="border-b border-[#c8c8c8] px-2 py-2 text-left font-normal">Активные студенты</th>
+													<th className="border-b border-r border-[#c8c8c8] px-2 py-2 text-right font-normal">{renderSubplanSortHeader('subPlanNumber', '№', 'right')}</th>
+													<th className="border-b border-r border-[#c8c8c8] px-2 py-2 text-left font-normal">{renderSubplanSortHeader('subPlanName', 'Наименование')}</th>
+													<th className="border-b border-r border-[#c8c8c8] px-2 py-2 text-right font-normal">{renderSubplanSortHeader('specialtyCount', 'Специализаций', 'right')}</th>
+													<th className="border-b border-r border-[#c8c8c8] px-2 py-2 text-right font-normal">{renderSubplanSortHeader('activeStudents', 'Студенты', 'right')}</th>
+													<th className="border-b border-[#c8c8c8] px-2 py-2 text-right font-normal">{renderSubplanSortHeader('individualStudents', 'Индив.', 'right')}</th>
 												</tr>
 											</thead>
 											<tbody>
-												{subplans.map((subplan, index) => (
-													<tr key={subplan.subPlanId} className={index === 0 ? 'bg-[#fff5c7]' : 'even:bg-[#fafafa]'}>
+												{sortedSubplans.map((subplan) => (
+													<tr key={subplan.subPlanId} className="even:bg-[#fafafa] hover:bg-[#fff5c7]">
 														<td className="border-b border-r border-[#dddddd] px-2 py-2 text-right">{subplan.subPlanNumber || '—'}</td>
-														<td className="border-b border-r border-[#dddddd] px-2 py-2">{index === 0 ? 'Основной' : 'Подплан специализации'}</td>
 														<td className="border-b border-r border-[#dddddd] px-2 py-2">{subplan.subPlanName}</td>
-														<td className="border-b border-[#dddddd] px-2 py-2">{subplan.activeStudents}</td>
+														<td className="border-b border-r border-[#dddddd] px-2 py-2 text-right">{subplan.specialtyCount}</td>
+														<td className="border-b border-r border-[#dddddd] px-2 py-2 text-right">{subplan.activeStudents}</td>
+														<td className="border-b border-[#dddddd] px-2 py-2 text-right">{subplan.individualStudents}</td>
 													</tr>
 												))}
 											</tbody>
@@ -612,7 +669,7 @@ function PlanModal({
 											</thead>
 											<tbody>
 												{sortedDisciplines.map((discipline, index) => (
-													<tr key={`${discipline.componentId}-${discipline.activityType}-${index}`} className={index === 0 ? 'bg-[#fff5c7]' : 'even:bg-[#fafafa]'}>
+													<tr key={`${discipline.componentId}-${discipline.activityType}-${index}`} className="even:bg-[#fafafa] hover:bg-[#fff5c7]">
 														<td className="border-b border-r border-[#dddddd] px-2 py-2">{discipline.blockName || '—'}</td>
 														<td className="border-b border-r border-[#dddddd] px-2 py-2">{discipline.disciplineName || '—'}</td>
 														<td className="border-b border-r border-[#dddddd] px-2 py-2">{discipline.activityType || '—'}</td>
@@ -700,6 +757,7 @@ export default function EducPlansPage() {
 	const [plans, setPlans] = useState<StudyPlanRow[]>([])
 	const [isLoadingPlans, setIsLoadingPlans] = useState(false)
 	const [plansError, setPlansError] = useState<string>('')
+	const [planSort, setPlanSort] = useState<{ key: PlanSortKey; direction: SortDirection } | null>(null)
 
 	const selectedPlanIdRef = useRef<number | null>(null)
 
@@ -708,6 +766,26 @@ export default function EducPlansPage() {
 		() => plans.find((plan) => plan.planId === activePlan?.id) ?? null,
 		[activePlan?.id, plans]
 	)
+	const sortedPlans = useMemo(() => {
+		if (!planSort) return plans
+
+		return plans
+			.map((plan, index) => ({ plan, index }))
+			.sort((left, right) => {
+				const leftValue = left.plan[planSort.key] ?? ''
+				const rightValue = right.plan[planSort.key] ?? ''
+				const directionMultiplier = planSort.direction === 'asc' ? 1 : -1
+
+				if (typeof leftValue === 'number' && typeof rightValue === 'number') {
+					const diff = leftValue - rightValue
+					return diff === 0 ? left.index - right.index : diff * directionMultiplier
+				}
+
+				const diff = String(leftValue).localeCompare(String(rightValue), 'ru', { sensitivity: 'base', numeric: true })
+				return diff === 0 ? left.index - right.index : diff * directionMultiplier
+			})
+			.map(({ plan }) => plan)
+	}, [planSort, plans])
 
 	useEffect(() => {
 		setSelectedFaculty(loadFacultyFromSession())
@@ -867,6 +945,36 @@ export default function EducPlansPage() {
 			})
 	}
 
+	const handlePlanSort = (key: PlanSortKey) => {
+		setPlanSort((current) => {
+			if (current?.key !== key) {
+				return { key, direction: 'asc' }
+			}
+
+			return {
+				key,
+				direction: current.direction === 'asc' ? 'desc' : 'asc'
+			}
+		})
+	}
+
+	const renderPlanSortHeader = (key: PlanSortKey, label: string, align: 'left' | 'center' = 'left') => {
+		const isActive = planSort?.key === key
+		const indicator = isActive ? (planSort.direction === 'asc' ? '▲' : '▼') : '↕'
+
+		return (
+			<button
+				type="button"
+				className={`flex w-full items-center gap-1 text-xs font-medium uppercase tracking-wider text-gray-500 hover:text-gray-800 ${align === 'center' ? 'justify-center text-center' : 'justify-start text-left'}`}
+				onClick={() => handlePlanSort(key)}
+				title={`Сортировать: ${label}`}
+			>
+				<span>{label}</span>
+				<span className={`text-[10px] ${isActive ? 'text-gray-800' : 'text-gray-400'}`}>{indicator}</span>
+			</button>
+		)
+	}
+
 	if (isLoadingFaculty) {
 		return (
 			<AppShell mainClassName="flex items-center justify-center px-4 py-12">
@@ -988,15 +1096,15 @@ export default function EducPlansPage() {
 								<table className="w-full">
 									<thead className="bg-gray-50 border-b border-gray-200">
 										<tr>
-											<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Название</th>
-											<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Уровень</th>
-											<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Форма</th>
-											<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Стандарт</th>
-											<th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Студенты</th>
+											<th className="px-6 py-3">{renderPlanSortHeader('planName', 'Название')}</th>
+											<th className="px-6 py-3">{renderPlanSortHeader('educLevelName', 'Уровень')}</th>
+											<th className="px-6 py-3">{renderPlanSortHeader('formName', 'Форма')}</th>
+											<th className="px-6 py-3">{renderPlanSortHeader('standartName', 'Стандарт')}</th>
+											<th className="px-6 py-3">{renderPlanSortHeader('activeStudentsCnt', 'Студенты', 'center')}</th>
 										</tr>
 									</thead>
 									<tbody className="divide-y divide-gray-200">
-										{plans.map((plan) => {
+									{sortedPlans.map((plan) => {
 											const isActive = activePlan?.id === plan.planId
 											return (
 												<tr
