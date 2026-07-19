@@ -4,8 +4,9 @@
 import sql from 'mssql'
 import { getDbPool } from '@/lib/db'
 import { getRoomOptions, type RoomOption } from '@/lib/rooms'
-import { syncSeriesAudiences } from '@/lib/audiences'
+import { syncSeriesAudiencesFromPlanLoads } from '@/lib/audiences'
 import { upsertSeriesPlanLoadLink } from '@/lib/seriesPlanLoads'
+import { validatePlanLoadAudienceAssignments, validatePlanLoadsForScheduling } from '@/lib/plan-load-validation'
 import {
   loadSeriesPageData,
   type PlannedLoadWithSeriesItem
@@ -1145,11 +1146,6 @@ async function createSeriesInTransaction(args: {
   }
 
   await syncSeriesTemplate(args.transaction, { seriesId, template })
-  await syncSeriesAudiences(args.transaction, {
-    seriesId,
-    audienceIds: [args.audience.id],
-    fallbackGroups: []
-  })
   await upsertSeriesPlanLoadLink(args.transaction, {
     seriesId,
     facultyId: args.input.facultyId,
@@ -1164,6 +1160,7 @@ async function createSeriesInTransaction(args: {
     weeksCount: args.plan.weeksCount,
     audienceId: args.audience.id
   })
+  await syncSeriesAudiencesFromPlanLoads(args.transaction, seriesId)
 
   let lessonsCount = 0
   for (const { candidate } of orderedAssignments) {
@@ -1551,6 +1548,30 @@ async function executeAutoScheduleV1(input: AutoScheduleV1Input): Promise<AutoSc
   const created: AutoScheduleV1CreatedItem[] = []
 
   try {
+    const validationLoads = seriesPlans.map((plan) => ({
+      nfirm: facultyId,
+      subPlanId,
+      compTermId: plan.compTermId,
+      subjectId: plan.load.subjectId,
+      classTypeId: plan.load.classTypeId,
+      yearEnter: academicYearStart - kurs + 1,
+      numTerm: (kurs - 1) * 2 + semestr,
+      hoursPerWeek: plan.load.hours,
+      weeksCount: plan.weeksCount,
+      specialTreatmentId: plan.load.specialTreatmentId,
+      audienceId: audience.id
+    }))
+    const planLoadsValidationError = await validatePlanLoadsForScheduling(transaction, {
+      educPlanId,
+      planLoads: validationLoads
+    })
+    if (planLoadsValidationError) throw new Error(planLoadsValidationError)
+    const assignmentsValidationError = await validatePlanLoadAudienceAssignments(transaction, {
+      educPlanId,
+      planLoads: validationLoads
+    })
+    if (assignmentsValidationError) throw new Error(assignmentsValidationError)
+
     for (let planIndex = 0; planIndex < seriesPlans.length; planIndex += 1) {
       const plan = seriesPlans[planIndex]
       const assignments = assignmentsByPlan.get(planIndex) ?? []

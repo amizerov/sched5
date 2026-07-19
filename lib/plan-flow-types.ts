@@ -36,6 +36,7 @@ export type PlanFlowLoadCandidate = {
   studentIds: number[]
   groupKeys: string[]
   groupStudentIds: number[]
+  targetStudentIds: number[]
   listenerGroups: PlanFlowListenerGroup[]
   targetStudentCount: number
   plannedStudentHours: number | null
@@ -53,6 +54,7 @@ export type PlanFlowLoadCandidate = {
   resolutionReason: string | null
   specialTreatmentId: number | null
   isSchedulable: boolean
+  canCreateSeriesNow: boolean
   notSchedulableReason: string | null
 }
 
@@ -62,6 +64,11 @@ export type PlanFlowExistingSeries = {
   teacherName: string | null
   studentCount: number
   audienceNames: string[]
+  audiences: Array<{
+    id: number
+    name: string
+    memberCount: number
+  }>
   plannedHours: number
   lessonsCount: number
   slotSummaries: Array<{
@@ -122,7 +129,7 @@ export type CommonSeriesPlanLoadInput = {
   hoursPerWeek: number
   weeksCount: number
   specialTreatmentId: number | null
-  audienceId: number
+  audienceId: number | null
 }
 
 export type CreateCommonSeriesInput = {

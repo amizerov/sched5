@@ -66,7 +66,19 @@ INNER JOIN LastStatus AS ls ON ls.NFirm = en.NFirm AND ls.FK_Entrant = en.PrK_En
 WHERE pye.NFirm = @nfirm
   AND pye.FK_Plan = @educ_plan_id
   AND pye.Year_Enter = @year_enter
-  AND (@sub_plan_num = 0 OR gs.FK_Sub_Plan = @sub_plan_id);
+  AND
+  (
+      @sub_plan_num = 0
+      OR gs.FK_Sub_Plan = @sub_plan_id
+      OR EXISTS
+      (
+          SELECT 1
+          FROM dbo.Entrant_Subplan AS entrantSubPlan
+          WHERE entrantSubPlan.Nfirm = @nfirm
+            AND entrantSubPlan.FK_Entrant = en.PrK_Entrant
+            AND entrantSubPlan.FK_Sub_Plan = @sub_plan_id
+      )
+  );
 
 IF NOT EXISTS (SELECT 1 FROM #TargetStudents)
 BEGIN
@@ -130,12 +142,15 @@ BEGIN
 END;
 
 DECLARE @audience_code NVARCHAR(80) = N'planload:' + CAST(@nfirm AS NVARCHAR(10)) + N':'
-    + CAST(@comp_term_id AS NVARCHAR(20)) + N':' + CAST(@class_type_id AS NVARCHAR(10));
+    + CAST(@timetable_id AS NVARCHAR(20)) + N':' + CAST(@educ_plan_id AS NVARCHAR(20)) + N':'
+    + CAST(@sub_plan_id AS NVARCHAR(20)) + N':' + CAST(@year_enter AS NVARCHAR(10)) + N':'
+    + CAST(@num_term AS NVARCHAR(10));
 DECLARE @audience_id INT;
 
 SELECT @audience_id = a.id
 FROM msu_sched.dbo.Audience AS a WITH (UPDLOCK, HOLDLOCK)
-WHERE a.[Code] = @audience_code;
+WHERE a.[Code] = @audience_code
+  AND a.source_system = N'plan_load';
 
 IF @audience_id IS NULL
 BEGIN
@@ -149,11 +164,35 @@ BEGIN
     VALUES
     (
         @audience_name, @audience_name, @audience_code, N'virtual', @nfirm, @kurs,
-        @form_educ_id, (SELECT COUNT(*) FROM #TargetStudents), N'plan', @timetable_id, @educ_plan_id,
+        @form_educ_id, (SELECT COUNT(*) FROM #TargetStudents), N'timetable', @timetable_id, @educ_plan_id,
         @sub_plan_id, @subject_id, @num_term, @year_enter, N'plan_load',
         CAST(@comp_term_id AS NVARCHAR(20)), 1, N'Состав слушателей плановой нагрузки, присоединённой к общей серии.'
     );
     SET @audience_id = SCOPE_IDENTITY();
+END;
+
+IF EXISTS
+(
+    SELECT 1
+    FROM msu_sched.dbo.Audience
+    WHERE id = @audience_id AND source_system = N'plan_load'
+)
+BEGIN
+    DELETE member
+    FROM msu_sched.dbo.AudienceMember AS member
+    WHERE member.audience_id = @audience_id
+      AND NOT EXISTS
+      (
+          SELECT 1 FROM #TargetStudents AS target
+          WHERE target.student_id = member.student_id
+      );
+
+    UPDATE msu_sched.dbo.Audience
+    SET expected_count = (SELECT COUNT(*) FROM #TargetStudents),
+        scope_type = N'timetable',
+        timetable_id = @timetable_id,
+        updated_at = SYSDATETIME()
+    WHERE id = @audience_id;
 END;
 
 INSERT INTO msu_sched.dbo.AudienceMember (audience_id, student_id, membership_type)
@@ -163,14 +202,6 @@ WHERE NOT EXISTS
 (
     SELECT 1 FROM msu_sched.dbo.AudienceMember AS existing
     WHERE existing.audience_id = @audience_id AND existing.student_id = ts.student_id
-);
-
-INSERT INTO msu_sched.dbo.x_Series_Audience (series_id, audience_id, role_type)
-SELECT @series_id, @audience_id, N'additional'
-WHERE NOT EXISTS
-(
-    SELECT 1 FROM msu_sched.dbo.x_Series_Audience
-    WHERE series_id = @series_id AND audience_id = @audience_id
 );
 
 IF NOT EXISTS
@@ -190,6 +221,22 @@ BEGIN
         @series_id, @nfirm, @educ_plan_id, @sub_plan_id, @comp_term_id, @subject_id,
         @class_type_id, @year_enter, @num_term, @hours_per_week, @weeks_count, @audience_id
     );
+END;
+ELSE
+BEGIN
+    UPDATE msu_sched.dbo.x_Series_PlanLoad
+    SET educ_plan_id = @educ_plan_id,
+        sub_plan_id = @sub_plan_id,
+        subject_id = @subject_id,
+        year_enter = @year_enter,
+        num_term = @num_term,
+        hours_per_week = @hours_per_week,
+        weeks_count = @weeks_count,
+        audience_id = @audience_id
+    WHERE series_id = @series_id
+      AND nfirm = @nfirm
+      AND comp_term_id = @comp_term_id
+      AND class_type_id = @class_type_id;
 END;
 
 SELECT

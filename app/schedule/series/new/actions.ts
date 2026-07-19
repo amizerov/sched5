@@ -1,11 +1,11 @@
 'use server'
 
 import { getDbPool } from '@/lib/db';
-import { syncSeriesAudiences } from '@/lib/audiences'
+import { syncSeriesAudiences, syncSeriesAudiencesFromPlanLoads } from '@/lib/audiences'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata';
 import { getSubjects } from '@/lib/subjects';
 import { upsertSeriesPlanLoadLink } from '@/lib/seriesPlanLoads'
-import { validatePlanLoadsForScheduling } from '@/lib/plan-load-validation'
+import { validatePlanLoadAudienceAssignments, validatePlanLoadsForScheduling } from '@/lib/plan-load-validation'
 import type { CommonSeriesPlanLoadInput } from '@/lib/plan-flow-types'
 import { readFile } from 'fs/promises';
 import sql from 'mssql';
@@ -1087,6 +1087,11 @@ export async function saveSeriesToDatabase(
           planLoads: seriesData.planLoads
         })
         if (planLoadsValidationError) throw new Error(planLoadsValidationError)
+        const assignmentsValidationError = await validatePlanLoadAudienceAssignments(transaction, {
+          educPlanId: Number(seriesData.educPlanId),
+          planLoads: seriesData.planLoads
+        })
+        if (assignmentsValidationError) throw new Error(assignmentsValidationError)
       }
 
       // 1. Сохраняем серию в таблицу Series
@@ -1231,15 +1236,17 @@ export async function saveSeriesToDatabase(
         template: templateWithResolvedRooms
       })
 
-      await syncSeriesAudiences(transaction, {
-        seriesId,
-        audienceIds: seriesData.audienceIds ?? [],
-        fallbackGroups: (seriesData.groups ?? []).map((groupName, index) => ({
-          facultyId: seriesData.facultetId,
-          groupId: Number(seriesData.groupIds?.[index] ?? 0),
-          groupName
-        })).filter((group) => Number.isFinite(group.groupId) && group.groupId > 0 && group.groupName)
-      })
+      if (!seriesData.planLoads?.length) {
+        await syncSeriesAudiences(transaction, {
+          seriesId,
+          audienceIds: seriesData.audienceIds ?? [],
+          fallbackGroups: (seriesData.groups ?? []).map((groupName, index) => ({
+            facultyId: seriesData.facultetId,
+            groupId: Number(seriesData.groupIds?.[index] ?? 0),
+            groupName
+          })).filter((group) => Number.isFinite(group.groupId) && group.groupId > 0 && group.groupName)
+        })
+      }
 
       const componentId = Number(seriesData.componentId)
       if (seriesData.planLoads?.length) {
@@ -1259,6 +1266,7 @@ export async function saveSeriesToDatabase(
             audienceId: planLoad.audienceId
           })
         }
+        await syncSeriesAudiencesFromPlanLoads(transaction, seriesId)
       } else if (
         Number.isFinite(componentId) && componentId > 0
         && Number.isFinite(Number(educPlanId)) && Number(educPlanId) > 0
@@ -1280,6 +1288,7 @@ export async function saveSeriesToDatabase(
           weeksCount: Number(seriesData.weeks),
           audienceId: seriesData.audienceIds?.[0] ?? null
         })
+        await syncSeriesAudiencesFromPlanLoads(transaction, seriesId)
       }
 
       // 2. Сохраняем занятия в таблицу Schedule (связанную с Series через series_id)

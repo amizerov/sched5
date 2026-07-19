@@ -10,6 +10,8 @@ import { getSubjects, type ReplacementKind, type Subject } from '@/lib/subjects'
 import { calculateStudentHourCoverage, summarizeLoadCoverage } from '@/lib/loadCoverage'
 import type { PlanLoadResolutionState } from '@/lib/plan-load-resolution'
 import { validatePlanLoadsForScheduling } from '@/lib/plan-load-validation'
+import { syncSeriesAudiencesFromPlanLoads } from '@/lib/audiences'
+import { loadPlanFlows } from '@/lib/load-plan-flows'
 import sql from 'mssql'
 
 const MSU_SCHED = 'msu_sched.dbo'
@@ -200,7 +202,11 @@ export interface PlannedLoadWithSeriesItem extends PlanLoadItem {
 interface SeriesStudentCoverage {
   studentsBySeriesId: Map<number, Set<number>>
   audienceLinkedSeriesIds: Set<number>
+  studentsBySeriesLoadKey: Map<string, Set<number>>
+  seriesIdsByLoadKey: Map<string, Set<number>>
 }
+
+type TargetStudentsBySubPlan = Map<number, Set<number>>
 
 export interface LoadSeriesPageDataParams {
   scheduleId: number
@@ -347,7 +353,7 @@ export interface AttachPlanLoadResult {
   message: string
   seriesId?: number
   attachedStudentCount?: number
-  coveragePercent?: number
+  coveragePercent?: number | null
 }
 
 export interface LoadSubplanCoverageParams extends Omit<LoadSeriesPageDataParams, 'subPlanId' | 'includeSeriesDisplayDetails'> {
@@ -596,7 +602,8 @@ function buildPlanLoadItemsFromSubjects(subjects: Subject[]): PlanLoadItem[] {
 function buildPlannedLoadsWithSeries(
   subjects: Subject[],
   seriesItems: SeriesListItem[],
-  seriesStudentCoverage?: SeriesStudentCoverage
+  seriesStudentCoverage?: SeriesStudentCoverage,
+  targetStudentsBySubPlan: TargetStudentsBySubPlan = new Map()
 ): PlannedLoadWithSeriesItem[] {
   const seriesByLoadKey = seriesItems.reduce((map, item) => {
     const key = makePlanLoadKey(item.subjectId, normalizeSeriesSubjectName(item.name, item.classTypeId), item.classTypeId)
@@ -626,34 +633,42 @@ function buildPlannedLoadsWithSeries(
         ? (weeksCount != null && Number.isFinite(weeksCount) ? load.hours * weeksCount : null)
         : Number(subject.Total_Hours ?? subject.totalHours)
       const key = makePlanLoadKey(subjectId, subjectName, load.classTypeId)
-      const matchingSeries = seriesByLoadKey.get(key) ?? []
-      const coveredStudents = matchingSeries.reduce((sum, item) => sum + (Number.isFinite(Number(item.studentCount)) ? Number(item.studentCount) : 0), 0)
-      const expectedStudents = subject.Student_Count == null ? null : Number(subject.Student_Count)
-      const normalizedPlanHours = totalHours == null || !Number.isFinite(totalHours) ? null : Math.max(0, totalHours)
-      const plannedStudentHours = normalizedPlanHours != null
-        && normalizedPlanHours > 0
-        && expectedStudents != null
-        && Number.isFinite(expectedStudents)
-        && expectedStudents > 0
-        ? normalizedPlanHours * expectedStudents
+      const componentId = Number(subject.Component_ID)
+      const strictLoadKey = Number.isFinite(componentId) && componentId > 0
+        ? makePlanLoadPrepodKey(componentId, load.classTypeId)
         : null
+      const linkedSeriesIds = strictLoadKey
+        ? seriesStudentCoverage?.seriesIdsByLoadKey.get(strictLoadKey) ?? new Set<number>()
+        : new Set<number>()
+      const matchingSeries = (seriesByLoadKey.get(key) ?? []).filter((seriesItem) => (
+        linkedSeriesIds.has(Number(seriesItem.id))
+      ))
+      const subPlanId = Number(subject.Sub_Plan_ID)
+      const targetStudentIds = Number.isFinite(subPlanId) && subPlanId > 0
+        ? targetStudentsBySubPlan.get(subPlanId) ?? new Set<number>()
+        : new Set<number>()
+      const coveredTargetStudentIds = new Set<number>()
+      const normalizedPlanHours = totalHours == null || !Number.isFinite(totalHours) ? null : Math.max(0, totalHours)
+      const contributions = matchingSeries.map((seriesItem) => {
+        const seriesId = Number(seriesItem.id)
+        const actualHoursValue = Number(seriesItem.actualPlannedHours)
+        const actualHours = Number.isFinite(actualHoursValue) ? actualHoursValue : 0
+        const studentIds = strictLoadKey
+          ? seriesStudentCoverage?.studentsBySeriesLoadKey.get(`${seriesId}|${strictLoadKey}`) ?? new Set<number>()
+          : new Set<number>()
+        if (actualHours > 0) {
+          for (const studentId of studentIds) {
+            if (targetStudentIds.has(studentId)) coveredTargetStudentIds.add(studentId)
+          }
+        }
+        return { actualHours, studentIds }
+      })
       const calculatedCoverage = calculateStudentHourCoverage({
         requiredHours: normalizedPlanHours ?? 0,
-        targetStudentCount: expectedStudents ?? 0,
-        series: matchingSeries.map((seriesItem) => {
-          const seriesId = Number(seriesItem.id)
-          const seriesHoursValue = Number(seriesItem.actualPlannedHours)
-          const actualHours = Number.isFinite(seriesHoursValue) ? seriesHoursValue : 0
-          const isAudienceLinked = seriesStudentCoverage?.audienceLinkedSeriesIds.has(seriesId) ?? false
-          return {
-            actualHours,
-            studentIds: isAudienceLinked
-              ? seriesStudentCoverage?.studentsBySeriesId.get(seriesId) ?? []
-              : [],
-            fallbackStudentCount: isAudienceLinked ? 0 : Number(seriesItem.studentCount) || 0
-          }
-        })
+        targetStudentIds,
+        series: contributions
       })
+      const plannedStudentHours = calculatedCoverage.plannedStudentHours
       const coveredStudentHours = calculatedCoverage.coveredStudentHours
       const coveragePercent = calculatedCoverage.coveragePercent
 
@@ -681,9 +696,9 @@ function buildPlannedLoadsWithSeries(
           : 'not_applicable',
         defaultPrepodId: null,
         defaultPrepodName: null,
-        studentCount: expectedStudents,
+        studentCount: targetStudentIds.size,
         seriesCount: matchingSeries.length,
-        coveredStudentsCount: matchingSeries.length ? coveredStudents : 0,
+        coveredStudentsCount: coveredTargetStudentIds.size,
         plannedStudentHours: subject.isSchedulable ? plannedStudentHours : null,
         coveredStudentHours: subject.isSchedulable ? coveredStudentHours : null,
         coveragePercent: subject.isSchedulable ? coveragePercent : null,
@@ -984,8 +999,31 @@ export async function attachPlanLoadToExistingSeries(
       educPlanId: input.educPlanId,
       subPlanId: input.subPlanId
     })
-    if (existingLinks.some((link) => link.seriesId === seriesId && link.compTermId === input.compTermId && link.classTypeId === input.classTypeId)) {
-      return { success: true, message: 'Нагрузка уже присоединена к этой серии', seriesId, coveragePercent: 100 }
+    if (existingLinks.some((link) => (
+      link.seriesId === seriesId
+      && link.compTermId === input.compTermId
+      && link.classTypeId === input.classTypeId
+      && link.audienceId != null
+    ))) {
+      const refreshed = await loadPlanFlows({
+        timetableId: input.timetableId,
+        timetableName: '',
+        facultyId: input.facultyId,
+        facultyName: null,
+        educPlanId: input.educPlanId,
+        academicYearStart: input.academicYearStart,
+        kurs: input.kurs,
+        semestr: input.semestr
+      })
+      const load = refreshed.clusters.flatMap((cluster) => cluster.loads).find((item) => (
+        item.compTermId === input.compTermId && item.classTypeId === input.classTypeId
+      ))
+      return {
+        success: true,
+        message: 'Нагрузка уже присоединена к этой серии',
+        seriesId,
+        coveragePercent: load?.coveragePercent ?? null
+      }
     }
 
     const candidates = await listCompatibleSeriesForPlanLoad(input)
@@ -999,6 +1037,7 @@ export async function attachPlanLoadToExistingSeries(
     const pool = await getDbPool()
     const transaction = new sql.Transaction(pool)
     await transaction.begin(sql.ISOLATION_LEVEL.SERIALIZABLE)
+    let transactionCommitted = false
     try {
       const planLoadsValidationError = await validatePlanLoadsForScheduling(transaction, {
         educPlanId: input.educPlanId,
@@ -1037,19 +1076,34 @@ export async function attachPlanLoadToExistingSeries(
         .input('max_capacity', sql.Int, candidate.roomCapacity)
         .input('audience_name', sql.NVarChar(255), `${String(rawInput.subjectName || 'Нагрузка').trim()} · подплан ${input.subPlanNumber || input.subPlanId}`)
         .query(getSeriesPlanLoadSql('attach_plan_load_to_series.sql'))
+      await syncSeriesAudiencesFromPlanLoads(transaction, seriesId)
       await transaction.commit()
+      transactionCommitted = true
       const row = result.recordset?.[0]
+      const refreshed = await loadPlanFlows({
+        timetableId: input.timetableId,
+        timetableName: '',
+        facultyId: input.facultyId,
+        facultyName: null,
+        educPlanId: input.educPlanId,
+        academicYearStart: input.academicYearStart,
+        kurs: input.kurs,
+        semestr: input.semestr
+      })
+      const refreshedLoad = refreshed.clusters.flatMap((cluster) => cluster.loads).find((item) => (
+        item.compTermId === input.compTermId && item.classTypeId === input.classTypeId
+      ))
       const response = {
         success: true,
         message: 'Слушатели присоединены к общей серии',
         seriesId,
         attachedStudentCount: Number(row?.attached_student_count) || candidate.targetStudentCount,
-        coveragePercent: 100
+        coveragePercent: refreshedLoad?.coveragePercent ?? null
       }
       logDevTiming('attachPlanLoadToExistingSeries', 'transaction and coverage refresh', startedAt)
       return response
     } catch (error) {
-      await transaction.rollback()
+      if (!transactionCommitted) await transaction.rollback()
       throw error
     }
   } catch (error) {
@@ -1066,46 +1120,64 @@ async function getSeriesStudentCoverage(seriesItems: SeriesListItem[]): Promise<
   ))
   const studentsBySeriesId = new Map<number, Set<number>>()
   const audienceLinkedSeriesIds = new Set<number>()
+  const studentsBySeriesLoadKey = new Map<string, Set<number>>()
+  const seriesIdsByLoadKey = new Map<string, Set<number>>()
 
   for (const seriesId of seriesIds) {
     studentsBySeriesId.set(seriesId, new Set())
   }
-  if (!seriesIds.length) return { studentsBySeriesId, audienceLinkedSeriesIds }
+  if (!seriesIds.length) {
+    return { studentsBySeriesId, audienceLinkedSeriesIds, studentsBySeriesLoadKey, seriesIdsByLoadKey }
+  }
 
   const valuesSql = seriesIds.map((seriesId) => `(${seriesId})`).join(', ')
   const pool = await getDbPool()
   const result = await pool.request().query(`
-    IF OBJECT_ID(N'${MSU_SCHED}.x_Series_Audience', N'U') IS NOT NULL
+    IF OBJECT_ID(N'${MSU_SCHED}.x_Series_PlanLoad', N'U') IS NOT NULL
        AND OBJECT_ID(N'${MSU_SCHED}.AudienceMember', N'U') IS NOT NULL
        AND OBJECT_ID(N'${MSU_SCHED}.AudiencePart', N'U') IS NOT NULL
     BEGIN
       WITH desired(series_id) AS (
         SELECT series_id FROM (VALUES ${valuesSql}) AS ids(series_id)
       ),
-      series_audiences AS (
-        SELECT d.series_id, xsa.audience_id
+      plan_load_links AS (
+        SELECT link.id AS link_id, link.series_id, link.comp_term_id, link.class_type_id, link.audience_id
         FROM desired d
-        JOIN ${MSU_SCHED}.x_Series_Audience xsa ON xsa.series_id = d.series_id
+        JOIN ${MSU_SCHED}.x_Series_PlanLoad AS link ON link.series_id = d.series_id
+      ),
+      link_students AS (
+        SELECT link.link_id, member.student_id
+        FROM plan_load_links AS link
+        INNER JOIN ${MSU_SCHED}.AudienceMember AS member
+          ON member.audience_id = link.audience_id
+         AND (member.valid_from IS NULL OR member.valid_from <= SYSUTCDATETIME())
+         AND (member.valid_to IS NULL OR member.valid_to >= SYSUTCDATETIME())
 
-        UNION ALL
+        UNION
 
-        SELECT d.series_id, ap.child_audience_id
-        FROM desired d
-        JOIN ${MSU_SCHED}.x_Series_Audience xsa ON xsa.series_id = d.series_id
-        JOIN ${MSU_SCHED}.AudiencePart ap ON ap.parent_audience_id = xsa.audience_id
+        SELECT link.link_id, member.student_id
+        FROM plan_load_links AS link
+        INNER JOIN ${MSU_SCHED}.AudiencePart AS part ON part.parent_audience_id = link.audience_id
+        INNER JOIN ${MSU_SCHED}.AudienceMember AS member
+          ON member.audience_id = part.child_audience_id
+         AND (member.valid_from IS NULL OR member.valid_from <= SYSUTCDATETIME())
+         AND (member.valid_to IS NULL OR member.valid_to >= SYSUTCDATETIME())
       )
-      SELECT DISTINCT
-        d.series_id,
-        sa.audience_id,
-        am.student_id
-      FROM desired d
-      LEFT JOIN series_audiences sa ON sa.series_id = d.series_id
-      LEFT JOIN ${MSU_SCHED}.AudienceMember am ON am.audience_id = sa.audience_id
+      SELECT
+        link.series_id,
+        link.comp_term_id,
+        link.class_type_id,
+        link.audience_id,
+        student.student_id
+      FROM plan_load_links AS link
+      LEFT JOIN link_students AS student ON student.link_id = link.link_id
     END
     ELSE
     BEGIN
       SELECT
         CAST(NULL AS INT) AS series_id,
+        CAST(NULL AS INT) AS comp_term_id,
+        CAST(NULL AS INT) AS class_type_id,
         CAST(NULL AS INT) AS audience_id,
         CAST(NULL AS INT) AS student_id
       WHERE 1 = 0
@@ -1115,6 +1187,14 @@ async function getSeriesStudentCoverage(seriesItems: SeriesListItem[]): Promise<
   for (const row of result.recordset || []) {
     const seriesId = Number(row.series_id)
     if (!Number.isFinite(seriesId) || seriesId <= 0) continue
+    const compTermId = Number(row.comp_term_id)
+    const classTypeId = Number(row.class_type_id)
+    if (!Number.isFinite(compTermId) || compTermId <= 0 || !Number.isFinite(classTypeId) || classTypeId <= 0) continue
+    const loadKey = makePlanLoadPrepodKey(compTermId, classTypeId)
+    const seriesLoadKey = `${seriesId}|${loadKey}`
+    const linkedSeries = seriesIdsByLoadKey.get(loadKey) ?? new Set<number>()
+    linkedSeries.add(seriesId)
+    seriesIdsByLoadKey.set(loadKey, linkedSeries)
 
     if (row.audience_id != null && Number.isFinite(Number(row.audience_id))) {
       audienceLinkedSeriesIds.add(seriesId)
@@ -1125,10 +1205,40 @@ async function getSeriesStudentCoverage(seriesItems: SeriesListItem[]): Promise<
       const students = studentsBySeriesId.get(seriesId) ?? new Set<number>()
       students.add(studentId)
       studentsBySeriesId.set(seriesId, students)
+      const loadStudents = studentsBySeriesLoadKey.get(seriesLoadKey) ?? new Set<number>()
+      loadStudents.add(studentId)
+      studentsBySeriesLoadKey.set(seriesLoadKey, loadStudents)
     }
   }
 
-  return { studentsBySeriesId, audienceLinkedSeriesIds }
+  return { studentsBySeriesId, audienceLinkedSeriesIds, studentsBySeriesLoadKey, seriesIdsByLoadKey }
+}
+
+async function getTargetStudentsBySubPlan(params: {
+  facultyId: number
+  educPlanId: number
+  yearEnter: number
+  numTerm: number
+}): Promise<TargetStudentsBySubPlan> {
+  const pool = await getDbPool()
+  const result = await pool.request()
+    .input('nfirm', sql.Int, params.facultyId)
+    .input('educ_plan_id', sql.Int, params.educPlanId)
+    .input('year_enter', sql.Int, params.yearEnter)
+    .input('num_term', sql.Int, params.numTerm)
+    .query(readFileSync(path.join(process.cwd(), 'sql', 'fetch_plan_flow_loads.sql'), 'utf8'))
+  const recordsets = (result.recordsets ?? []) as any[]
+  const listenerRows = (recordsets[1] ?? []) as any[]
+  const targets = new Map<number, Set<number>>()
+  for (const row of listenerRows) {
+    const subPlanId = Number(row.sub_plan_id)
+    const studentId = Number(row.student_id)
+    if (!Number.isFinite(subPlanId) || subPlanId <= 0 || !Number.isFinite(studentId) || studentId <= 0) continue
+    const students = targets.get(subPlanId) ?? new Set<number>()
+    students.add(Math.trunc(studentId))
+    targets.set(Math.trunc(subPlanId), students)
+  }
+  return targets
 }
 
 function buildSubPlanSummaryFromSubjects(
@@ -1942,6 +2052,12 @@ export async function loadSeriesPageData(
     }
     return coverage
   })
+  const targetStudentsPromise = getTargetStudentsBySubPlan({
+    facultyId,
+    educPlanId,
+    yearEnter,
+    numTerm
+  })
 
   const planLoadPrepodsPromise = getPlanLoadPrepodSelections({
     timetableId: scheduleId,
@@ -1975,10 +2091,11 @@ export async function loadSeriesPageData(
       })
     : Promise.resolve(null)
 
-  const [subjectsResult, seriesItems, seriesStudentCoverage, planLoadPrepods, planLoadLinks, compatibleCounts, autoFillAudienceId] = await Promise.all([
+  const [subjectsResult, seriesItems, seriesStudentCoverage, targetStudentsBySubPlan, planLoadPrepods, planLoadLinks, compatibleCounts, autoFillAudienceId] = await Promise.all([
     subjectsPromise,
     seriesPromise,
     seriesStudentsPromise,
+    targetStudentsPromise,
     planLoadPrepodsPromise,
     planLoadLinksPromise,
     compatibleCountsPromise,
@@ -2026,7 +2143,8 @@ export async function loadSeriesPageData(
   const plannedLoads = buildPlannedLoadsWithSeries(
     subjects,
     seriesItemsWithAudienceCounts,
-    seriesStudentCoverage
+    seriesStudentCoverage,
+    targetStudentsBySubPlan
   ).map((load) => {
     if (load.compTermId == null) return load
     const selection = planLoadPrepodsByKey.get(makePlanLoadPrepodKey(load.compTermId, load.classTypeId))
@@ -2116,7 +2234,10 @@ export async function loadSubplanCoverage(
   if (!subjectsResult.success) throw new Error(subjectsResult.error || 'Failed to load subjects')
 
   const audienceStudentsStartedAt = performance.now()
-  const seriesStudentCoverage = await getSeriesStudentCoverage(seriesItems)
+  const [seriesStudentCoverage, targetStudentsBySubPlan] = await Promise.all([
+    getSeriesStudentCoverage(seriesItems),
+    getTargetStudentsBySubPlan({ facultyId, educPlanId, yearEnter, numTerm })
+  ])
   if (shouldLogTimings) {
     logDevTiming('loadSubplanCoverage', 'series audience students', audienceStudentsStartedAt)
   }
@@ -2136,7 +2257,8 @@ export async function loadSubplanCoverage(
   const plannedLoads = buildPlannedLoadsWithSeries(
     subjectsResult.subjects ?? [],
     seriesItems,
-    seriesStudentCoverage
+    seriesStudentCoverage,
+    targetStudentsBySubPlan
   )
   const summary = summarizeLoadCoverage(plannedLoads.filter((load) => load.isSchedulable))
   if (shouldLogTimings) {
@@ -2247,7 +2369,18 @@ export async function fetchPlannedLoadsWithSeries(params: {
     academicYearStart
   })
 
-  return buildPlannedLoadsWithSeries(subjectsResult.subjects, seriesItems)
+  const numTerm = computeNumTerm(kurs, semestr)
+  if (!numTerm) return []
+  const [seriesStudentCoverage, targetStudentsBySubPlan] = await Promise.all([
+    getSeriesStudentCoverage(seriesItems),
+    getTargetStudentsBySubPlan({ facultyId, educPlanId, yearEnter, numTerm })
+  ])
+  return buildPlannedLoadsWithSeries(
+    subjectsResult.subjects,
+    seriesItems,
+    seriesStudentCoverage,
+    targetStudentsBySubPlan
+  )
 }
 
 export async function getEducPlanSummary(educPlanId: number): Promise<EducPlanSummary | null> {

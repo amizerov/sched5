@@ -7,6 +7,8 @@ import sql from 'mssql'
 import { getMsuSchedDbPool } from '@/lib/db'
 import { loadPlanFlows } from '@/lib/load-plan-flows'
 import { getTimetableById } from '../../actions'
+import { syncSeriesAudiencesFromPlanLoads } from '@/lib/audiences'
+import { validatePlanLoadAudienceAssignments, validatePlanLoadsForScheduling } from '@/lib/plan-load-validation'
 import type { CreateCommonSeriesInput, PlanFlowsPageData } from '@/lib/plan-flow-types'
 
 const createCommonSeriesSql = readFileSync(
@@ -122,6 +124,31 @@ export async function createCommonSeriesAction(input: CreateCommonSeriesInput): 
   await transaction.begin(sql.ISOLATION_LEVEL.SERIALIZABLE)
 
   try {
+    const validationLoads = normalizedLoads.map((load) => ({
+      nfirm: Number(load.nfirm),
+      subPlanId: Number(load.subPlanId),
+      compTermId: Number(load.compTermId),
+      codOrderId: Number(load.codOrderId),
+      subjectId: Number(load.subjectId),
+      classTypeId: Number(load.classTypeId),
+      yearEnter: Number(load.yearEnter),
+      numTerm: Number(load.numTerm),
+      hoursPerWeek: load.hoursPerWeek,
+      weeksCount: Number(load.weeksCount),
+      specialTreatmentId: load.specialTreatmentId,
+      audienceId: load.audienceId
+    }))
+    const planLoadsValidationError = await validatePlanLoadsForScheduling(transaction, {
+      educPlanId,
+      planLoads: validationLoads
+    })
+    if (planLoadsValidationError) throw new Error(planLoadsValidationError)
+    const assignmentsValidationError = await validatePlanLoadAudienceAssignments(transaction, {
+      educPlanId,
+      planLoads: validationLoads
+    })
+    if (assignmentsValidationError) throw new Error(assignmentsValidationError)
+
     const request = transaction.request()
       .input('timetable_id', sql.Int, timetableId)
       .input('educ_plan_id', sql.Int, educPlanId)
@@ -168,6 +195,7 @@ export async function createCommonSeriesAction(input: CreateCommonSeriesInput): 
     const seriesId = positiveInt(result.recordset?.[0]?.series_id)
     if (!seriesId) throw new Error('База не вернула ID созданной серии.')
 
+    await syncSeriesAudiencesFromPlanLoads(transaction, seriesId)
     await transaction.commit()
     revalidatePath('/schedule/series')
     revalidatePath(`/schedule/timetable/${timetableId}/flows`)

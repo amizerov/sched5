@@ -17,13 +17,14 @@ function load(overrides: Partial<PlanFlowLoadCandidate> = {}): PlanFlowLoadCandi
     audienceId: 1, audienceName: 'A', studentCount: 1, studentIds: [1],
     groupKeys: ['1|1'],
     groupStudentIds: [1],
+    targetStudentIds: [1],
     listenerGroups: [{ groupId: 1, groupOwner: '1', groupName: '101', studentIds: [1] }],
     targetStudentCount: 1, plannedStudentHours: 36, coveredStudentHours: 0, coveragePercent: 0,
     coveredHours: 0, requiredHours: 36, remainingHours: 36, coverageStatus: 'uncovered',
     linkedSeriesIds: [],
     prepodId: 1, prepodName: 'Иванов', replacementKind: 'NONE', specialTreatmentId: 1,
     resolutionState: 'schedulable', resolutionReason: null,
-    isSchedulable: true, notSchedulableReason: null,
+    isSchedulable: true, canCreateSeriesNow: true, notSchedulableReason: null,
     ...overrides
   }
 }
@@ -120,28 +121,53 @@ test('does not use the small-flow threshold as a compatibility restriction', () 
   assert.equal(clusters[0].distinctStudentCount, 31)
 })
 
-test('caps coverage of the same student at the planned hours', () => {
+test('wrong people do not cover a plan load', () => {
   const coverage = calculateStudentHourCoverage({
     requiredHours: 36,
-    targetStudentCount: 2,
-    series: [
-      { actualHours: 36, studentIds: [1] },
-      { actualHours: 36, studentIds: [1] }
-    ]
+    targetStudentIds: [1, 2],
+    series: [{ actualHours: 36, studentIds: [100, 101, 102] }]
   })
   assert.deepEqual(coverage, {
     plannedStudentHours: 72,
-    coveredStudentHours: 36,
-    coveragePercent: 50
+    coveredStudentHours: 0,
+    coveragePercent: 0
   })
 })
 
-test('keeps the legacy fallback when a series has no audience membership rows', () => {
+test('a subset covers only its target students', () => {
   const coverage = calculateStudentHourCoverage({
     requiredHours: 36,
-    targetStudentCount: 4,
-    series: [{ actualHours: 18, fallbackStudentCount: 4 }]
+    targetStudentIds: [1, 2, 3, 4],
+    series: [{ actualHours: 36, studentIds: [1, 2] }]
   })
   assert.equal(coverage.coveredStudentHours, 72)
   assert.equal(coverage.coveragePercent, 50)
+})
+
+test('overlapping series are capped independently per target student', () => {
+  const coverage = calculateStudentHourCoverage({
+    requiredHours: 36,
+    targetStudentIds: [1, 2, 3, 4],
+    series: [
+      { actualHours: 36, studentIds: [1, 2] },
+      { actualHours: 36, studentIds: [2, 3] }
+    ]
+  })
+  assert.equal(coverage.coveredStudentHours, 108)
+  assert.equal(coverage.coveragePercent, 75)
+})
+
+test('two PlanLoads in one series are covered independently', () => {
+  const firstLoad = calculateStudentHourCoverage({
+    requiredHours: 36,
+    targetStudentIds: [1, 2],
+    series: [{ actualHours: 36, studentIds: [1, 2] }]
+  })
+  const secondLoad = calculateStudentHourCoverage({
+    requiredHours: 36,
+    targetStudentIds: [3, 4],
+    series: [{ actualHours: 36, studentIds: [1, 2] }]
+  })
+  assert.equal(firstLoad.coveragePercent, 100)
+  assert.equal(secondLoad.coveragePercent, 0)
 })

@@ -164,6 +164,7 @@ type AudienceManagerProps = {
     educationLevelId?: number | null
     educPlanId?: number | null
     subPlanId?: number | null
+    subjectId?: number | null
     numTerm?: number | null
     yearEnter?: number | null
     flowGroups?: Array<{
@@ -978,6 +979,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         scopeType: loadedDetail?.scopeType ?? createContext?.scopeType ?? (createContext?.timetableId ? 'timetable' : null),
         educPlanId: loadedDetail?.educPlanId ?? createContext?.educPlanId ?? null,
         subPlanId: loadedDetail?.subPlanId ?? createContext?.subPlanId ?? null,
+        subjectId: loadedDetail?.subjectId ?? createContext?.subjectId ?? null,
         numTerm: loadedDetail?.numTerm ?? createContext?.numTerm ?? null,
         yearEnter: loadedDetail?.yearEnter ?? createContext?.yearEnter ?? null,
         allowEmpty: editor.id == null,

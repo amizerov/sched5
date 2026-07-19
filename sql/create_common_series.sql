@@ -50,6 +50,111 @@ BEGIN
     RETURN;
 END;
 
+;WITH LatestStatus AS
+(
+    SELECT
+        statusRow.NFirm,
+        statusRow.FK_Entrant,
+        statusRow.FK_Status_Type,
+        ROW_NUMBER() OVER
+        (
+            PARTITION BY statusRow.NFirm, statusRow.FK_Entrant
+            ORDER BY statusRow.Status_Date DESC, statusRow.PrK_Status DESC
+        ) AS rn
+    FROM newstud.dbo.Status AS statusRow
+    WHERE EXISTS (SELECT 1 FROM @PlanLoads AS pl WHERE pl.nfirm = statusRow.NFirm)
+),
+TargetStudents AS
+(
+    SELECT DISTINCT pl.comp_term_id, pl.class_type_id, entrant.PrK_Entrant AS student_id
+    FROM @PlanLoads AS pl
+    INNER JOIN newstud.dbo.Sub_Plan AS subPlan
+        ON subPlan.NFirm = pl.nfirm
+       AND subPlan.PrK_Sub_Plan = pl.sub_plan_id
+       AND subPlan.FK_Plan = @educ_plan_id
+       AND ISNULL(subPlan.IsExt, 0) <> 55
+    INNER JOIN newstud.dbo.Plan_Year_Enter AS planYear
+        ON planYear.NFirm = pl.nfirm
+       AND planYear.FK_Plan = @educ_plan_id
+       AND planYear.Year_Enter = pl.year_enter
+    INNER JOIN newstud.dbo.Group_Stud AS studentGroup
+        ON studentGroup.NFirm = planYear.NFirm
+       AND studentGroup.FK_Plan_Year = planYear.PrK_Plan_Year
+    INNER JOIN newstud.dbo.Entrant AS entrant
+        ON entrant.NFirm = studentGroup.NFirm
+       AND entrant.FK_Group_Stud = studentGroup.PrK_Group_Stud
+       AND entrant.Owner_Group = studentGroup.Owner
+    INNER JOIN LatestStatus AS activeStatus
+        ON activeStatus.NFirm = entrant.NFirm
+       AND activeStatus.FK_Entrant = entrant.PrK_Entrant
+       AND activeStatus.rn = 1
+       AND activeStatus.FK_Status_Type IN (1, 2, 3, 4, 5, 9)
+    WHERE subPlan.Sub_Plan_Num = 0
+       OR studentGroup.FK_Sub_Plan = pl.sub_plan_id
+       OR EXISTS
+       (
+           SELECT 1
+           FROM newstud.dbo.Entrant_Subplan AS entrantSubPlan
+           WHERE entrantSubPlan.Nfirm = pl.nfirm
+             AND entrantSubPlan.FK_Entrant = entrant.PrK_Entrant
+             AND entrantSubPlan.FK_Sub_Plan = pl.sub_plan_id
+       )
+),
+AudienceStudents AS
+(
+    SELECT DISTINCT pl.comp_term_id, pl.class_type_id, member.student_id
+    FROM @PlanLoads AS pl
+    INNER JOIN dbo.AudienceMember AS member
+        ON member.audience_id = pl.audience_id
+       AND (member.valid_from IS NULL OR member.valid_from <= SYSUTCDATETIME())
+       AND (member.valid_to IS NULL OR member.valid_to >= SYSUTCDATETIME())
+
+    UNION
+
+    SELECT DISTINCT pl.comp_term_id, pl.class_type_id, childMember.student_id
+    FROM @PlanLoads AS pl
+    INNER JOIN dbo.AudiencePart AS part
+        ON part.parent_audience_id = pl.audience_id
+    INNER JOIN dbo.AudienceMember AS childMember
+        ON childMember.audience_id = part.child_audience_id
+       AND (childMember.valid_from IS NULL OR childMember.valid_from <= SYSUTCDATETIME())
+       AND (childMember.valid_to IS NULL OR childMember.valid_to >= SYSUTCDATETIME())
+)
+SELECT 1 AS validation_marker
+INTO #PlanLoadAudienceValidation
+WHERE NOT EXISTS
+(
+    SELECT 1
+    FROM @PlanLoads AS pl
+    WHERE NOT EXISTS
+    (
+        SELECT 1 FROM TargetStudents AS target
+        WHERE target.comp_term_id = pl.comp_term_id
+          AND target.class_type_id = pl.class_type_id
+    )
+)
+AND NOT EXISTS
+(
+    SELECT 1
+    FROM AudienceStudents AS member
+    WHERE NOT EXISTS
+    (
+        SELECT 1
+        FROM TargetStudents AS target
+        WHERE target.comp_term_id = member.comp_term_id
+          AND target.class_type_id = member.class_type_id
+          AND target.student_id = member.student_id
+    )
+);
+
+IF NOT EXISTS (SELECT 1 FROM #PlanLoadAudienceValidation)
+BEGIN
+    RAISERROR(N'Один из составов содержит студентов, не относящихся к соответствующей плановой нагрузке, либо у нагрузки нет активных целевых студентов.', 16, 1);
+    RETURN;
+END;
+
+DROP TABLE #PlanLoadAudienceValidation;
+
 IF EXISTS
 (
     SELECT 1

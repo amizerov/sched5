@@ -47,29 +47,14 @@ LEFT JOIN AudienceStudents AS ast
     ON ast.audience_id = ma.audience_id
 ORDER BY ma.subplan_id, ma.subject_id, ma.updated_at DESC, ma.audience_id, ast.student_id;
 
-;WITH SeriesAudienceSummary AS
-(
-    SELECT
-        xsa.series_id,
-        MIN(xsa.audience_id) AS single_audience_id,
-        COUNT(DISTINCT xsa.audience_id) AS audience_count
-    FROM dbo.x_Series_Audience AS xsa
-    GROUP BY xsa.series_id
-),
-RelevantPlanLoadLinks AS
+;WITH RelevantPlanLoadLinks AS
 (
     SELECT
         link.*,
-        CASE
-            WHEN link.audience_id IS NOT NULL THEN link.audience_id
-            WHEN audienceSummary.audience_count = 1 THEN audienceSummary.single_audience_id
-            ELSE NULL
-        END AS effective_audience_id
+        link.audience_id AS effective_audience_id
     FROM dbo.x_Series_PlanLoad AS link
     INNER JOIN dbo.Series AS linkedSeries
         ON linkedSeries.id = link.series_id
-    LEFT JOIN SeriesAudienceSummary AS audienceSummary
-        ON audienceSummary.series_id = link.series_id
     WHERE linkedSeries.timetable_id = @timetable_id
       AND link.nfirm = @nfirm
       AND link.educ_plan_id = @educ_plan_id
@@ -150,10 +135,16 @@ WHERE plp.faculty_id = @nfirm
   AND plp.educ_plan_id = @educ_plan_id
 ORDER BY plp.comp_term_id, plp.class_type_id;
 
-;WITH SeriesAudienceStudents AS
+;WITH SeriesPlanLoadAudiences AS
+(
+    SELECT DISTINCT series_id, audience_id
+    FROM dbo.x_Series_PlanLoad
+    WHERE audience_id IS NOT NULL
+),
+SeriesAudienceStudents AS
 (
     SELECT xsa.series_id, am.student_id
-    FROM dbo.x_Series_Audience AS xsa
+    FROM SeriesPlanLoadAudiences AS xsa
     INNER JOIN dbo.AudienceMember AS am
         ON am.audience_id = xsa.audience_id
        AND (am.valid_from IS NULL OR am.valid_from <= SYSUTCDATETIME())
@@ -162,7 +153,7 @@ ORDER BY plp.comp_term_id, plp.class_type_id;
     UNION
 
     SELECT xsa.series_id, childMember.student_id
-    FROM dbo.x_Series_Audience AS xsa
+    FROM SeriesPlanLoadAudiences AS xsa
     INNER JOIN dbo.AudiencePart AS part
         ON part.parent_audience_id = xsa.audience_id
     INNER JOIN dbo.AudienceMember AS childMember
@@ -178,17 +169,17 @@ SeriesAudiences AS
         (
             (
                 SELECT N', ' + a2.[Name]
-                FROM dbo.x_Series_Audience AS xsa2
+                FROM SeriesPlanLoadAudiences AS xsa2
                 INNER JOIN dbo.Audience AS a2 ON a2.id = xsa2.audience_id
                 WHERE xsa2.series_id = xsa.series_id
-                ORDER BY CASE WHEN xsa2.role_type = N'primary' THEN 0 ELSE 1 END, a2.[Name]
+                ORDER BY a2.[Name]
                 FOR XML PATH(''), TYPE
             ).value('.', 'nvarchar(max)'),
             1,
             2,
             N''
         ) AS audience_names
-    FROM dbo.x_Series_Audience AS xsa
+    FROM SeriesPlanLoadAudiences AS xsa
     GROUP BY xsa.series_id
 ),
 SeriesScheduleStats AS
@@ -237,6 +228,53 @@ GROUP BY
     s.weeks_count, s.prepod_id, p.[Name], sa.audience_names,
     scheduleStats.planned_hours, scheduleStats.lessons_count
 ORDER BY s.subject_id, s.classType_id, s.id;
+
+;WITH RelevantAudiences AS
+(
+    SELECT DISTINCT link.series_id, link.audience_id
+    FROM dbo.x_Series_PlanLoad AS link
+    INNER JOIN dbo.Series AS seriesRow ON seriesRow.id = link.series_id
+    WHERE seriesRow.timetable_id = @timetable_id
+      AND seriesRow.educplan_id = @educ_plan_id
+      AND seriesRow.educ_year_start = @academic_year_start
+      AND seriesRow.kurs = @kurs
+      AND link.nfirm = @nfirm
+      AND link.educ_plan_id = @educ_plan_id
+      AND link.year_enter = @year_enter
+      AND link.num_term = @num_term
+      AND link.audience_id IS NOT NULL
+),
+RelevantAudienceStudents AS
+(
+    SELECT relevant.series_id, relevant.audience_id, member.student_id
+    FROM RelevantAudiences AS relevant
+    INNER JOIN dbo.AudienceMember AS member
+        ON member.audience_id = relevant.audience_id
+       AND (member.valid_from IS NULL OR member.valid_from <= SYSUTCDATETIME())
+       AND (member.valid_to IS NULL OR member.valid_to >= SYSUTCDATETIME())
+
+    UNION
+
+    SELECT relevant.series_id, relevant.audience_id, member.student_id
+    FROM RelevantAudiences AS relevant
+    INNER JOIN dbo.AudiencePart AS part ON part.parent_audience_id = relevant.audience_id
+    INNER JOIN dbo.AudienceMember AS member
+        ON member.audience_id = part.child_audience_id
+       AND (member.valid_from IS NULL OR member.valid_from <= SYSUTCDATETIME())
+       AND (member.valid_to IS NULL OR member.valid_to >= SYSUTCDATETIME())
+)
+SELECT
+    relevant.series_id,
+    relevant.audience_id,
+    audience.[Name] AS audience_name,
+    COUNT(DISTINCT member.student_id) AS member_count
+FROM RelevantAudiences AS relevant
+INNER JOIN dbo.Audience AS audience ON audience.id = relevant.audience_id
+LEFT JOIN RelevantAudienceStudents AS member
+    ON member.series_id = relevant.series_id
+   AND member.audience_id = relevant.audience_id
+GROUP BY relevant.series_id, relevant.audience_id, audience.[Name]
+ORDER BY relevant.series_id, audience.[Name], relevant.audience_id;
 
 SELECT
     seriesSlot.series_id,

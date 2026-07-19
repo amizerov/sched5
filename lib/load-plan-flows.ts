@@ -140,7 +140,8 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
   const linkRows = (recordsets[1] ?? []) as any[]
   const prepodRows = (recordsets[2] ?? []) as any[]
   const existingSeriesRows = (recordsets[3] ?? []) as any[]
-  const existingSeriesSlotRows = (recordsets[4] ?? []) as any[]
+  const existingSeriesAudienceRows = (recordsets[4] ?? []) as any[]
+  const existingSeriesSlotRows = (recordsets[5] ?? []) as any[]
   if (process.env.NODE_ENV === 'development') {
     console.log(`[plan-flows] load audiences: ${(performance.now() - runtimeStartedAt).toFixed(1)} ms`)
   }
@@ -200,15 +201,6 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       if (studentId) coverage.studentIds.add(studentId)
       seriesCoverage.set(seriesId, coverage)
     }
-    const { plannedStudentHours, coveredStudentHours, coveragePercent } = calculateStudentHourCoverage({
-      requiredHours,
-      targetStudentCount,
-      series: seriesCoverage.values()
-    })
-    const coveredHours = targetStudentCount > 0 && coveredStudentHours != null
-      ? Math.min(requiredHours, coveredStudentHours / targetStudentCount)
-      : 0
-    const remainingHours = Math.max(0, requiredHours - coveredHours)
     const resolution = classifyPlanLoadResolution({
       substitute: row.substitute == null ? null : Number(row.substitute),
       specialTreatmentId: row.special_treatment_id == null ? null : Number(row.special_treatment_id),
@@ -216,17 +208,16 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       supProperty: row.sup_property == null ? null : Number(row.sup_property),
       subjectId
     })
-    const coverageStatus = !resolution.isSchedulable
-      ? 'not_applicable'
-      : coveredStudentHours == null || coveredStudentHours <= 0
-      ? 'uncovered'
-      : plannedStudentHours != null && coveredStudentHours >= plannedStudentHours
-        ? 'covered'
-        : 'partial'
-
-    const linkedAudienceId = existingLinks.map((link) => positiveInt(link.audience_id)).find(Boolean) ?? null
+    const linkedAudienceIds = Array.from(new Set(
+      existingLinks
+        .map((link) => positiveInt(link.audience_id))
+        .filter((audienceId): audienceId is number => audienceId != null)
+    ))
+    const linkedAudienceId = linkedAudienceIds.length === 1 ? linkedAudienceIds[0] : null
     const linkedAudience = linkedAudienceId ? audiencesById.get(linkedAudienceId) ?? null : null
-    const selected = linkedAudience
+    const selected = linkedAudienceIds.length > 1
+      ? { audience: null, ambiguous: true }
+      : linkedAudience
       ? { audience: linkedAudience, ambiguous: false }
       : chooseAudience(audienceBuckets, subPlanId, subjectId)
     const prepod = prepodsByLoadKey.get(makeLoadKey(compTermId, classTypeId))
@@ -240,6 +231,32 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
         Array.from(studentIdsBySubPlanGroupKey.get(`${subPlanId}|${groupKey}`) ?? [])
       ))
     ))
+    const targetStudentIds = groupStudentIds
+    if (process.env.NODE_ENV === 'development' && targetStudentIds.length !== targetStudentCount) {
+      console.error('[plan-flows] target student ids/count mismatch', {
+        compTermId,
+        classTypeId,
+        subPlanId,
+        targetStudentCount,
+        targetStudentIdsCount: targetStudentIds.length
+      })
+    }
+    const { plannedStudentHours, coveredStudentHours, coveragePercent } = calculateStudentHourCoverage({
+      requiredHours,
+      targetStudentIds,
+      series: seriesCoverage.values()
+    })
+    const coveredHours = targetStudentIds.length > 0
+      ? Math.min(requiredHours, coveredStudentHours / targetStudentIds.length)
+      : 0
+    const remainingHours = Math.max(0, requiredHours - coveredHours)
+    const coverageStatus = !resolution.isSchedulable
+      ? 'not_applicable'
+      : coveredStudentHours <= 0
+        ? 'uncovered'
+        : coveredStudentHours >= plannedStudentHours
+          ? 'covered'
+          : 'partial'
     const listenerGroups = Array.from(listenerGroupsBySubPlanId.get(subPlanId)?.values() ?? []).map((group) => ({
       groupId: group.groupId,
       groupOwner: group.groupOwner,
@@ -283,6 +300,7 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       studentIds: selected.audience ? Array.from(selected.audience.studentIds) : [],
       groupKeys,
       groupStudentIds,
+      targetStudentIds,
       listenerGroups,
       targetStudentCount,
       plannedStudentHours: resolution.isSchedulable ? plannedStudentHours : null,
@@ -299,7 +317,8 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       resolutionState: resolution.state,
       resolutionReason: resolution.reason,
       specialTreatmentId: positiveInt(row.special_treatment_id),
-      isSchedulable: notSchedulableReason == null,
+      isSchedulable: resolution.isSchedulable,
+      canCreateSeriesNow: notSchedulableReason == null,
       notSchedulableReason
     }
   })
@@ -308,6 +327,19 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
   }
 
   const clusterStartedAt = performance.now()
+  const audiencesBySeriesId = new Map<number, PlanFlowExistingSeries['audiences']>()
+  for (const row of existingSeriesAudienceRows) {
+    const seriesId = positiveInt(row.series_id)
+    const audienceId = positiveInt(row.audience_id)
+    if (!seriesId || !audienceId) continue
+    const audiences = audiencesBySeriesId.get(seriesId) ?? []
+    audiences.push({
+      id: audienceId,
+      name: String(row.audience_name ?? '').trim() || `Состав #${audienceId}`,
+      memberCount: Math.max(0, Math.trunc(valueNumber(row.member_count)))
+    })
+    audiencesBySeriesId.set(seriesId, audiences)
+  }
   const slotSummariesBySeriesId = new Map<number, PlanFlowExistingSeries['slotSummaries']>()
   for (const row of existingSeriesSlotRows) {
     const seriesId = positiveInt(row.series_id)
@@ -338,7 +370,8 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
         name: String(row.series_name ?? '').trim(),
         teacherName: row.prepod_name == null ? null : String(row.prepod_name).trim() || null,
         studentCount: Math.max(0, Number(row.student_count) || 0),
-        audienceNames: String(row.audience_names ?? '').split(',').map((name) => name.trim()).filter(Boolean),
+        audienceNames: (audiencesBySeriesId.get(seriesId) ?? []).map((audience) => `${audience.name} · ${audience.memberCount}`),
+        audiences: audiencesBySeriesId.get(seriesId) ?? [],
         plannedHours: Math.max(0, valueNumber(row.planned_hours)),
         lessonsCount: Math.max(0, Math.trunc(valueNumber(row.lessons_count))),
         slotSummaries: slotSummariesBySeriesId.get(seriesId) ?? []

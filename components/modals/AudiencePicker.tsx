@@ -757,7 +757,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
         numTerm: numTerm ?? null,
         subjectId: subjectId ?? null,
         timetableId: timetableId ?? null,
-        scopeType: 'plan',
+        scopeType: timetableId ? 'timetable' : 'plan',
         memberIds: exactFlowMemberIds,
         groups: selectedRows.map((group) => ({
           groupId: group.groupId,
@@ -792,7 +792,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
         subjectId: subjectId ?? null,
         timetableId: timetableId ?? null,
         subjectName: subjectName ?? null,
-        scopeType: 'plan',
+        scopeType: timetableId ? 'timetable' : 'plan',
         buckets: splitPreview.map((bucket) => ({
           name: bucket.name,
           kind: splitKind,
@@ -831,7 +831,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
         subjectId: subjectId ?? null,
         timetableId: timetableId ?? null,
         subjectName: subjectName ?? null,
-        scopeType: 'plan',
+        scopeType: timetableId ? 'timetable' : 'plan',
         memberIds: sortedStudents.map((student) => student.studentId)
       })
 
@@ -1362,6 +1362,9 @@ export default function AudiencePicker(props: AudiencePickerProps) {
           courseNo: numTerm ? Math.ceil(numTerm / 2) : null,
           educPlanId: planId ?? null,
           subPlanId: subPlanId ?? null,
+          timetableId: timetableId ?? null,
+          scopeType: timetableId ? 'timetable' : 'plan',
+          subjectId: subjectId ?? null,
           numTerm: numTerm ?? null,
           yearEnter: yearEnter ?? null,
           flowGroups: isPlanFlowContext
@@ -1386,6 +1389,9 @@ export default function AudiencePicker(props: AudiencePickerProps) {
           courseNo: numTerm ? Math.ceil(numTerm / 2) : null,
           educPlanId: planId ?? null,
           subPlanId: null,
+          timetableId: timetableId ?? null,
+          scopeType: timetableId ? 'timetable' : 'plan',
+          subjectId: subjectId ?? null,
           numTerm: numTerm ?? null,
           yearEnter: yearEnter ?? null,
           flowGroups: normalizedFlowGroups.map((group) => ({

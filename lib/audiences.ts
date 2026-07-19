@@ -2705,3 +2705,69 @@ export async function syncSeriesAudiences(executor: DbExecutor, args: SyncSeries
     }
   }
 }
+
+/**
+ * For a PlanLoad-backed series x_Series_Audience is a derived projection only:
+ * it must equal the distinct non-null audience ids stored on its PlanLoad links.
+ */
+export async function syncSeriesAudiencesFromPlanLoads(
+  executor: DbExecutor,
+  seriesIdValue: number
+): Promise<void> {
+  if (!(await hasAudienceTables())) return
+  const seriesId = Number(seriesIdValue)
+  if (!Number.isFinite(seriesId) || seriesId <= 0) return
+
+  await requestOf(executor)
+    .input('series_id', sql.Int, seriesId)
+    .query(`
+      SET NOCOUNT ON;
+
+      DELETE FROM ${SERIES_AUDIENCE_CHECK_TABLE}
+      WHERE series_id = @series_id;
+
+      DELETE FROM ${SERIES_AUDIENCE_TABLE}
+      WHERE series_id = @series_id;
+
+      ;WITH DistinctAudiences AS
+      (
+        SELECT
+          link.audience_id,
+          ROW_NUMBER() OVER (ORDER BY link.audience_id) AS audience_order
+        FROM ${MSU_SCHED}.x_Series_PlanLoad AS link
+        WHERE link.series_id = @series_id
+          AND link.audience_id IS NOT NULL
+        GROUP BY link.audience_id
+      )
+      INSERT INTO ${SERIES_AUDIENCE_TABLE} (series_id, audience_id, role_type)
+      SELECT
+        @series_id,
+        audience_id,
+        CASE WHEN audience_order = 1 THEN N'primary' ELSE N'secondary' END
+      FROM DistinctAudiences;
+
+      IF EXISTS
+      (
+        SELECT link.audience_id
+        FROM ${MSU_SCHED}.x_Series_PlanLoad AS link
+        WHERE link.series_id = @series_id AND link.audience_id IS NOT NULL
+        EXCEPT
+        SELECT xsa.audience_id
+        FROM ${SERIES_AUDIENCE_TABLE} AS xsa
+        WHERE xsa.series_id = @series_id
+      )
+      OR EXISTS
+      (
+        SELECT xsa.audience_id
+        FROM ${SERIES_AUDIENCE_TABLE} AS xsa
+        WHERE xsa.series_id = @series_id
+        EXCEPT
+        SELECT link.audience_id
+        FROM ${MSU_SCHED}.x_Series_PlanLoad AS link
+        WHERE link.series_id = @series_id AND link.audience_id IS NOT NULL
+      )
+      BEGIN
+        THROW 51001, N'x_Series_Audience is not synchronized with x_Series_PlanLoad.', 1;
+      END;
+    `)
+}

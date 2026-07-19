@@ -12,27 +12,28 @@ export interface LoadCoverageSummary {
 export interface SeriesCoverageContribution {
   actualHours: number
   studentIds?: Iterable<number>
-  fallbackStudentCount?: number
 }
 
-export interface StudentHourCoverage extends LoadCoverageItem {
+export interface StudentHourCoverage {
+  plannedStudentHours: number
+  coveredStudentHours: number
   coveragePercent: number | null
 }
 
 export function calculateStudentHourCoverage(input: {
   requiredHours: number
-  targetStudentCount: number
+  targetStudentIds: Iterable<number>
   series: Iterable<SeriesCoverageContribution>
 }): StudentHourCoverage {
   const requiredHours = Number.isFinite(input.requiredHours) ? Math.max(0, input.requiredHours) : 0
-  const targetStudentCount = Number.isFinite(input.targetStudentCount)
-    ? Math.max(0, Math.trunc(input.targetStudentCount))
-    : 0
-  const plannedStudentHours = requiredHours > 0 && targetStudentCount > 0
-    ? requiredHours * targetStudentCount
-    : null
+  const targetStudentIds = new Set(
+    Array.from(input.targetStudentIds ?? [])
+      .map(Number)
+      .filter((studentId) => Number.isFinite(studentId) && studentId > 0)
+      .map(Math.trunc)
+  )
+  const plannedStudentHours = requiredHours * targetStudentIds.size
   const hoursByStudentId = new Map<number, number>()
-  let fallbackCoveredStudentHours = 0
 
   for (const contribution of input.series) {
     const actualHours = Number.isFinite(contribution.actualHours)
@@ -41,29 +42,20 @@ export function calculateStudentHourCoverage(input: {
     if (actualHours <= 0) continue
 
     const studentIds = Array.from(contribution.studentIds ?? [])
-    if (studentIds.length > 0) {
-      for (const studentId of studentIds) {
-        if (!Number.isFinite(studentId) || studentId <= 0) continue
-        hoursByStudentId.set(
-          studentId,
-          Math.min(requiredHours, (hoursByStudentId.get(studentId) ?? 0) + actualHours)
-        )
-      }
-      continue
-    }
-
-    const fallbackStudentCount = Number(contribution.fallbackStudentCount)
-    if (Number.isFinite(fallbackStudentCount) && fallbackStudentCount > 0) {
-      fallbackCoveredStudentHours += actualHours * fallbackStudentCount
+    for (const rawStudentId of studentIds) {
+      const studentId = Math.trunc(Number(rawStudentId))
+      if (!targetStudentIds.has(studentId)) continue
+      hoursByStudentId.set(
+        studentId,
+        Math.min(requiredHours, (hoursByStudentId.get(studentId) ?? 0) + actualHours)
+      )
     }
   }
 
   const uniqueCoveredStudentHours = Array.from(hoursByStudentId.values())
     .reduce((sum, studentHours) => sum + Math.min(requiredHours, studentHours), 0)
-  const coveredStudentHours = plannedStudentHours == null
-    ? null
-    : Math.min(plannedStudentHours, uniqueCoveredStudentHours + fallbackCoveredStudentHours)
-  const coveragePercent = plannedStudentHours != null && coveredStudentHours != null
+  const coveredStudentHours = Math.min(plannedStudentHours, uniqueCoveredStudentHours)
+  const coveragePercent = plannedStudentHours > 0
     ? Math.min(100, Math.max(0, Math.round((coveredStudentHours / plannedStudentHours) * 100)))
     : null
 

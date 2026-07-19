@@ -58,6 +58,7 @@ async function main() {
 
     const audienceRows = runtime.recordsets[0]
     const linkRows = runtime.recordsets[1]
+    const listenerRows = loads.recordsets[1] || []
     const audienceByContext = new Map()
     for (const row of audienceRows) {
       const key = `${row.subplan_id}|${row.subject_id == null ? '*' : row.subject_id}`
@@ -82,6 +83,71 @@ async function main() {
     }
     const eligibleClusters = Array.from(clusterCounts.values()).filter((cluster) => cluster.loads.length >= 2)
 
+    const targetStudentsBySubPlan = new Map()
+    for (const row of listenerRows) {
+      const subPlanId = Number(row.sub_plan_id)
+      const studentId = Number(row.student_id)
+      if (!Number.isFinite(subPlanId) || !Number.isFinite(studentId)) continue
+      const students = targetStudentsBySubPlan.get(subPlanId) || new Set()
+      students.add(studentId)
+      targetStudentsBySubPlan.set(subPlanId, students)
+    }
+    const acceptanceLoads = loads.recordset.filter((row) => Number(row.subject_id) === 186 && Number(row.class_type_id) === 1)
+    let acceptancePlannedStudentHours = 0
+    let acceptanceCoveredStudentHours = 0
+    const acceptanceTargetStudents = new Set()
+    const acceptanceCoveredStudents = new Set()
+    const acceptanceLoadCoverage = []
+    for (const load of acceptanceLoads) {
+      const targetStudents = targetStudentsBySubPlan.get(Number(load.sub_plan_id)) || new Set()
+      const requiredHours = Number(load.hours_per_week) * Number(load.weeks_count)
+      const coverageByStudent = new Map()
+      const rows = linkRows.filter((row) => (
+        Number(row.comp_term_id) === Number(load.comp_term_id)
+        && Number(row.class_type_id) === Number(load.class_type_id)
+      ))
+      const contributionsBySeries = new Map()
+      for (const row of rows) {
+        const seriesId = Number(row.series_id)
+        const contribution = contributionsBySeries.get(seriesId) || {
+          actualHours: Math.min(requiredHours, Math.max(0, Number(row.actual_hours) || 0)),
+          students: new Set()
+        }
+        const studentId = Number(row.student_id)
+        if (Number.isFinite(studentId) && targetStudents.has(studentId)) contribution.students.add(studentId)
+        contributionsBySeries.set(seriesId, contribution)
+      }
+      for (const contribution of contributionsBySeries.values()) {
+        for (const studentId of contribution.students) {
+          coverageByStudent.set(studentId, Math.min(requiredHours, (coverageByStudent.get(studentId) || 0) + contribution.actualHours))
+        }
+      }
+      const plannedStudentHours = requiredHours * targetStudents.size
+      const coveredStudentHours = Array.from(coverageByStudent.values()).reduce((sum, hours) => sum + hours, 0)
+      acceptancePlannedStudentHours += plannedStudentHours
+      acceptanceCoveredStudentHours += coveredStudentHours
+      for (const studentId of targetStudents) acceptanceTargetStudents.add(studentId)
+      for (const studentId of coverageByStudent.keys()) acceptanceCoveredStudents.add(studentId)
+      acceptanceLoadCoverage.push({
+        compTermId: Number(load.comp_term_id),
+        subPlanId: Number(load.sub_plan_id),
+        targetCount: targetStudents.size,
+        coveredDistinctStudents: coverageByStudent.size,
+        coveragePercent: plannedStudentHours > 0 ? Number(((coveredStudentHours / plannedStudentHours) * 100).toFixed(2)) : null,
+        seriesIds: Array.from(contributionsBySeries.keys())
+      })
+    }
+
+    const series1159 = runtime.recordsets[1]
+      .filter((row) => Number(row.series_id) === 1159)
+      .map((row) => ({
+        compTermId: Number(row.comp_term_id),
+        subPlanId: Number(row.sub_plan_id),
+        classTypeId: Number(row.class_type_id),
+        audienceId: row.audience_id == null ? null : Number(row.audience_id),
+        studentId: row.student_id == null ? null : Number(row.student_id)
+      }))
+
     const result = {
       context: { nfirm, timetableId, educPlanId, yearEnter, numTerm, academicYearStart, kurs },
       timingsMs: { loads: Number(loadsMs.toFixed(1)), runtime: Number(runtimeMs.toFixed(1)) },
@@ -97,6 +163,17 @@ async function main() {
       runtimeRecordsetCounts: runtime.recordsets.map((recordset) => recordset.length),
       eligibleUncoveredLoadCount: eligible.length,
       eligibleMultiLoadClusters: eligibleClusters,
+      acceptanceBiophysicsLecture: {
+        targetUniqueStudents: acceptanceTargetStudents.size,
+        coveredUniqueTargetStudents: acceptanceCoveredStudents.size,
+        plannedStudentHours: acceptancePlannedStudentHours,
+        coveredStudentHours: acceptanceCoveredStudentHours,
+        coveragePercent: acceptancePlannedStudentHours > 0
+          ? Number(((acceptanceCoveredStudentHours / acceptancePlannedStudentHours) * 100).toFixed(2))
+          : null,
+        loads: acceptanceLoadCoverage,
+        series1159
+      },
       audienceSample: runtime.recordsets[0].slice(0, 5),
       planLoadLinkSample: runtime.recordsets[1].slice(0, 5),
       existingSeriesSample: runtime.recordsets[3].slice(0, 5)

@@ -1,13 +1,13 @@
 'use server'
 
 import { getDbPool } from '@/lib/db'
-import { getSeriesAudienceSelections, syncSeriesAudiences } from '@/lib/audiences'
+import { getSeriesAudienceSelections, syncSeriesAudiences, syncSeriesAudiencesFromPlanLoads } from '@/lib/audiences'
 import { resolveRoomLabelById } from '@/lib/rooms'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata'
 import type { AudienceSummary } from '@/lib/audienceTypes'
 import type { CommonSeriesPlanLoadInput } from '@/lib/plan-flow-types'
 import { deleteSeriesPlanLoadLinks, upsertSeriesPlanLoadLink } from '@/lib/seriesPlanLoads'
-import { selectPlanLoadsRequiringValidation, validatePlanLoadsForScheduling } from '@/lib/plan-load-validation'
+import { selectPlanLoadsRequiringValidation, validatePlanLoadAudienceAssignments, validatePlanLoadsForScheduling } from '@/lib/plan-load-validation'
 import type { LessonRecord } from '../components/LessonsTable'
 import { ensureTeacherRefs, enrichTemplateSlotsWithResolvedRooms, syncSeriesTemplate, type SeriesTemplateSlot, type SeriesWeekParity } from '../new/actions'
 import sql from 'mssql'
@@ -903,6 +903,11 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         planLoads: planLoadsToValidate
       })
       if (planLoadsValidationError) throw new Error(planLoadsValidationError)
+      const assignmentsValidationError = await validatePlanLoadAudienceAssignments(tx, {
+        educPlanId: Number(data.series.educPlanId),
+        planLoads: planLoadsToValidate
+      })
+      if (assignmentsValidationError) throw new Error(assignmentsValidationError)
     }
 
     const metadataColumns = await getSeriesMetadataColumns()
@@ -1025,15 +1030,17 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         : null
     })
 
-    await syncSeriesAudiences(tx, {
-      seriesId: idNum,
-      audienceIds: data.series.audiences?.map((audience) => audience.id) ?? [],
-      fallbackGroups: (data.series.groups ?? []).map((groupName, index) => ({
-        facultyId: data.series.facultetId ?? 0,
-        groupId: Number(data.series.groupIds?.[index] ?? 0),
-        groupName
-      })).filter((group) => Number.isFinite(group.groupId) && group.groupId > 0 && group.groupName)
-    })
+    if (!data.series.planLoads) {
+      await syncSeriesAudiences(tx, {
+        seriesId: idNum,
+        audienceIds: data.series.audiences?.map((audience) => audience.id) ?? [],
+        fallbackGroups: (data.series.groups ?? []).map((groupName, index) => ({
+          facultyId: data.series.facultetId ?? 0,
+          groupId: Number(data.series.groupIds?.[index] ?? 0),
+          groupName
+        })).filter((group) => Number.isFinite(group.groupId) && group.groupId > 0 && group.groupName)
+      })
+    }
 
     // 2) Все занятия серии синхронизируем одним пакетным SQL-запросом.
     // Раньше на каждое занятие выполнялось до трех отдельных round-trip к SQL Server:
@@ -1084,6 +1091,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           audienceId: planLoad.audienceId
         })
       }
+      await syncSeriesAudiencesFromPlanLoads(tx, idNum)
     }
 
     for (const lesson of lessonsPayload) {
