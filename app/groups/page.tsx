@@ -11,9 +11,6 @@ import {
   type SubPlanRow
 } from '@/app/educplans/actions'
 import AppShell from '@/components/AppShell'
-import {
-  deleteAudienceAction
-} from '@/app/schedule/audiences/actions'
 import { getTimetablesByFaculty, type TimetableListItem } from '@/app/schedule/series/actions'
 import type { AudienceRegistryItem, AudienceType } from '@/lib/audienceTypes'
 import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
@@ -369,21 +366,6 @@ export default function GroupsPage() {
     setRegistryOffset(0)
   }, [course, educLevelId, formEducId, numTerm, planId, query, statusFilter, subPlanId, timetableId, typeFilter, yearEnter])
 
-  const handleDelete = async (audience: AudienceRegistryItem) => {
-    if (audience.usageCount > 0) {
-      window.alert(`Состав используется в ${audience.usageCount} сериях. Сначала откройте редактор и проверьте связи.`)
-      return
-    }
-    if (!window.confirm(`Удалить состав «${audience.name}»?`)) return
-
-    try {
-      await deleteAudienceAction(audience.id)
-      setRegistryRevision((revision) => revision + 1)
-    } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'Не удалось удалить состав')
-    }
-  }
-
   return (
     <AppShell mainClassName="px-6 py-6">
       <div className="mb-3 flex items-center justify-between gap-4">
@@ -525,7 +507,6 @@ export default function GroupsPage() {
         loading={registryLoading}
         selectedFac={selectedFaculty?.id ?? null}
         onOpen={setEditingAudienceId}
-        onDelete={(audience) => void handleDelete(audience)}
       />
       {registryTotal > 50 ? (
         <div className="mt-3 flex items-center justify-end gap-3 text-sm text-[#64748b]">

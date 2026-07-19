@@ -4,8 +4,8 @@ import { useEffect, useRef } from 'react'
 import AudienceManager from '@/app/schedule/audiences/components/AudienceManager'
 import { ResizeHandles, useWindowChrome } from '@/components/modals/windowChrome'
 
-const DEFAULT_WIDTH = 1120
-const DEFAULT_HEIGHT = 790
+const DEFAULT_WIDTH = 1050
+const DEFAULT_HEIGHT = 760
 const MIN_WIDTH = 520
 const MIN_HEIGHT = 480
 

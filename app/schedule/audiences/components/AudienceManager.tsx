@@ -4,8 +4,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import AppShell from '@/components/AppShell'
 import Alert from '@/components/Alert'
 import { ResizeHandles, useWindowChrome } from '@/components/modals/windowChrome'
-import type { AudienceGroupUsage } from './AudienceAvailableMembers'
-import AudienceEditorWorkspace from './AudienceEditorWorkspace'
 import {
   deleteAudienceAction,
   getAvailableGroupsForAudienceAction,
@@ -28,7 +26,7 @@ import type {
 
 const typeOptions: Array<{ value: AudienceType | 'all'; label: string }> = [
   { value: 'all', label: 'Все типы' },
-  { value: 'group', label: 'Группа' },
+  { value: 'group', label: 'Учебная группа' },
   { value: 'subgroup', label: 'Подгруппа' },
   { value: 'stream', label: 'Поток' },
   { value: 'virtual', label: 'Индивидуальный состав' }
@@ -47,6 +45,8 @@ type EditorState = {
   members: SourceStudentSummary[]
   partIds: number[]
 }
+
+type AudienceGroupUsage = { id: number; name: string }
 
 const emptyEditor: EditorState = {
   id: null,
@@ -314,7 +314,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   }, [participantsOpen])
 
   useEffect(() => {
-    if ((!isModal && !participantsOpen) || !facultyId) return
+    if (!participantsOpen || !facultyId) return
     if (hasPlanFlowContext) {
       let cancelled = false
       setParticipantsLoading(true)
@@ -1039,39 +1039,6 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     }
   }
 
-  if (isModal) return (
-    <AudienceEditorWorkspace
-      editor={editor}
-      detailLoading={detailLoading}
-      participantsLoading={participantsLoading}
-      saving={saving}
-      error={error}
-      message={message}
-      participantCount={displayedActualMemberCount}
-      tab={participantsTab}
-      query={participantsTab === 'groups' ? groupQuery : studentQuery}
-      groups={visibleContextGroups}
-      students={visibleContextStudents}
-      selectedGroups={selectedContextGroups}
-      selectedGroupIds={selectedContextGroupIds}
-      selectedIndividualMembers={selectedIndividualMembers}
-      selectedIndividualMemberIds={selectedIndividualMemberIds}
-      groupUsageById={groupUsageById}
-      deleteConfirmOpen={deleteConfirmOpen}
-      onEditorChange={(patch) => setEditor((current) => ({ ...current, ...patch }))}
-      onTabChange={setParticipantsTab}
-      onQueryChange={(value) => participantsTab === 'groups' ? setGroupQuery(value) : setStudentQuery(value)}
-      onToggleGroup={(group, checked) => void toggleContextGroup(group, checked)}
-      onToggleStudent={toggleMember}
-      onOpenAudience={(audienceId) => void openAudience(audienceId)}
-      onCancel={() => onCancel?.()}
-      onSave={() => void save()}
-      onDelete={() => void remove()}
-      onConfirmDelete={() => void confirmRemove()}
-      onCancelDelete={() => { if (!saving) setDeleteConfirmOpen(false) }}
-    />
-  )
-
   const content = (
     <>
         <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
@@ -1195,7 +1162,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                 Тип состава
                 <select
                   value={editor.type}
-                  onChange={(event) => setEditor((current) => ({ ...current, type: event.target.value as AudienceType, members: [], partIds: [] }))}
+                  onChange={(event) => setEditor((current) => ({ ...current, type: event.target.value as AudienceType }))}
                   className="mt-1 w-full cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-sm font-normal"
                 >
                   {editableTypeOptions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
@@ -1525,5 +1492,6 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     </>
   )
 
+  if (isModal) return <div className="h-full min-h-0 [&>div:first-child]:hidden [&_[data-audience-active-field]]:hidden [&_[data-audience-editor-title]]:hidden [&_[data-audience-expected-field]]:hidden [&_[data-audience-name-field]]:hidden">{content}</div>
   return <AppShell mainClassName="px-4 py-8">{content}</AppShell>
 }
