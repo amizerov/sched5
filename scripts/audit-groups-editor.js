@@ -54,9 +54,48 @@ async function main() {
       WHERE gs.NFirm = @nfirm
       GROUP BY pye.Year_Enter, pye.FK_Plan
       ORDER BY pye.Year_Enter DESC, pye.FK_Plan;
+
+      WITH latest_status AS (
+        SELECT s.FK_Entrant, s.FK_Status_Type,
+          ROW_NUMBER() OVER (PARTITION BY s.FK_Entrant ORDER BY s.Status_Date DESC, s.PrK_Status DESC) AS rn
+        FROM dbo.Status s
+        WHERE s.NFirm = @nfirm
+      )
+      SELECT TOP (20)
+        esp.FK_Sub_Plan AS subplan_id,
+        sp.Sub_Plan_Name AS subplan_name,
+        COUNT(DISTINCT esp.FK_Entrant) AS eligible_individual_students
+      FROM dbo.Entrant_Subplan esp
+      JOIN latest_status ls ON ls.FK_Entrant = esp.FK_Entrant AND ls.rn = 1 AND ls.FK_Status_Type IN (1,2,3,4,5,9)
+      JOIN dbo.Sub_Plan sp ON sp.PrK_Sub_Plan = esp.FK_Sub_Plan AND sp.NFirm = esp.NFirm
+      WHERE esp.NFirm = @nfirm
+      GROUP BY esp.FK_Sub_Plan, sp.Sub_Plan_Name
+      ORDER BY eligible_individual_students DESC, subplan_id;
+
+      SELECT TOP (20)
+        a.id,
+        a.[Name],
+        a.AudienceType,
+        a.timetable_id,
+        COUNT(DISTINCT am.student_id) AS member_count,
+        COUNT(DISTINCT xsa.series_id) AS usage_count
+      FROM msu_sched.dbo.Audience a
+      LEFT JOIN msu_sched.dbo.AudienceMember am ON am.audience_id = a.id
+      LEFT JOIN msu_sched.dbo.x_Series_Audience xsa ON xsa.audience_id = a.id
+      WHERE a.faculty_id = @nfirm
+      GROUP BY a.id, a.[Name], a.AudienceType, a.timetable_id
+      ORDER BY usage_count DESC, member_count DESC, a.id;
     `)
 
-    console.log(JSON.stringify({ nfirm, timetables: result.recordsets[0], totals: result.recordsets[1], byType: result.recordsets[2], sourceGroups: result.recordsets[3] }, null, 2))
+    console.log(JSON.stringify({
+      nfirm,
+      timetables: result.recordsets[0],
+      totals: result.recordsets[1],
+      byType: result.recordsets[2],
+      sourceGroups: result.recordsets[3],
+      individualStudentsBySubplan: result.recordsets[4],
+      registrySamples: result.recordsets[5]
+    }, null, 2))
   } finally {
     await pool.close()
   }

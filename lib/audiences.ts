@@ -1624,8 +1624,8 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
   if (type === 'subgroup' && (normalizedBaseGroupId == null || memberIds.length === 0)) {
     throw new Error('Для подгруппы нужно выбрать базовую академическую группу и хотя бы одного студента')
   }
-  if (type === 'stream' && partAudienceIds.length === 0 && expectedCount == null) {
-    throw new Error('Для потока добавьте дочерний состав или укажите ожидаемую численность')
+  if (type === 'stream' && partAudienceIds.length === 0 && memberIds.length === 0 && expectedCount == null) {
+    throw new Error('Для потока добавьте группы, студентов, дочерний состав или укажите ожидаемую численность')
   }
   if (type === 'virtual' && normalizedAudienceId == null && !input.allowEmpty && memberIds.length === 0 && partAudienceIds.length === 0 && expectedCount == null) {
     throw new Error('Для произвольного состава добавьте студентов, дочерний состав или ожидаемую численность')

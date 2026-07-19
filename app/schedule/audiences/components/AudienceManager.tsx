@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import AppShell from '@/components/AppShell'
 import Alert from '@/components/Alert'
 import { ResizeHandles, useWindowChrome } from '@/components/modals/windowChrome'
+import type { AudienceGroupUsage } from './AudienceAvailableMembers'
+import AudienceEditorWorkspace from './AudienceEditorWorkspace'
 import {
   deleteAudienceAction,
   getAvailableGroupsForAudienceAction,
@@ -237,7 +239,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   const [participantsTab, setParticipantsTab] = useState<'groups' | 'students'>('groups')
   const [contextGroups, setContextGroups] = useState<SourceGroupSummary[]>([])
   const [contextStudents, setContextStudents] = useState<SourceStudentSummary[]>([])
-  const [groupUsageById, setGroupUsageById] = useState<Record<number, string[]>>({})
+  const [groupUsageById, setGroupUsageById] = useState<Record<number, AudienceGroupUsage[]>>({})
   const [participantsLoading, setParticipantsLoading] = useState(false)
   const [participantsNameSort, setParticipantsNameSort] = useState<'asc' | 'desc'>('asc')
   const [participantsSelectionSort, setParticipantsSelectionSort] = useState<'none' | 'selected-first' | 'unselected-first'>('none')
@@ -312,7 +314,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   }, [participantsOpen])
 
   useEffect(() => {
-    if (!participantsOpen || !facultyId) return
+    if ((!isModal && !participantsOpen) || !facultyId) return
     if (hasPlanFlowContext) {
       let cancelled = false
       setParticipantsLoading(true)
@@ -374,22 +376,31 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       yearEnter: loadedDetail?.yearEnter ?? createContext?.yearEnter ?? null,
       numTerm: loadedDetail?.numTerm ?? createContext?.numTerm ?? null
     }
-    if (!context.subPlanId || (participantsTab === 'groups' && (!context.planId || !context.yearEnter))) {
-      if (participantsTab === 'groups') setContextGroups([])
-      else setContextStudents([])
+    if (participantsTab === 'students' && !context.subPlanId) {
+      setContextStudents([])
       return
     }
 
     let cancelled = false
     setParticipantsLoading(true)
+    const availableGroupsRequest = context.planId && context.subPlanId && context.yearEnter
+      ? getAvailableGroupsForAudienceAction({
+          facultyId,
+          planId: Number(context.planId),
+          subPlanId: Number(context.subPlanId),
+          yearEnter: Number(context.yearEnter)
+        })
+      : searchAudienceSourceGroupsAction({
+          facultyId,
+          planId: context.planId,
+          subPlanId: context.subPlanId,
+          yearEnter: context.yearEnter,
+          query: null,
+          limit: 100
+        })
     const request = participantsTab === 'groups'
       ? Promise.all([
-          getAvailableGroupsForAudienceAction({
-            facultyId,
-            planId: Number(context.planId),
-            subPlanId: Number(context.subPlanId),
-            yearEnter: Number(context.yearEnter)
-          }),
+          availableGroupsRequest,
           listCompatibleAudiencesForSeriesAction({
             facultyId,
             timetableId: loadedDetail?.timetableId ?? createContext?.timetableId ?? null,
@@ -402,7 +413,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         ]).then(([items, audiences]) => {
           if (cancelled) return
           setContextGroups(items)
-          const usageByGroupId = new Map<number, Set<string>>()
+          const usageByGroupId = new Map<number, Map<number, AudienceGroupUsage>>()
           for (const audience of audiences) {
             if (audience.id === loadedDetail?.id) continue
             const groupIds = new Set<number>()
@@ -414,13 +425,16 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
               if (Number.isFinite(groupId) && groupId > 0) groupIds.add(groupId)
             }
             for (const groupId of groupIds) {
-              const names = usageByGroupId.get(groupId) ?? new Set<string>()
-              names.add(audience.name)
-              usageByGroupId.set(groupId, names)
+              const usages = usageByGroupId.get(groupId) ?? new Map<number, AudienceGroupUsage>()
+              usages.set(audience.id, { id: audience.id, name: audience.name })
+              usageByGroupId.set(groupId, usages)
             }
           }
           setGroupUsageById(Object.fromEntries(
-            Array.from(usageByGroupId, ([groupId, names]) => [groupId, Array.from(names).sort((left, right) => left.localeCompare(right, 'ru'))])
+            Array.from(usageByGroupId, ([groupId, usages]) => [
+              groupId,
+              Array.from(usages.values()).sort((left, right) => left.name.localeCompare(right.name, 'ru'))
+            ])
           ))
           if (loadedDetail && participantsGroupsInitializedForAudienceRef.current !== loadedDetail.id) {
             const selectedGroups = selectedGroupStateFromDetail(loadedDetail, items)
@@ -443,7 +457,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       else setContextStudents([])
     }).finally(() => { if (!cancelled) setParticipantsLoading(false) })
     return () => { cancelled = true }
-  }, [createContext?.educPlanId, createContext?.numTerm, createContext?.subPlanId, createContext?.timetableId, createContext?.yearEnter, facultyId, flowGroupsKey, hasPlanFlowContext, loadedDetail?.educPlanId, loadedDetail?.numTerm, loadedDetail?.subPlanId, loadedDetail?.timetableId, loadedDetail?.yearEnter, participantsOpen, participantsTab])
+  }, [createContext?.educPlanId, createContext?.numTerm, createContext?.subPlanId, createContext?.timetableId, createContext?.yearEnter, facultyId, flowGroupsKey, hasPlanFlowContext, isModal, loadedDetail?.educPlanId, loadedDetail?.numTerm, loadedDetail?.subPlanId, loadedDetail?.timetableId, loadedDetail?.yearEnter, participantsOpen, participantsTab])
   const [saving, setSaving] = useState(false)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [message, setMessage] = useState('')
@@ -575,14 +589,22 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     }
     return editor.members.length
   }, [allItems, editor.baseGroup?.studentCount, editor.members.length, editor.partIds, editor.type, sourceGroupStudents.length])
-  const displayedActualMemberCount = editor.type === 'virtual' || editor.type === 'subgroup'
-    ? editor.members.length
-    : Math.max(actualMemberCount, editor.members.length)
+  const displayedActualMemberCount = editor.type === 'stream' && editor.partIds.length > 0
+    ? totalCount
+    : editor.members.length
   const selectedIndividualMemberIds = useMemo(() => new Set(
     editor.members
       .filter((member) => member.memberSource === 'individual' || member.memberSource === 'group_and_individual')
       .map((member) => memberKey(member))
   ), [editor.members])
+  const selectedContextGroups = useMemo(
+    () => contextGroups.filter((group) => selectedContextGroupIds.has(group.groupId)),
+    [contextGroups, selectedContextGroupIds]
+  )
+  const selectedIndividualMembers = useMemo(
+    () => editor.members.filter((member) => member.memberSource === 'individual' || member.memberSource === 'group_and_individual'),
+    [editor.members]
+  )
   const individuallySelectedMemberCount = selectedIndividualMemberIds.size
   const selectedGroupsCount = selectedContextGroupIds.size
   const participantsSummary = selectedGroupsCount > 0
@@ -627,6 +649,37 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     ? visibleParticipantIds.filter((id) => selectedContextGroupIds.has(id)).length
     : visibleParticipantIds.filter((id) => selectedIndividualMemberIds.has(id)).length
   const allVisibleParticipantsSelected = visibleParticipantIds.length > 0 && selectedVisibleParticipantCount === visibleParticipantIds.length
+
+  useEffect(() => {
+    if (!isModal || editor.id != null) return
+    const groupCount = selectedContextGroupIds.size
+    const individualCount = selectedIndividualMemberIds.size
+    const individualGroupIds = new Set(selectedIndividualMembers.map((member) => member.groupId).filter((groupId) => groupId > 0))
+    const subgroupBase = groupCount === 0 && individualCount > 0 && individualGroupIds.size === 1
+      ? contextGroups.find((group) => group.groupId === Array.from(individualGroupIds)[0]) ?? null
+      : null
+    const inferredType: AudienceType = groupCount > 0 && individualCount > 0
+      ? 'virtual'
+      : groupCount > 1
+        ? 'stream'
+        : groupCount === 1
+          ? 'group'
+          : subgroupBase
+            ? 'subgroup'
+            : individualCount > 0
+              ? 'virtual'
+              : 'group'
+    const inferredBaseGroup = inferredType === 'group'
+      ? selectedContextGroups[0] ?? null
+      : inferredType === 'subgroup'
+        ? subgroupBase
+        : null
+    setEditor((current) => (
+      current.type === inferredType && current.baseGroup?.groupId === inferredBaseGroup?.groupId
+        ? current
+        : { ...current, type: inferredType, baseGroup: inferredBaseGroup }
+    ))
+  }, [contextGroups, editor.id, isModal, selectedContextGroupIds, selectedContextGroups, selectedIndividualMemberIds, selectedIndividualMembers])
 
   useEffect(() => {
     if (!participantsSelectAllRef.current) return
@@ -765,7 +818,12 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         return next
       })
       setEditor((current) => {
-        if (checked) return { ...current, members: uniqueMembers([...current.members, ...students]) }
+        if (checked) return {
+          ...current,
+          name: current.name.trim() ? current.name : group.groupName,
+          baseGroup: current.baseGroup ?? group,
+          members: uniqueMembers([...current.members, ...students])
+        }
         const retainedByOtherGroup = new Set(
           Object.entries(contextGroupMemberIds)
             .filter(([groupId]) => Number(groupId) !== group.groupId && selectedContextGroupIds.has(Number(groupId)))
@@ -774,6 +832,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         const removedIds = new Set(assignedStudentIds.filter((studentId) => !retainedByOtherGroup.has(studentId)))
         return {
           ...current,
+          baseGroup: current.baseGroup?.groupId === group.groupId ? null : current.baseGroup,
           members: current.members.flatMap((member) => {
             if (!removedIds.has(memberKey(member))) return [member]
             if (member.memberSource === 'group_and_individual') return [{ ...member, memberSource: 'individual' as const }]
@@ -979,6 +1038,39 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       setSaving(false)
     }
   }
+
+  if (isModal) return (
+    <AudienceEditorWorkspace
+      editor={editor}
+      detailLoading={detailLoading}
+      participantsLoading={participantsLoading}
+      saving={saving}
+      error={error}
+      message={message}
+      participantCount={displayedActualMemberCount}
+      tab={participantsTab}
+      query={participantsTab === 'groups' ? groupQuery : studentQuery}
+      groups={visibleContextGroups}
+      students={visibleContextStudents}
+      selectedGroups={selectedContextGroups}
+      selectedGroupIds={selectedContextGroupIds}
+      selectedIndividualMembers={selectedIndividualMembers}
+      selectedIndividualMemberIds={selectedIndividualMemberIds}
+      groupUsageById={groupUsageById}
+      deleteConfirmOpen={deleteConfirmOpen}
+      onEditorChange={(patch) => setEditor((current) => ({ ...current, ...patch }))}
+      onTabChange={setParticipantsTab}
+      onQueryChange={(value) => participantsTab === 'groups' ? setGroupQuery(value) : setStudentQuery(value)}
+      onToggleGroup={(group, checked) => void toggleContextGroup(group, checked)}
+      onToggleStudent={toggleMember}
+      onOpenAudience={(audienceId) => void openAudience(audienceId)}
+      onCancel={() => onCancel?.()}
+      onSave={() => void save()}
+      onDelete={() => void remove()}
+      onConfirmDelete={() => void confirmRemove()}
+      onCancelDelete={() => { if (!saving) setDeleteConfirmOpen(false) }}
+    />
+  )
 
   const content = (
     <>
@@ -1244,8 +1336,8 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                                     <span className="block truncate font-semibold text-[#0b2b50]">{group.groupName}</span>
                                     <span className="block truncate text-xs text-[#64748b]">{group.studentCount ?? 0} студентов{group.specializationName ? ` · ${group.specializationName}` : ''}</span>
                                     {usedInAudiences.length > 0 ? (
-                                      <span className="mt-0.5 block truncate text-xs font-medium text-[#a16207]" title={`Уже используется: ${usedInAudiences.join(', ')}`}>
-                                        Уже используется: {usedInAudiences.join(', ')}
+                                      <span className="mt-0.5 block truncate text-xs font-medium text-[#a16207]" title={`Уже используется: ${usedInAudiences.map((item) => item.name).join(', ')}`}>
+                                        Уже используется: {usedInAudiences.map((item) => item.name).join(', ')}
                                       </span>
                                     ) : null}
                                   </label>
@@ -1433,6 +1525,5 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     </>
   )
 
-  if (isModal) return <div className="h-full min-h-0 [&>div:first-child]:hidden [&_[data-audience-active-field]]:hidden [&_[data-audience-editor-title]]:hidden [&_[data-audience-expected-field]]:hidden [&_[data-audience-name-field]]:hidden [&_[data-audience-type-field]]:hidden">{content}</div>
   return <AppShell mainClassName="px-4 py-8">{content}</AppShell>
 }

@@ -12,16 +12,15 @@ import {
 } from '@/app/educplans/actions'
 import AppShell from '@/components/AppShell'
 import {
-  createAudienceFromSourceGroupsAction,
-  deleteAudienceAction,
-  searchAudienceSourceGroupsAction
+  deleteAudienceAction
 } from '@/app/schedule/audiences/actions'
 import { getTimetablesByFaculty, type TimetableListItem } from '@/app/schedule/series/actions'
-import type { AudienceRegistryItem, AudienceType, SourceGroupSummary } from '@/lib/audienceTypes'
+import type { AudienceRegistryItem, AudienceType } from '@/lib/audienceTypes'
 import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
 import { listAudienceRegistryAction } from './actions'
 import TableGroups from './TableGroups'
 import AudienceEditorModal from './components/AudienceEditorModal'
+import AudienceRegistryFilters from './components/AudienceRegistryFilters'
 
 const CONTEXT_STORAGE_KEY = 'sched5.groups.editorContext.v1'
 
@@ -104,9 +103,6 @@ export default function GroupsPage() {
   const [createOpen, setCreateOpen] = useState(false)
   const [editingAudienceId, setEditingAudienceId] = useState<number | null>(null)
   const [registryRevision, setRegistryRevision] = useState(0)
-  const [sourceGroups, setSourceGroups] = useState<SourceGroupSummary[]>([])
-  const [sourceGroupsLoading, setSourceGroupsLoading] = useState(false)
-  const [connectingGroupId, setConnectingGroupId] = useState<number | null>(null)
 
   const numTerm = (course - 1) * 2 + semester
   const yearEnter = academicYearStart - course + 1
@@ -373,37 +369,6 @@ export default function GroupsPage() {
     setRegistryOffset(0)
   }, [course, educLevelId, formEducId, numTerm, planId, query, statusFilter, subPlanId, timetableId, typeFilter, yearEnter])
 
-  useEffect(() => {
-    const showSourceGroups = typeof timetableId === 'number'
-      && (typeFilter === 'all' || typeFilter === 'group')
-      && (statusFilter === 'all' || statusFilter === 'unused')
-    if (!showSourceGroups || !selectedFaculty?.id) {
-      setSourceGroups([])
-      return
-    }
-
-    let cancelled = false
-    const timeoutId = window.setTimeout(() => {
-      setSourceGroupsLoading(true)
-      searchAudienceSourceGroupsAction({
-        facultyId: selectedFaculty.id,
-        query: query.trim() || null,
-        limit: 300,
-        planId,
-        subPlanId: selectedSubPlan?.subPlanNumber === '0' ? null : subPlanId,
-        yearEnter
-      })
-        .then((result) => { if (!cancelled) setSourceGroups(result) })
-        .catch(() => { if (!cancelled) setSourceGroups([]) })
-        .finally(() => { if (!cancelled) setSourceGroupsLoading(false) })
-    }, 250)
-
-    return () => {
-      cancelled = true
-      window.clearTimeout(timeoutId)
-    }
-  }, [planId, query, registryRevision, selectedFaculty?.id, selectedSubPlan?.subPlanNumber, statusFilter, subPlanId, timetableId, typeFilter, yearEnter])
-
   const handleDelete = async (audience: AudienceRegistryItem) => {
     if (audience.usageCount > 0) {
       window.alert(`Состав используется в ${audience.usageCount} сериях. Сначала откройте редактор и проверьте связи.`)
@@ -419,42 +384,25 @@ export default function GroupsPage() {
     }
   }
 
-  const linkedAudienceBySourceGroupId = useMemo(() => {
-    const result = new Map<number, AudienceRegistryItem>()
-    for (const audience of registry) {
-      const groupId = audience.sourceGroupId ?? audience.baseGroupId
-      if (groupId && !result.has(groupId)) result.set(groupId, audience)
-    }
-    return result
-  }, [registry])
-
-  const connectSourceGroup = async (group: SourceGroupSummary) => {
-    if (!selectedFaculty?.id || typeof timetableId !== 'number') return
-
-    setConnectingGroupId(group.groupId)
-    try {
-      const saved = await createAudienceFromSourceGroupsAction({
-        facultyId: selectedFaculty.id,
-        timetableId,
-        scopeType: 'timetable',
-        planId: planId ?? group.planId,
-        subPlanId: subPlanId ?? group.subPlanId,
-        yearEnter: group.yearEnter ?? yearEnter,
-        numTerm,
-        groups: [{ groupId: group.groupId, groupName: group.groupName, studentCount: group.studentCount }]
-      })
-      setRegistryRevision((revision) => revision + 1)
-      setEditingAudienceId(saved.id)
-    } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'Не удалось подключить группу к расписанию')
-    } finally {
-      setConnectingGroupId(null)
-    }
-  }
-
   return (
     <AppShell mainClassName="px-6 py-6">
-      <section className="mb-4 rounded-lg border border-[var(--app-border)] bg-white/92 p-4 shadow-[var(--app-shadow-lg)]">
+      <div className="mb-3 flex items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-[#0b2b50]">Составы слушателей</h1>
+          <p className="mt-0.5 text-sm text-[#667a96]">Реестр учебных групп, подгрупп, потоков и индивидуальных составов</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setCreateOpen(true)}
+          disabled={!selectedFaculty?.id || typeof timetableId !== 'number'}
+          title={typeof timetableId !== 'number' ? 'Сначала выберите расписание' : undefined}
+          className="inline-flex h-10 shrink-0 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-5 text-sm font-semibold text-white shadow-sm hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          + Новый состав
+        </button>
+      </div>
+
+      <section className="mb-3 rounded-lg border border-[var(--app-border)] bg-white/92 p-3 shadow-sm">
         <label className="mb-3 block text-xs font-bold uppercase tracking-wide text-[#667a96]">
           Расписание
           <select
@@ -556,50 +504,14 @@ export default function GroupsPage() {
         </div>
       </section>
 
-      <div className="mb-3 flex flex-wrap items-center gap-2" role="group" aria-label="Фильтры составов">
-        {([['all', 'Все типы'], ['group', 'Учебные группы'], ['subgroup', 'Подгруппы'], ['stream', 'Потоки'], ['virtual', 'Индив.']] as const).map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            onClick={() => setTypeFilter(value)}
-            className={`h-9 cursor-pointer rounded-md border px-3 text-sm font-semibold transition ${typeFilter === value ? 'border-[#3b7fb3] bg-[#e7f1fb] text-[#2f6f9f]' : 'border-[#dbe4ee] bg-white text-[#64748b] hover:bg-[#f8fafc]'}`}
-          >
-            {label}
-          </button>
-        ))}
-        <span className="mx-1 h-6 w-px bg-[#dbe4ee]" aria-hidden />
-        {([
-          ['all', 'Все'],
-          ['used', 'Используемые'],
-          ['unused', 'Неиспользуемые'],
-          ['empty', 'Пустые']
-        ] as const).map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            onClick={() => setStatusFilter(value)}
-            className={`h-9 cursor-pointer rounded-md border px-4 text-sm font-semibold transition ${statusFilter === value ? 'border-[#3b7fb3] bg-[#e7f1fb] text-[#2f6f9f]' : 'border-[#dbe4ee] bg-white text-[#64748b] hover:bg-[#f8fafc]'}`}
-          >
-            {label}
-          </button>
-        ))}
-        <input
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Поиск по названию"
-          aria-label="Поиск по названию состава"
-          className="ml-auto h-9 min-w-[220px] flex-1 rounded-md border border-[#dbe4ee] bg-white px-3 text-sm text-[#0b2b50] outline-none focus:border-[#3b7fb3] focus:ring-2 focus:ring-[#3b7fb3]/20 sm:max-w-sm"
-        />
-        <button
-          type="button"
-          onClick={() => setCreateOpen(true)}
-          disabled={!selectedFaculty?.id || typeof timetableId !== 'number'}
-          title={typeof timetableId !== 'number' ? 'Сначала выберите расписание' : undefined}
-          className="inline-flex h-9 shrink-0 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-5 text-sm font-semibold text-white shadow-sm hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          Создать состав
-        </button>
-      </div>
+      <AudienceRegistryFilters
+        query={query}
+        type={typeFilter}
+        status={statusFilter}
+        onQueryChange={setQuery}
+        onTypeChange={setTypeFilter}
+        onStatusChange={setStatusFilter}
+      />
 
       {registryError ? (
         <div className="mb-3 flex items-center justify-between gap-3 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -607,50 +519,11 @@ export default function GroupsPage() {
           <button type="button" onClick={() => setRegistryRevision((revision) => revision + 1)} className="cursor-pointer rounded border border-red-300 bg-white px-3 py-1 font-semibold">Повторить</button>
         </div>
       ) : null}
-      {(sourceGroupsLoading || sourceGroups.length > 0) ? (
-        <section className="mb-3 overflow-hidden rounded-lg border border-[var(--app-border)] bg-white/92 shadow-[var(--app-shadow-lg)]">
-          <div className="flex items-center justify-between border-b border-[#e8edf3] px-5 py-3">
-            <div>
-              <h3 className="text-lg font-bold text-[#0b2b50]">Учебные группы из АИС Студент</h3>
-              <p className="mt-0.5 text-xs text-[#667a96]">Подключение создаёт состав этого расписания и копирует актуальных студентов группы.</p>
-            </div>
-            <span className="rounded-full bg-[#e7f1fb] px-3 py-1 text-sm font-bold text-[#2f6f9f]">{sourceGroups.length}</span>
-          </div>
-          {sourceGroupsLoading ? <div className="py-8 text-center text-sm text-[#667a96]">Загрузка учебных групп...</div> : (
-            <div className="max-h-64 divide-y divide-[#edf0f4] overflow-auto">
-              {sourceGroups.map((group) => {
-                const linkedAudience = linkedAudienceBySourceGroupId.get(group.groupId)
-                return (
-                  <div key={group.groupId} className="flex items-center justify-between gap-4 px-5 py-3 hover:bg-[var(--app-accent-hover)]">
-                    <div className="min-w-0">
-                      <div className="truncate font-bold text-[#0b2b50]">{group.groupName}</div>
-                      <div className="mt-0.5 truncate text-xs text-[#667a96]">
-                        {group.studentCount ?? 0} студентов · {group.planName ?? `План ID ${group.planId ?? '—'}`} · {group.subPlanName ?? `Подплан ID ${group.subPlanId ?? '—'}`}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={connectingGroupId === group.groupId}
-                      onClick={() => linkedAudience ? setEditingAudienceId(linkedAudience.id) : void connectSourceGroup(group)}
-                      className="h-9 shrink-0 cursor-pointer rounded-md border border-[#3b7fb3] bg-white px-4 text-sm font-semibold text-[#2f6f9f] hover:bg-[#eaf3fb] disabled:cursor-wait disabled:opacity-60"
-                    >
-                      {connectingGroupId === group.groupId ? 'Подключение...' : linkedAudience ? 'Открыть состав' : 'Подключить'}
-                    </button>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </section>
-      ) : null}
       <TableGroups
         groups={registry}
         totalCount={registryTotal}
         loading={registryLoading}
         selectedFac={selectedFaculty?.id ?? null}
-        planName={selectedPlan?.planName ?? null}
-        subPlanName={selectedSubPlan?.subPlanName ?? null}
-        timetableName={selectedTimetable?.name ?? null}
         onOpen={setEditingAudienceId}
         onDelete={(audience) => void handleDelete(audience)}
       />

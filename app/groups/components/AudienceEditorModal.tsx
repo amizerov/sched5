@@ -4,8 +4,8 @@ import { useEffect, useRef } from 'react'
 import AudienceManager from '@/app/schedule/audiences/components/AudienceManager'
 import { ResizeHandles, useWindowChrome } from '@/components/modals/windowChrome'
 
-const DEFAULT_WIDTH = 1050
-const DEFAULT_HEIGHT = 760
+const DEFAULT_WIDTH = 1120
+const DEFAULT_HEIGHT = 790
 const MIN_WIDTH = 520
 const MIN_HEIGHT = 480
 
@@ -74,7 +74,7 @@ export default function AudienceEditorModal({ open, mode = 'edit', audienceId, d
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label="Редактирование состава"
+        aria-label="Редактор состава"
         className="absolute flex flex-col overflow-hidden rounded-lg border border-[#dbe4ee] bg-white shadow-2xl"
         style={windowStyle}
       >
@@ -82,7 +82,10 @@ export default function AudienceEditorModal({ open, mode = 'edit', audienceId, d
           className="flex shrink-0 select-none items-center justify-between border-b border-[#e2e8f0] bg-[#fffdf2] px-5 py-3"
           onMouseDown={handleHeaderMouseDown}
         >
-          <h2 className="text-lg font-bold text-[#0b2b50]">{mode === 'create' ? 'Новый состав слушателей' : 'Редактирование состава'}</h2>
+          <div>
+            <h2 className="text-lg font-bold text-[#0b2b50]">Редактор состава</h2>
+            <p className="text-xs text-[#64748b]">{mode === 'create' ? 'Новый состав слушателей' : 'Редактирование сохранённого состава'}</p>
+          </div>
           <button type="button" onClick={onClose} aria-label="Закрыть" className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-xl text-[#64748b] hover:bg-white">×</button>
         </header>
         <div className="min-h-0 flex-1 overflow-hidden p-4">

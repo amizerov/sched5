@@ -8,22 +8,12 @@ type TableGroupsProps = {
   totalCount: number
   loading: boolean
   selectedFac: number | null
-  planName?: string | null
-  subPlanName?: string | null
-  timetableName?: string | null
   onOpen: (audienceId: number) => void
   onDelete: (audience: AudienceRegistryItem) => void
 }
 
 function audienceStudentCount(audience: AudienceRegistryItem): number {
   return Math.max(0, Number(audience.actualMemberCount ?? 0) || 0)
-}
-
-function formatUpdatedAt(value: string | null): string | null {
-  if (!value) return null
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return null
-  return new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(date)
 }
 
 function audienceTypeLabel(type: AudienceRegistryItem['type']): string {
@@ -33,7 +23,7 @@ function audienceTypeLabel(type: AudienceRegistryItem['type']): string {
   return 'Индивидуальный состав'
 }
 
-export default function TableGroups({ groups, totalCount, loading, selectedFac, planName, subPlanName, timetableName, onOpen, onDelete }: TableGroupsProps) {
+export default function TableGroups({ groups, totalCount, loading, selectedFac, onOpen, onDelete }: TableGroupsProps) {
   const [menuId, setMenuId] = useState<number | null>(null)
 
   if (loading) {
@@ -62,85 +52,76 @@ export default function TableGroups({ groups, totalCount, loading, selectedFac, 
           <p className="mt-2 text-sm text-[#667a96]">Измените фильтры или создайте новый состав.</p>
         </div>
       ) : (
-        <div className="max-h-[calc(100vh-410px)] divide-y divide-[#edf0f4] overflow-auto">
-          {groups.map((audience) => {
-            const count = audienceStudentCount(audience)
-            const updatedAt = formatUpdatedAt(audience.updatedAt)
-            const rowPlanName = audience.educPlanId && planName ? planName : audience.educPlanId ? `План ID ${audience.educPlanId}` : 'без плана'
-            const rowSubPlanName = audience.subPlanId && subPlanName ? subPlanName : audience.subPlanId ? `Подплан ID ${audience.subPlanId}` : 'без подплана'
-            const rowTimetableName = audience.timetableId && timetableName ? timetableName : audience.timetableId ? `Расписание ID ${audience.timetableId}` : 'без расписания'
-            const course = audience.courseNo ?? (audience.numTerm ? Math.ceil(audience.numTerm / 2) : null)
-
-            return (
-              <div
-                key={audience.id}
-                role="link"
-                tabIndex={0}
-                onClick={() => onOpen(audience.id)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault()
-                    onOpen(audience.id)
-                  }
-                }}
-                className="group relative cursor-pointer px-5 py-4 outline-none transition hover:bg-[var(--app-accent-hover)] focus-visible:bg-[var(--app-accent-hover)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#3b7fb3]"
-              >
-                <div className="flex items-start justify-between gap-5 pr-10">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="truncate text-base font-bold text-[#0b2b50]">{audience.name}</span>
-                      <span className="rounded-full bg-[#e7f1fb] px-2 py-0.5 text-xs font-semibold text-[#2f6f9f]">{audienceTypeLabel(audience.type)}</span>
-                      {!audience.timetableId ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">Требуется расписание</span> : null}
-                      {!audience.isActive ? <span className="rounded-full bg-[#f1f5f9] px-2 py-0.5 text-xs font-semibold text-[#64748b]">Архивный</span> : null}
-                      {count === 0 ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">Пустой состав</span> : null}
-                    </div>
-                    <div className="mt-1 text-sm text-[#64748b]">
-                      {rowTimetableName} · {rowPlanName} · {rowSubPlanName}
-                      {course ? ` · ${course} курс` : ''}{audience.numTerm ? ` · семестр ${audience.numTerm}` : ''}
-                    </div>
-                    <div className="mt-1 text-xs text-[#667a96]">
-                      {audience.usageCount > 0 ? `Используется в ${audience.usageCount} сериях` : 'Не используется в сериях'}
-                      {updatedAt ? ` · Изменён ${updatedAt}` : ''}
-                    </div>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <div className="text-lg font-bold text-[#0b2b50]">{count}</div>
-                    <div className="text-xs text-[#667a96]">участников</div>
-                    {count === 0 && (audience.expectedCount ?? 0) > 0 ? (
-                      <div className="mt-1 whitespace-nowrap text-xs text-amber-700">плановая численность: {audience.expectedCount}</div>
-                    ) : null}
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  aria-label={`Дополнительные действия: ${audience.name}`}
-                  aria-expanded={menuId === audience.id}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    setMenuId((current) => current === audience.id ? null : audience.id)
-                  }}
-                  className="absolute right-3 top-3 flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-xl font-bold text-[#64748b] hover:bg-white hover:text-[#0b2b50]"
-                >
-                  ⋯
-                </button>
-                {menuId === audience.id ? (
-                  <div className="absolute right-3 top-12 z-20 w-44 overflow-hidden rounded-md border border-[#dbe4ee] bg-white py-1 text-sm shadow-lg" onClick={(event) => event.stopPropagation()}>
-                    <button type="button" onClick={() => onOpen(audience.id)} className="block w-full cursor-pointer px-3 py-2 text-left hover:bg-[#f8fafc]">Редактировать</button>
-                    <button
-                      type="button"
-                      onClick={() => { setMenuId(null); onDelete(audience) }}
-                      disabled={audience.usageCount > 0}
-                      title={audience.usageCount > 0 ? `Используется в ${audience.usageCount} сериях` : undefined}
-                      className="block w-full cursor-pointer px-3 py-2 text-left text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:text-[#94a3b8] disabled:hover:bg-white"
-                    >
-                      Удалить
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-            )
-          })}
+        <div className="max-h-[calc(100vh-380px)] overflow-auto">
+          <table className="w-full min-w-[760px] border-collapse text-sm">
+            <thead className="sticky top-0 z-10 bg-[#f8fafc] text-left text-xs font-bold uppercase tracking-wide text-[#667a96] shadow-[0_1px_0_#e2e8f0]">
+              <tr>
+                <th className="px-5 py-2.5">Название</th>
+                <th className="w-40 px-4 py-2.5">Тип</th>
+                <th className="px-4 py-2.5">Источник</th>
+                <th className="w-28 px-4 py-2.5 text-right">Участников</th>
+                <th className="w-32 px-4 py-2.5">Использование</th>
+                <th className="w-16 px-3 py-2.5 text-center">Действия</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#edf0f4]">
+              {groups.map((audience) => {
+                const count = audienceStudentCount(audience)
+                const source = audience.sourceGroupName || audience.groups.map((group) => group.groupName).join(', ') || 'Ручной состав'
+                return (
+                  <tr
+                    key={audience.id}
+                    tabIndex={0}
+                    onClick={() => onOpen(audience.id)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault()
+                        onOpen(audience.id)
+                      }
+                    }}
+                    className="cursor-pointer outline-none hover:bg-[var(--app-accent-hover)] focus-visible:bg-[var(--app-accent-hover)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#3b7fb3]"
+                  >
+                    <td className="px-5 py-3">
+                      <div className="font-semibold text-[#0b2b50]">{audience.name}</div>
+                      <div className="mt-1 flex flex-wrap gap-1.5">
+                        {!audience.timetableId ? <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800">Без расписания</span> : null}
+                        {!audience.isActive ? <span className="rounded bg-[#f1f5f9] px-1.5 py-0.5 text-[11px] font-semibold text-[#64748b]">Архивный</span> : null}
+                        {count === 0 ? <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800">Пустой</span> : null}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-[#334155]">{audienceTypeLabel(audience.type)}</td>
+                    <td className="max-w-xs truncate px-4 py-3 text-[#64748b]" title={source}>{source}</td>
+                    <td className="px-4 py-3 text-right font-semibold text-[#0b2b50]">{count}</td>
+                    <td className="px-4 py-3 text-[#64748b]">{audience.usageCount > 0 ? `${audience.usageCount} серий` : 'Не используется'}</td>
+                    <td className="relative px-3 py-3 text-center">
+                      <button
+                        type="button"
+                        aria-label={`Дополнительные действия: ${audience.name}`}
+                        aria-expanded={menuId === audience.id}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          setMenuId((current) => current === audience.id ? null : audience.id)
+                        }}
+                        className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-xl font-bold text-[#64748b] hover:bg-white hover:text-[#0b2b50]"
+                      >⋯</button>
+                      {menuId === audience.id ? (
+                        <div className="absolute right-3 top-11 z-20 w-44 overflow-hidden rounded-md border border-[#dbe4ee] bg-white py-1 text-left text-sm shadow-lg" onClick={(event) => event.stopPropagation()}>
+                          <button type="button" onClick={() => onOpen(audience.id)} className="block w-full cursor-pointer px-3 py-2 hover:bg-[#f8fafc]">Редактировать</button>
+                          <button
+                            type="button"
+                            onClick={() => { setMenuId(null); onDelete(audience) }}
+                            disabled={audience.usageCount > 0}
+                            title={audience.usageCount > 0 ? `Удаление запрещено: состав используется в ${audience.usageCount} сериях` : undefined}
+                            className="block w-full cursor-pointer px-3 py-2 text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:text-[#94a3b8] disabled:hover:bg-white"
+                          >Удалить</button>
+                        </div>
+                      ) : null}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
         </div>
       )}
     </section>
