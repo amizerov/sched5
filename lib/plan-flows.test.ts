@@ -24,8 +24,9 @@ function load(overrides: Partial<PlanFlowLoadCandidate> = {}): PlanFlowLoadCandi
     linkedSeriesIds: [],
     prepodId: 1, prepodName: 'Иванов', replacementKind: 'NONE', specialTreatmentId: 1,
     resolutionState: 'schedulable', resolutionReason: null,
-    isSchedulable: true, canCreateSeriesNow: true, notSchedulableReason: null,
-    ...overrides
+    isSchedulable: true, canCreateSeriesNow: true, needsAudienceSelection: false, notSchedulableReason: null,
+    ...overrides,
+    seriesAudienceAssignments: overrides.seriesAudienceAssignments ?? []
   }
 }
 

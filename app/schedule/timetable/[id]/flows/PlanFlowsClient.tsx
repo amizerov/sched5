@@ -55,6 +55,18 @@ function classTypeLabel(name: string): string {
   return name.trim().toLocaleLowerCase('ru-RU') === 'лабораторная работа' ? 'Лаб. раб.' : name
 }
 
+function subPlanSummary(cluster: PlanFlowCluster): { label: string; title: string } {
+  const subPlans = new Map<number, string>()
+  for (const load of cluster.loads) {
+    subPlans.set(load.subPlanId, load.subPlanName.trim() || `ID ${load.subPlanId}`)
+  }
+  const names = Array.from(subPlans.values()).sort((left, right) => left.localeCompare(right, 'ru'))
+  return {
+    label: names.length === 1 ? `Подплан: ${names[0]}` : `Подпланы: ${names.length}`,
+    title: names.join('\n')
+  }
+}
+
 function coveragePercent(cluster: PlanFlowCluster): number | null {
   const planned = cluster.loads.reduce((sum, load) => sum + Math.max(0, load.plannedStudentHours ?? 0), 0)
   if (planned <= 0) return null
@@ -230,7 +242,8 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
           isSchedulable: load.isSchedulable,
           resolutionState: load.resolutionState,
           coverageStatus: load.coverageStatus,
-          linkedSeriesIds: load.linkedSeriesIds
+          linkedSeriesIds: load.linkedSeriesIds,
+          seriesAudienceAssignments: load.seriesAudienceAssignments
         }))
       },
       timetableId: data.timetableId,
@@ -342,6 +355,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                 const isInMainSubPlan = cluster.loads.some((load) => load.subPlanNum === 0)
                 const unresolvedLoad = cluster.loads.find((load) => load.resolutionState !== 'schedulable') ?? null
                 const isUnresolved = unresolvedLoad != null
+                const subPlans = subPlanSummary(cluster)
                 return (
                   <Fragment key={cluster.key}>
                     <tr
@@ -370,6 +384,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                         </div>
                         <div className="ml-8 mt-1 flex flex-wrap items-center gap-2 text-xs text-[#64748b]">
                           <span>Subj_Id: {cluster.subjectId}</span>
+                          <span title={subPlans.title}>{subPlans.label}</span>
                           {isUnresolved ? (
                             <span className="rounded-full bg-[#e2e8f0] px-2 py-0.5 font-semibold text-[#475569]">
                               {resolutionLabel(unresolvedLoad.resolutionState)}

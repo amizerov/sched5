@@ -48,6 +48,10 @@ type AudiencePickerProps = {
   subjectName?: string | null
   plannedStudentCount?: number | null
   allowedSubPlanIds?: number[]
+  allowedSubPlans?: Array<{
+    id: number
+    name: string
+  }>
   allowedAudienceIds?: number[]
   flowGroups?: Array<{
     groupId: number
@@ -228,6 +232,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     subjectName,
     plannedStudentCount,
     allowedSubPlanIds,
+    allowedSubPlans,
     allowedAudienceIds,
     flowGroups
   } = props
@@ -259,6 +264,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   const isEditAudienceOpenRef = useRef(false)
   const [savedAudiencesRevision, setSavedAudiencesRevision] = useState(0)
   const [error, setError] = useState('')
+  const [duplicateAudienceId, setDuplicateAudienceId] = useState<number | null>(null)
   const normalizedFlowGroups = useMemo(() => {
     const groupsById = new Map<number, {
       groupId: number
@@ -313,6 +319,18 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     () => Array.from(new Set((allowedSubPlanIds ?? []).filter((id) => Number.isFinite(id) && id > 0))).sort((a, b) => a - b).join(','),
     [allowedSubPlanIds]
   )
+  const normalizedAllowedSubPlans = useMemo(() => {
+    const result = new Map<number, string>()
+    for (const subPlan of allowedSubPlans ?? []) {
+      const id = normalizeGroupId(Number(subPlan.id))
+      if (!id) continue
+      result.set(id, String(subPlan.name ?? '').trim() || `ID ${id}`)
+    }
+    return Array.from(result, ([id, name]) => ({ id, name }))
+  }, [allowedSubPlans])
+  const singleAllowedSubPlan = normalizedAllowedSubPlans.length === 1 ? normalizedAllowedSubPlans[0] : null
+  const effectiveSubPlanId = normalizeGroupId(Number(subPlanId)) ?? singleAllowedSubPlan?.id ?? null
+  const effectiveSubPlanName = String(subPlanName ?? '').trim() || singleAllowedSubPlan?.name || null
   const allowedAudienceKey = useMemo(
     () => Array.from(new Set((allowedAudienceIds ?? []).filter((id) => Number.isFinite(id) && id > 0))).sort((a, b) => a - b).join(','),
     [allowedAudienceIds]
@@ -333,8 +351,8 @@ export default function AudiencePicker(props: AudiencePickerProps) {
         yearEnter: yearEnter ?? null,
         planId: planId ?? null,
         planName: planName ?? null,
-        subPlanId: subPlanId ?? null,
-        subPlanName: subPlanName ?? null,
+        subPlanId: effectiveSubPlanId,
+        subPlanName: effectiveSubPlanName,
         studentCount: group.studentCount ?? null,
         specialityName: null,
         specialityCount: null,
@@ -345,7 +363,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     }
 
     return selectedGroupMap
-  }, [facultyId, planId, planName, selectedGroups, subPlanId, subPlanName, yearEnter])
+  }, [effectiveSubPlanId, effectiveSubPlanName, facultyId, planId, planName, selectedGroups, yearEnter])
   const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
     defaultState: {
       x: MODAL_MARGIN,
@@ -363,8 +381,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     Number(facultyId) > 0 &&
     planId &&
     Number(planId) > 0 &&
-    subPlanId &&
-    Number(subPlanId) > 0 &&
+    effectiveSubPlanId &&
     yearEnter &&
     Number(yearEnter) > 0
   )
@@ -513,6 +530,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     if (process.env.NODE_ENV === 'development') {
       console.log('[AudiencePicker] load saved audiences', {
         facultyId,
+        timetableId: timetableId ?? null,
         planId: planId ?? null,
         subPlanId: subPlanId ?? null,
         yearEnter: yearEnter ?? null,
@@ -525,8 +543,9 @@ export default function AudiencePicker(props: AudiencePickerProps) {
 
     listCompatibleAudiencesForSeriesAction({
       facultyId,
+      timetableId: timetableId ?? null,
       planId: planId ?? null,
-      subPlanId: subPlanId ?? null,
+      subPlanId: effectiveSubPlanId,
       yearEnter: yearEnter ?? null,
       numTerm: numTerm ?? null,
       subjectId: subjectId ?? null,
@@ -542,7 +561,6 @@ export default function AudiencePicker(props: AudiencePickerProps) {
             ? result.filter((audience) => (
                 allowedAudiences.has(audience.id)
                 || (audience.subPlanId != null && allowedSubPlans.has(audience.subPlanId))
-                || (isPlanFlowContext && audience.subPlanId == null)
               ))
             : result
           const merged = new Map<number, AudienceSummary>()
@@ -565,7 +583,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     return () => {
       cancelled = true
     }
-  }, [activeTab, allowedAudienceKey, allowedSubPlanKey, facultyId, isOpen, isPlanFlowContext, isTabReady, numTerm, planId, primarySelectedAudienceId, savedAudiencesRevision, selectedAudienceKey, subjectId, subPlanId, yearEnter])
+  }, [activeTab, allowedAudienceKey, allowedSubPlanKey, effectiveSubPlanId, facultyId, isOpen, isPlanFlowContext, isTabReady, numTerm, planId, primarySelectedAudienceId, savedAudiencesRevision, selectedAudienceKey, subjectId, timetableId, yearEnter])
 
   const renderGroups = useMemo(() => {
     const mergedGroups = new Map<number, SourceGroupSummary>()
@@ -617,7 +635,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
         audience,
         compatibility: getAudienceCompatibility(audience, {
           planId,
-          subPlanId,
+          subPlanId: effectiveSubPlanId,
           yearEnter,
           numTerm,
           selectedAudienceIds: normalizedSelectedAudienceIds
@@ -628,7 +646,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
         if (compatibleDelta !== 0) return compatibleDelta
         return left.audience.name.localeCompare(right.audience.name, 'ru')
       })
-  }, [normalizedSelectedAudienceIds, numTerm, planId, savedAudiences, subPlanId, yearEnter])
+  }, [effectiveSubPlanId, normalizedSelectedAudienceIds, numTerm, planId, savedAudiences, yearEnter])
   const selectedSavedAudience = savedAudiences.find((audience) => audience.id === selectedSavedAudienceId) ?? null
   const selectedSavedAudiences = useMemo(
     () => savedAudiences.filter((audience) => selectedSavedAudienceIds.has(audience.id)),
@@ -705,6 +723,8 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   const openNameDialog = () => {
     if (selectedRows.length === 0) return
     setAudienceNameDraft(defaultAudienceName)
+    setDuplicateAudienceId(null)
+    setError('')
     setIsNameDialogOpen(true)
   }
 
@@ -769,7 +789,10 @@ export default function AudiencePicker(props: AudiencePickerProps) {
       setIsNameDialogOpen(false)
       onClose()
     } catch (createError) {
-      setError(createError instanceof Error ? createError.message : 'Не удалось создать состав слушателей')
+      const message = createError instanceof Error ? createError.message : 'Не удалось создать состав слушателей'
+      const duplicateId = /\(ID\s+(\d+)\)/i.exec(message)?.[1]
+      setDuplicateAudienceId(duplicateId ? Number(duplicateId) : null)
+      setError(message)
     } finally {
       setIsCreating(false)
     }
@@ -866,8 +889,14 @@ export default function AudiencePicker(props: AudiencePickerProps) {
             <div className="mt-3 grid gap-2 text-xs text-[#475569] sm:grid-cols-2">
               <span className="rounded-md bg-white px-2 py-1">Учебный план: <strong>{contextValue(planName ?? planId)}</strong></span>
               <span className="rounded-md bg-white px-2 py-1">
-                {isPlanFlowContext ? 'Подпланы' : 'Подплан'}:{' '}
-                <strong>{isPlanFlowContext ? `${new Set(allowedSubPlanIds ?? []).size}` : contextValue(subPlanName ?? subPlanId)}</strong>
+                {isPlanFlowContext && normalizedAllowedSubPlans.length !== 1 ? 'Подпланы' : 'Подплан'}:{' '}
+                <strong>
+                  {isPlanFlowContext
+                    ? normalizedAllowedSubPlans.length === 1
+                      ? `${normalizedAllowedSubPlans[0].name} (ID: ${normalizedAllowedSubPlans[0].id})`
+                      : `${normalizedAllowedSubPlans.length || new Set(allowedSubPlanIds ?? []).size}`
+                    : contextValue(subPlanName && subPlanId ? `${subPlanName} (ID: ${subPlanId})` : subPlanName ?? subPlanId)}
+                </strong>
               </span>
             </div>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-xs text-[#475569]">
@@ -1193,6 +1222,9 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                                     className="mt-0.5 cursor-pointer"
                                   />
                                   <span className="font-semibold text-[#020817]">{audience.name}</span>
+                                  {process.env.NODE_ENV !== 'production' ? (
+                                    <span className="rounded bg-[#eef2f7] px-1.5 py-0.5 text-[10px] font-semibold text-[#64748b]">ID {audience.id}</span>
+                                  ) : null}
                                 </div>
                                 <div className="mt-1 text-xs text-[#64748b]">
                                   {audience.educPlanId ? `План ID ${audience.educPlanId}` : 'Без плана'}
@@ -1318,7 +1350,11 @@ export default function AudiencePicker(props: AudiencePickerProps) {
               <input
                 id="audience-name-input"
                 value={audienceNameDraft}
-                onChange={(event) => setAudienceNameDraft(event.target.value)}
+                onChange={(event) => {
+                  setAudienceNameDraft(event.target.value)
+                  setDuplicateAudienceId(null)
+                  setError('')
+                }}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' && audienceNameDraft.trim() && !isCreating) {
                     event.preventDefault()
@@ -1331,6 +1367,41 @@ export default function AudiencePicker(props: AudiencePickerProps) {
               <div className="mt-2 text-xs text-[#64748b]">
                 Выбрано: {selectedRows.length} {pluralGroups(selectedRows.length)}, {selectedStudentCount} студентов
               </div>
+              {error ? (
+                <div className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                  <div>{error}</div>
+                  {duplicateAudienceId != null ? (
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsNameDialogOpen(false)
+                          setActiveTab('saved')
+                          setSelectedSavedAudienceId(duplicateAudienceId)
+                          setSelectedSavedAudienceIds(new Set([duplicateAudienceId]))
+                          setError('')
+                        }}
+                        className="rounded-md border border-red-300 bg-white px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-100"
+                      >
+                        Открыть существующий
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDuplicateAudienceId(null)
+                          setError('')
+                          const input = document.getElementById('audience-name-input') as HTMLInputElement | null
+                          input?.focus()
+                          input?.select()
+                        }}
+                        className="rounded-md border border-[#cbd5e1] bg-white px-2.5 py-1 text-xs font-semibold text-[#475569] hover:bg-[#f8fafc]"
+                      >
+                        Сохранить под другим именем
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
             <div className="flex justify-end gap-2 border-t border-[#e2e8f0] px-4 py-3">
               <button
@@ -1361,7 +1432,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
           facultyId: facultyId ?? null,
           courseNo: numTerm ? Math.ceil(numTerm / 2) : null,
           educPlanId: planId ?? null,
-          subPlanId: subPlanId ?? null,
+          subPlanId: effectiveSubPlanId,
           timetableId: timetableId ?? null,
           scopeType: timetableId ? 'timetable' : 'plan',
           subjectId: subjectId ?? null,
@@ -1388,7 +1459,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
           facultyId: facultyId ?? null,
           courseNo: numTerm ? Math.ceil(numTerm / 2) : null,
           educPlanId: planId ?? null,
-          subPlanId: null,
+          subPlanId: effectiveSubPlanId,
           timetableId: timetableId ?? null,
           scopeType: timetableId ? 'timetable' : 'plan',
           subjectId: subjectId ?? null,

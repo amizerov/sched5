@@ -8,6 +8,7 @@ import type { AudienceSummary } from '@/lib/audienceTypes'
 import type { CommonSeriesPlanLoadInput } from '@/lib/plan-flow-types'
 import { deleteSeriesPlanLoadLinks, upsertSeriesPlanLoadLink } from '@/lib/seriesPlanLoads'
 import { selectPlanLoadsRequiringValidation, validatePlanLoadAudienceAssignments, validatePlanLoadsForScheduling } from '@/lib/plan-load-validation'
+import { resolvePlanLoadAudienceAssignments } from '@/lib/plan-load-audience-resolution'
 import type { LessonRecord } from '../components/LessonsTable'
 import { ensureTeacherRefs, enrichTemplateSlotsWithResolvedRooms, syncSeriesTemplate, type SeriesTemplateSlot, type SeriesWeekParity } from '../new/actions'
 import sql from 'mssql'
@@ -717,6 +718,43 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
     // Составляем массив количества студентов в том же порядке, что и seriesGroups
     const seriesGroupStudentCounts: Array<number | null> = []
     const linkedAudiences = await getSeriesAudienceSelections(idNum)
+    const planLoadLinksResult = await pool.request()
+      .input('series_id', sql.Int, idNum)
+      .query(`
+        SELECT
+          link.nfirm,
+          link.sub_plan_id,
+          link.comp_term_id,
+          component.CodOrderID AS cod_order_id,
+          link.subject_id,
+          link.class_type_id,
+          link.year_enter,
+          link.num_term,
+          link.hours_per_week,
+          link.weeks_count,
+          component.Fk_Spec_Treat AS special_treatment_id,
+          link.audience_id
+        FROM ${MSU_SCHED}.x_Series_PlanLoad AS link
+        LEFT JOIN dbo.Comp_Term AS component
+          ON component.NFirm = link.nfirm
+         AND component.PrK_Comp_Term = link.comp_term_id
+        WHERE link.series_id = @series_id
+        ORDER BY link.comp_term_id, link.class_type_id;
+      `)
+    const planLoads: CommonSeriesPlanLoadInput[] = (planLoadLinksResult.recordset ?? []).map((link: any) => ({
+      nfirm: Number(link.nfirm),
+      subPlanId: Number(link.sub_plan_id),
+      compTermId: Number(link.comp_term_id),
+      codOrderId: Number(link.cod_order_id),
+      subjectId: Number(link.subject_id),
+      classTypeId: Number(link.class_type_id),
+      yearEnter: Number(link.year_enter),
+      numTerm: Number(link.num_term),
+      hoursPerWeek: Number(link.hours_per_week),
+      weeksCount: Number(link.weeks_count),
+      specialTreatmentId: link.special_treatment_id == null ? null : Number(link.special_treatment_id),
+      audienceId: link.audience_id == null ? null : Number(link.audience_id)
+    }))
 
     const roomLabelById = new Map<number, string>()
     const uniqueRoomIds = Array.from(
@@ -803,7 +841,8 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         bellScheduleId: metaRow?.bellSchema_id == null ? null : Number(metaRow.bellSchema_id),
         startWeek: parsedStartWeek ?? (hasExplicitWeekPattern ? 1 : legacyWeekPattern?.startWeek ?? null),
         skipWeeks: parsedSkipWeeks ?? (hasExplicitWeekPattern ? 0 : legacyWeekPattern?.skipWeeks ?? null),
-        weekParity: parsedWeekParity
+        weekParity: parsedWeekParity,
+        planLoads
       },
       lessons,
       templateSlots,
@@ -866,6 +905,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
   await tx.begin()
 
   try {
+    let planLoadsForSave = data.series.planLoads
     if (data.series.planLoads) {
       const existingLinksResult = await tx.request()
         .input('series_id', sql.Int, idNum)
@@ -897,7 +937,15 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         weeksCount: Number(row.weeks_count),
         audienceId: row.audience_id == null ? null : Number(row.audience_id)
       }))
-      const planLoadsToValidate = selectPlanLoadsRequiringValidation(data.series.planLoads, existingLinks)
+      planLoadsForSave = await resolvePlanLoadAudienceAssignments(tx, {
+        timetableId: Number(data.series.timetableId),
+        educPlanId: Number(data.series.educPlanId),
+        planLoads: data.series.planLoads
+      })
+      if (!planLoadsForSave.length) {
+        throw new Error('В серии не осталось ни одной плановой нагрузки.')
+      }
+      const planLoadsToValidate = selectPlanLoadsRequiringValidation(planLoadsForSave, existingLinks)
       const planLoadsValidationError = await validatePlanLoadsForScheduling(tx, {
         educPlanId: Number(data.series.educPlanId),
         planLoads: planLoadsToValidate
@@ -1073,9 +1121,9 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       }
     })
 
-    if (data.series.planLoads) {
+    if (planLoadsForSave) {
       await deleteSeriesPlanLoadLinks(tx, idNum)
-      for (const planLoad of data.series.planLoads) {
+      for (const planLoad of planLoadsForSave) {
         await upsertSeriesPlanLoadLink(tx, {
           seriesId: idNum,
           facultyId: planLoad.nfirm,

@@ -47,6 +47,10 @@ export type PlanFlowLoadCandidate = {
   remainingHours: number
   coverageStatus: PlanFlowCoverageStatus
   linkedSeriesIds: number[]
+  seriesAudienceAssignments: Array<{
+    seriesId: number
+    audienceId: number | null
+  }>
   prepodId: number | null
   prepodName: string | null
   replacementKind: string
@@ -55,6 +59,7 @@ export type PlanFlowLoadCandidate = {
   specialTreatmentId: number | null
   isSchedulable: boolean
   canCreateSeriesNow: boolean
+  needsAudienceSelection: boolean
   notSchedulableReason: string | null
 }
 
@@ -130,6 +135,8 @@ export type CommonSeriesPlanLoadInput = {
   weeksCount: number
   specialTreatmentId: number | null
   audienceId: number | null
+  sourceAudienceIds?: number[]
+  preserveWithoutAudience?: boolean
 }
 
 export type CreateCommonSeriesInput = {
@@ -168,5 +175,9 @@ export type PlanFlowSeriesContext = {
     resolutionState?: PlanLoadResolutionState
     coverageStatus?: PlanFlowCoverageStatus
     linkedSeriesIds?: number[]
+    seriesAudienceAssignments?: Array<{
+      seriesId: number
+      audienceId: number | null
+    }>
   }>
 }

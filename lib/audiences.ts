@@ -126,6 +126,10 @@ function parseNumericArray(values: Array<number | string | null | undefined> | n
   )
 }
 
+function normalizeAudienceName(value: unknown): string {
+  return String(value ?? '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('ru-RU')
+}
+
 function numericValuesSql(values: number[]): string {
   const ids = parseNumericArray(values)
   return ids.map((id) => `(${id})`).join(', ')
@@ -797,6 +801,7 @@ export async function searchSourceGroups(args: {
           OR ep.Name_Plan LIKE N'%' + @Query + N'%'
         )
       GROUP BY gs.PrK_Group_Stud, gs.Group_Name, py.Year_Enter, py.FK_Plan, ep.Name_Plan, gs.FK_Sub_Plan, sp.Sub_Plan_Name
+      HAVING COUNT(CASE WHEN ls.FK_Status_Type IN (1,2,3,4,5,9) THEN 1 END) > 0
       ORDER BY gs.Group_Name
     `)
 
@@ -1141,10 +1146,18 @@ export async function listAudienceRegistry(args: {
         FROM all_members
         GROUP BY audience_id
       ),
-      series_counts AS (
-        SELECT xsa.audience_id, COUNT(DISTINCT xsa.series_id) AS usage_count
+      series_usage AS (
+        SELECT xsa.audience_id, xsa.series_id
         FROM ${SERIES_AUDIENCE_TABLE} xsa
-        GROUP BY xsa.audience_id
+        UNION
+        SELECT plan_load.audience_id, plan_load.series_id
+        FROM ${MSU_SCHED}.x_Series_PlanLoad plan_load
+        WHERE plan_load.audience_id IS NOT NULL
+      ),
+      series_counts AS (
+        SELECT usage_row.audience_id, COUNT(DISTINCT usage_row.series_id) AS usage_count
+        FROM series_usage usage_row
+        GROUP BY usage_row.audience_id
       )
       SELECT
         a.id,
@@ -1182,7 +1195,7 @@ export async function listAudienceRegistry(args: {
       LEFT JOIN series_counts sc ON sc.audience_id = a.id
       WHERE a.faculty_id = @faculty_id
         ${yearEnter === 'unbound' ? 'AND a.year_enter IS NULL' : yearEnter !== 'all' && yearEnter != null ? 'AND a.year_enter = @year_enter' : ''}
-        ${timetableId === 'unbound' ? 'AND a.timetable_id IS NULL' : timetableId !== 'all' && timetableId != null ? 'AND (a.timetable_id = @timetable_id OR a.timetable_id IS NULL)' : ''}
+        ${timetableId === 'unbound' ? 'AND a.timetable_id IS NULL' : timetableId !== 'all' && timetableId != null ? 'AND a.timetable_id = @timetable_id' : ''}
         ${query ? 'AND LOWER(a.[Name]) LIKE @query' : ''}
         ${educationLevelId ? 'AND (a.education_level_id IS NULL OR a.education_level_id = @education_level_id)' : ''}
         ${educationFormId ? 'AND (a.education_form_id IS NULL OR a.education_form_id = @education_form_id)' : ''}
@@ -1267,7 +1280,7 @@ export async function listCompatibleAudiencesForSeries(args: {
 
     if (!includeAllFaculty) {
       if (timetableId) compatibilityFilters.push('a.timetable_id = @timetable_id')
-      if (planId) compatibilityFilters.push('a.educplan_id = @plan_id')
+      if (planId) compatibilityFilters.push('(a.educplan_id = @plan_id OR a.educplan_id IS NULL)')
       if (subPlanId) compatibilityFilters.push('a.subplan_id = @subplan_id')
       if (yearEnter) compatibilityFilters.push('a.year_enter = @year_enter')
       if (numTerm) compatibilityFilters.push('a.num_term = @num_term')
@@ -1318,7 +1331,7 @@ export async function listCompatibleAudiencesForSeries(args: {
           AND COALESCE(a.is_active, 1) = 1
           ${compatibilityFilters.length ? `AND ${compatibilityFilters.join('\n          AND ')}` : ''}
         )
-        ${selectedAudienceId ? 'OR a.id = @selected_audience_id' : ''}
+        ${selectedAudienceId ? `OR (a.id = @selected_audience_id${timetableId ? ' AND a.timetable_id = @timetable_id' : ''})` : ''}
       )
       ORDER BY a.[Name]
     `)
@@ -1653,6 +1666,36 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
     let persistedId = normalizedAudienceId
 
     if (persistedId == null) {
+      const duplicateCandidates = await requestOf(transaction)
+        .input('faculty_id', sql.Int, normalizedFacultyId)
+        .input('scope_type', sql.NVarChar(30), scopeType)
+        .input('timetable_id', sql.Int, timetableId)
+        .input('educplan_id', sql.Int, educPlanId)
+        .input('subplan_id', sql.Int, subPlanId)
+        .query(`
+          SELECT
+            audience.id,
+            audience.[Name] AS name,
+            COUNT(DISTINCT member.student_id) AS member_count
+          FROM ${MSU_SCHED}.Audience AS audience WITH (UPDLOCK, HOLDLOCK)
+          LEFT JOIN ${MSU_SCHED}.AudienceMember AS member ON member.audience_id = audience.id
+          WHERE (audience.faculty_id = @faculty_id OR (audience.faculty_id IS NULL AND @faculty_id IS NULL))
+            AND (audience.scope_type = @scope_type OR (audience.scope_type IS NULL AND @scope_type IS NULL))
+            AND (audience.timetable_id = @timetable_id OR (audience.timetable_id IS NULL AND @timetable_id IS NULL))
+            AND (audience.educplan_id = @educplan_id OR (audience.educplan_id IS NULL AND @educplan_id IS NULL))
+            AND (audience.subplan_id = @subplan_id OR (audience.subplan_id IS NULL AND @subplan_id IS NULL))
+            AND ISNULL(audience.is_active, 1) = 1
+          GROUP BY audience.id, audience.[Name];
+        `)
+      const duplicate = (duplicateCandidates.recordset ?? []).find((row: any) => (
+        normalizeAudienceName(row.name) === normalizeAudienceName(name)
+      ))
+      if (duplicate) {
+        throw new Error(
+          `Состав «${String(duplicate.name).trim()}» уже существует: ${Number(duplicate.member_count) || 0} участника(ов) (ID ${Number(duplicate.id)}). Откройте существующий состав или сохраните под другим именем.`
+        )
+      }
+
       const insertResult = await requestOf(transaction)
         .input('name', sql.NVarChar(200), name)
         .input('short_name', sql.NVarChar(120), shortName)

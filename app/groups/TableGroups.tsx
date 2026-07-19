@@ -56,7 +56,7 @@ export default function TableGroups({ groups, totalCount, loading, selectedFac, 
                 <th className="w-40 px-4 py-2.5">Тип</th>
                 <th className="px-4 py-2.5">Источник</th>
                 <th className="w-28 px-4 py-2.5 text-right">Участников</th>
-                <th className="w-32 px-4 py-2.5">Использование</th>
+                <th className="w-24 px-4 py-2.5 text-right">Серии</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#edf0f4]">
@@ -87,7 +87,7 @@ export default function TableGroups({ groups, totalCount, loading, selectedFac, 
                     <td className="px-4 py-3 text-[#334155]">{audienceTypeLabel(audience.type)}</td>
                     <td className="max-w-xs truncate px-4 py-3 text-[#64748b]" title={source}>{source}</td>
                     <td className="px-4 py-3 text-right font-semibold text-[#0b2b50]">{count}</td>
-                    <td className="px-4 py-3 text-[#64748b]">{audience.usageCount > 0 ? `${audience.usageCount} серий` : 'Не используется'}</td>
+                    <td className="px-4 py-3 text-right font-semibold text-[#0b2b50]">{audience.usageCount}</td>
                   </tr>
                 )
               })}

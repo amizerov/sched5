@@ -7,6 +7,7 @@ import { getDbPool, getMsuSchedDbPool } from './db'
 import { calculateStudentHourCoverage } from './loadCoverage'
 import { buildExactFlowCompatibilityKey, buildPlanFlowClusters } from './plan-flows'
 import { classifyPlanLoadResolution, resolutionStateToReplacementKind } from './plan-load-resolution'
+import { getPlanLoadAvailability } from './plan-load-availability'
 import type {
   PlanFlowExistingSeries,
   PlanFlowLoadCandidate,
@@ -188,11 +189,15 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
     const targetStudentCount = Math.max(0, Math.trunc(valueNumber(row.target_student_count)))
     const existingLinks = linksByLoadKey.get(makeLoadKey(compTermId, classTypeId)) ?? []
     const linkedSeriesIds = new Set<number>()
+    const seriesAudienceAssignments = new Map<number, number | null>()
     const seriesCoverage = new Map<number, { actualHours: number; studentIds: Set<number> }>()
     for (const link of existingLinks) {
       const seriesId = positiveInt(link.series_id)
       if (!seriesId) continue
       linkedSeriesIds.add(seriesId)
+      if (!seriesAudienceAssignments.has(seriesId) || positiveInt(link.audience_id) != null) {
+        seriesAudienceAssignments.set(seriesId, positiveInt(link.audience_id))
+      }
       const coverage = seriesCoverage.get(seriesId) ?? {
         actualHours: Math.min(requiredHours, Math.max(0, valueNumber(link.actual_hours))),
         studentIds: new Set<number>()
@@ -264,16 +269,13 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       studentIds: Array.from(group.studentIds)
     }))
 
-    let notSchedulableReason: string | null = null
-    if (!resolution.isSchedulable) notSchedulableReason = resolution.reason
-    else if (coverageStatus === 'covered') notSchedulableReason = 'Нагрузка уже покрыта'
-    else if (coverageStatus === 'uncovered' && linkedSeriesIds.size > 0) notSchedulableReason = 'Нагрузка уже связана с серией. Завершите размещение этой серии.'
-    else if (selected.ambiguous) notSchedulableReason = 'Для подплана найдено несколько составов. Требуется выбрать один в плановых нагрузках.'
-    else if (!selected.audience) notSchedulableReason = 'Состав не выбран'
-
-    if (!notSchedulableReason && selected.audience && selected.audience.studentIds.size === 0) {
-      notSchedulableReason = 'В составе нет участников'
-    }
+    const availability = getPlanLoadAvailability({
+      isSchedulable: resolution.isSchedulable,
+      resolutionReason: resolution.reason,
+      coverageStatus,
+      audienceIsAmbiguous: selected.ambiguous,
+      selectedAudienceMemberCount: selected.audience?.studentIds.size ?? null
+    })
 
     return {
       nfirm: input.facultyId,
@@ -311,6 +313,7 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       remainingHours,
       coverageStatus,
       linkedSeriesIds: Array.from(linkedSeriesIds),
+      seriesAudienceAssignments: Array.from(seriesAudienceAssignments, ([seriesId, audienceId]) => ({ seriesId, audienceId })),
       prepodId: positiveInt(prepod?.prepod_id),
       prepodName: prepod?.prepod_name == null ? null : String(prepod.prepod_name).trim() || null,
       replacementKind,
@@ -318,8 +321,9 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       resolutionReason: resolution.reason,
       specialTreatmentId: positiveInt(row.special_treatment_id),
       isSchedulable: resolution.isSchedulable,
-      canCreateSeriesNow: notSchedulableReason == null,
-      notSchedulableReason
+      canCreateSeriesNow: availability.canCreateSeriesNow,
+      needsAudienceSelection: availability.needsAudienceSelection,
+      notSchedulableReason: availability.notSchedulableReason
     }
   })
   if (process.env.NODE_ENV === 'development') {

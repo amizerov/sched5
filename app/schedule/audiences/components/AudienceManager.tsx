@@ -614,6 +614,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   const visibleContextGroups = useMemo(() => {
     const search = groupQuery.trim().toLocaleLowerCase('ru')
     return contextGroups
+      .filter((group) => (Number(group.studentCount) || 0) > 0)
       .filter((group) => !search || group.groupName.toLocaleLowerCase('ru').includes(search))
       .sort((left, right) => {
         if (participantsSelectionSort !== 'none') {

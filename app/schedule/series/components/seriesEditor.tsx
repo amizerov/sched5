@@ -28,6 +28,12 @@ import ScheduleGrid, { ScheduleSlot, TimeSlot } from './ScheduleGrid'
 import BellScheme, { getTimeSlotsByScheduleId } from '@/components/BellScheme'
 import type { AudienceSummary } from '../../../../lib/audienceTypes'
 import { useSeriesContext } from '../../SeriesContext'
+import {
+  initialPlanLoadAssignment,
+  planLoadAssignmentKey,
+  shouldIncludePlanLoadInEditor,
+  type PlanLoadEditorAssignment
+} from '@/lib/plan-load-editor-assignments'
 
 // Типы данных на основе структуры БД
 interface ScheduleFormData {
@@ -546,8 +552,41 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   const [isLessonTypeDropdownOpen, setIsLessonTypeDropdownOpen] = useState(false)
   const [isPrepodPickerOpen, setIsPrepodPickerOpen] = useState(false)
   const [isAudiencePickerOpen, setIsAudiencePickerOpen] = useState(false)
+  const [planLoadAssignments, setPlanLoadAssignments] = useState<Record<string, PlanLoadEditorAssignment>>({})
+  const planLoadAssignmentsContextRef = useRef<string | null>(null)
   const [selectedBellSchedule, setSelectedBellSchedule] = useState<number>(1)
   const lessonTypeDropdownRef = useRef<HTMLDivElement | null>(null)
+
+  const currentPlanFlowSeriesId = isEditMode && Number.isFinite(Number(editSeriesId))
+    ? Number(editSeriesId)
+    : seriesCtx.planFlow?.seriesId ?? null
+
+  useEffect(() => {
+    if (!activePlanFlow || !seriesCtx.planFlow) {
+      planLoadAssignmentsContextRef.current = null
+      setPlanLoadAssignments({})
+      return
+    }
+
+    const contextKey = [
+      seriesCtx.planFlow.clusterKey,
+      currentPlanFlowSeriesId ?? 'new',
+      ...seriesCtx.planFlow.loads.map((load) => [
+        planLoadAssignmentKey(load),
+        load.audienceId ?? 'null',
+        (load.seriesAudienceAssignments ?? []).map((item) => `${item.seriesId}:${item.audienceId ?? 'null'}`).join(',')
+      ].join('='))
+    ].join('|')
+    if (planLoadAssignmentsContextRef.current === contextKey) return
+
+    const initialAssignments: Record<string, PlanLoadEditorAssignment> = {}
+    for (const load of seriesCtx.planFlow.loads) {
+      if (!shouldIncludePlanLoadInEditor(load, currentPlanFlowSeriesId)) continue
+      initialAssignments[planLoadAssignmentKey(load)] = initialPlanLoadAssignment(load, currentPlanFlowSeriesId)
+    }
+    setPlanLoadAssignments(initialAssignments)
+    planLoadAssignmentsContextRef.current = contextKey
+  }, [activePlanFlow, currentPlanFlowSeriesId, seriesCtx.planFlow])
   
   // Загрузка факультета из localStorage
   useEffect(() => {
@@ -793,6 +832,19 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                 groupStudentCounts: data.series.groupStudentCounts?.length ? data.series.groupStudentCounts : prev.groupStudentCounts
               })
         }))
+
+        if (activePlanFlow && data.series.planLoads?.length) {
+          setPlanLoadAssignments((current) => {
+            const next = { ...current }
+            for (const load of data.series.planLoads ?? []) {
+              next[planLoadAssignmentKey(load)] = {
+                audienceId: load.audienceId,
+                sourceAudienceIds: []
+              }
+            }
+            return next
+          })
+        }
 
         setSelectedBellSchedule(nextBellScheduleId)
         setLessonRecords(loadedLessons)
@@ -1172,9 +1224,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     setOperationMessage('')
   }
 
-  const applyAudienceSelection = (updater: (current: AudienceSummary[]) => AudienceSummary[]) => {
+  const applyAudienceSelection = (nextAudiences: AudienceSummary[]) => {
     setFormData((prev) => {
-      const nextAudiences = updater(prev.audiences)
       const nextLegacyGroups = deriveLegacyGroupsFromAudiences(nextAudiences)
 
       return {
@@ -1183,10 +1234,24 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         ...nextLegacyGroups
       }
     })
+    if (activePlanFlow && seriesCtx.planFlow) {
+      const sourceAudienceIds = nextAudiences.map((audience) => audience.id)
+      setPlanLoadAssignments((current) => {
+        const next = { ...current }
+        for (const load of seriesCtx.planFlow!.loads) {
+          if (!shouldIncludePlanLoadInEditor(load, currentPlanFlowSeriesId)) continue
+          next[planLoadAssignmentKey(load)] = {
+            audienceId: null,
+            sourceAudienceIds
+          }
+        }
+        return next
+      })
+    }
   }
 
   const removeAudience = (audienceId: number) => {
-    applyAudienceSelection((current) => current.filter((audience) => audience.id !== audienceId))
+    applyAudienceSelection(formData.audiences.filter((audience) => audience.id !== audienceId))
   }
 
   const removePrepod = (prepod: string) => {
@@ -1515,11 +1580,13 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
     try {
       const seriesData = convertToSeriesData(formData)
-      const planLoadsWithoutAudience = seriesData.planLoads?.filter((load) => load.audienceId == null).length ?? 0
-      if (activePlanFlow && planLoadsWithoutAudience > 0) {
+      const hasPlanLoadComposition = seriesData.planLoads?.some((load) => (
+        load.audienceId != null || (load.sourceAudienceIds?.length ?? 0) > 0
+      )) ?? false
+      if (activePlanFlow && !isEditMode && !hasPlanLoadComposition) {
         setValidationState({
           isValid: false,
-          errors: [`Для ${planLoadsWithoutAudience} плановых нагрузок не определён состав слушателей`]
+          errors: ['Перед сохранением выберите состав слушателей серии.']
         })
         return false
       }
@@ -1666,11 +1733,13 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         })
         return
       }
-      const planLoadsWithoutAudience = seriesData.planLoads?.filter((load) => load.audienceId == null).length ?? 0
-      if (activePlanFlow && planLoadsWithoutAudience > 0) {
+      const hasPlanLoadComposition = seriesData.planLoads?.some((load) => (
+        load.audienceId != null || (load.sourceAudienceIds?.length ?? 0) > 0
+      )) ?? false
+      if (activePlanFlow && !isEditMode && !hasPlanLoadComposition) {
         setValidationState({
           isValid: false,
-          errors: [`Для ${planLoadsWithoutAudience} плановых нагрузок не определён состав слушателей`]
+          errors: ['Перед сохранением выберите состав слушателей серии.']
         })
         return
       }
@@ -1792,14 +1861,10 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   const convertToSeriesData = (formData: ScheduleFormData): SeriesData => {
     const planLoads = activePlanFlow && seriesCtx.planFlow
       ? seriesCtx.planFlow.loads.flatMap((load) => {
-          // A PlanLoad may only keep its explicitly assigned audience. A
-          // series-level selection is never copied to unrelated PlanLoads.
           if (load.resolutionState && load.resolutionState !== 'schedulable') return []
-          if (load.coverageStatus === 'covered') return []
-          if (load.coverageStatus === 'uncovered' && (load.linkedSeriesIds?.length ?? 0) > 0) return []
-          const audience = load.audienceId == null
-            ? null
-            : formData.audiences.find((item) => item.id === load.audienceId) ?? null
+          if (!shouldIncludePlanLoadInEditor(load, currentPlanFlowSeriesId)) return []
+          const assignment = planLoadAssignments[planLoadAssignmentKey(load)]
+            ?? initialPlanLoadAssignment(load, currentPlanFlowSeriesId)
           return [{
             nfirm: load.nfirm,
             subPlanId: load.subPlanId,
@@ -1812,7 +1877,10 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
             hoursPerWeek: load.hoursPerWeek,
             weeksCount: load.weeksCount,
             specialTreatmentId: load.specialTreatmentId,
-            audienceId: audience?.id ?? null
+            audienceId: assignment.audienceId,
+            sourceAudienceIds: assignment.sourceAudienceIds,
+            preserveWithoutAudience: currentPlanFlowSeriesId != null
+              && Boolean(load.linkedSeriesIds?.includes(currentPlanFlowSeriesId))
           }]
         })
       : undefined
@@ -2539,16 +2607,22 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         allowedSubPlanIds={activePlanFlow
           ? seriesCtx.planFlow?.loads.map((load) => load.subPlanId)
           : undefined}
+        allowedSubPlans={activePlanFlow
+          ? seriesCtx.planFlow?.loads.map((load) => ({
+              id: load.subPlanId,
+              name: load.subPlanName
+            }))
+          : undefined}
         allowedAudienceIds={activePlanFlow
           ? seriesCtx.planFlow?.loads.map((load) => load.audienceId).filter((id): id is number => id != null)
           : undefined}
         flowGroups={activePlanFlow ? seriesCtx.planFlow?.groups : undefined}
         onSelect={(audience) => {
-          applyAudienceSelection(() => [audience])
+          applyAudienceSelection([audience])
           setIsAudiencePickerOpen(false)
         }}
         onSelectMany={(audiences) => {
-          applyAudienceSelection(() => audiences)
+          applyAudienceSelection(audiences)
           setIsAudiencePickerOpen(false)
         }}
       />

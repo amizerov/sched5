@@ -6,6 +6,7 @@ import { getSeriesMetadataColumns } from '@/lib/seriesMetadata';
 import { getSubjects } from '@/lib/subjects';
 import { upsertSeriesPlanLoadLink } from '@/lib/seriesPlanLoads'
 import { validatePlanLoadAudienceAssignments, validatePlanLoadsForScheduling } from '@/lib/plan-load-validation'
+import { resolvePlanLoadAudienceAssignments } from '@/lib/plan-load-audience-resolution'
 import type { CommonSeriesPlanLoadInput } from '@/lib/plan-flow-types'
 import { readFile } from 'fs/promises';
 import sql from 'mssql';
@@ -1081,15 +1082,24 @@ export async function saveSeriesToDatabase(
     await transaction.begin();
 
     try {
+      let planLoadsForSave = seriesData.planLoads
       if (seriesData.planLoads?.length) {
-        const planLoadsValidationError = await validatePlanLoadsForScheduling(transaction, {
+        planLoadsForSave = await resolvePlanLoadAudienceAssignments(transaction, {
+          timetableId: Number(seriesData.timetableId),
           educPlanId: Number(seriesData.educPlanId),
           planLoads: seriesData.planLoads
+        })
+        if (!planLoadsForSave.length || !planLoadsForSave.some((load) => load.audienceId != null)) {
+          throw new Error('Выбранный состав не содержит студентов ни одной из плановых нагрузок серии.')
+        }
+        const planLoadsValidationError = await validatePlanLoadsForScheduling(transaction, {
+          educPlanId: Number(seriesData.educPlanId),
+          planLoads: planLoadsForSave
         })
         if (planLoadsValidationError) throw new Error(planLoadsValidationError)
         const assignmentsValidationError = await validatePlanLoadAudienceAssignments(transaction, {
           educPlanId: Number(seriesData.educPlanId),
-          planLoads: seriesData.planLoads
+          planLoads: planLoadsForSave
         })
         if (assignmentsValidationError) throw new Error(assignmentsValidationError)
       }
@@ -1236,7 +1246,7 @@ export async function saveSeriesToDatabase(
         template: templateWithResolvedRooms
       })
 
-      if (!seriesData.planLoads?.length) {
+      if (!planLoadsForSave?.length) {
         await syncSeriesAudiences(transaction, {
           seriesId,
           audienceIds: seriesData.audienceIds ?? [],
@@ -1249,8 +1259,8 @@ export async function saveSeriesToDatabase(
       }
 
       const componentId = Number(seriesData.componentId)
-      if (seriesData.planLoads?.length) {
-        for (const planLoad of seriesData.planLoads) {
+      if (planLoadsForSave?.length) {
+        for (const planLoad of planLoadsForSave) {
           await upsertSeriesPlanLoadLink(transaction, {
             seriesId,
             facultyId: planLoad.nfirm,
