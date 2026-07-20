@@ -12,12 +12,24 @@ SET NOCOUNT ON;
         a.course_no,
         a.education_form_id,
         a.education_level_id,
-        a.base_group_id,
+        (
+            SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.group_id) END
+            FROM msu_sched.dbo.AudienceGroup AS link
+            WHERE link.audience_id = a.id
+        ) AS base_group_id,
         a.expected_count,
         a.scope_type,
         a.timetable_id,
-        a.educplan_id,
-        a.subplan_id,
+        (
+            SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.plan_id) END
+            FROM msu_sched.dbo.AudiencePlan AS link
+            WHERE link.audience_id = a.id
+        ) AS educplan_id,
+        (
+            SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.subplan_id) END
+            FROM msu_sched.dbo.AudienceSubplan AS link
+            WHERE link.audience_id = a.id
+        ) AS subplan_id,
         a.subject_id,
         a.num_term,
         a.year_enter,

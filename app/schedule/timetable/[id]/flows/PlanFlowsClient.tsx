@@ -187,6 +187,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
       groupOwner: string
       groupName: string
       studentIds: Set<number>
+      subPlanIds: Set<number>
     }>()
     for (const load of cluster.loads) {
       for (const group of load.listenerGroups) {
@@ -195,9 +196,11 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
           groupId: group.groupId,
           groupOwner: group.groupOwner,
           groupName: group.groupName,
-          studentIds: new Set<number>()
+          studentIds: new Set<number>(),
+          subPlanIds: new Set<number>()
         }
         for (const studentId of group.studentIds) merged.studentIds.add(studentId)
+        merged.subPlanIds.add(group.subPlanId)
         listenerGroups.set(key, merged)
       }
     }
@@ -205,6 +208,13 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
     const defaultTeacher = teacherIds.size === 1
       ? cluster.loads.find((load) => load.prepodId != null) ?? null
       : null
+    const unavailableSeries = cluster.existingSeries.filter((series) => series.id !== seriesId)
+    const unavailableAudienceIds = Array.from(new Set(
+      unavailableSeries.flatMap((series) => series.audiences.map((audience) => audience.id))
+    ))
+    const unavailableGroupIds = Array.from(new Set(
+      unavailableSeries.flatMap((series) => series.audiences.flatMap((audience) => audience.groupIds))
+    ))
 
     setSeriesContext({
       source: 'plan-flow',
@@ -218,8 +228,12 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
           groupId: group.groupId,
           groupOwner: group.groupOwner,
           groupName: group.groupName,
-          studentIds: Array.from(group.studentIds)
+          studentIds: Array.from(group.studentIds),
+          subPlanId: group.subPlanIds.values().next().value ?? 0,
+          subPlanIds: Array.from(group.subPlanIds)
         })),
+        unavailableAudienceIds,
+        unavailableGroupIds,
         loads: cluster.loads.map((load) => ({
           nfirm: load.nfirm,
           subPlanId: load.subPlanId,

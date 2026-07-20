@@ -154,6 +154,9 @@ async function hasAudienceTables(): Promise<boolean> {
       audience_member = OBJECT_ID(N'${MSU_SCHED}.AudienceMember', N'U'),
       audience_part = OBJECT_ID(N'${MSU_SCHED}.AudiencePart', N'U'),
       audience_source = OBJECT_ID(N'${MSU_SCHED}.AudienceSource', N'U'),
+      audience_group = OBJECT_ID(N'${MSU_SCHED}.AudienceGroup', N'U'),
+      audience_plan = OBJECT_ID(N'${MSU_SCHED}.AudiencePlan', N'U'),
+      audience_subplan = OBJECT_ID(N'${MSU_SCHED}.AudienceSubplan', N'U'),
       series_audience = OBJECT_ID(N'${SERIES_AUDIENCE_TABLE}', N'U'),
       series_audience_check = OBJECT_ID(N'${SERIES_AUDIENCE_CHECK_TABLE}', N'U')
   `)
@@ -164,6 +167,9 @@ async function hasAudienceTables(): Promise<boolean> {
     row?.audience_member &&
     row?.audience_part &&
     row?.audience_source &&
+    row?.audience_group &&
+    row?.audience_plan &&
+    row?.audience_subplan &&
     row?.series_audience &&
     row?.series_audience_check
   )
@@ -228,59 +234,16 @@ async function getAudienceGroupBindings(executor: DbExecutor, audienceId: number
   const result = await requestOf(executor)
     .input('audience_id', sql.Int, audienceId)
     .query(`
-      WITH direct_groups AS (
+      WITH all_groups AS (
         SELECT
-          a.base_group_id AS group_id,
-          COALESCE(gs.Group_Name, CAST(a.base_group_id AS NVARCHAR(30))) AS group_name,
-          a.faculty_id AS faculty_id
-        FROM ${MSU_SCHED}.Audience a
-        LEFT JOIN dbo.Group_Stud gs ON gs.PrK_Group_Stud = a.base_group_id AND gs.Nfirm = a.faculty_id
-        WHERE a.id = @audience_id
-          AND a.base_group_id IS NOT NULL
-      ),
-      child_groups AS (
-        SELECT
-          child.base_group_id AS group_id,
-          COALESCE(gs.Group_Name, CAST(child.base_group_id AS NVARCHAR(30))) AS group_name,
-          child.faculty_id AS faculty_id
-        FROM ${MSU_SCHED}.AudiencePart ap
-        JOIN ${MSU_SCHED}.Audience child ON child.id = ap.child_audience_id
-        LEFT JOIN dbo.Group_Stud gs ON gs.PrK_Group_Stud = child.base_group_id AND gs.Nfirm = child.faculty_id
-        WHERE ap.parent_audience_id = @audience_id
-          AND child.base_group_id IS NOT NULL
-      ),
-      source_group_keys AS (
-        SELECT
-          CASE
-            WHEN LEN(LTRIM(RTRIM(src.source_key))) BETWEEN 1 AND 10
-             AND PATINDEX(N'%[^0-9]%', LTRIM(RTRIM(src.source_key))) = 0
-              THEN CAST(LTRIM(RTRIM(src.source_key)) AS INT)
-            ELSE NULL
-          END AS group_id,
-          src.source_key,
-          a.faculty_id
-        FROM ${MSU_SCHED}.AudienceSource src
-        JOIN ${MSU_SCHED}.Audience a ON a.id = src.audience_id
-        WHERE src.audience_id = @audience_id
-          AND src.source_entity = N'group'
-      ),
-      source_groups AS (
-        SELECT
-          sgk.group_id,
-          COALESCE(gs.Group_Name, sgk.source_key) AS group_name,
-          sgk.faculty_id AS faculty_id
-        FROM source_group_keys sgk
-        LEFT JOIN dbo.Group_Stud gs
-          ON gs.PrK_Group_Stud = sgk.group_id
-         AND (gs.Nfirm = sgk.faculty_id OR sgk.faculty_id IS NULL)
-        WHERE sgk.group_id IS NOT NULL
-      ),
-      all_groups AS (
-        SELECT * FROM direct_groups
-        UNION ALL
-        SELECT * FROM child_groups
-        UNION ALL
-        SELECT * FROM source_groups
+          link.group_id,
+          COALESCE(gs.Group_Name, CAST(link.group_id AS NVARCHAR(30))) AS group_name,
+          link.nfirm AS faculty_id
+        FROM ${MSU_SCHED}.AudienceGroup AS link
+        LEFT JOIN dbo.Group_Stud AS gs
+          ON gs.PrK_Group_Stud = link.group_id
+         AND gs.Nfirm = link.nfirm
+        WHERE link.audience_id = @audience_id
       ),
       latest_status AS (
         SELECT
@@ -384,12 +347,20 @@ async function getAudienceSummaryRows(executor: DbExecutor, filtersSql: string, 
       a.course_no,
       a.education_form_id,
       a.education_level_id,
-      a.base_group_id,
+      (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.group_id) END FROM ${MSU_SCHED}.AudienceGroup AS link WHERE link.audience_id = a.id) AS base_group_id,
       a.expected_count,
       a.scope_type,
       a.timetable_id,
-      a.educplan_id,
-      a.subplan_id,
+      (
+        SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.plan_id) END
+        FROM ${MSU_SCHED}.AudiencePlan AS link
+        WHERE link.audience_id = a.id
+      ) AS educplan_id,
+      (
+        SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.subplan_id) END
+        FROM ${MSU_SCHED}.AudienceSubplan AS link
+        WHERE link.audience_id = a.id
+      ) AS subplan_id,
       a.subject_id,
       a.num_term,
       a.year_enter,
@@ -592,12 +563,20 @@ async function getAudienceByIdFromExecutor(executor: DbExecutor, audienceId: num
         a.course_no,
         a.education_form_id,
         a.education_level_id,
-        a.base_group_id,
+        (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.group_id) END FROM ${MSU_SCHED}.AudienceGroup AS link WHERE link.audience_id = a.id) AS base_group_id,
         a.expected_count,
         a.scope_type,
         a.timetable_id,
-        a.educplan_id,
-        a.subplan_id,
+        (
+          SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.plan_id) END
+          FROM ${MSU_SCHED}.AudiencePlan AS link
+          WHERE link.audience_id = a.id
+        ) AS educplan_id,
+        (
+          SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.subplan_id) END
+          FROM ${MSU_SCHED}.AudienceSubplan AS link
+          WHERE link.audience_id = a.id
+        ) AS subplan_id,
         a.subject_id,
         a.num_term,
         a.year_enter,
@@ -1146,13 +1125,28 @@ export async function listAudienceRegistry(args: {
         FROM all_members
         GROUP BY audience_id
       ),
-      series_usage AS (
+      group_counts AS (
+        SELECT audience_id, COUNT(DISTINCT group_id) AS group_count
+        FROM ${MSU_SCHED}.AudienceGroup
+        GROUP BY audience_id
+      ),
+      subplan_counts AS (
+        SELECT audience_id, COUNT(DISTINCT subplan_id) AS subplan_count
+        FROM ${MSU_SCHED}.AudienceSubplan
+        GROUP BY audience_id
+      ),
+      raw_series_usage AS (
         SELECT xsa.audience_id, xsa.series_id
         FROM ${SERIES_AUDIENCE_TABLE} xsa
         UNION
         SELECT plan_load.audience_id, plan_load.series_id
         FROM ${MSU_SCHED}.x_Series_PlanLoad plan_load
         WHERE plan_load.audience_id IS NOT NULL
+      ),
+      series_usage AS (
+        SELECT COALESCE(audience.parent_audience_id, rawUsage.audience_id) AS audience_id, rawUsage.series_id
+        FROM raw_series_usage AS rawUsage
+        INNER JOIN ${MSU_SCHED}.Audience AS audience ON audience.id = rawUsage.audience_id
       ),
       series_counts AS (
         SELECT usage_row.audience_id, COUNT(DISTINCT usage_row.series_id) AS usage_count
@@ -1169,12 +1163,20 @@ export async function listAudienceRegistry(args: {
         a.course_no,
         a.education_form_id,
         a.education_level_id,
-        a.base_group_id,
+        (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.group_id) END FROM ${MSU_SCHED}.AudienceGroup AS link WHERE link.audience_id = a.id) AS base_group_id,
         a.expected_count,
         a.scope_type,
         a.timetable_id,
-        a.educplan_id,
-        a.subplan_id,
+        (
+          SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.plan_id) END
+          FROM ${MSU_SCHED}.AudiencePlan AS link
+          WHERE link.audience_id = a.id
+        ) AS educplan_id,
+        (
+          SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.subplan_id) END
+          FROM ${MSU_SCHED}.AudienceSubplan AS link
+          WHERE link.audience_id = a.id
+        ) AS subplan_id,
         a.subject_id,
         a.num_term,
         a.year_enter,
@@ -1188,10 +1190,14 @@ export async function listAudienceRegistry(args: {
         a.created_at,
         a.updated_at,
         COALESCE(mc.member_count, 0) AS actual_member_count,
+        COALESCE(gc.group_count, 0) AS group_count,
+        COALESCE(spc.subplan_count, 0) AS subplan_count,
         COALESCE(sc.usage_count, 0) AS usage_count,
         COUNT(*) OVER() AS total_count
       FROM ${MSU_SCHED}.Audience a
       LEFT JOIN member_counts mc ON mc.audience_id = a.id
+      LEFT JOIN group_counts gc ON gc.audience_id = a.id
+      LEFT JOIN subplan_counts spc ON spc.audience_id = a.id
       LEFT JOIN series_counts sc ON sc.audience_id = a.id
       WHERE a.faculty_id = @faculty_id
         ${yearEnter === 'unbound' ? 'AND a.year_enter IS NULL' : yearEnter !== 'all' && yearEnter != null ? 'AND a.year_enter = @year_enter' : ''}
@@ -1199,12 +1205,19 @@ export async function listAudienceRegistry(args: {
         ${query ? 'AND LOWER(a.[Name]) LIKE @query' : ''}
         ${educationLevelId ? 'AND (a.education_level_id IS NULL OR a.education_level_id = @education_level_id)' : ''}
         ${educationFormId ? 'AND (a.education_form_id IS NULL OR a.education_form_id = @education_form_id)' : ''}
-        ${educPlanId ? 'AND a.educplan_id = @educplan_id' : ''}
-        ${subPlanId ? 'AND a.subplan_id = @subplan_id' : ''}
+        ${educPlanId ? `AND EXISTS (
+          SELECT 1 FROM ${MSU_SCHED}.AudiencePlan planLink
+          WHERE planLink.audience_id = a.id AND planLink.nfirm = @faculty_id AND planLink.plan_id = @educplan_id
+        )` : ''}
+        ${subPlanId ? `AND EXISTS (
+          SELECT 1 FROM ${MSU_SCHED}.AudienceSubplan subplanLink
+          WHERE subplanLink.audience_id = a.id AND subplanLink.nfirm = @faculty_id AND subplanLink.subplan_id = @subplan_id
+        )` : ''}
         ${course ? 'AND (a.course_no = @course_no OR (a.course_no IS NULL AND CEILING(a.num_term / 2.0) = @course_no))' : ''}
         ${numTerm ? 'AND a.num_term = @num_term' : ''}
         ${type !== 'all' && isAudienceType(type) ? `AND a.[AudienceType] = N'${type}'` : ''}
         AND COALESCE(a.is_active, 1) = 1
+        AND COALESCE(a.source_system, N'') <> N'plan_load_split'
         ${status === 'used' ? 'AND COALESCE(sc.usage_count, 0) > 0' : ''}
         ${status === 'unused' ? 'AND COALESCE(sc.usage_count, 0) = 0' : ''}
         ${status === 'empty' ? 'AND COALESCE(mc.member_count, 0) = 0' : ''}
@@ -1222,6 +1235,8 @@ export async function listAudienceRegistry(args: {
       emptySources,
       new Map([[Number(row.id), Number(row.actual_member_count) || 0]])
     ),
+    groupCount: Number(row.group_count) || 0,
+    subPlanCount: Number(row.subplan_count) || 0,
     usageCount: Number(row.usage_count) || 0
   }))
   return { items, totalCount: Number(rows[0]?.total_count) || 0, limit, offset }
@@ -1280,8 +1295,14 @@ export async function listCompatibleAudiencesForSeries(args: {
 
     if (!includeAllFaculty) {
       if (timetableId) compatibilityFilters.push('a.timetable_id = @timetable_id')
-      if (planId) compatibilityFilters.push('(a.educplan_id = @plan_id OR a.educplan_id IS NULL)')
-      if (subPlanId) compatibilityFilters.push('a.subplan_id = @subplan_id')
+      if (planId) compatibilityFilters.push(`EXISTS (
+        SELECT 1 FROM ${MSU_SCHED}.AudiencePlan AS planLink
+        WHERE planLink.audience_id = a.id AND planLink.nfirm = @faculty_id AND planLink.plan_id = @plan_id
+      )`)
+      if (subPlanId) compatibilityFilters.push(`EXISTS (
+        SELECT 1 FROM ${MSU_SCHED}.AudienceSubplan AS subplanLink
+        WHERE subplanLink.audience_id = a.id AND subplanLink.nfirm = @faculty_id AND subplanLink.subplan_id = @subplan_id
+      )`)
       if (yearEnter) compatibilityFilters.push('a.year_enter = @year_enter')
       if (numTerm) compatibilityFilters.push('a.num_term = @num_term')
     }
@@ -1306,12 +1327,20 @@ export async function listCompatibleAudiencesForSeries(args: {
         a.course_no,
         a.education_form_id,
         a.education_level_id,
-        a.base_group_id,
+        (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.group_id) END FROM ${MSU_SCHED}.AudienceGroup AS link WHERE link.audience_id = a.id) AS base_group_id,
         a.expected_count,
         a.scope_type,
         a.timetable_id,
-        a.educplan_id,
-        a.subplan_id,
+        (
+          SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.plan_id) END
+          FROM ${MSU_SCHED}.AudiencePlan AS link
+          WHERE link.audience_id = a.id
+        ) AS educplan_id,
+        (
+          SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.subplan_id) END
+          FROM ${MSU_SCHED}.AudienceSubplan AS link
+          WHERE link.audience_id = a.id
+        ) AS subplan_id,
         a.subject_id,
         a.num_term,
         a.year_enter,
@@ -1347,63 +1376,17 @@ export async function listCompatibleAudiencesForSeries(args: {
       WITH desired(audience_id) AS (
         SELECT audience_id FROM (VALUES ${desiredValues}) AS ids(audience_id)
       ),
-      direct_groups AS (
-        SELECT
-          d.audience_id,
-          a.base_group_id AS group_id,
-          COALESCE(gs.Group_Name, CAST(a.base_group_id AS NVARCHAR(30))) AS group_name,
-          a.expected_count AS student_count
-        FROM desired d
-        JOIN ${MSU_SCHED}.Audience a ON a.id = d.audience_id
-        LEFT JOIN dbo.Group_Stud gs ON gs.PrK_Group_Stud = a.base_group_id AND gs.Nfirm = a.faculty_id
-        WHERE a.base_group_id IS NOT NULL
-      ),
-      child_groups AS (
-        SELECT
-          d.audience_id,
-          child.base_group_id AS group_id,
-          COALESCE(gs.Group_Name, CAST(child.base_group_id AS NVARCHAR(30))) AS group_name,
-          child.expected_count AS student_count
-        FROM desired d
-        JOIN ${MSU_SCHED}.AudiencePart ap ON ap.parent_audience_id = d.audience_id
-        JOIN ${MSU_SCHED}.Audience child ON child.id = ap.child_audience_id
-        LEFT JOIN dbo.Group_Stud gs ON gs.PrK_Group_Stud = child.base_group_id AND gs.Nfirm = child.faculty_id
-        WHERE child.base_group_id IS NOT NULL
-      ),
-      source_group_keys AS (
-        SELECT
-          d.audience_id,
-          CASE
-            WHEN LEN(LTRIM(RTRIM(src.source_key))) BETWEEN 1 AND 10
-             AND PATINDEX(N'%[^0-9]%', LTRIM(RTRIM(src.source_key))) = 0
-              THEN CAST(LTRIM(RTRIM(src.source_key)) AS INT)
-            ELSE NULL
-          END AS group_id,
-          src.source_key,
-          a.faculty_id
-        FROM desired d
-        JOIN ${MSU_SCHED}.AudienceSource src ON src.audience_id = d.audience_id
-        JOIN ${MSU_SCHED}.Audience a ON a.id = d.audience_id
-        WHERE src.source_entity = N'group'
-      ),
-      source_groups AS (
-        SELECT
-          sgk.audience_id,
-          sgk.group_id,
-          COALESCE(gs.Group_Name, sgk.source_key) AS group_name,
-          CAST(NULL AS INT) AS student_count
-        FROM source_group_keys sgk
-        LEFT JOIN dbo.Group_Stud gs
-          ON gs.PrK_Group_Stud = sgk.group_id
-         AND (gs.Nfirm = sgk.faculty_id OR sgk.faculty_id IS NULL)
-        WHERE sgk.group_id IS NOT NULL
-      ),
       all_groups AS (
-        SELECT * FROM direct_groups
-        UNION ALL
-        SELECT * FROM child_groups
-        UNION ALL
-        SELECT * FROM source_groups
+        SELECT
+          d.audience_id,
+          link.group_id,
+          COALESCE(gs.Group_Name, CAST(link.group_id AS NVARCHAR(30))) AS group_name,
+          CAST(NULL AS INT) AS student_count
+        FROM desired AS d
+        INNER JOIN ${MSU_SCHED}.AudienceGroup AS link ON link.audience_id = d.audience_id
+        LEFT JOIN dbo.Group_Stud AS gs
+          ON gs.PrK_Group_Stud = link.group_id
+         AND gs.Nfirm = link.nfirm
       )
       SELECT
         audience_id,
@@ -1594,6 +1577,95 @@ export async function listCompatibleAudiencesForSeries(args: {
   }
 }
 
+async function replaceNormalizedAudienceRelations(
+  executor: DbExecutor,
+  audienceId: number,
+  input: AudienceUpsertInput
+): Promise<void> {
+  const nfirm = normalizeOptionalId(input.facultyId)
+  const groupIds = parseNumericArray([
+    ...(input.sourceGroupIds ?? []),
+    input.sourceGroupId ?? input.baseGroupId ?? 0
+  ])
+  const planId = normalizeOptionalId(input.educPlanId)
+  const subplanId = normalizeOptionalId(input.subPlanId)
+
+  await requestOf(executor)
+    .input('audience_id', sql.Int, audienceId)
+    .query(`
+      DELETE FROM ${MSU_SCHED}.AudienceGroup WHERE audience_id = @audience_id;
+      DELETE FROM ${MSU_SCHED}.AudiencePlan WHERE audience_id = @audience_id;
+      DELETE FROM ${MSU_SCHED}.AudienceSubplan WHERE audience_id = @audience_id;
+    `)
+
+  if (!nfirm) return
+
+  for (const groupId of groupIds) {
+    await requestOf(executor)
+      .input('audience_id', sql.Int, audienceId)
+      .input('nfirm', sql.Int, nfirm)
+      .input('group_id', sql.Int, groupId)
+      .query(`
+        INSERT INTO ${MSU_SCHED}.AudienceGroup (audience_id, nfirm, group_id)
+        VALUES (@audience_id, @nfirm, @group_id);
+      `)
+  }
+
+  const relationRequest = requestOf(executor)
+    .input('audience_id', sql.Int, audienceId)
+    .input('nfirm', sql.Int, nfirm)
+    .input('plan_id', sql.Int, planId)
+    .input('subplan_id', sql.Int, subplanId)
+
+  await relationRequest.query(`
+    IF @plan_id IS NOT NULL
+    BEGIN
+      INSERT INTO ${MSU_SCHED}.AudiencePlan (audience_id, nfirm, plan_id)
+      VALUES (@audience_id, @nfirm, @plan_id);
+    END;
+
+    IF @subplan_id IS NOT NULL
+    BEGIN
+      INSERT INTO ${MSU_SCHED}.AudienceSubplan (audience_id, nfirm, subplan_id)
+      VALUES (@audience_id, @nfirm, @subplan_id);
+    END;
+
+    INSERT INTO ${MSU_SCHED}.AudiencePlan (audience_id, nfirm, plan_id)
+    SELECT DISTINCT @audience_id, groupLink.nfirm, planYear.FK_Plan
+    FROM ${MSU_SCHED}.AudienceGroup AS groupLink
+    INNER JOIN dbo.Group_Stud AS studentGroup
+      ON studentGroup.Nfirm = groupLink.nfirm
+     AND studentGroup.PrK_Group_Stud = groupLink.group_id
+    INNER JOIN dbo.Plan_Year_Enter AS planYear
+      ON planYear.Nfirm = studentGroup.Nfirm
+     AND planYear.PrK_Plan_Year = studentGroup.FK_Plan_Year
+    WHERE groupLink.audience_id = @audience_id
+      AND NOT EXISTS
+      (
+        SELECT 1 FROM ${MSU_SCHED}.AudiencePlan AS existing
+        WHERE existing.audience_id = @audience_id
+          AND existing.nfirm = groupLink.nfirm
+          AND existing.plan_id = planYear.FK_Plan
+      );
+
+    INSERT INTO ${MSU_SCHED}.AudienceSubplan (audience_id, nfirm, subplan_id)
+    SELECT DISTINCT @audience_id, groupLink.nfirm, studentGroup.FK_Sub_Plan
+    FROM ${MSU_SCHED}.AudienceGroup AS groupLink
+    INNER JOIN dbo.Group_Stud AS studentGroup
+      ON studentGroup.Nfirm = groupLink.nfirm
+     AND studentGroup.PrK_Group_Stud = groupLink.group_id
+    WHERE groupLink.audience_id = @audience_id
+      AND studentGroup.FK_Sub_Plan IS NOT NULL
+      AND NOT EXISTS
+      (
+        SELECT 1 FROM ${MSU_SCHED}.AudienceSubplan AS existing
+        WHERE existing.audience_id = @audience_id
+          AND existing.nfirm = groupLink.nfirm
+          AND existing.subplan_id = studentGroup.FK_Sub_Plan
+      );
+  `)
+}
+
 export async function getAudienceById(audienceId: number): Promise<AudienceDetail | null> {
   if (!(await hasAudienceTables())) return null
   const normalizedId = Number(audienceId)
@@ -1670,8 +1742,6 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
         .input('faculty_id', sql.Int, normalizedFacultyId)
         .input('scope_type', sql.NVarChar(30), scopeType)
         .input('timetable_id', sql.Int, timetableId)
-        .input('educplan_id', sql.Int, educPlanId)
-        .input('subplan_id', sql.Int, subPlanId)
         .query(`
           SELECT
             audience.id,
@@ -1682,8 +1752,6 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
           WHERE (audience.faculty_id = @faculty_id OR (audience.faculty_id IS NULL AND @faculty_id IS NULL))
             AND (audience.scope_type = @scope_type OR (audience.scope_type IS NULL AND @scope_type IS NULL))
             AND (audience.timetable_id = @timetable_id OR (audience.timetable_id IS NULL AND @timetable_id IS NULL))
-            AND (audience.educplan_id = @educplan_id OR (audience.educplan_id IS NULL AND @educplan_id IS NULL))
-            AND (audience.subplan_id = @subplan_id OR (audience.subplan_id IS NULL AND @subplan_id IS NULL))
             AND ISNULL(audience.is_active, 1) = 1
           GROUP BY audience.id, audience.[Name];
         `)
@@ -1705,12 +1773,9 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
         .input('course_no', sql.Int, Number.isFinite(Number(input.courseNo)) ? Number(input.courseNo) : null)
         .input('education_form_id', sql.Int, Number.isFinite(Number(input.educationFormId)) ? Number(input.educationFormId) : null)
         .input('education_level_id', sql.Int, Number.isFinite(Number(input.educationLevelId)) ? Number(input.educationLevelId) : null)
-        .input('base_group_id', sql.Int, normalizedBaseGroupId)
         .input('expected_count', sql.Int, expectedCount)
         .input('scope_type', sql.NVarChar(30), scopeType)
         .input('timetable_id', sql.Int, timetableId)
-        .input('educplan_id', sql.Int, educPlanId)
-        .input('subplan_id', sql.Int, subPlanId)
         .input('subject_id', sql.Int, subjectId)
         .input('num_term', sql.Int, numTerm)
         .input('year_enter', sql.Int, yearEnter)
@@ -1724,15 +1789,15 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
         .query(`
           INSERT INTO ${MSU_SCHED}.Audience (
             [Name], [ShortName], [Code], [AudienceType], faculty_id, course_no,
-            education_form_id, education_level_id, base_group_id, expected_count, scope_type,
-            timetable_id, educplan_id, subplan_id, subject_id, num_term, year_enter, parent_audience_id, source_system,
+            education_form_id, education_level_id, expected_count, scope_type,
+            timetable_id, subject_id, num_term, year_enter, parent_audience_id, source_system,
             external_id, is_active, valid_from, valid_to, [Comment]
           )
           OUTPUT INSERTED.id
           VALUES (
             @name, @short_name, @code, @audience_type, @faculty_id, @course_no,
-            @education_form_id, @education_level_id, @base_group_id, @expected_count, @scope_type,
-            @timetable_id, @educplan_id, @subplan_id, @subject_id, @num_term, @year_enter, @parent_audience_id, @source_system,
+            @education_form_id, @education_level_id, @expected_count, @scope_type,
+            @timetable_id, @subject_id, @num_term, @year_enter, @parent_audience_id, @source_system,
             @external_id, @is_active, @valid_from, @valid_to, @comment
           )
         `)
@@ -1748,12 +1813,9 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
         .input('course_no', sql.Int, Number.isFinite(Number(input.courseNo)) ? Number(input.courseNo) : null)
         .input('education_form_id', sql.Int, Number.isFinite(Number(input.educationFormId)) ? Number(input.educationFormId) : null)
         .input('education_level_id', sql.Int, Number.isFinite(Number(input.educationLevelId)) ? Number(input.educationLevelId) : null)
-        .input('base_group_id', sql.Int, normalizedBaseGroupId)
         .input('expected_count', sql.Int, expectedCount)
         .input('scope_type', sql.NVarChar(30), scopeType)
         .input('timetable_id', sql.Int, timetableId)
-        .input('educplan_id', sql.Int, educPlanId)
-        .input('subplan_id', sql.Int, subPlanId)
         .input('subject_id', sql.Int, subjectId)
         .input('num_term', sql.Int, numTerm)
         .input('year_enter', sql.Int, yearEnter)
@@ -1774,12 +1836,9 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
               course_no = @course_no,
               education_form_id = @education_form_id,
               education_level_id = @education_level_id,
-              base_group_id = @base_group_id,
               expected_count = @expected_count,
               scope_type = @scope_type,
               timetable_id = @timetable_id,
-              educplan_id = @educplan_id,
-              subplan_id = @subplan_id,
               subject_id = @subject_id,
               num_term = @num_term,
               year_enter = @year_enter,
@@ -1809,6 +1868,7 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
     )
     await replaceAudienceParts(transaction, persistedId, partAudienceIds)
     await replaceAudienceSources(transaction, persistedId, input, sourceSystem, externalId)
+    await replaceNormalizedAudienceRelations(transaction, persistedId, input)
 
     await transaction.commit()
 
@@ -2057,12 +2117,7 @@ type AudienceContextKey = {
 function buildSourceGroupsAudienceCode(groupIds: number[], context: AudienceContextKey): string {
   const baseCode = groupIds.length === 1 ? `group:${groupIds[0]}` : `groups:${groupIds.join('+')}`
   const contextParts = [
-    context.timetableId ? `tt${context.timetableId}` : null,
-    context.planId ? `p${context.planId}` : null,
-    context.subPlanId ? `sp${context.subPlanId}` : null,
-    context.yearEnter ? `y${context.yearEnter}` : null,
-    context.numTerm ? `t${context.numTerm}` : null,
-    context.subjectId ? `s${context.subjectId}` : null
+    context.timetableId ? `tt${context.timetableId}` : null
   ].filter(Boolean)
 
   return contextParts.length ? `${baseCode}:${contextParts.join(':')}` : baseCode
@@ -2096,58 +2151,29 @@ async function findAudienceByExactSourceGroups(
     .input('faculty_id', sql.Int, facultyId)
     .input('group_count', sql.Int, safeGroupIds.length)
     .input('timetable_id', sql.Int, context.timetableId)
-    .input('educplan_id', sql.Int, context.planId)
-    .input('subplan_id', sql.Int, context.subPlanId)
-    .input('year_enter', sql.Int, context.yearEnter)
-    .input('num_term', sql.Int, context.numTerm)
-    .input('subject_id', sql.Int, context.subjectId)
     .query(`
       WITH desired AS (
         SELECT DISTINCT group_id
         FROM (VALUES ${numericValuesSql(safeGroupIds)}) AS v(group_id)
       ),
-      source_numeric AS (
-        SELECT
-          src.audience_id,
-          CASE
-            WHEN LEN(LTRIM(RTRIM(src.source_key))) BETWEEN 1 AND 10
-             AND PATINDEX(N'%[^0-9]%', LTRIM(RTRIM(src.source_key))) = 0
-              THEN CAST(LTRIM(RTRIM(src.source_key)) AS INT)
-            ELSE NULL
-          END AS group_id
-        FROM ${MSU_SCHED}.AudienceSource src
-        WHERE src.source_system = N'newstud'
-          AND src.source_entity = N'group'
-      ),
       matched AS (
-        SELECT src.audience_id
-        FROM source_numeric src
-        JOIN ${MSU_SCHED}.Audience a ON a.id = src.audience_id
-        JOIN desired d ON d.group_id = src.group_id
-        WHERE src.group_id IS NOT NULL
+        SELECT groupLink.audience_id
+        FROM ${MSU_SCHED}.AudienceGroup AS groupLink
+        JOIN ${MSU_SCHED}.Audience a ON a.id = groupLink.audience_id
+        JOIN desired d ON d.group_id = groupLink.group_id
+        WHERE groupLink.nfirm = @faculty_id
           AND (a.faculty_id = @faculty_id OR a.faculty_id IS NULL)
           AND (
             (@timetable_id IS NULL AND a.timetable_id IS NULL)
             OR a.timetable_id = @timetable_id
           )
-          AND (@educplan_id IS NULL OR a.educplan_id = @educplan_id)
-          AND (
-            (@subplan_id IS NULL AND a.subplan_id IS NULL)
-            OR a.subplan_id = @subplan_id
-          )
-          AND (@year_enter IS NULL OR a.year_enter = @year_enter)
-          AND (@num_term IS NULL OR a.num_term = @num_term)
-          AND (@subject_id IS NULL OR a.subject_id = @subject_id)
-        GROUP BY src.audience_id
-        HAVING COUNT(DISTINCT src.group_id) = @group_count
+        GROUP BY groupLink.audience_id
+        HAVING COUNT(DISTINCT groupLink.group_id) = @group_count
           AND NOT EXISTS (
             SELECT 1
-            FROM source_numeric other_src
-            WHERE other_src.audience_id = src.audience_id
-              AND (
-                other_src.group_id IS NULL
-                OR other_src.group_id NOT IN (SELECT group_id FROM desired)
-              )
+            FROM ${MSU_SCHED}.AudienceGroup AS otherGroup
+            WHERE otherGroup.audience_id = groupLink.audience_id
+              AND otherGroup.group_id NOT IN (SELECT group_id FROM desired)
           )
       )
       SELECT TOP 1 a.id
@@ -2251,6 +2277,7 @@ export async function createAudienceFromSourceGroups(input: CreateAudienceFromSo
     externalId: isSingleGroup ? String(groupIds[0]) : `groups:${groupIds.join(',')}`,
     baseGroupId: isSingleGroup ? groupIds[0] : null,
     sourceGroupId: isSingleGroup ? groupIds[0] : null,
+    sourceGroupIds: groupIds,
     sourceGroupName: isSingleGroup ? uniqueGroups[0].groupName : null,
     expectedCount: expectedCount > 0 ? expectedCount : null,
     scopeType,
@@ -2633,12 +2660,20 @@ export async function getSeriesAudiences(seriesId: number): Promise<AudienceSumm
         a.course_no,
         a.education_form_id,
         a.education_level_id,
-        a.base_group_id,
+        (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.group_id) END FROM ${MSU_SCHED}.AudienceGroup AS link WHERE link.audience_id = a.id) AS base_group_id,
         a.expected_count,
         a.scope_type,
         a.timetable_id,
-        a.educplan_id,
-        a.subplan_id,
+        (
+          SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.plan_id) END
+          FROM ${MSU_SCHED}.AudiencePlan AS link
+          WHERE link.audience_id = a.id
+        ) AS educplan_id,
+        (
+          SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.subplan_id) END
+          FROM ${MSU_SCHED}.AudienceSubplan AS link
+          WHERE link.audience_id = a.id
+        ) AS subplan_id,
         a.subject_id,
         a.num_term,
         a.year_enter,
@@ -2750,8 +2785,9 @@ export async function syncSeriesAudiences(executor: DbExecutor, args: SyncSeries
 }
 
 /**
- * For a PlanLoad-backed series x_Series_Audience is a derived projection only:
- * it must equal the distinct non-null audience ids stored on its PlanLoad links.
+ * For a PlanLoad-backed series x_Series_Audience stores canonical compositions.
+ * Technical per-load projections are folded into their parent Audience, while
+ * x_Series_PlanLoad keeps the per-subplan projection required for coverage.
  */
 export async function syncSeriesAudiencesFromPlanLoads(
   executor: DbExecutor,
@@ -2772,27 +2808,35 @@ export async function syncSeriesAudiencesFromPlanLoads(
       DELETE FROM ${SERIES_AUDIENCE_TABLE}
       WHERE series_id = @series_id;
 
-      ;WITH DistinctAudiences AS
+      ;WITH CanonicalAudiences AS
       (
         SELECT
-          link.audience_id,
-          ROW_NUMBER() OVER (ORDER BY link.audience_id) AS audience_order
+          COALESCE(audience.parent_audience_id, link.audience_id) AS audience_id
         FROM ${MSU_SCHED}.x_Series_PlanLoad AS link
+        INNER JOIN ${MSU_SCHED}.Audience AS audience ON audience.id = link.audience_id
         WHERE link.series_id = @series_id
           AND link.audience_id IS NOT NULL
-        GROUP BY link.audience_id
+        GROUP BY COALESCE(audience.parent_audience_id, link.audience_id)
+      ),
+      OrderedAudiences AS
+      (
+        SELECT
+          audience_id,
+          ROW_NUMBER() OVER (ORDER BY audience_id) AS audience_order
+        FROM CanonicalAudiences
       )
       INSERT INTO ${SERIES_AUDIENCE_TABLE} (series_id, audience_id, role_type)
       SELECT
         @series_id,
         audience_id,
         CASE WHEN audience_order = 1 THEN N'primary' ELSE N'secondary' END
-      FROM DistinctAudiences;
+      FROM OrderedAudiences;
 
       IF EXISTS
       (
-        SELECT link.audience_id
+        SELECT COALESCE(audience.parent_audience_id, link.audience_id)
         FROM ${MSU_SCHED}.x_Series_PlanLoad AS link
+        INNER JOIN ${MSU_SCHED}.Audience AS audience ON audience.id = link.audience_id
         WHERE link.series_id = @series_id AND link.audience_id IS NOT NULL
         EXCEPT
         SELECT xsa.audience_id
@@ -2805,12 +2849,13 @@ export async function syncSeriesAudiencesFromPlanLoads(
         FROM ${SERIES_AUDIENCE_TABLE} AS xsa
         WHERE xsa.series_id = @series_id
         EXCEPT
-        SELECT link.audience_id
+        SELECT COALESCE(audience.parent_audience_id, link.audience_id)
         FROM ${MSU_SCHED}.x_Series_PlanLoad AS link
+        INNER JOIN ${MSU_SCHED}.Audience AS audience ON audience.id = link.audience_id
         WHERE link.series_id = @series_id AND link.audience_id IS NOT NULL
       )
       BEGIN
-        THROW 51001, N'x_Series_Audience is not synchronized with x_Series_PlanLoad.', 1;
+        THROW 51001, N'x_Series_Audience is not synchronized with canonical PlanLoad compositions.', 1;
       END;
     `)
 }

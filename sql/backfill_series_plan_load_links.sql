@@ -42,7 +42,14 @@ END;
         FROM msu_sched.dbo.x_Series_Audience AS xsa
         INNER JOIN msu_sched.dbo.Audience AS a ON a.id = xsa.audience_id
         WHERE xsa.series_id = s.id
-          AND (a.subplan_id = s.subplan_id OR a.subplan_id IS NULL)
+          AND (
+              NOT EXISTS (SELECT 1 FROM msu_sched.dbo.AudienceSubplan AS anySubplan WHERE anySubplan.audience_id = a.id)
+              OR EXISTS (
+                  SELECT 1 FROM msu_sched.dbo.AudienceSubplan AS subplanLink
+                  WHERE subplanLink.audience_id = a.id
+                    AND subplanLink.subplan_id = s.subplan_id
+              )
+          )
         ORDER BY CASE WHEN xsa.role_type = N'primary' THEN 0 ELSE 1 END, xsa.id
     ) AS primary_audience
     WHERE s.educplan_id IS NOT NULL

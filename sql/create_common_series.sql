@@ -206,8 +206,18 @@ IF EXISTS
         ON a.id = pl.audience_id
        AND a.faculty_id = pl.nfirm
        AND a.timetable_id = @timetable_id
-       AND a.educplan_id = @educ_plan_id
-       AND a.subplan_id = pl.sub_plan_id
+       AND EXISTS (
+           SELECT 1 FROM dbo.AudiencePlan AS planLink
+           WHERE planLink.audience_id = a.id
+             AND planLink.nfirm = pl.nfirm
+             AND planLink.plan_id = @educ_plan_id
+       )
+       AND EXISTS (
+           SELECT 1 FROM dbo.AudienceSubplan AS subplanLink
+           WHERE subplanLink.audience_id = a.id
+             AND subplanLink.nfirm = pl.nfirm
+             AND subplanLink.subplan_id = pl.sub_plan_id
+       )
        AND a.year_enter = pl.year_enter
        AND a.num_term = pl.num_term
        AND ISNULL(a.is_active, 1) = 1

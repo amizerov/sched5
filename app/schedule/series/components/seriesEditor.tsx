@@ -1236,10 +1236,21 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     })
     if (activePlanFlow && seriesCtx.planFlow) {
       const sourceAudienceIds = nextAudiences.map((audience) => audience.id)
+      const selectedGroupIds = new Set(nextAudiences.flatMap((audience) => audience.groups.map((group) => group.groupId)))
+      const selectedSubPlanIds = new Set(
+        seriesCtx.planFlow.groups
+          .filter((group) => selectedGroupIds.has(group.groupId))
+          .flatMap((group) => group.subPlanIds)
+      )
+      const restrictNewSeriesToSelectedGroups = currentPlanFlowSeriesId == null && selectedSubPlanIds.size > 0
       setPlanLoadAssignments((current) => {
         const next = { ...current }
         for (const load of seriesCtx.planFlow!.loads) {
           if (!shouldIncludePlanLoadInEditor(load, currentPlanFlowSeriesId)) continue
+          if (restrictNewSeriesToSelectedGroups && !selectedSubPlanIds.has(load.subPlanId)) {
+            next[planLoadAssignmentKey(load)] = { audienceId: null, sourceAudienceIds: [] }
+            continue
+          }
           next[planLoadAssignmentKey(load)] = {
             audienceId: null,
             sourceAudienceIds
@@ -2615,6 +2626,12 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
           : undefined}
         allowedAudienceIds={activePlanFlow
           ? seriesCtx.planFlow?.loads.map((load) => load.audienceId).filter((id): id is number => id != null)
+          : undefined}
+        unavailableAudienceIds={activePlanFlow
+          ? seriesCtx.planFlow?.unavailableAudienceIds
+          : undefined}
+        unavailableGroupIds={activePlanFlow
+          ? seriesCtx.planFlow?.unavailableGroupIds
           : undefined}
         flowGroups={activePlanFlow ? seriesCtx.planFlow?.groups : undefined}
         onSelect={(audience) => {

@@ -170,8 +170,8 @@ async function main() {
           audience.source_system,
           audience.scope_type,
           audience.timetable_id,
-          audience.educplan_id,
-          audience.subplan_id,
+          (SELECT COUNT(DISTINCT link.plan_id) FROM dbo.AudiencePlan AS link WHERE link.audience_id = audience.id) AS plan_count,
+          (SELECT COUNT(DISTINCT link.subplan_id) FROM dbo.AudienceSubplan AS link WHERE link.audience_id = audience.id) AS subplan_count,
           audience.subject_id,
           audience.year_enter,
           audience.num_term,
@@ -319,8 +319,8 @@ async function main() {
           audience.[Name],
           audience.source_system,
           audience.timetable_id,
-          audience.educplan_id,
-          audience.subplan_id,
+          (SELECT COUNT(DISTINCT link.plan_id) FROM dbo.AudiencePlan AS link WHERE link.audience_id = audience.id) AS plan_count,
+          (SELECT COUNT(DISTINCT link.subplan_id) FROM dbo.AudienceSubplan AS link WHERE link.audience_id = audience.id) AS subplan_count,
           (SELECT COUNT(*) FROM dbo.AudienceMember AS member WHERE member.audience_id = audience.id) AS member_count
         FROM dbo.Audience AS audience
         WHERE NOT EXISTS (SELECT 1 FROM dbo.x_Series_Audience AS link WHERE link.audience_id = audience.id)

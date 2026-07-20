@@ -157,18 +157,38 @@ BEGIN
     INSERT INTO msu_sched.dbo.Audience
     (
         [Name], [ShortName], [Code], [AudienceType], faculty_id, course_no,
-        education_form_id, expected_count, scope_type, timetable_id, educplan_id,
-        subplan_id, subject_id, num_term, year_enter, source_system, external_id,
+        education_form_id, expected_count, scope_type, timetable_id,
+        subject_id, num_term, year_enter, source_system, external_id,
         is_active, [Comment]
     )
     VALUES
     (
         @audience_name, @audience_name, @audience_code, N'virtual', @nfirm, @kurs,
-        @form_educ_id, (SELECT COUNT(*) FROM #TargetStudents), N'timetable', @timetable_id, @educ_plan_id,
-        @sub_plan_id, @subject_id, @num_term, @year_enter, N'plan_load',
+        @form_educ_id, (SELECT COUNT(*) FROM #TargetStudents), N'timetable', @timetable_id,
+        @subject_id, @num_term, @year_enter, N'plan_load',
         CAST(@comp_term_id AS NVARCHAR(20)), 1, N'Состав слушателей плановой нагрузки, присоединённой к общей серии.'
     );
     SET @audience_id = SCOPE_IDENTITY();
+END;
+
+IF NOT EXISTS
+(
+    SELECT 1 FROM msu_sched.dbo.AudiencePlan
+    WHERE audience_id = @audience_id AND nfirm = @nfirm AND plan_id = @educ_plan_id
+)
+BEGIN
+    INSERT INTO msu_sched.dbo.AudiencePlan (audience_id, nfirm, plan_id)
+    VALUES (@audience_id, @nfirm, @educ_plan_id);
+END;
+
+IF NOT EXISTS
+(
+    SELECT 1 FROM msu_sched.dbo.AudienceSubplan
+    WHERE audience_id = @audience_id AND nfirm = @nfirm AND subplan_id = @sub_plan_id
+)
+BEGIN
+    INSERT INTO msu_sched.dbo.AudienceSubplan (audience_id, nfirm, subplan_id)
+    VALUES (@audience_id, @nfirm, @sub_plan_id);
 END;
 
 IF EXISTS

@@ -227,9 +227,9 @@ export async function validatePlanLoadsForScheduling(
 
 /**
  * Checks all explicit PlanLoad -> Audience assignments in one SQL batch.
- * An audience may be a subset of the PlanLoad targets, but it may not contain
- * anybody outside that target set. Null assignments are intentionally ignored:
- * they remain uncovered and are handled by the caller/UI.
+ * One canonical audience may cover several PlanLoads/subplans. Every load uses
+ * the intersection between that audience and its own target students. Null
+ * assignments remain uncovered and are handled by the caller/UI.
  */
 export async function validatePlanLoadAudienceAssignments(
   executor: QueryExecutor,
@@ -357,17 +357,58 @@ export async function validatePlanLoadAudienceAssignments(
         incoming.audience_id,
         audience.[Name] AS audience_name,
         audience.is_active,
+        CASE WHEN EXISTS
+        (
+          SELECT 1
+          FROM msu_sched.dbo.AudiencePlan AS planLink
+          WHERE planLink.audience_id = incoming.audience_id
+            AND planLink.nfirm = incoming.nfirm
+            AND planLink.plan_id = @educ_plan_id
+        ) THEN 1 ELSE 0 END AS has_plan_link,
+        CASE WHEN EXISTS
+        (
+          SELECT 1
+          FROM msu_sched.dbo.AudienceSubplan AS subplanLink
+          WHERE subplanLink.audience_id = incoming.audience_id
+            AND subplanLink.nfirm = incoming.nfirm
+            AND subplanLink.subplan_id = incoming.sub_plan_id
+        ) THEN 1 ELSE 0 END AS has_subplan_link,
         (SELECT COUNT(*) FROM TargetStudents AS target WHERE target.row_number = incoming.row_number) AS target_count,
         (SELECT COUNT(*) FROM AudienceStudents AS member WHERE member.row_number = incoming.row_number) AS audience_count,
+        (
+          SELECT COUNT(*)
+          FROM AudienceStudents AS member
+          INNER JOIN TargetStudents AS target
+            ON target.row_number = incoming.row_number
+           AND target.student_id = member.student_id
+          WHERE member.row_number = incoming.row_number
+        ) AS intersection_count,
+        (
+          SELECT COUNT(*)
+          FROM msu_sched.dbo.AudienceSubplan AS subplanLink
+          WHERE subplanLink.audience_id = incoming.audience_id
+            AND subplanLink.nfirm = incoming.nfirm
+            AND NOT EXISTS
+            (
+              SELECT 1
+              FROM @Incoming AS allowedLoad
+              WHERE allowedLoad.audience_id = incoming.audience_id
+                AND allowedLoad.nfirm = subplanLink.nfirm
+                AND allowedLoad.sub_plan_id = subplanLink.subplan_id
+            )
+        ) AS extra_subplan_count,
         (
           SELECT COUNT(*)
           FROM AudienceStudents AS member
           WHERE member.row_number = incoming.row_number
             AND NOT EXISTS
             (
-              SELECT 1 FROM TargetStudents AS target
-              WHERE target.row_number = incoming.row_number
-                AND target.student_id = member.student_id
+              SELECT 1
+              FROM TargetStudents AS target
+              INNER JOIN @Incoming AS targetLoad
+                ON targetLoad.row_number = target.row_number
+               AND targetLoad.audience_id = incoming.audience_id
+              WHERE target.student_id = member.student_id
             )
         ) AS invalid_count,
         STUFF
@@ -378,9 +419,12 @@ export async function validatePlanLoadAudienceAssignments(
             WHERE member.row_number = incoming.row_number
               AND NOT EXISTS
               (
-                SELECT 1 FROM TargetStudents AS target
-                WHERE target.row_number = incoming.row_number
-                  AND target.student_id = member.student_id
+                SELECT 1
+                FROM TargetStudents AS target
+                INNER JOIN @Incoming AS targetLoad
+                  ON targetLoad.row_number = target.row_number
+                 AND targetLoad.audience_id = incoming.audience_id
+                WHERE target.student_id = member.student_id
               )
             ORDER BY member.student_id
             FOR XML PATH(''), TYPE
@@ -399,13 +443,19 @@ export async function validatePlanLoadAudienceAssignments(
     if (row.audience_name == null || Number(row.is_active ?? 1) !== 1) {
       return `Состав «${audienceName}» для компоненты ${compTermId} не существует или неактивен.`
     }
+    if (Number(row.has_plan_link) !== 1 || Number(row.has_subplan_link) !== 1) {
+      return `Состав «${audienceName}» не связан с планом или подпланом компоненты ${compTermId}.`
+    }
     if (Number(row.audience_count) <= 0) {
       return `В составе «${audienceName}» для компоненты ${compTermId} нет участников.`
     }
     if (Number(row.target_count) <= 0) {
       return `Для компоненты ${compTermId} не найдены активные целевые студенты.`
     }
-    if (Number(row.invalid_count) > 0) {
+    if (Number(row.intersection_count) <= 0) {
+      return `В составе «${audienceName}» нет слушателей подплана компоненты ${compTermId}.`
+    }
+    if (Number(row.invalid_count) > 0 && Number(row.extra_subplan_count) === 0) {
       if (process.env.NODE_ENV !== 'production') {
         console.error('[plan-load-audience-validation] invalid students', {
           compTermId,
@@ -413,7 +463,7 @@ export async function validatePlanLoadAudienceAssignments(
           invalidStudentIds: String(row.invalid_student_ids ?? '').split(',').filter(Boolean).map(Number)
         })
       }
-      return `Состав «${audienceName}» содержит ${Number(row.invalid_count)} участник(а/ов), не относящихся к компоненте ${compTermId}.`
+      return `Состав «${audienceName}» содержит ${Number(row.invalid_count)} участник(а/ов), не относящихся к подпланам этой серии.`
     }
   }
 

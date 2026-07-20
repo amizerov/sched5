@@ -57,8 +57,6 @@ async function main() {
             audience.id AS audience_id,
             audience.[Name] AS audience_name,
             audience.faculty_id,
-            audience.educplan_id,
-            audience.subplan_id,
             audience.source_system,
             COUNT(DISTINCT usageRow.timetable_id) AS timetable_count,
             MIN(usageRow.timetable_id) AS resolved_timetable_id,
@@ -67,8 +65,7 @@ async function main() {
           INNER JOIN #UsageByTimetable AS usageRow ON usageRow.audience_id = audience.id
           WHERE audience.timetable_id IS NULL
           GROUP BY
-            audience.id, audience.[Name], audience.faculty_id,
-            audience.educplan_id, audience.subplan_id, audience.source_system
+            audience.id, audience.[Name], audience.faculty_id, audience.source_system
         )
         SELECT
           resolution.*,

@@ -49,12 +49,13 @@ export default function TableGroups({ groups, totalCount, loading, selectedFac, 
         </div>
       ) : (
         <div className="max-h-[calc(100vh-380px)] overflow-auto">
-          <table className="w-full min-w-[760px] border-collapse text-sm">
+          <table className="w-full min-w-[840px] border-collapse text-sm">
             <thead className="sticky top-0 z-10 bg-[#f8fafc] text-left text-xs font-bold uppercase tracking-wide text-[#667a96] shadow-[0_1px_0_#e2e8f0]">
               <tr>
                 <th className="px-5 py-2.5">Название</th>
                 <th className="w-40 px-4 py-2.5">Тип</th>
                 <th className="px-4 py-2.5">Источник</th>
+                <th className="w-24 px-4 py-2.5 text-right">Группы</th>
                 <th className="w-28 px-4 py-2.5 text-right">Участников</th>
                 <th className="w-24 px-4 py-2.5 text-right">Серии</th>
               </tr>
@@ -62,7 +63,9 @@ export default function TableGroups({ groups, totalCount, loading, selectedFac, 
             <tbody className="divide-y divide-[#edf0f4]">
               {groups.map((audience) => {
                 const count = audienceStudentCount(audience)
-                const source = audience.sourceGroupName || audience.groups.map((group) => group.groupName).join(', ') || 'Ручной состав'
+                const source = audience.groupCount > 0
+                  ? 'NewStud'
+                  : audience.sourceGroupName || audience.groups.map((group) => group.groupName).join(', ') || 'Ручной состав'
                 return (
                   <tr
                     key={audience.id}
@@ -82,10 +85,12 @@ export default function TableGroups({ groups, totalCount, loading, selectedFac, 
                         {!audience.timetableId ? <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800">Без расписания</span> : null}
                         {!audience.isActive ? <span className="rounded bg-[#f1f5f9] px-1.5 py-0.5 text-[11px] font-semibold text-[#64748b]">Архивный</span> : null}
                         {count === 0 ? <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800">Пустой</span> : null}
+                        {audience.type === 'stream' && audience.subPlanCount > 1 ? <span className="rounded bg-[#e7f2fb] px-1.5 py-0.5 text-[11px] font-semibold text-[#2f6f9f]">осн. пп</span> : null}
                       </div>
                     </td>
                     <td className="px-4 py-3 text-[#334155]">{audienceTypeLabel(audience.type)}</td>
                     <td className="max-w-xs truncate px-4 py-3 text-[#64748b]" title={source}>{source}</td>
+                    <td className="px-4 py-3 text-right font-semibold text-[#0b2b50]">{audience.groupCount}</td>
                     <td className="px-4 py-3 text-right font-semibold text-[#0b2b50]">{count}</td>
                     <td className="px-4 py-3 text-right font-semibold text-[#0b2b50]">{audience.usageCount}</td>
                   </tr>

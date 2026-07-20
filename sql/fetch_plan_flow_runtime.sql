@@ -4,14 +4,20 @@ SET NOCOUNT ON;
 (
     SELECT
         a.id AS audience_id,
-        a.subplan_id,
+        subplanLink.subplan_id,
         a.subject_id,
         a.[Name] AS audience_name,
         a.updated_at
     FROM dbo.Audience AS a
+    INNER JOIN dbo.AudiencePlan AS planLink
+        ON planLink.audience_id = a.id
+       AND planLink.nfirm = @nfirm
+       AND planLink.plan_id = @educ_plan_id
+    INNER JOIN dbo.AudienceSubplan AS subplanLink
+        ON subplanLink.audience_id = a.id
+       AND subplanLink.nfirm = @nfirm
     WHERE a.faculty_id = @nfirm
       AND a.timetable_id = @timetable_id
-      AND a.educplan_id = @educ_plan_id
       AND a.year_enter = @year_enter
       AND a.num_term = @num_term
       AND ISNULL(a.is_active, 1) = 1
@@ -138,8 +144,7 @@ ORDER BY plp.comp_term_id, plp.class_type_id;
 ;WITH SeriesPlanLoadAudiences AS
 (
     SELECT DISTINCT series_id, audience_id
-    FROM dbo.x_Series_PlanLoad
-    WHERE audience_id IS NOT NULL
+    FROM dbo.x_Series_Audience
 ),
 SeriesAudienceStudents AS
 (
@@ -232,17 +237,22 @@ ORDER BY s.subject_id, s.classType_id, s.id;
 ;WITH RelevantAudiences AS
 (
     SELECT DISTINCT link.series_id, link.audience_id
-    FROM dbo.x_Series_PlanLoad AS link
+    FROM dbo.x_Series_Audience AS link
     INNER JOIN dbo.Series AS seriesRow ON seriesRow.id = link.series_id
     WHERE seriesRow.timetable_id = @timetable_id
       AND seriesRow.educplan_id = @educ_plan_id
       AND seriesRow.educ_year_start = @academic_year_start
       AND seriesRow.kurs = @kurs
-      AND link.nfirm = @nfirm
-      AND link.educ_plan_id = @educ_plan_id
-      AND link.year_enter = @year_enter
-      AND link.num_term = @num_term
-      AND link.audience_id IS NOT NULL
+      AND EXISTS
+      (
+          SELECT 1
+          FROM dbo.x_Series_PlanLoad AS contextLink
+          WHERE contextLink.series_id = seriesRow.id
+            AND contextLink.nfirm = @nfirm
+            AND contextLink.educ_plan_id = @educ_plan_id
+            AND contextLink.year_enter = @year_enter
+            AND contextLink.num_term = @num_term
+      )
 ),
 RelevantAudienceStudents AS
 (
@@ -267,12 +277,25 @@ SELECT
     relevant.series_id,
     relevant.audience_id,
     audience.[Name] AS audience_name,
-    COUNT(DISTINCT member.student_id) AS member_count
+    COUNT(DISTINCT member.student_id) AS member_count,
+    COUNT(DISTINCT groupLink.group_id) AS group_count,
+    STUFF
+    (
+        (
+            SELECT N',' + CONVERT(nvarchar(20), exactGroup.group_id)
+            FROM dbo.AudienceGroup AS exactGroup
+            WHERE exactGroup.audience_id = relevant.audience_id
+            ORDER BY exactGroup.group_id
+            FOR XML PATH(''), TYPE
+        ).value('.', 'nvarchar(max)'),
+        1, 1, N''
+    ) AS group_ids
 FROM RelevantAudiences AS relevant
 INNER JOIN dbo.Audience AS audience ON audience.id = relevant.audience_id
 LEFT JOIN RelevantAudienceStudents AS member
     ON member.series_id = relevant.series_id
    AND member.audience_id = relevant.audience_id
+LEFT JOIN dbo.AudienceGroup AS groupLink ON groupLink.audience_id = relevant.audience_id
 GROUP BY relevant.series_id, relevant.audience_id, audience.[Name]
 ORDER BY relevant.series_id, audience.[Name], relevant.audience_id;
 

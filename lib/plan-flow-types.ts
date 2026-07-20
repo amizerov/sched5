@@ -9,6 +9,7 @@ export type PlanFlowListenerGroup = {
   groupOwner: string
   groupName: string
   studentIds: number[]
+  subPlanId: number
 }
 
 export type PlanFlowLoadCandidate = {
@@ -73,6 +74,8 @@ export type PlanFlowExistingSeries = {
     id: number
     name: string
     memberCount: number
+    groupCount: number
+    groupIds: number[]
   }>
   plannedHours: number
   lessonsCount: number
@@ -162,7 +165,9 @@ export type PlanFlowSeriesContext = {
   compatibilityLevel: PlanFlowCluster['compatibilityLevel']
   originHref: string
   groupCount: number
-  groups: PlanFlowListenerGroup[]
+  groups: Array<PlanFlowListenerGroup & { subPlanIds: number[] }>
+  unavailableAudienceIds: number[]
+  unavailableGroupIds: number[]
   loads: Array<Omit<CommonSeriesPlanLoadInput, 'audienceId'> & {
     subPlanName: string
     subPlanNum: number | null

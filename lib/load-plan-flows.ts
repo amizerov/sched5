@@ -47,6 +47,20 @@ function valueNumber(value: unknown): number {
   return Number.isFinite(numeric) ? numeric : 0
 }
 
+function formatGroupCount(value: number): string {
+  const count = Math.max(0, Math.trunc(value))
+  const mod100 = count % 100
+  const mod10 = count % 10
+  const word = mod100 >= 11 && mod100 <= 14
+    ? 'групп'
+    : mod10 === 1
+      ? 'группа'
+      : mod10 >= 2 && mod10 <= 4
+        ? 'группы'
+        : 'групп'
+  return `${count} ${word}`
+}
+
 function chooseAudience(
   buckets: AudienceBucket[],
   subPlanId: number,
@@ -147,23 +161,25 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
     console.log(`[plan-flows] load audiences: ${(performance.now() - runtimeStartedAt).toFixed(1)} ms`)
   }
 
-  const audiencesById = new Map<number, AudienceBucket>()
+  const audiencesByScope = new Map<string, AudienceBucket>()
   for (const row of audienceRows) {
     const audienceId = positiveInt(row.audience_id)
     const subPlanId = positiveInt(row.subplan_id)
     if (!audienceId || !subPlanId) continue
-    const bucket = audiencesById.get(audienceId) ?? {
+    const subjectId = positiveInt(row.subject_id)
+    const scopeKey = `${audienceId}|${subPlanId}|${subjectId ?? 0}`
+    const bucket = audiencesByScope.get(scopeKey) ?? {
       id: audienceId,
       name: String(row.audience_name ?? '').trim() || `Состав #${audienceId}`,
       subPlanId,
-      subjectId: positiveInt(row.subject_id),
+      subjectId,
       studentIds: new Set<number>()
     }
     const studentId = positiveInt(row.student_id)
     if (studentId) bucket.studentIds.add(studentId)
-    audiencesById.set(audienceId, bucket)
+    audiencesByScope.set(scopeKey, bucket)
   }
-  const audienceBuckets = Array.from(audiencesById.values())
+  const audienceBuckets = Array.from(audiencesByScope.values())
 
   const linksByLoadKey = new Map<string, any[]>()
   for (const row of linkRows) {
@@ -219,7 +235,13 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
         .filter((audienceId): audienceId is number => audienceId != null)
     ))
     const linkedAudienceId = linkedAudienceIds.length === 1 ? linkedAudienceIds[0] : null
-    const linkedAudience = linkedAudienceId ? audiencesById.get(linkedAudienceId) ?? null : null
+    const linkedAudience = linkedAudienceId
+      ? audienceBuckets.find((bucket) =>
+          bucket.id === linkedAudienceId
+          && bucket.subPlanId === subPlanId
+          && (bucket.subjectId == null || bucket.subjectId === subjectId)
+        ) ?? null
+      : null
     const selected = linkedAudienceIds.length > 1
       ? { audience: null, ambiguous: true }
       : linkedAudience
@@ -237,6 +259,10 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       ))
     ))
     const targetStudentIds = groupStudentIds
+    const targetStudentIdSet = new Set(targetStudentIds)
+    const selectedStudentIds = selected.audience
+      ? Array.from(selected.audience.studentIds).filter((studentId) => targetStudentIdSet.has(studentId))
+      : []
     if (process.env.NODE_ENV === 'development' && targetStudentIds.length !== targetStudentCount) {
       console.error('[plan-flows] target student ids/count mismatch', {
         compTermId,
@@ -266,7 +292,8 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       groupId: group.groupId,
       groupOwner: group.groupOwner,
       groupName: group.groupName,
-      studentIds: Array.from(group.studentIds)
+      studentIds: Array.from(group.studentIds),
+      subPlanId
     }))
 
     const availability = getPlanLoadAvailability({
@@ -274,7 +301,7 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       resolutionReason: resolution.reason,
       coverageStatus,
       audienceIsAmbiguous: selected.ambiguous,
-      selectedAudienceMemberCount: selected.audience?.studentIds.size ?? null
+      selectedAudienceMemberCount: selected.audience ? selectedStudentIds.length : null
     })
 
     return {
@@ -298,8 +325,8 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       totalHours: requiredHours,
       audienceId: selected.audience?.id ?? null,
       audienceName: selected.audience?.name ?? null,
-      studentCount: selected.audience?.studentIds.size ?? 0,
-      studentIds: selected.audience ? Array.from(selected.audience.studentIds) : [],
+      studentCount: selectedStudentIds.length,
+      studentIds: selectedStudentIds,
       groupKeys,
       groupStudentIds,
       targetStudentIds,
@@ -340,7 +367,9 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
     audiences.push({
       id: audienceId,
       name: String(row.audience_name ?? '').trim() || `Состав #${audienceId}`,
-      memberCount: Math.max(0, Math.trunc(valueNumber(row.member_count)))
+      memberCount: Math.max(0, Math.trunc(valueNumber(row.member_count))),
+      groupCount: Math.max(0, Math.trunc(valueNumber(row.group_count))),
+      groupIds: String(row.group_ids ?? '').split(',').map(Number).filter((id) => Number.isFinite(id) && id > 0)
     })
     audiencesBySeriesId.set(seriesId, audiences)
   }
@@ -374,7 +403,9 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
         name: String(row.series_name ?? '').trim(),
         teacherName: row.prepod_name == null ? null : String(row.prepod_name).trim() || null,
         studentCount: Math.max(0, Number(row.student_count) || 0),
-        audienceNames: (audiencesBySeriesId.get(seriesId) ?? []).map((audience) => `${audience.name} · ${audience.memberCount}`),
+        audienceNames: (audiencesBySeriesId.get(seriesId) ?? []).map((audience) => (
+          audience.groupCount > 0 ? `${audience.name} · ${formatGroupCount(audience.groupCount)}` : audience.name
+        )),
         audiences: audiencesBySeriesId.get(seriesId) ?? [],
         plannedHours: Math.max(0, valueNumber(row.planned_hours)),
         lessonsCount: Math.max(0, Math.trunc(valueNumber(row.lessons_count))),

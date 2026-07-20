@@ -94,22 +94,28 @@ WHERE ct.NFirm = @nfirm
 ORDER BY sno.FK_Subject_Name, ct.FK_Sub_Plan, ct.PrK_Comp_Term;
 
 SELECT
-    a.subplan_id,
+    subplanLink.subplan_id,
     COUNT(*) AS audience_count,
     SUM(CASE WHEN a.is_active = 1 THEN 1 ELSE 0 END) AS active_audience_count,
     COUNT(DISTINCT am.student_id) AS distinct_student_count
 FROM msu_sched.dbo.Audience AS a
+INNER JOIN msu_sched.dbo.AudiencePlan AS planLink
+    ON planLink.audience_id = a.id
+   AND planLink.nfirm = @nfirm
+   AND planLink.plan_id = @educ_plan_id
+INNER JOIN msu_sched.dbo.AudienceSubplan AS subplanLink
+    ON subplanLink.audience_id = a.id
+   AND subplanLink.nfirm = @nfirm
 LEFT JOIN msu_sched.dbo.AudienceMember AS am
     ON am.audience_id = a.id
    AND (am.valid_from IS NULL OR am.valid_from <= SYSUTCDATETIME())
    AND (am.valid_to IS NULL OR am.valid_to >= SYSUTCDATETIME())
 WHERE a.faculty_id = @nfirm
-  AND a.educplan_id = @educ_plan_id
   AND a.timetable_id = @timetable_id
   AND a.year_enter = @year_enter
   AND a.num_term = @num_term
-GROUP BY a.subplan_id
-ORDER BY a.subplan_id;
+GROUP BY subplanLink.subplan_id
+ORDER BY subplanLink.subplan_id;
 
 SELECT TOP (100)
     link.series_id,

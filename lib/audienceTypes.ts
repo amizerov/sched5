@@ -101,6 +101,8 @@ export interface AudienceSummary {
 }
 
 export interface AudienceRegistryItem extends AudienceSummary {
+  groupCount: number
+  subPlanCount: number
   usageCount: number
 }
 
