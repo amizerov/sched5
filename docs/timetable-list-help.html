@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Список расписаний факультета — справка</title>
+  <link rel="stylesheet" href="/api/help-assets/help-sql.css">
+  <script defer src="/api/help-assets/help-sql.js"></script>
+  <style>
+    :root{color-scheme:light;--navy:#0b2b50;--blue:#2f6f9f;--muted:#64748b;--line:#dbe4ee;--bg:#f8fafc;--note:#eef7fd}*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:#334155;font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}main{max-width:1180px;margin:auto;padding:24px}h1,h2,h3{color:var(--navy);line-height:1.25}h1{margin:0;font-size:26px}h2{margin:0 0 14px;font-size:19px}h3{font-size:15px}a{color:var(--blue)}nav,.card{margin-top:18px;border:1px solid var(--line);border-radius:10px;background:white;padding:20px;box-shadow:0 1px 3px #0f172a12}nav a{display:inline-block;margin:4px 18px 4px 0;font-weight:600}.lead{margin-top:16px;border:1px solid #bfd8eb;border-radius:10px;background:var(--note);padding:18px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}.box{border:1px solid #bfd8eb;border-radius:8px;background:white;padding:12px}.arrow{text-align:center;color:var(--blue);font-size:22px;font-weight:bold}.schema{display:grid;grid-template-columns:minmax(190px,1fr) 42px minmax(190px,1fr) 42px minmax(240px,1.2fr);align-items:center;gap:6px}.table{border:2px solid #9dbbd2;border-radius:8px;background:#f8fbff;overflow:hidden}.table strong{display:block;background:#e7f2fb;padding:9px 12px;color:var(--navy)}.table ul{margin:8px 12px 12px;padding-left:18px}pre{overflow:auto;border-radius:8px;background:#0f172a;color:#e2e8f0;padding:16px;font:12px/1.55 Consolas,monospace}code{font-family:Consolas,monospace}table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid var(--line);padding:9px;text-align:left;vertical-align:top}th{color:var(--navy);background:#f8fafc}.warning{border-left:4px solid #e7a400;background:#fff8df;padding:12px 14px}@media(max-width:800px){.schema{grid-template-columns:1fr}.arrow{transform:rotate(90deg)}main{padding:14px}}
+  </style>
+</head>
+<body><main>
+  <h1>Список расписаний факультета</h1>
+  <p class="lead">Экран является реестром контейнеров расписаний выбранного факультета. Он задаёт факультет, учебный год и семестр для последующей работы с учебными планами, нагрузками, сериями и занятиями.</p>
+  <nav aria-label="Оглавление"><strong>Разделы:</strong><br>
+    <a href="#logic">Логика экрана</a><a href="#links">Ссылки и переходы</a><a href="#sql">SQL-запросы</a><a href="#diagram">Диаграмма таблиц</a><a href="#technical">Технический поток</a>
+  </nav>
+
+  <section id="logic" class="card"><h2>Логика экрана</h2><div class="grid">
+    <div class="box"><h3>Факультет</h3>Берётся из пользовательской сессии. NFirm преобразуется во внутренний ключ факультета АИС.</div>
+    <div class="box"><h3>Фильтры</h3>Учебный год и семестр фильтруют уже загруженный список на клиенте и не изменяют базу.</div>
+    <div class="box"><h3>Строка расписания</h3>Показывает название, ID, год, семестр, статус и дату создания. Нажатие открывает редактор.</div>
+    <div class="box"><h3>Создание</h3>Создаёт новый <code>Timetable</code> для текущего факультета со статусом <code>draft</code>.</div>
+  </div></section>
+
+  <section id="links" class="card"><h2>Ссылки и переходы</h2><table><thead><tr><th>Действие</th><th>Маршрут</th><th>Результат</th></tr></thead><tbody>
+    <tr><td>Список расписаний</td><td><a href="/schedule/timetable" target="_top">/schedule/timetable</a></td><td>Текущий экран</td></tr>
+    <tr><td>Создать расписание</td><td><a href="/schedule/timetable/new" target="_top">/schedule/timetable/new</a></td><td>Форма создания</td></tr>
+    <tr><td>Открыть строку</td><td><code>/schedule/timetable/[id]</code></td><td>Параметры расписания и учебные планы</td></tr>
+    <tr><td>Профиль</td><td><a href="/profile" target="_top">/profile</a></td><td>Параметры пользователя</td></tr>
+  </tbody></table><p>Основной UI: <code>app/schedule/timetable/page.tsx</code>. Серверные действия: <code>app/schedule/timetable/actions.ts</code>.</p></section>
+
+  <section id="sql" class="card"><h2>SQL-запросы</h2><h3>Разрешение внутреннего факультета</h3><pre>DECLARE @nFirm int = 5;
+
+SELECT TOP 1 id
+FROM msu_sched.dbo.Facultet
+WHERE NFirm = @nFirm;</pre>
+    <h3>Загрузка списка</h3><pre>DECLARE @facultet_id int = 5;
+
+SELECT t.id, t.name, t.facultet_id, t.academic_year,
+       t.period_name, t.start_date, t.end_date, t.status,
+       t.created_at, t.updated_at
+FROM msu_sched.dbo.Timetable AS t
+WHERE t.facultet_id = @facultet_id
+ORDER BY t.academic_year DESC, t.period_name ASC, t.id DESC;</pre>
+    <h3>Создание</h3><pre>DECLARE @name nvarchar(255) = N'Тестовое расписание';
+DECLARE @description nvarchar(max) = N'Создано из справочного SQL';
+DECLARE @facultet_id int = 5;
+DECLARE @academic_year nvarchar(9) = N'2025-2026';
+DECLARE @semestr nvarchar(20) = N'Осенний';
+DECLARE @start_date date = '2025-09-01';
+DECLARE @end_date date = '2026-01-31';
+
+INSERT INTO msu_sched.dbo.Timetable
+  (name, description, facultet_id, academic_year, period_type,
+   period_name, start_date, end_date, status)
+OUTPUT INSERTED.id
+VALUES
+  (@name, @description, @facultet_id, @academic_year, 'semester',
+   @semestr, @start_date, @end_date, 'draft');</pre>
+    <p class="warning">Все пользовательские значения передаются параметрами драйвера MSSQL, а не вставляются в текст запроса.</p>
+  </section>
+
+  <section id="diagram" class="card"><h2>Диаграмма таблиц и связей</h2><div class="schema">
+    <div class="table"><strong>dbo.Firm</strong><ul><li>NFirm — внешний ключ факультета</li><li>Firm_Name</li></ul></div><div class="arrow">→</div>
+    <div class="table"><strong>msu_sched.dbo.Facultet</strong><ul><li>id — PK</li><li>NFirm — связь со справочником</li></ul></div><div class="arrow">1 → N</div>
+    <div class="table"><strong>msu_sched.dbo.Timetable</strong><ul><li>id — PK</li><li>facultet_id — FK</li><li>academic_year, period_name</li><li>status, created_at</li></ul></div>
+  </div><p><code>Firm</code> участвует в пользовательском контексте; список непосредственно читает <code>Facultet</code> и <code>Timetable</code>.</p></section>
+
+  <section id="technical" class="card"><h2>Технический поток</h2><ol><li>React загружает факультет из sessionStorage.</li><li><code>listTimetablesByFaculty</code> проверяет NFirm.</li><li>Сервер разрешает <code>facultet_id</code> и выполняет параметризованный SELECT.</li><li>Даты и семестр нормализуются в <code>TimetableRow</code>.</li><li>Фильтры применяются через <code>useMemo</code>; переход выполняется маршрутизатором Next.js.</li></ol></section>
+</main></body></html>

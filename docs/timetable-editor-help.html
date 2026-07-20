@@ -1,0 +1,79 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Редактор расписания — справка</title><link rel="stylesheet" href="/api/help-assets/help-sql.css"><script defer src="/api/help-assets/help-sql.js"></script>
+<style>:root{--n:#0b2b50;--b:#2f6f9f;--m:#64748b;--l:#dbe4ee;--bg:#f8fafc}*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:#334155;font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial}main{max-width:1200px;margin:auto;padding:24px}h1,h2,h3{color:var(--n);line-height:1.25}h1{margin:0;font-size:26px}h2{margin:0 0 14px;font-size:19px}a{color:var(--b)}nav,.card,.lead{margin-top:18px;border:1px solid var(--l);border-radius:10px;background:#fff;padding:20px}.lead{background:#eef7fd;border-color:#bfd8eb}nav a{display:inline-block;margin:4px 18px 4px 0;font-weight:600}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:12px}.box,.table{border:1px solid #bfd8eb;border-radius:8px;background:#fff;padding:12px}.schema{display:flex;align-items:center;gap:8px;overflow:auto;padding:8px}.table{min-width:190px}.table strong{color:var(--n)}.arrow{color:var(--b);font-size:20px;font-weight:bold;white-space:nowrap}pre{overflow:auto;border-radius:8px;background:#0f172a;color:#e2e8f0;padding:16px;font:12px/1.55 Consolas,monospace}code{font-family:Consolas,monospace}table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid var(--l);padding:9px;text-align:left;vertical-align:top}th{color:var(--n);background:#f8fafc}.warning{border-left:4px solid #e7a400;background:#fff8df;padding:12px}@media(max-width:700px){main{padding:14px}}</style></head><body><main>
+<h1>Параметры расписания и учебные планы</h1><p class="lead">Экран редактирует свойства выбранного <code>Timetable</code> и формирует контекст учебного плана, курса и семестра для перехода к плановым нагрузкам и сериям.</p>
+<nav><strong>Разделы:</strong><br><a href="#logic">Логика</a><a href="#links">Ссылки</a><a href="#sql">SQL</a><a href="#diagram">Диаграмма</a><a href="#rules">Правила сохранения</a></nav>
+<section id="logic" class="card"><h2>Логика экрана</h2><div class="grid"><div class="box"><b>Параметры</b><br>Редактируются название, описание и статус. Год, семестр и даты показаны только для чтения.</div><div class="box"><b>Курс</b><br>Диапазон 1–6. <code>NumTerm=(курс−1)×2+семестр</code>. Выбор запоминается для расписания.</div><div class="box"><b>Планы</b><br>Загружаются активные планы с контингентом для NFirm, года и NumTerm.</div><div class="box"><b>Подпланы</b><br>Раскрываются по стрелке; показывают студентов, предметы и покрытие нагрузок сериями.</div></div></section>
+<section id="links" class="card"><h2>Ссылки и переходы</h2><table><tr><th>Элемент</th><th>Маршрут</th><th>Контекст</th></tr><tr><td>Назад</td><td><a href="/schedule/timetable" target="_top">/schedule/timetable</a></td><td>Список расписаний</td></tr><tr><td>Строка плана</td><td><code>/schedule/timetable/[id]/flows</code></td><td>В SeriesContext записываются расписание, план, курс и семестр</td></tr><tr><td>Строка подплана</td><td><a href="/schedule/series" target="_top">/schedule/series</a></td><td>Дополнительно передаётся подплан и контингент</td></tr></table><p>Компоненты: <code>TimetableEditor.tsx</code>, <code>components/details.tsx</code>, <code>components/educplans.tsx</code>.</p></section>
+<section id="sql" class="card"><h2>SQL-запросы</h2><h3>Загрузка расписания</h3><pre>DECLARE @id int = 2203;
+
+SELECT TOP 1 t.*, f.NFirm, firm.Firm_Name
+FROM msu_sched.dbo.Timetable AS t
+LEFT JOIN msu_sched.dbo.Facultet AS f ON f.id = t.facultet_id
+LEFT JOIN dbo.Firm AS firm ON firm.NFirm = f.NFirm
+WHERE t.id = @id;</pre><h3>Сохранение свойств</h3><pre>DECLARE @id int = 2203;
+DECLARE @name nvarchar(255) = N'БИОЛОГИЧЕСКИЙ ФАКУЛЬТЕТ 2025-2026 Осенний';
+DECLARE @description nvarchar(max) = N'Тестовое описание';
+DECLARE @status nvarchar(30) = N'draft';
+
+UPDATE msu_sched.dbo.Timetable
+SET name=@name, description=@description, status=@status,
+    updated_at=GETDATE()
+WHERE id=@id;</pre><h3>Основная логика выборки планов</h3><pre>DECLARE @Nfirm int = 5;
+DECLARE @Year_Study int = 2025;
+DECLARE @Num_Term int = 5;
+DECLARE @Fk_Form_Educ int = 0; -- 0 = все формы
+DECLARE @Course int = ((@Num_Term - 1) / 2) + 1;
+DECLARE @Year_Enter int = @Year_Study - (@Course - 1);
+
+;WITH LastStatus AS (
+    SELECT s.FK_Entrant, s.FK_Status_Type,
+           ROW_NUMBER() OVER (
+               PARTITION BY s.FK_Entrant
+               ORDER BY s.Status_Date DESC, s.PrK_Status DESC
+           ) AS rn
+    FROM dbo.Status AS s
+    WHERE s.NFirm = @Nfirm
+),
+ActiveEntrants AS (
+    SELECT FK_Entrant
+    FROM LastStatus
+    WHERE rn = 1 AND FK_Status_Type IN (1, 2, 3, 4, 5, 9)
+),
+ActiveCnt AS (
+    SELECT pye.FK_Plan AS Plan_ID,
+           COUNT(DISTINCT en.PrK_Entrant) AS ActiveStudentsCnt
+    FROM dbo.Plan_Year_Enter AS pye
+    JOIN dbo.Group_Stud AS gs
+      ON gs.NFirm = pye.NFirm
+     AND gs.FK_Plan_Year = pye.PrK_Plan_Year
+    JOIN dbo.Entrant AS en
+      ON en.NFirm = gs.NFirm
+     AND en.FK_Group_Stud = gs.PrK_Group_Stud
+     AND en.Owner_Group = gs.Owner
+    JOIN ActiveEntrants AS ae ON ae.FK_Entrant = en.PrK_Entrant
+    WHERE pye.NFirm = @Nfirm AND pye.Year_Enter = @Year_Enter
+    GROUP BY pye.FK_Plan
+)
+SELECT ep.PrK_Plan, ep.Name_Plan, ep.Fk_Form_Educ,
+       st.Short_Name_Standart, ac.ActiveStudentsCnt
+FROM dbo.Educ_Plan AS ep
+JOIN ActiveCnt AS ac ON ac.Plan_ID = ep.PrK_Plan
+LEFT JOIN dbo.Standart AS st ON st.PrK_Standart = ep.Fk_Standart
+WHERE ep.NFirm = @Nfirm
+  AND (@Fk_Form_Educ = 0 OR ep.Fk_Form_Educ = @Fk_Form_Educ)
+  AND EXISTS (
+      SELECT 1
+      FROM dbo.Subject_Name_Order AS sno
+      JOIN dbo.Comp_Term AS ct
+        ON ct.NFirm = sno.NFirm
+       AND ct.CodOrderID = sno.PrK_Subject_Order
+      WHERE sno.NFirm = ep.NFirm
+        AND sno.FK_Plan = ep.PrK_Plan
+        AND ct.Num_Term = @Num_Term
+        AND ct.Beg_Act &lt;= @Year_Enter
+        AND (ct.End_Act = 0 OR ct.End_Act &gt;= @Year_Enter)
+  )
+ORDER BY ep.Name_Plan;</pre><p>Полная производственная версия с определением уровня образования находится в <code>sql/fetch_active_educ_plans.sql</code>.</p></section>
+<section id="diagram" class="card"><h2>Диаграмма участвующих таблиц</h2><div class="schema"><div class="table"><strong>Firm</strong><br>NFirm, Firm_Name</div><div class="arrow">→</div><div class="table"><strong>Facultet</strong><br>id, NFirm</div><div class="arrow">1→N</div><div class="table"><strong>Timetable</strong><br>id, facultet_id, period</div></div><div class="schema"><div class="table"><strong>Educ_Plan</strong><br>PrK_Plan, NFirm</div><div class="arrow">1→N</div><div class="table"><strong>Plan_Year_Enter</strong><br>FK_Plan, Year_Enter</div><div class="arrow">→</div><div class="table"><strong>Group_Stud</strong><br>FK_Plan_Year</div><div class="arrow">→</div><div class="table"><strong>Entrant / Status</strong><br>активный контингент</div></div><div class="schema"><div class="table"><strong>Educ_Plan</strong></div><div class="arrow">1→N</div><div class="table"><strong>Sub_Plan</strong></div><div class="arrow">→</div><div class="table"><strong>Subject_Name_Order</strong></div><div class="arrow">→</div><div class="table"><strong>Comp_Term</strong><br>Num_Term, нагрузки</div></div></section>
+<section id="rules" class="card"><h2>Правила сохранения</h2><p class="warning">Сохранение параметров расписания не применяет шаблон серии к занятиям. Серия — источник умолчаний, а каждое Schedule самостоятельно. Ручные изменения преподавателей, групп, аудиторий и комментариев защищаются логикой редактора серии.</p></section>
+</main></body></html>

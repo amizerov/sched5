@@ -34,6 +34,8 @@ import {
   shouldIncludePlanLoadInEditor,
   type PlanLoadEditorAssignment
 } from '@/lib/plan-load-editor-assignments'
+import SeriesEditorHelpDialog from './SeriesEditorHelpDialog'
+import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
 
 // Типы данных на основе структуры БД
 interface ScheduleFormData {
@@ -481,6 +483,13 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   const [isContextApplied, setIsContextApplied] = useState(false)
   const [isEditSeriesLoaded, setIsEditSeriesLoaded] = useState(false)
   const [isDeleteSeriesAlertOpen, setIsDeleteSeriesAlertOpen] = useState(false)
+  const [isHelpOpen, setIsHelpOpen] = useState(false)
+
+  useEffect(() => {
+    const openHelp = () => setIsHelpOpen(true)
+    window.addEventListener(OPEN_PAGE_HELP_EVENT, openHelp)
+    return () => window.removeEventListener(OPEN_PAGE_HELP_EVENT, openHelp)
+  }, [])
 
   const [termDates, setTermDates] = useState<TermDatesResult | null>(null)
   const [isTermDatesLoading, setIsTermDatesLoading] = useState(false)
@@ -2356,6 +2365,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
           />
         )}
       </AppShell>
+
+      {isHelpOpen ? <SeriesEditorHelpDialog open onClose={() => setIsHelpOpen(false)} /> : null}
 
       {templateSaveDialog.isOpen ? (
         <div className="fixed inset-0 z-50 bg-black/55">

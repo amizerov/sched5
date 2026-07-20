@@ -5,7 +5,7 @@ export default function HelpHtmlFrame({ slug, title }: { slug: string; title: st
         src={`/api/help/${slug}`}
         title={title}
         className="h-full w-full border-0 bg-white"
-        sandbox="allow-top-navigation-by-user-activation"
+        sandbox="allow-scripts allow-same-origin allow-top-navigation-by-user-activation"
       />
     </div>
   )

@@ -74,6 +74,8 @@ function shouldShowPageHelp(pathname: string): boolean {
   return pathname === '/schedule/timetable'
     || /^\/schedule\/timetable\/\d+$/.test(pathname)
     || /^\/schedule\/timetable\/\d+\/flows$/.test(pathname)
+    || pathname === '/schedule/series/new'
+    || /^\/schedule\/series\/\d+$/.test(pathname)
 }
 
 function ScheduleHeaderSteps({

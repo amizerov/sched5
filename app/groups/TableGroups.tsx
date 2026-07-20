@@ -57,7 +57,7 @@ export default function TableGroups({ groups, totalCount, loading, selectedFac, 
                 <th className="w-24 px-4 py-2.5 text-right">Планы</th>
                 <th className="w-28 px-4 py-2.5 text-right">Подпланы</th>
                 <th className="w-24 px-4 py-2.5 text-right">Группы</th>
-                <th className="w-28 px-4 py-2.5 text-right">Участников</th>
+                <th className="w-28 px-4 py-2.5 text-right">Студенты</th>
                 <th className="w-24 px-4 py-2.5 text-right">Серии</th>
               </tr>
             </thead>
