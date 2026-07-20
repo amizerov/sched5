@@ -1656,6 +1656,25 @@ async function replaceNormalizedAudienceRelations(
           AND existing.plan_id = planYear.FK_Plan
       );
 
+    -- Нулевой подплан задаёт общий контингент всего учебного плана. Он должен
+    -- сохраняться вместе с подпланами выбранных групп, даже если ни одна
+    -- Group_Stud напрямую на него не ссылается.
+    INSERT INTO ${MSU_SCHED}.AudienceSubplan (audience_id, nfirm, subplan_id)
+    SELECT DISTINCT @audience_id, planLink.nfirm, mainSubplan.PrK_Sub_Plan
+    FROM ${MSU_SCHED}.AudiencePlan AS planLink
+    INNER JOIN dbo.Sub_Plan AS mainSubplan
+      ON mainSubplan.NFirm = planLink.nfirm
+     AND mainSubplan.FK_Plan = planLink.plan_id
+     AND mainSubplan.Sub_Plan_Num = 0
+    WHERE planLink.audience_id = @audience_id
+      AND NOT EXISTS
+      (
+        SELECT 1 FROM ${MSU_SCHED}.AudienceSubplan AS existing
+        WHERE existing.audience_id = @audience_id
+          AND existing.nfirm = planLink.nfirm
+          AND existing.subplan_id = mainSubplan.PrK_Sub_Plan
+      );
+
     INSERT INTO ${MSU_SCHED}.AudienceSubplan (audience_id, nfirm, subplan_id)
     SELECT DISTINCT @audience_id, groupLink.nfirm, studentGroup.FK_Sub_Plan
     FROM ${MSU_SCHED}.AudienceGroup AS groupLink
