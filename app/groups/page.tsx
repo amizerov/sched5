@@ -287,7 +287,7 @@ export default function GroupsPage() {
       .then((result) => {
         if (cancelled) return
         setSubPlans(result)
-        setSubPlanId((current) => result.some((subPlan) => subPlan.subPlanId === current) ? current : (result[0]?.subPlanId ?? null))
+        setSubPlanId((current) => result.some((subPlan) => subPlan.subPlanId === current) ? current : null)
       })
       .catch(() => {
         if (cancelled) return

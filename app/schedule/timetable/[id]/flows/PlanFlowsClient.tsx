@@ -3,8 +3,10 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { loadPlanFlowsAction } from './actions'
+import PlanFlowsHelpDialog from './PlanFlowsHelpDialog'
 import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import type { PlanFlowCluster, PlanFlowsPageData } from '@/lib/plan-flow-types'
+import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
 
 type SortColumn = 'discipline' | 'students' | 'type' | 'load' | 'coverage'
 type SortDirection = 'asc' | 'desc'
@@ -62,7 +64,7 @@ function subPlanSummary(cluster: PlanFlowCluster): { label: string; title: strin
   }
   const names = Array.from(subPlans.values()).sort((left, right) => left.localeCompare(right, 'ru'))
   return {
-    label: names.length === 1 ? `Подплан: ${names[0]}` : `Подпланы: ${names.length}`,
+    label: names.length === 1 ? `Подплан(${11}): ${names[0]}` : `Подпланы: ${names.length}`,
     title: names.join('\n')
   }
 }
@@ -99,6 +101,13 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
   const [expandedKey, setExpandedKey] = useState<string | null>(null)
   const [sort, setSort] = useState<SortState>(DEFAULT_SORT)
   const [isSortRestored, setIsSortRestored] = useState(false)
+  const [isHelpOpen, setIsHelpOpen] = useState(false)
+
+  useEffect(() => {
+    const openHelp = () => setIsHelpOpen(true)
+    window.addEventListener(OPEN_PAGE_HELP_EVENT, openHelp)
+    return () => window.removeEventListener(OPEN_PAGE_HELP_EVENT, openHelp)
+  }, [])
 
   useEffect(() => {
     try {
@@ -503,6 +512,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
           </table>
         </div>
       </div>
+      {isHelpOpen ? <PlanFlowsHelpDialog open onClose={() => setIsHelpOpen(false)} /> : null}
     </section>
   )
 }

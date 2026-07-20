@@ -6,7 +6,9 @@ import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import type { TimetableDetails } from '../actions'
 import { deleteTimetable, updateTimetable } from '../actions'
 import { EducPlansTable } from '../components/educplans'
+import TimetableEditorHelpDialog from '../components/TimetableEditorHelpDialog'
 import Alert from '@/components/Alert'
+import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
 import {
   getCurrentAcademicYearStart,
   parseAcademicYearStart,
@@ -41,6 +43,7 @@ export default function TimetableEditorClient(props: {
   const [isPending, startTransition] = useTransition()
   const [message, setMessage] = useState<string>('')
   const [isDeleteAlertOpen, setIsDeleteAlertOpen] = useState(false)
+  const [isHelpOpen, setIsHelpOpen] = useState(false)
 
   const initialState = useMemo<TimetableFormState>(() => ({
     name: props.timetable.name,
@@ -103,6 +106,12 @@ export default function TimetableEditorClient(props: {
       // ignore storage errors
     }
   }, [isKursHydrated, props.timetable.id, kurs])
+
+  useEffect(() => {
+    const openHelp = () => setIsHelpOpen(true)
+    window.addEventListener(OPEN_PAGE_HELP_EVENT, openHelp)
+    return () => window.removeEventListener(OPEN_PAGE_HELP_EVENT, openHelp)
+  }, [])
 
   const save = () => {
     setMessage('')
@@ -187,6 +196,7 @@ export default function TimetableEditorClient(props: {
         onConfirm={confirmRemove}
         onCancel={() => setIsDeleteAlertOpen(false)}
       />
+      {isHelpOpen ? <TimetableEditorHelpDialog open onClose={() => setIsHelpOpen(false)} /> : null}
     </section>
   )
 }

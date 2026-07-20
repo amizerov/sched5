@@ -1130,6 +1130,11 @@ export async function listAudienceRegistry(args: {
         FROM ${MSU_SCHED}.AudienceGroup
         GROUP BY audience_id
       ),
+      plan_counts AS (
+        SELECT audience_id, COUNT(DISTINCT plan_id) AS plan_count
+        FROM ${MSU_SCHED}.AudiencePlan
+        GROUP BY audience_id
+      ),
       subplan_counts AS (
         SELECT audience_id, COUNT(DISTINCT subplan_id) AS subplan_count
         FROM ${MSU_SCHED}.AudienceSubplan
@@ -1191,12 +1196,14 @@ export async function listAudienceRegistry(args: {
         a.updated_at,
         COALESCE(mc.member_count, 0) AS actual_member_count,
         COALESCE(gc.group_count, 0) AS group_count,
+        COALESCE(pc.plan_count, 0) AS plan_count,
         COALESCE(spc.subplan_count, 0) AS subplan_count,
         COALESCE(sc.usage_count, 0) AS usage_count,
         COUNT(*) OVER() AS total_count
       FROM ${MSU_SCHED}.Audience a
       LEFT JOIN member_counts mc ON mc.audience_id = a.id
       LEFT JOIN group_counts gc ON gc.audience_id = a.id
+      LEFT JOIN plan_counts pc ON pc.audience_id = a.id
       LEFT JOIN subplan_counts spc ON spc.audience_id = a.id
       LEFT JOIN series_counts sc ON sc.audience_id = a.id
       WHERE a.faculty_id = @faculty_id
@@ -1236,6 +1243,7 @@ export async function listAudienceRegistry(args: {
       new Map([[Number(row.id), Number(row.actual_member_count) || 0]])
     ),
     groupCount: Number(row.group_count) || 0,
+    planCount: Number(row.plan_count) || 0,
     subPlanCount: Number(row.subplan_count) || 0,
     usageCount: Number(row.usage_count) || 0
   }))

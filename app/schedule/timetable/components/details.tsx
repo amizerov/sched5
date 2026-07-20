@@ -102,7 +102,7 @@ export function TimetableDetailsForm(props: {
 					<div className="mt-0.5 text-xs font-medium uppercase tracking-wide text-[#94a3b8]">{props.timetable.facultyName ?? '—'} ID: {props.timetable.facultetId ?? '—'}</div>
 				</div>
 
-				<div className="flex flex-col items-end gap-6">
+				<div className="flex flex-col items-end gap-2">
 					<Link
 						href="/schedule/timetable"
 						className="inline-flex items-center rounded-md text-sm font-semibold text-[#475569] transition-colors hover:text-[#020817] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"

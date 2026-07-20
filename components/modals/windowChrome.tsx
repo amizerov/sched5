@@ -16,6 +16,7 @@ type UseWindowChromeOptions = {
   minWidth: number
   minHeight: number
   storageKey?: string
+  startMaximized?: boolean
 }
 
 const VIEWPORT_MARGIN = 8
@@ -66,6 +67,19 @@ function centeredMinimumWindowState(minWidth: number, minHeight: number): Window
   }
 }
 
+function maximizedWindowState(): WindowState {
+  if (typeof window === 'undefined') {
+    return { x: VIEWPORT_MARGIN, y: VIEWPORT_MARGIN, width: 1024, height: 720 }
+  }
+
+  return {
+    x: VIEWPORT_MARGIN,
+    y: VIEWPORT_MARGIN,
+    width: Math.max(320, window.innerWidth - VIEWPORT_MARGIN * 2),
+    height: Math.max(240, window.innerHeight - VIEWPORT_MARGIN * 2)
+  }
+}
+
 function normalizeSavedWindowState(value: Partial<WindowState>, minWidth: number, minHeight: number): WindowState {
   const centered = centeredMinimumWindowState(minWidth, minHeight)
   return clampWindowToViewport({
@@ -76,7 +90,7 @@ function normalizeSavedWindowState(value: Partial<WindowState>, minWidth: number
   })
 }
 
-export function useWindowChrome({ defaultState, minWidth, minHeight, storageKey }: UseWindowChromeOptions) {
+export function useWindowChrome({ defaultState, minWidth, minHeight, storageKey, startMaximized = false }: UseWindowChromeOptions) {
   const [windowState, setWindowState] = useState<WindowState>(() => ({
     x: defaultState.x,
     y: defaultState.y,
@@ -91,8 +105,9 @@ export function useWindowChrome({ defaultState, minWidth, minHeight, storageKey 
 
   useEffect(() => {
     const centeredMinimum = centeredMinimumWindowState(minWidth, minHeight)
+    const initialState = startMaximized ? maximizedWindowState() : centeredMinimum
     if (!storageKey) {
-      setWindowState(centeredMinimum)
+      setWindowState(initialState)
       setIsInitialized(true)
       return
     }
@@ -102,13 +117,13 @@ export function useWindowChrome({ defaultState, minWidth, minHeight, storageKey 
       if (saved) {
         setWindowState(normalizeSavedWindowState(JSON.parse(saved), minWidth, minHeight))
       } else {
-        setWindowState(centeredMinimum)
+        setWindowState(initialState)
       }
     } catch {
-      setWindowState(centeredMinimum)
+      setWindowState(initialState)
     }
     setIsInitialized(true)
-  }, [defaultState.x, defaultState.y, defaultState.width, defaultState.height, minHeight, minWidth, storageKey])
+  }, [defaultState.x, defaultState.y, defaultState.width, defaultState.height, minHeight, minWidth, startMaximized, storageKey])
 
   useEffect(() => {
     if (!storageKey || !isInitialized) return

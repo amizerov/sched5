@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { usePathname } from 'next/navigation'
+import HelpIconButton from '@/components/HelpIconButton'
 import FacultyPicker from '@/components/modals/FacultyPicker'
 import type { Faculty } from '@/app/groups/actions'
 import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, saveFacultyToSession, type SelectedFaculty } from '@/lib/facultySession'
@@ -12,6 +13,7 @@ import {
   saveHeaderProfileCache,
   type CachedHeaderProfile
 } from '@/lib/headerProfileCache'
+import { openPageHelp } from '@/lib/pageHelp'
 
 type AppHeaderProps = {
   contentWidthClassName?: string
@@ -66,6 +68,12 @@ function shouldShowFacultyInHeader(pathname: string): boolean {
     || pathname.startsWith('/groups/')
     || pathname === '/educplans'
     || pathname.startsWith('/educplans/')
+}
+
+function shouldShowPageHelp(pathname: string): boolean {
+  return pathname === '/schedule/timetable'
+    || /^\/schedule\/timetable\/\d+$/.test(pathname)
+    || /^\/schedule\/timetable\/\d+\/flows$/.test(pathname)
 }
 
 function ScheduleHeaderSteps({
@@ -227,6 +235,9 @@ export default function AppHeader({ contentWidthClassName = 'max-w-[1120px]' }: 
           />
 
           <div className="flex shrink-0 items-center gap-3">
+            {shouldShowPageHelp(pathname) ? (
+              <HelpIconButton onClick={openPageHelp} title="Помощь по текущей странице" />
+            ) : null}
             <Link href="/profile" className="app-user-button app-focus-ring" title="Открыть профиль">
               {profile?.avatarSrc ? (
                 <img src={profile.avatarSrc} alt="Аватар пользователя" className="app-user-avatar object-cover" />

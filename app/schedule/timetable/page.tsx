@@ -12,6 +12,8 @@ import {
   type Semestr,
   type TimetableRow
 } from './actions'
+import TimetableHelpDialog from './components/TimetableHelpDialog'
+import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
 
 const SEMESTER_OPTIONS = ['Осенний', 'Весенний'] as const
 
@@ -26,6 +28,7 @@ export default function TimetableListPage() {
   const router = useRouter()
   const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
   const [isFacultyModalOpen, setIsFacultyModalOpen] = useState(false)
+  const [isHelpOpen, setIsHelpOpen] = useState(false)
   const [isLoadingFaculty, setIsLoadingFaculty] = useState(true)
   const [rows, setRows] = useState<TimetableRow[]>([])
   const [isLoadingList, setIsLoadingList] = useState(false)
@@ -37,6 +40,12 @@ export default function TimetableListPage() {
     const faculty = loadFacultyFromSession()
     setSelectedFaculty(faculty)
     setIsLoadingFaculty(false)
+  }, [])
+
+  useEffect(() => {
+    const openHelp = () => setIsHelpOpen(true)
+    window.addEventListener(OPEN_PAGE_HELP_EVENT, openHelp)
+    return () => window.removeEventListener(OPEN_PAGE_HELP_EVENT, openHelp)
   }, [])
 
   const refresh = () => {
@@ -237,6 +246,7 @@ export default function TimetableListPage() {
         onSelect={handleFacultySelect}
         selectedFacName={selectedFaculty.name}
       />
+      {isHelpOpen ? <TimetableHelpDialog open onClose={() => setIsHelpOpen(false)} /> : null}
     </>
   )
 }
