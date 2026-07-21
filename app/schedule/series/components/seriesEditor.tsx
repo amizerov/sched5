@@ -115,9 +115,10 @@ function getLessonClassTypeId(lessonType: string): number | null {
     case 'Практикум':
       return 4
     case 'Зачет':
+    case 'Зачёт':
       return 5
     case 'Экзамен':
-      return 6
+      return 5
     default:
       return null
   }
@@ -2600,6 +2601,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         }}
         facultyId={formData.facultetId}
         subjectName={formData.subject}
+        subjectId={formData.subjectId ?? seriesCtx.subjectId ?? null}
+        classTypeId={getLessonClassTypeId(formData.lessonType) ?? seriesCtx.lessonTypeId ?? null}
       />
 
       <AudiencePicker
@@ -2669,6 +2672,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         }}
         editingLesson={editingLesson}
         fixedSubject={formData.subject}
+        subjectId={formData.subjectId ?? seriesCtx.subjectId ?? null}
+        classTypeId={getLessonClassTypeId(formData.lessonType) ?? seriesCtx.lessonTypeId ?? null}
         fixedLessonType={formData.lessonType}
         fixedGroups={formData.groups}
         fixedAudienceLabel={displayAudienceLabel}

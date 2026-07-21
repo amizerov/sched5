@@ -1302,6 +1302,8 @@ export default function SeriesList() {
           selectedValue={teacherPickerLoad ? teacherSelections[makeLoadRowKey(teacherPickerLoad)]?.name : undefined}
           facultyId={selectedFacultyId ?? 0}
           subjectName={teacherPickerLoad?.subjectName ?? ''}
+          subjectId={teacherPickerLoad?.subjectId ?? null}
+          classTypeId={teacherPickerLoad?.classTypeId ?? null}
         />
         <CompatibleSeriesPicker
           open={compatiblePickerInput != null}

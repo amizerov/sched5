@@ -32,6 +32,8 @@ export interface LessonPickerProps {
   onDelete?: (lessonId: string) => void; // Добавляем колбэк для удаления
   editingLesson?: LessonData & { id: string } | null;
   fixedSubject?: string;
+  subjectId?: number | null;
+  classTypeId?: number | null;
   fixedLessonType?: string;
   fixedGroups?: string[];
   fixedAudienceLabel?: string;
@@ -66,6 +68,8 @@ export default function LessonPicker({
   onDelete,
   editingLesson,
   fixedSubject,
+  subjectId,
+  classTypeId,
   fixedLessonType,
   fixedGroups,
   fixedAudienceLabel,
@@ -432,6 +436,8 @@ export default function LessonPicker({
         }}
         facultyId={facultyId || 1}
         subjectName={formData.subject}
+        subjectId={subjectId}
+        classTypeId={classTypeId}
       />
 
       {/* RoomPicker */}

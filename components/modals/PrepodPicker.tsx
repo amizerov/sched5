@@ -32,6 +32,8 @@ interface PrepodPickerProps {
   selectedValue?: string;
   facultyId: number;
   subjectName: string;
+  subjectId?: number | null;
+  classTypeId?: number | null;
 }
 
 interface WindowState { x: number; y: number; width: number; height: number }
@@ -130,8 +132,10 @@ function TeacherRow({
       </div>
       {/* Колонка Последний раз */}
       <div className="px-2 py-1.5 flex items-start justify-center pt-2">
-        {teacher.lastYear != null ? (
-          <span className="text-sm text-gray-600">{teacher.lastYear}</span>
+        {teacher.lastAcademicYear != null || teacher.lastYear != null ? (
+          <span className="text-sm text-gray-600">
+            {teacher.lastAcademicYear ?? teacher.lastYear}
+          </span>
         ) : (
           <span className="text-sm text-gray-300">—</span>
         )}
@@ -233,6 +237,8 @@ export default function PrepodPicker({
   selectedValue,
   facultyId,
   subjectName,
+  subjectId,
+  classTypeId,
 }: PrepodPickerProps) {
   const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
     defaultState: DEFAULT_WIN,
@@ -266,10 +272,10 @@ export default function PrepodPicker({
     setS2({ teachers: [], loading: false, loaded: false, open: false })
     setS3({ teachers: [], loading: false, loaded: false, open: false })
 
-    getTeachers1(facultyId, subjectName)
+    getTeachers1(facultyId, subjectName, subjectId, classTypeId)
       .then((data) => setS1({ teachers: data, loading: false, loaded: true, open: true }))
       .catch(() => setS1({ teachers: [], loading: false, loaded: true, open: true }))
-  }, [isOpen, facultyId, subjectName])
+  }, [isOpen, facultyId, subjectName, subjectId, classTypeId])
 
   // Escape
   useEffect(() => {
@@ -283,7 +289,7 @@ export default function PrepodPicker({
     if (section === 2) {
       if (!s2.open && !s2.loaded) {
         setS2((prev) => ({ ...prev, open: true, loading: true }))
-        getTeachers2(facultyId, subjectName)
+        getTeachers2(facultyId, subjectName, subjectId, classTypeId)
           .then((data) => setS2({ teachers: data, loading: false, loaded: true, open: true }))
           .catch(() => setS2({ teachers: [], loading: false, loaded: true, open: true }))
       } else {
@@ -292,7 +298,7 @@ export default function PrepodPicker({
     } else {
       if (!s3.open && !s3.loaded) {
         setS3((prev) => ({ ...prev, open: true, loading: true }))
-        getTeachers3(facultyId, subjectName)
+        getTeachers3(facultyId, subjectName, subjectId, classTypeId)
           .then((data) => setS3({ teachers: data, loading: false, loaded: true, open: true }))
           .catch(() => setS3({ teachers: [], loading: false, loaded: true, open: true }))
       } else {
