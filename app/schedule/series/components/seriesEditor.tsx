@@ -2547,7 +2547,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                       {placementDraft.auditoriya || <span className="text-[#94a3b8]">Выберите аудиторию</span>}
                     </div>
                   </label>
-                  <button type="button" onClick={() => setIsAuditoriumModalOpen(true)} className={`${secondaryButtonClassName} self-end`}>Выбрать аудиторию</button>
+                  <button type="button" onClick={() => setIsAuditoriumModalOpen(true)} className={`${secondaryButtonClassName} self-end`}>Выбрать</button>
                 </div>
                 <label className="flex min-h-[96px] flex-1 flex-col text-sm font-semibold text-[#020817]">Комментарий
                   <textarea value={placementDraft.comment} onChange={(event) => setPlacementDraft((current) => current ? { ...current, comment: event.target.value } : current)} className="mt-1 min-h-[72px] w-full flex-1 resize-none rounded-md border border-[#cbd5e1] px-2 py-1.5 font-normal" />
@@ -2555,7 +2555,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
               </div>
               <div className={`${oneCFooterClassName} flex justify-end gap-2 px-4 py-3`}>
                 <button type="button" onClick={closePlacementModal} className={secondaryButtonClassName}>Отмена</button>
-                <button type="button" onClick={savePlacementDraft} className={primaryButtonClassName}>Сохранить размещение</button>
+                <button type="button" onClick={savePlacementDraft} className={primaryButtonClassName}>Сохранить</button>
               </div>
             <ResizeHandles onResizeMouseDown={placementWindow.handleResizeMouseDown} />
           </div>

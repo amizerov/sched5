@@ -385,31 +385,6 @@ export async function validatePlanLoadAudienceAssignments(
         ) AS intersection_count,
         (
           SELECT COUNT(*)
-          FROM msu_sched.dbo.AudienceSubplan AS subplanLink
-          WHERE subplanLink.audience_id = incoming.audience_id
-            AND subplanLink.nfirm = incoming.nfirm
-            AND NOT EXISTS
-            (
-              SELECT 1
-              FROM @Incoming AS allowedLoad
-              WHERE allowedLoad.audience_id = incoming.audience_id
-                AND allowedLoad.nfirm = subplanLink.nfirm
-                AND allowedLoad.sub_plan_id = subplanLink.subplan_id
-            )
-            /* Нулевой подплан хранит контекст всего плана и не обязан иметь нагрузку дисциплины. */
-            AND NOT EXISTS
-            (
-              SELECT 1
-              FROM newstud.dbo.Sub_Plan AS planContextSubplan
-              WHERE planContextSubplan.NFirm = subplanLink.nfirm
-                AND planContextSubplan.PrK_Sub_Plan = subplanLink.subplan_id
-                AND planContextSubplan.FK_Plan = @educ_plan_id
-                AND planContextSubplan.Sub_Plan_Num = 0
-                AND ISNULL(planContextSubplan.IsExt, 0) <> 55
-            )
-        ) AS extra_subplan_count,
-        (
-          SELECT COUNT(*)
           FROM AudienceStudents AS member
           WHERE member.row_number = incoming.row_number
             AND NOT EXISTS
@@ -466,7 +441,7 @@ export async function validatePlanLoadAudienceAssignments(
     if (Number(row.intersection_count) <= 0) {
       return `В составе «${audienceName}» нет слушателей подплана компоненты ${compTermId}.`
     }
-    if (Number(row.invalid_count) > 0 && Number(row.extra_subplan_count) === 0) {
+    if (Number(row.invalid_count) > 0) {
       if (process.env.NODE_ENV !== 'production') {
         console.error('[plan-load-audience-validation] invalid students', {
           compTermId,

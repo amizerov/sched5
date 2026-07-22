@@ -22,6 +22,9 @@ function escapeXmlAttribute(value: unknown): string {
  * The composition owns its NewStud groups and its many-to-many plan/subplan
  * links. PlanLoad links must not create per-subplan Audience copies: the
  * students of one load are calculated as an intersection at read time.
+ * Additional AudienceSubplan links are descriptive metadata and are not an
+ * error by themselves. Actual member compatibility is validated separately
+ * against the union of the selected loads.
  */
 export async function resolvePlanLoadAudienceAssignments(
   executor: QueryExecutor,
@@ -81,34 +84,7 @@ export async function resolvePlanLoadAudienceAssignments(
         audience.is_active,
         audience.timetable_id,
         SUM(CASE WHEN planLink.audience_id IS NULL THEN 1 ELSE 0 END) AS missing_plan_links,
-        SUM(CASE WHEN subplanLink.audience_id IS NULL THEN 1 ELSE 0 END) AS missing_subplan_links,
-        (
-          SELECT COUNT(*)
-          FROM msu_sched.dbo.AudienceSubplan AS otherSubplan
-          WHERE otherSubplan.audience_id = audience.id
-            AND NOT EXISTS
-            (
-              SELECT 1
-              FROM @Incoming AS selectedLoad
-              WHERE selectedLoad.nfirm = otherSubplan.nfirm
-                AND selectedLoad.sub_plan_id = otherSubplan.subplan_id
-            )
-            /*
-             * Нулевой подплан — связь состава со всем учебным планом, а не
-             * отдельная нагрузка дисциплины. Он допустим даже тогда, когда
-             * выбранная дисциплина задана только в рабочих подпланах групп.
-             */
-            AND NOT EXISTS
-            (
-              SELECT 1
-              FROM newstud.dbo.Sub_Plan AS planContextSubplan
-              WHERE planContextSubplan.NFirm = otherSubplan.nfirm
-                AND planContextSubplan.PrK_Sub_Plan = otherSubplan.subplan_id
-                AND planContextSubplan.FK_Plan = @educ_plan_id
-                AND planContextSubplan.Sub_Plan_Num = 0
-                AND ISNULL(planContextSubplan.IsExt, 0) <> 55
-            )
-        ) AS extra_subplan_links
+        SUM(CASE WHEN subplanLink.audience_id IS NULL THEN 1 ELSE 0 END) AS missing_subplan_links
       FROM msu_sched.dbo.Audience AS audience WITH (UPDLOCK, HOLDLOCK)
       CROSS JOIN @Incoming AS incoming
       LEFT JOIN msu_sched.dbo.AudiencePlan AS planLink
@@ -134,10 +110,6 @@ export async function resolvePlanLoadAudienceAssignments(
   if (Number(row.missing_plan_links) > 0 || Number(row.missing_subplan_links) > 0) {
     throw new Error('Выбранный состав не связан со всеми планами и подпланами нагрузки серии.')
   }
-  if (Number(row.extra_subplan_links) > 0) {
-    throw new Error('Состав содержит группы подпланов, которые не входят в выбранные нагрузки серии.')
-  }
-
   return input.planLoads.flatMap((load) => {
     const hasSource = (load.sourceAudienceIds ?? []).some((id) => positiveId(id) === audienceId)
     const resolvedAudienceId = hasSource ? audienceId : positiveId(load.audienceId)
