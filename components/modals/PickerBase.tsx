@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState, ReactNode } from 'react';
+import { ErrorCloud } from '@/components/InfoCloud';
 import {
   oneCFooterClassName,
   oneCHeaderClassName,
@@ -33,6 +34,7 @@ export interface PickerBaseProps {
   onSelect: (item: PickerItem) => void;
   selectedValue?: string;
   searchPlaceholder?: string;
+  searchInHeader?: boolean;
   storageKey: string; // для localStorage
   defaultSize?: Partial<WindowState>;
   allowCustomInput?: boolean;
@@ -62,6 +64,7 @@ export default function PickerBase({
   onSelect,
   selectedValue,
   searchPlaceholder = "Поиск...",
+  searchInHeader = false,
   storageKey,
   defaultSize = {},
   allowCustomInput = false,
@@ -76,6 +79,7 @@ export default function PickerBase({
   renderItem
 }: PickerBaseProps) {
   const [searchQuery, setSearchQuery] = useState('');
+  const [isErrorDismissed, setIsErrorDismissed] = useState(false);
   const initialWindowState = useMemo(() => ({ ...DEFAULT_STATE, ...defaultSize }), [defaultSize]);
   const { windowState, windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
     defaultState: initialWindowState,
@@ -94,6 +98,10 @@ export default function PickerBase({
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
+
+  useEffect(() => {
+    setIsErrorDismissed(false);
+  }, [error, isOpen]);
 
   // Фильтрация элементов по поисковому запросу
   const filteredItems = hideSearch
@@ -135,6 +143,11 @@ export default function PickerBase({
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center">
+      <ErrorCloud
+        isVisible={Boolean(error) && !isErrorDismissed}
+        message={error}
+        onClose={() => setIsErrorDismissed(true)}
+      />
       {/* Прозрачный backdrop - блокирует взаимодействие с содержимым под модальным окном */}
       <div 
         className="absolute inset-0"
@@ -151,17 +164,29 @@ export default function PickerBase({
           onMouseDown={handleHeaderMouseDown}
         >
           <h3 className="truncate text-lg font-semibold text-[#111827]">{title}</h3>
-          <button
-            onClick={onClose}
-            className="flex h-7 w-7 cursor-pointer items-center justify-center text-xl font-bold text-[#475569] hover:bg-[#ece7cf] hover:text-[#111827]"
-            type="button"
-          >
-            ×
-          </button>
+          <div className="ml-4 flex min-w-0 items-center gap-2">
+            {searchInHeader && !hideSearch ? (
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                onMouseDown={(event) => event.stopPropagation()}
+                placeholder={searchPlaceholder}
+                className="h-8 w-56 rounded-sm border border-[#aeb8c4] bg-white px-3 text-sm font-normal text-[#111827] shadow-sm focus:border-[#d8a600] focus:outline-none focus:ring-1 focus:ring-[#f3d36b]"
+              />
+            ) : null}
+            <button
+              onClick={onClose}
+              className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center text-xl font-bold text-[#475569] hover:bg-[#ece7cf] hover:text-[#111827]"
+              type="button"
+            >
+              ×
+            </button>
+          </div>
         </div>
 
         {/* Поиск */}
-        {!hideSearch ? <div className="border-b border-[#d6dbe2] bg-[#fffdf2] px-4 py-3">
+        {!hideSearch && !searchInHeader ? <div className="border-b border-[#d6dbe2] bg-[#fffdf2] px-4 py-3">
           <input
             type="text"
             value={searchQuery}
@@ -176,13 +201,6 @@ export default function PickerBase({
           {loading ? (
             <div className="flex items-center justify-center h-32">
               <div className="text-gray-500">Загрузка...</div>
-            </div>
-          ) : error ? (
-            <div className="flex items-center justify-center h-32">
-              <div className="text-red-500 text-center">
-                <div className="mb-2">⚠️</div>
-                <div>{error}</div>
-              </div>
             </div>
           ) : (
             <div className="space-y-1">

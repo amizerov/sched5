@@ -11,6 +11,7 @@ import {
   type SubPlanRow
 } from '@/app/educplans/actions'
 import AppShell from '@/components/AppShell'
+import { ErrorCloud } from '@/components/InfoCloud'
 import { getTimetablesByFaculty, type TimetableListItem } from '@/app/schedule/series/actions'
 import type { AudienceRegistryItem, AudienceType } from '@/lib/audienceTypes'
 import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
@@ -100,6 +101,11 @@ export default function GroupsPage() {
   const [createOpen, setCreateOpen] = useState(false)
   const [editingAudienceId, setEditingAudienceId] = useState<number | null>(null)
   const [registryRevision, setRegistryRevision] = useState(0)
+
+  const retryRegistryLoad = () => {
+    setRegistryError('')
+    setRegistryRevision((revision) => revision + 1)
+  }
 
   const numTerm = (course - 1) * 2 + semester
   const yearEnter = academicYearStart - course + 1
@@ -495,12 +501,16 @@ export default function GroupsPage() {
         onStatusChange={setStatusFilter}
       />
 
-      {registryError ? (
-        <div className="mb-3 flex items-center justify-between gap-3 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          <span>{registryError}</span>
-          <button type="button" onClick={() => setRegistryRevision((revision) => revision + 1)} className="cursor-pointer rounded border border-red-300 bg-white px-3 py-1 font-semibold">Повторить</button>
-        </div>
-      ) : null}
+      <ErrorCloud
+        isVisible={Boolean(registryError)}
+        message={registryError}
+        onClose={() => setRegistryError('')}
+        actions={(
+          <button type="button" onClick={retryRegistryLoad} className="cursor-pointer rounded border border-red-300 bg-white px-3 py-1 text-xs font-semibold text-red-700 hover:bg-red-100">
+            Повторить
+          </button>
+        )}
+      />
       <TableGroups
         groups={registry}
         totalCount={registryTotal}

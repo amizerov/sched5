@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { ErrorCloud } from '@/components/InfoCloud'
 import { ResizeHandles, useWindowChrome } from '@/components/modals/windowChrome'
 import {
   attachPlanLoadToExistingSeries,
@@ -89,6 +90,11 @@ export default function CompatibleSeriesPicker({ open, input, onClose, onAttache
 
   return createPortal(
     <div className="fixed inset-0 z-[1000] bg-black/35">
+      <ErrorCloud
+        isVisible={Boolean(error)}
+        message={error ?? ''}
+        onClose={() => setError(null)}
+      />
       <div
         ref={dialogRef}
         role="dialog"
@@ -149,7 +155,6 @@ export default function CompatibleSeriesPicker({ open, input, onClose, onAttache
               ))}
             </div>
           )}
-          {error ? <div role="alert" className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div> : null}
         </div>
 
         <footer className="flex shrink-0 justify-end border-t border-[#e2e8f0] bg-[#fffdf2] px-4 py-3">

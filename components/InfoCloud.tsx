@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useEffect, type ReactNode } from 'react'
 
 export type NotificationType = 'success' | 'error' | 'info'
 
@@ -17,16 +17,20 @@ const getNotificationStyles = (type: NotificationType) => {
   switch (type) {
     case 'success':
       return {
-        container: 'bg-green-50 border-green-200',
-        text: 'text-green-800',
-        icon: '✅',
-        tail: 'bg-green-50 border-green-200'
+        container: 'bg-emerald-50 border-emerald-200',
+        text: 'text-emerald-800',
+        icon: '✓',
+        iconClass: 'border-emerald-300 bg-emerald-100 text-emerald-700',
+        close: 'text-emerald-500 hover:bg-emerald-100 hover:text-emerald-800',
+        tail: 'bg-emerald-50 border-emerald-200'
       }
     case 'error':
       return {
         container: 'bg-red-50 border-red-200',
         text: 'text-red-800',
-        icon: '❌',
+        icon: '!',
+        iconClass: 'border-red-300 bg-red-100 text-red-700',
+        close: 'text-red-500 hover:bg-red-100 hover:text-red-800',
         tail: 'bg-red-50 border-red-200'
       }
     case 'info':
@@ -34,7 +38,9 @@ const getNotificationStyles = (type: NotificationType) => {
       return {
         container: 'bg-blue-50 border-blue-200',
         text: 'text-blue-800',
-        icon: 'ℹ️',
+        icon: 'i',
+        iconClass: 'border-blue-300 bg-blue-100 text-blue-700',
+        close: 'text-blue-500 hover:bg-blue-100 hover:text-blue-800',
         tail: 'bg-blue-50 border-blue-200'
       }
   }
@@ -49,97 +55,106 @@ export default function InfoCloud({
   autoCloseDelay = 3000
 }: InfoCloudProps) {
   const styles = getNotificationStyles(type)
+  const shouldAutoClose = autoClose && type !== 'error'
 
   useEffect(() => {
-    if (isVisible && autoClose) {
-      const timer = setTimeout(() => {
-        onClose()
-      }, autoCloseDelay)
+    if (!isVisible || !shouldAutoClose) return
 
-      return () => clearTimeout(timer)
-    }
-  }, [isVisible, autoClose, autoCloseDelay, onClose])
+    const timer = window.setTimeout(onClose, autoCloseDelay)
+    return () => window.clearTimeout(timer)
+  }, [isVisible, shouldAutoClose, autoCloseDelay, onClose])
 
-  if (!isVisible) return null
+  if (!isVisible || !message) return null
 
   return (
-    <div className="fixed top-4 right-4 z-[9999] animate-bounce">
-      <div 
-        className={`relative z-[9999] ${styles.container} border-2 rounded-xl px-4 py-3 shadow-lg max-w-sm cursor-pointer`}
-        onClick={onClose}
+    <div className="pointer-events-none fixed right-4 top-4 z-[10000] w-[min(420px,calc(100vw-2rem))]">
+      <div
+        role={type === 'error' ? 'alert' : 'status'}
+        aria-live={type === 'error' ? 'assertive' : 'polite'}
+        className={`pointer-events-auto relative rounded-xl border-2 px-4 py-3 pr-11 shadow-xl ${styles.container}`}
       >
-        {/* Хвостик облака */}
-        <div className={`absolute -bottom-2 left-6 w-4 h-4 ${styles.tail} border-r-2 border-b-2 transform rotate-45`}></div>
-        
-        {/* Содержимое */}
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 flex-1">
-            <div className="text-xl">{styles.icon}</div>
-            <p className={`${styles.text} font-medium text-sm`}>
-              {message}
-            </p>
-          </div>
-          <button
-            onClick={(e) => {
-              e.stopPropagation()
-              onClose()
-            }}
-            className="flex-shrink-0 text-gray-400 hover:text-gray-600 font-bold text-lg leading-none transition-colors"
-            style={{ fontSize: '16px', lineHeight: '1' }}
-            title="Закрыть"
-          >
-            ×
-          </button>
+        <div className="flex items-start gap-3">
+          <span className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-sm font-bold ${styles.iconClass}`} aria-hidden="true">
+            {styles.icon}
+          </span>
+          <p className={`min-w-0 whitespace-pre-wrap break-words text-sm font-medium leading-5 ${styles.text}`}>{message}</p>
         </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className={`absolute right-2 top-2 flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-xl leading-none transition-colors ${styles.close}`}
+          aria-label="Закрыть уведомление"
+          title="Закрыть"
+        >
+          ×
+        </button>
+        <div className={`absolute -bottom-2 right-7 h-4 w-4 rotate-45 border-b-2 border-r-2 ${styles.tail}`} aria-hidden="true" />
       </div>
     </div>
   )
 }
 
-// Компонент для уведомлений об ошибках валидации
+interface ErrorCloudProps {
+  isVisible: boolean
+  message: string
+  onClose: () => void
+  title?: string
+  actions?: ReactNode
+}
+
+/** Постоянное сообщение об ошибке. Закрывается только явным нажатием на крестик. */
+export function ErrorCloud({ isVisible, message, onClose, title = 'Ошибка', actions }: ErrorCloudProps) {
+  if (!isVisible || !message) return null
+
+  return (
+    <div className="pointer-events-none fixed right-4 top-4 z-[10000] w-[min(440px,calc(100vw-2rem))]">
+      <div
+        role="alert"
+        aria-live="assertive"
+        className="pointer-events-auto relative rounded-xl border-2 border-red-200 bg-red-50 px-4 py-3 pr-11 text-red-800 shadow-[0_14px_35px_rgba(127,29,29,0.22)]"
+      >
+        <div className="flex items-start gap-3">
+          <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-red-300 bg-red-100 text-sm font-bold text-red-700" aria-hidden="true">!</span>
+          <div className="min-w-0">
+            <div className="text-sm font-semibold">{title}</div>
+            <div className="mt-0.5 whitespace-pre-wrap break-words text-sm leading-5">{message}</div>
+            {actions ? <div className="mt-3 flex flex-wrap gap-2">{actions}</div> : null}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="absolute right-2 top-2 flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-xl leading-none text-red-500 transition-colors hover:bg-red-100 hover:text-red-800"
+          aria-label="Закрыть сообщение об ошибке"
+          title="Закрыть"
+        >
+          ×
+        </button>
+        <div className="absolute -bottom-2 right-7 h-4 w-4 rotate-45 border-b-2 border-r-2 border-red-200 bg-red-50" aria-hidden="true" />
+      </div>
+    </div>
+  )
+}
+
 interface ValidationErrorCloudProps {
   isVisible: boolean
   errors: string[]
-  onClose?: () => void
+  onClose: () => void
 }
 
 export function ValidationErrorCloud({ isVisible, errors, onClose }: ValidationErrorCloudProps) {
   if (!isVisible || errors.length === 0) return null
 
   return (
-    <div className="fixed top-4 right-4 z-50 max-w-md">
-      <div 
-        className="relative z-50 bg-red-50 border-2 border-red-200 rounded-xl px-4 py-3 shadow-lg cursor-pointer"
-        onClick={onClose}
-      >
-        <div className="text-red-800">
-          <h3 className="font-medium mb-2">Необходимо исправить ошибки:</h3>
-          <ul className="list-disc list-inside space-y-1">
-            {errors.map((error, index) => (
-              <li key={index} className="text-sm">{error}</li>
-            ))}
-          </ul>
-        </div>
-        {onClose && (
-          <button
-            onClick={(e) => {
-              e.stopPropagation()
-              onClose()
-            }}
-            className="absolute top-2 right-2 text-red-400 hover:text-red-600 font-bold text-lg leading-none transition-colors"
-            style={{ fontSize: '16px', lineHeight: '1' }}
-            title="Закрыть"
-          >
-            ×
-          </button>
-        )}
-        <div className="absolute -bottom-2 right-6 w-4 h-4 bg-red-50 border-r-2 border-b-2 border-red-200 transform rotate-45"></div>
-      </div>
-    </div>
+    <ErrorCloud
+      isVisible
+      title="Необходимо исправить ошибки"
+      message={errors.map((error) => `• ${error}`).join('\n')}
+      onClose={onClose}
+    />
   )
 }
 
-// Компонент для операционных уведомлений (успех/ошибка)
 interface OperationMessageCloudProps {
   isVisible: boolean
   message: string
@@ -148,70 +163,34 @@ interface OperationMessageCloudProps {
   autoCloseDelay?: number
 }
 
-export function OperationMessageCloud({ 
-  isVisible, 
-  message, 
+export function OperationMessageCloud({
+  isVisible,
+  message,
   onClose,
   autoClose = true,
-  autoCloseDelay = 5000 
+  autoCloseDelay = 5000
 }: OperationMessageCloudProps) {
-  const isError = message.includes('Ошибка') || message.includes('исправьте')
-  
-  // Автозакрытие через заданное время
-  useEffect(() => {
-    if (isVisible && autoClose && onClose) {
-      const timer = setTimeout(() => {
-        onClose()
-      }, autoCloseDelay)
+  const isError = /ошиб|не удалось|исправьте/i.test(message)
+  const close = onClose ?? (() => undefined)
 
-      return () => clearTimeout(timer)
-    }
-  }, [isVisible, autoClose, autoCloseDelay, onClose])
-  
-  if (!isVisible || !message) return null
+  useEffect(() => {
+    if (!isVisible || isError || !autoClose || !onClose) return
+
+    const timer = window.setTimeout(onClose, autoCloseDelay)
+    return () => window.clearTimeout(timer)
+  }, [isVisible, isError, autoClose, autoCloseDelay, onClose])
+
+  if (isError) {
+    return <ErrorCloud isVisible={isVisible} message={message} onClose={close} />
+  }
 
   return (
-    <div className="fixed top-4 right-4 z-50 max-w-md">
-      <div 
-        className={`relative z-50 rounded-xl px-4 py-3 shadow-lg border-2 cursor-pointer ${
-          isError ? 'bg-red-50 border-red-200' : 'bg-green-50 border-green-200'
-        }`}
-        onClick={onClose}
-      >
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex-1">
-            <p className={`text-sm font-medium ${
-              isError ? 'text-red-800' : 'text-green-800'
-            }`}>
-              {message}
-            </p>
-          </div>
-          
-          {/* Кнопка закрытия */}
-          {onClose && (
-            <button
-              onClick={(e) => {
-                e.stopPropagation()
-                onClose()
-              }}
-              className={`flex-shrink-0 font-bold text-lg leading-none transition-colors ${
-                isError 
-                  ? 'text-red-400 hover:text-red-600' 
-                  : 'text-green-400 hover:text-green-600'
-              }`}
-              style={{ fontSize: '16px', lineHeight: '1' }}
-              title="Закрыть"
-            >
-              ×
-            </button>
-          )}
-        </div>
-        
-        {/* Хвостик облака */}
-        <div className={`absolute -bottom-2 right-6 w-4 h-4 border-r-2 border-b-2 transform rotate-45 ${
-          isError ? 'bg-red-50 border-red-200' : 'bg-green-50 border-green-200'
-        }`}></div>
-      </div>
-    </div>
+    <InfoCloud
+      isVisible={isVisible}
+      message={message}
+      type="success"
+      onClose={close}
+      autoClose={false}
+    />
   )
 }

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import AppShell from '@/components/AppShell'
 import Alert from '@/components/Alert'
+import { ErrorCloud } from '@/components/InfoCloud'
 import { ResizeHandles, useWindowChrome } from '@/components/modals/windowChrome'
 import {
   deleteAudienceAction,
@@ -1044,7 +1045,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
 
   const content = (
     <>
-        <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+        <div data-audience-registry-header className="mb-6 flex flex-wrap items-start justify-between gap-4">
           <div className="[&>h1:nth-of-type(2)]:hidden [&>p:nth-of-type(2)]:hidden">
             <h1 className="text-2xl font-bold">Реестр составов</h1>
             <p className="mt-1 max-w-2xl text-sm text-[#64748b]">
@@ -1069,7 +1070,11 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
           </button>
         </div>
 
-        {error ? <div className="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div> : null}
+        <ErrorCloud
+          isVisible={Boolean(error)}
+          message={error}
+          onClose={() => setError('')}
+        />
         {message ? <div className="mb-4 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{message}</div> : null}
         {isModal && detailLoading ? <div className="rounded-lg border border-[#dbe4ee] bg-white py-16 text-center text-sm text-[#64748b]">Загрузка состава...</div> : null}
 
@@ -1495,6 +1500,6 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     </>
   )
 
-  if (isModal) return <div className="h-full min-h-0 [&>div:first-child]:hidden [&_[data-audience-active-field]]:hidden [&_[data-audience-editor-title]]:hidden [&_[data-audience-expected-field]]:hidden [&_[data-audience-name-field]]:hidden">{content}</div>
+  if (isModal) return <div className="h-full min-h-0 [&_[data-audience-registry-header]]:hidden [&_[data-audience-active-field]]:hidden [&_[data-audience-editor-title]]:hidden [&_[data-audience-expected-field]]:hidden [&_[data-audience-name-field]]:hidden">{content}</div>
   return <AppShell mainClassName="px-4 py-8">{content}</AppShell>
 }

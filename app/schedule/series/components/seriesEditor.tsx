@@ -2710,6 +2710,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       <ValidationErrorCloud
         isVisible={validationState !== null && !validationState.isValid}
         errors={validationState?.errors || []}
+        onClose={() => setValidationState(null)}
       />
 
       <OperationMessageCloud

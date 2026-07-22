@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import FacultyPicker from '@/components/modals/FacultyPicker'
+import { ErrorCloud } from '@/components/InfoCloud'
 import { loadFacultyFromSession, saveFacultyToSession, type SelectedFaculty } from '@/lib/facultySession'
 import { 
   useReactTable, 
@@ -323,17 +324,13 @@ export default function BuildingsTable() {
     )
   }
 
-  if (error) {
-    return (
-      <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-6 text-center text-sm text-red-700">
-        <div className="text-2xl mb-2">❌</div>
-        <p>{error}</p>
-      </div>
-    )
-  }
-
   return (
     <>
+    <ErrorCloud
+      isVisible={Boolean(error)}
+      message={error}
+      onClose={() => setError('')}
+    />
     <div className="space-y-4">
       {/* Панель управления */}
       <div className="rounded-lg border border-[#e2e8f0] bg-white px-4 py-4 shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 
+import { ErrorCloud } from '@/components/InfoCloud'
 import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
 import { loadScheduleBoard } from '../actions'
 import type { ScheduleBoardData } from '../types'
@@ -94,6 +95,11 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
 
   return (
     <section className={`relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#eef3f7] ${presentation ? 'text-[15px]' : ''}`}>
+      <ErrorCloud
+        isVisible={Boolean(error)}
+        message={error ?? ''}
+        onClose={() => setError(null)}
+      />
       <ScheduleBoardToolbar
         presentation={presentation}
         facultyName={faculty?.name ?? ''}
@@ -109,8 +115,6 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
 
       {!faculty ? (
         <div className="flex min-h-0 flex-1 items-center justify-center p-8 text-center text-[#64748b]">Выберите факультет в шапке приложения.</div>
-      ) : error ? (
-        <div className="flex min-h-0 flex-1 items-center justify-center p-8 text-center text-[#b42318]">{error}</div>
       ) : (
         <ScheduleBoardGrid audiences={data.audiences} events={data.events} timeSlots={data.timeSlots} presentation={presentation} />
       )}
