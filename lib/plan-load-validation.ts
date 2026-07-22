@@ -396,6 +396,17 @@ export async function validatePlanLoadAudienceAssignments(
                 AND allowedLoad.nfirm = subplanLink.nfirm
                 AND allowedLoad.sub_plan_id = subplanLink.subplan_id
             )
+            /* Нулевой подплан хранит контекст всего плана и не обязан иметь нагрузку дисциплины. */
+            AND NOT EXISTS
+            (
+              SELECT 1
+              FROM newstud.dbo.Sub_Plan AS planContextSubplan
+              WHERE planContextSubplan.NFirm = subplanLink.nfirm
+                AND planContextSubplan.PrK_Sub_Plan = subplanLink.subplan_id
+                AND planContextSubplan.FK_Plan = @educ_plan_id
+                AND planContextSubplan.Sub_Plan_Num = 0
+                AND ISNULL(planContextSubplan.IsExt, 0) <> 55
+            )
         ) AS extra_subplan_count,
         (
           SELECT COUNT(*)

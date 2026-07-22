@@ -93,6 +93,21 @@ export async function resolvePlanLoadAudienceAssignments(
               WHERE selectedLoad.nfirm = otherSubplan.nfirm
                 AND selectedLoad.sub_plan_id = otherSubplan.subplan_id
             )
+            /*
+             * Нулевой подплан — связь состава со всем учебным планом, а не
+             * отдельная нагрузка дисциплины. Он допустим даже тогда, когда
+             * выбранная дисциплина задана только в рабочих подпланах групп.
+             */
+            AND NOT EXISTS
+            (
+              SELECT 1
+              FROM newstud.dbo.Sub_Plan AS planContextSubplan
+              WHERE planContextSubplan.NFirm = otherSubplan.nfirm
+                AND planContextSubplan.PrK_Sub_Plan = otherSubplan.subplan_id
+                AND planContextSubplan.FK_Plan = @educ_plan_id
+                AND planContextSubplan.Sub_Plan_Num = 0
+                AND ISNULL(planContextSubplan.IsExt, 0) <> 55
+            )
         ) AS extra_subplan_links
       FROM msu_sched.dbo.Audience AS audience WITH (UPDLOCK, HOLDLOCK)
       CROSS JOIN @Incoming AS incoming
