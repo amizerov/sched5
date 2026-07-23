@@ -62,7 +62,7 @@ export default function TimetableEditorHelpDialog({ open, onClose }: TimetableEd
           </button>
         </header>
 
-        <HelpHtmlFrame slug="timetable-editor" title="Справка по редактору расписания" />
+        <HelpHtmlFrame slug="timetable-editor" title="Справка по редактору расписания" onEscape={onClose} />
 
         <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-[#dbe4ee] bg-[#fffdf2] px-5 py-3">
           <span className="text-xs text-[#64748b]">Esc — закрыть · перетаскивание — за заголовок · размер — за границы окна</span>

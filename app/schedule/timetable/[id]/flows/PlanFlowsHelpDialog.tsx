@@ -57,7 +57,7 @@ export default function PlanFlowsHelpDialog({ open, onClose }: { open: boolean; 
           </button>
         </header>
 
-        <HelpHtmlFrame slug="plan-flows" title="Справка по плановым нагрузкам" />
+        <HelpHtmlFrame slug="plan-flows" title="Справка по плановым нагрузкам" onEscape={onClose} />
 
         <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-[#dbe4ee] bg-[#fffdf2] px-5 py-3">
           <span className="text-xs text-[#64748b]">Esc — закрыть · перетаскивание — за заголовок · размер — за границы окна</span>

@@ -58,7 +58,7 @@ export default function SeriesEditorHelpDialog({ open, onClose }: { open: boolea
           </button>
         </header>
 
-        <HelpHtmlFrame slug="series-editor" title="Справка по редактору серии занятий" />
+        <HelpHtmlFrame slug="series-editor" title="Справка по редактору серии занятий" onEscape={onClose} />
 
         <footer className="flex shrink-0 items-center justify-end border-t border-[#dbe4ee] bg-[#fffdf2] px-5 py-3">
           <button type="button" onClick={onClose} className="h-9 rounded-md bg-[#3b7fb3] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2">Закрыть</button>

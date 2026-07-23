@@ -7,7 +7,9 @@ import { BookOpen, Building2, CalendarDays, GraduationCap, Users } from 'lucide-
 import type { Faculty } from '@/app/groups/actions'
 import AppShell from '@/components/AppShell'
 import FacultyPicker from '@/components/modals/FacultyPicker'
+import HelpDocumentDialog from '@/components/modals/HelpDocumentDialog'
 import { loadFacultyFromSession, saveFacultyToSession, type SelectedFaculty } from '@/lib/facultySession'
+import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
 
 type HomeClientProps = {
   faculties: Faculty[]
@@ -55,6 +57,7 @@ function toSelectedFaculty(faculty: Faculty): SelectedFaculty {
 export default function HomeClient({ faculties, user }: HomeClientProps) {
   const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
   const [isFacultyModalOpen, setIsFacultyModalOpen] = useState(false)
+  const [isHelpOpen, setIsHelpOpen] = useState(false)
   const isAdmin = user.login === 'admin' || !user.nfirm
 
   const assignedFaculty = useMemo(() => {
@@ -71,6 +74,12 @@ export default function HomeClient({ faculties, user }: HomeClientProps) {
 
     setSelectedFaculty(loadFacultyFromSession())
   }, [assignedFaculty])
+
+  useEffect(() => {
+    const openHelp = () => setIsHelpOpen(true)
+    window.addEventListener(OPEN_PAGE_HELP_EVENT, openHelp)
+    return () => window.removeEventListener(OPEN_PAGE_HELP_EVENT, openHelp)
+  }, [])
 
   const handleFacultySelect = (faculty: Faculty) => {
     saveFacultyToSession(faculty)
@@ -161,6 +170,14 @@ export default function HomeClient({ faculties, user }: HomeClientProps) {
         faculties={faculties}
         onSelect={handleFacultySelect}
         selectedFacName={selectedFaculty?.name ?? ''}
+      />
+      <HelpDocumentDialog
+        open={isHelpOpen}
+        onClose={() => setIsHelpOpen(false)}
+        title="Справка: развитие АИС «Расписание»"
+        summary="Сопоставление с 1С АСР, недостающие функции, модель правил, алгоритм и проект шахматки"
+        slug="home-roadmap"
+        frameTitle="Проект развития sched5 по материалам 1С АСР"
       />
     </>
   )

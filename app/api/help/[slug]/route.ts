@@ -1,6 +1,7 @@
 import { readFile } from 'fs/promises'
 import path from 'path'
 import { NextResponse } from 'next/server'
+import { renderMarkdownHelpDocument } from '@/lib/markdownHelp'
 
 const HELP_FILES: Record<string, string> = {
   'timetable-list': 'timetable-list-help.html',
@@ -11,6 +12,25 @@ const HELP_FILES: Record<string, string> = {
 
 export async function GET(_request: Request, context: { params: Promise<{ slug: string }> }) {
   const { slug } = await context.params
+  if (slug === 'home-roadmap') {
+    try {
+      const markdown = await readFile(
+        path.join(process.cwd(), 'docs', '1c-asr-gap-analysis-and-roadmap.md'),
+        'utf8'
+      )
+      return new NextResponse(renderMarkdownHelpDocument(markdown), {
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+        }
+      })
+    } catch (error) {
+      console.error('[help/home-roadmap] Failed to render Markdown document', error)
+      return new NextResponse('Help document is unavailable', { status: 500 })
+    }
+  }
+
   const fileName = HELP_FILES[slug]
   if (!fileName) return new NextResponse('Help document not found', { status: 404 })
 
