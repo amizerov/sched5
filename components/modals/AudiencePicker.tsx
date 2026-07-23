@@ -55,6 +55,7 @@ type AudiencePickerProps = {
   }>
   allowedAudienceIds?: number[]
   hiddenAudienceIds?: number[]
+  hiddenGroupIds?: number[]
   unavailableAudienceIds?: number[]
   unavailableGroupIds?: number[]
   flowGroups?: Array<{
@@ -126,6 +127,18 @@ function audienceSourceGroupsLabel(audience: AudienceSummary): string {
   return audience.sourceGroupName ?? '—'
 }
 
+function audienceSourceGroupIds(audience: AudienceSummary): Set<number> {
+  const groupIds = new Set<number>()
+  for (const group of audience.groups) groupIds.add(group.groupId)
+  if (audience.sourceGroupId) groupIds.add(audience.sourceGroupId)
+  for (const source of audience.sources) {
+    if (source.sourceEntity.toLowerCase() !== 'group') continue
+    const groupId = Number(source.sourceKey)
+    if (Number.isFinite(groupId) && groupId > 0) groupIds.add(groupId)
+  }
+  return groupIds
+}
+
 function pluralRussian(value: number, one: string, few: string, many: string): string {
   const absolute = Math.abs(value)
   const mod10 = absolute % 10
@@ -136,14 +149,7 @@ function pluralRussian(value: number, one: string, few: string, many: string): s
 }
 
 function audienceCompositionLabel(audience: AudienceSummary): string {
-  const groupIds = new Set<number>()
-  for (const group of audience.groups) groupIds.add(group.groupId)
-  if (audience.sourceGroupId) groupIds.add(audience.sourceGroupId)
-  for (const source of audience.sources) {
-    if (source.sourceEntity.toLowerCase() !== 'group') continue
-    const groupId = Number(source.sourceKey)
-    if (Number.isFinite(groupId) && groupId > 0) groupIds.add(groupId)
-  }
+  const groupIds = audienceSourceGroupIds(audience)
 
   const groupCount = groupIds.size
   const actualCount = audienceStudentCount(audience)
@@ -239,6 +245,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     allowedSubPlans,
     allowedAudienceIds,
     hiddenAudienceIds,
+    hiddenGroupIds,
     unavailableAudienceIds,
     unavailableGroupIds: unavailableGroupIdsProp,
     flowGroups
@@ -350,6 +357,14 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     () => new Set(hiddenAudienceKey.split(',').map(Number).filter(Boolean)),
     [hiddenAudienceKey]
   )
+  const hiddenGroupKey = useMemo(
+    () => Array.from(new Set((hiddenGroupIds ?? []).filter((id) => Number.isFinite(id) && id > 0))).sort((a, b) => a - b).join(','),
+    [hiddenGroupIds]
+  )
+  const hiddenGroupIdSet = useMemo(
+    () => new Set(hiddenGroupKey.split(',').map(Number).filter(Boolean)),
+    [hiddenGroupKey]
+  )
   const unavailableAudienceKey = useMemo(
     () => Array.from(new Set((unavailableAudienceIds ?? []).filter((id) => Number.isFinite(id) && id > 0))).sort((a, b) => a - b).join(','),
     [unavailableAudienceIds]
@@ -457,7 +472,10 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   useEffect(() => {
     if (!isOpen || !isTabReady || activeTab !== 'plan') return
     if (isPlanFlowContext) {
-      setGroups(normalizedFlowGroups.filter((group) => !explicitUnavailableGroupIdSet.has(group.groupId)).map((group) => ({
+      setGroups(normalizedFlowGroups.filter((group) => (
+        !hiddenGroupIdSet.has(group.groupId)
+        && !explicitUnavailableGroupIdSet.has(group.groupId)
+      )).map((group) => ({
         groupId: group.groupId,
         groupName: group.groupName,
         facultyId: facultyId ?? 0,
@@ -509,7 +527,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     return () => {
       cancelled = true
     }
-  }, [activeTab, explicitUnavailableGroupIdSet, facultyId, flowGroupsKey, hasContext, isOpen, isPlanFlowContext, isTabReady, normalizedFlowGroups, numTerm, planId, planName, subPlanId, unavailableGroupKey, yearEnter])
+  }, [activeTab, explicitUnavailableGroupIdSet, facultyId, flowGroupsKey, hasContext, hiddenGroupIdSet, isOpen, isPlanFlowContext, isTabReady, normalizedFlowGroups, numTerm, planId, planName, subPlanId, unavailableGroupKey, yearEnter])
 
   useEffect(() => {
     if (!isOpen || !isTabReady || activeTab !== 'plan') return
@@ -636,9 +654,22 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     return result
   }, [savedAudiences, unavailableAudienceIdSet, unavailableGroupIds])
 
+  const hiddenSavedAudienceIdSet = useMemo(() => {
+    const result = new Set(hiddenAudienceIdSet)
+    for (const audience of savedAudiences) {
+      if (Array.from(audienceSourceGroupIds(audience)).some((groupId) => hiddenGroupIdSet.has(groupId))) {
+        result.add(audience.id)
+      }
+    }
+    return result
+  }, [hiddenAudienceIdSet, hiddenGroupIdSet, savedAudiences])
+
   const availableFlowGroups = useMemo(
-    () => normalizedFlowGroups.filter((group) => !unavailableGroupIds.has(group.groupId)),
-    [normalizedFlowGroups, unavailableGroupIds]
+    () => normalizedFlowGroups.filter((group) => (
+      !hiddenGroupIdSet.has(group.groupId)
+      && !unavailableGroupIds.has(group.groupId)
+    )),
+    [hiddenGroupIdSet, normalizedFlowGroups, unavailableGroupIds]
   )
 
   const renderGroups = useMemo(() => {
@@ -666,14 +697,17 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     }
 
     return Array.from(mergedGroups.values())
-      .filter((group) => (group.studentCount ?? 0) > 0 || selectedIds.has(group.groupId))
+      .filter((group) => (
+        !hiddenGroupIdSet.has(group.groupId)
+        && ((group.studentCount ?? 0) > 0 || selectedIds.has(group.groupId))
+      ))
       .sort((left, right) => {
         const nameDelta = left.groupName.localeCompare(right.groupName, 'ru')
         if (nameDelta !== 0) return nameDelta
 
         return (right.studentCount ?? 0) - (left.studentCount ?? 0)
       })
-  }, [groups, normalizedSelectedGroups, selectedIds])
+  }, [groups, hiddenGroupIdSet, normalizedSelectedGroups, selectedIds])
 
   const selectedRows = useMemo(
     () => renderGroups.filter((group) => selectedIds.has(group.groupId)),
@@ -687,7 +721,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   const specialityLabel = groupsSpecialityLabel(renderGroups, isLoading)
   const renderedSavedAudiences = useMemo(() => {
     return savedAudiences
-      .filter((audience) => !hiddenAudienceIdSet.has(audience.id))
+      .filter((audience) => !hiddenSavedAudienceIdSet.has(audience.id))
       .map((audience) => ({
         audience,
         compatibility: getAudienceCompatibility(audience, {
@@ -703,15 +737,15 @@ export default function AudiencePicker(props: AudiencePickerProps) {
         if (compatibleDelta !== 0) return compatibleDelta
         return left.audience.name.localeCompare(right.audience.name, 'ru')
       })
-  }, [effectiveSubPlanId, hiddenAudienceIdSet, normalizedSelectedAudienceIds, numTerm, planId, savedAudiences, yearEnter])
+  }, [effectiveSubPlanId, hiddenSavedAudienceIdSet, normalizedSelectedAudienceIds, numTerm, planId, savedAudiences, yearEnter])
   const selectedSavedAudience = savedAudiences.find((audience) => audience.id === selectedSavedAudienceId) ?? null
   const selectedSavedAudiences = useMemo(
     () => savedAudiences.filter((audience) => (
       selectedSavedAudienceIds.has(audience.id)
-      && !hiddenAudienceIdSet.has(audience.id)
+      && !hiddenSavedAudienceIdSet.has(audience.id)
       && !unavailableSavedAudienceIdSet.has(audience.id)
     )),
-    [hiddenAudienceIdSet, savedAudiences, selectedSavedAudienceIds, unavailableSavedAudienceIdSet]
+    [hiddenSavedAudienceIdSet, savedAudiences, selectedSavedAudienceIds, unavailableSavedAudienceIdSet]
   )
   const splitBaseName = splitNameDraft.trim() || (subjectName ? `${subjectName}: расписочные группы` : 'Расписочные группы')
   const sortedStudents = useMemo(
@@ -802,7 +836,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
 
     if (
       !selectedSavedAudience
-      || hiddenAudienceIdSet.has(selectedSavedAudience.id)
+      || hiddenSavedAudienceIdSet.has(selectedSavedAudience.id)
       || unavailableSavedAudienceIdSet.has(selectedSavedAudience.id)
     ) return
     onSelect(selectedSavedAudience)
@@ -810,11 +844,20 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   }
 
   const toggleSavedAudience = (audienceId: number, checked: boolean) => {
-    if (hiddenAudienceIdSet.has(audienceId) || unavailableSavedAudienceIdSet.has(audienceId)) return
+    if (hiddenSavedAudienceIdSet.has(audienceId) || unavailableSavedAudienceIdSet.has(audienceId)) return
     setSelectedSavedAudienceIds((current) => {
-      return checked ? new Set([audienceId]) : new Set()
+      const next = new Set(current)
+      if (checked) {
+        next.add(audienceId)
+      } else {
+        next.delete(audienceId)
+      }
+      return next
     })
-    setSelectedSavedAudienceId(audienceId)
+    setSelectedSavedAudienceId((current) => {
+      if (checked) return audienceId
+      return current === audienceId ? null : current
+    })
   }
 
   const handleCreate = async () => {
@@ -1283,7 +1326,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                   {!isSavedLoading && renderedSavedAudiences.length > 0 ? (
                     <div className="min-h-0 flex-1 space-y-2 overflow-auto rounded-lg border border-[#dbe4ee] bg-[#f8fafc] p-2">
                       {renderedSavedAudiences.map(({ audience, compatibility }) => {
-                        const selected = selectedSavedAudienceId === audience.id
+                        const selected = selectedSavedAudienceIds.has(audience.id)
                         const unavailable = unavailableSavedAudienceIdSet.has(audience.id)
                         return (
                           <div key={audience.id} className="relative">
@@ -1291,7 +1334,6 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                             type="button"
                             onClick={() => {
                               if (unavailable) return
-                              setSelectedSavedAudienceId(audience.id)
                               toggleSavedAudience(audience.id, !selectedSavedAudienceIds.has(audience.id))
                             }}
                             onDoubleClick={() => {
@@ -1434,12 +1476,12 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                       onClick={handleSelectSavedAudience}
                       disabled={selectedSavedAudiences.length === 0 && (
                         !selectedSavedAudience
-                        || hiddenAudienceIdSet.has(selectedSavedAudience.id)
+                        || hiddenSavedAudienceIdSet.has(selectedSavedAudience.id)
                         || unavailableSavedAudienceIdSet.has(selectedSavedAudience.id)
                       )}
                       className="inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:bg-[#7fb0d4] disabled:opacity-70"
                     >
-                      Выбрать состав
+                      {selectedSavedAudiences.length > 1 ? 'Выбрать составы' : 'Выбрать состав'}
                     </button>
                   </div>
                 </>

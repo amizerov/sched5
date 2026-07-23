@@ -222,6 +222,9 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
     const unavailableAudienceIds = Array.from(new Set(
       unavailableSeries.flatMap((series) => series.audiences.map((audience) => audience.id))
     ))
+    const unavailableGroupIds = Array.from(new Set(
+      unavailableSeries.flatMap((series) => series.audiences.flatMap((audience) => audience.groupIds))
+    ))
 
     setSeriesContext({
       source: 'plan-flow',
@@ -240,6 +243,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
           subPlanIds: Array.from(group.subPlanIds)
         })),
         unavailableAudienceIds,
+        unavailableGroupIds,
         loads: cluster.loads.map((load) => ({
           nfirm: load.nfirm,
           subPlanId: load.subPlanId,

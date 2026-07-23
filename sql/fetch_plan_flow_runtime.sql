@@ -57,10 +57,12 @@ ORDER BY ma.subplan_id, ma.subject_id, ma.updated_at DESC, ma.audience_id, ast.s
 (
     SELECT
         link.*,
-        link.audience_id AS effective_audience_id
+        COALESCE(seriesAudience.audience_id, link.audience_id) AS effective_audience_id
     FROM dbo.x_Series_PlanLoad AS link
     INNER JOIN dbo.Series AS linkedSeries
         ON linkedSeries.id = link.series_id
+    LEFT JOIN dbo.x_Series_Audience AS seriesAudience
+        ON seriesAudience.series_id = link.series_id
     WHERE linkedSeries.timetable_id = @timetable_id
       AND link.nfirm = @nfirm
       AND link.educ_plan_id = @educ_plan_id
@@ -69,7 +71,10 @@ ORDER BY ma.subplan_id, ma.subject_id, ma.updated_at DESC, ma.audience_id, ast.s
 ),
 LinkedAudienceStudents AS
 (
-    SELECT relevantLink.id AS link_id, member.student_id
+    SELECT
+        relevantLink.id AS link_id,
+        relevantLink.effective_audience_id,
+        member.student_id
     FROM RelevantPlanLoadLinks AS relevantLink
     INNER JOIN dbo.AudienceMember AS member
         ON member.audience_id = relevantLink.effective_audience_id
@@ -78,7 +83,10 @@ LinkedAudienceStudents AS
 
     UNION
 
-    SELECT relevantLink.id AS link_id, childMember.student_id
+    SELECT
+        relevantLink.id AS link_id,
+        relevantLink.effective_audience_id,
+        childMember.student_id
     FROM RelevantPlanLoadLinks AS relevantLink
     INNER JOIN dbo.AudiencePart AS part
         ON part.parent_audience_id = relevantLink.effective_audience_id
@@ -126,6 +134,7 @@ LEFT JOIN ScheduleHours AS scheduleHours
     ON scheduleHours.series_id = link.series_id
 LEFT JOIN LinkedAudienceStudents AS linkedStudent
     ON linkedStudent.link_id = link.id
+   AND linkedStudent.effective_audience_id = link.effective_audience_id
 ORDER BY link.comp_term_id, link.class_type_id, link.series_id, linkedStudent.student_id;
 
 SELECT

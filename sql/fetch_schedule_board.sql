@@ -2,48 +2,24 @@ SET NOCOUNT ON;
 
 DECLARE @effective_academic_year NVARCHAR(20) = NULLIF(LTRIM(RTRIM(@academic_year)), N'');
 DECLARE @effective_semester INT = @semester;
-DECLARE @timetable_id INT = NULL;
+DECLARE @requested_timetable_id INT = @timetable_id;
+DECLARE @effective_timetable_id INT = NULL;
 DECLARE @period_start DATE = NULL;
 DECLARE @period_end DATE = NULL;
 
-IF @effective_academic_year IS NULL
-BEGIN
-    SELECT TOP (1)
-        @effective_academic_year = t.academic_year
-    FROM dbo.Timetable AS t
-    INNER JOIN dbo.Facultet AS f ON f.id = t.facultet_id
-    WHERE f.NFirm = @faculty_id
-      AND NULLIF(LTRIM(RTRIM(t.academic_year)), N'') IS NOT NULL
-    ORDER BY t.academic_year DESC, t.id DESC;
-END;
-
-IF @effective_semester IS NULL
-BEGIN
-    SELECT TOP (1)
-        @effective_semester = CASE
-            WHEN LOWER(t.period_name) LIKE N'%весен%' THEN 2
-            ELSE 1
-        END
-    FROM dbo.Timetable AS t
-    INNER JOIN dbo.Facultet AS f ON f.id = t.facultet_id
-    WHERE f.NFirm = @faculty_id
-      AND t.academic_year = @effective_academic_year
-    ORDER BY t.id DESC;
-END;
-
 SELECT TOP (1)
-    @timetable_id = t.id,
+    @effective_timetable_id = t.id,
+    @effective_academic_year = t.academic_year,
+    @effective_semester = CASE
+        WHEN LOWER(t.period_name) LIKE N'%весен%' THEN 2
+        ELSE 1
+    END,
     @period_start = t.start_date,
     @period_end = t.end_date
 FROM dbo.Timetable AS t
 INNER JOIN dbo.Facultet AS f ON f.id = t.facultet_id
-WHERE f.NFirm = @faculty_id
-  AND t.academic_year = @effective_academic_year
-  AND (
-      (@effective_semester = 1 AND LOWER(t.period_name) NOT LIKE N'%весен%')
-      OR (@effective_semester = 2 AND LOWER(t.period_name) LIKE N'%весен%')
-  )
-ORDER BY t.id DESC;
+WHERE t.id = @requested_timetable_id
+  AND f.NFirm = @faculty_id;
 
 DECLARE @first_monday DATE = CASE
     WHEN @period_start IS NULL THEN NULL
@@ -65,7 +41,7 @@ END;
 SELECT
     @effective_academic_year AS academic_year,
     @effective_semester AS semester,
-    @timetable_id AS timetable_id,
+    @effective_timetable_id AS timetable_id,
     @period_start AS period_start,
     @period_end AS period_end;
 
@@ -74,7 +50,8 @@ SELECT DISTINCT
     CASE WHEN LOWER(t.period_name) LIKE N'%весен%' THEN 2 ELSE 1 END AS semester
 FROM dbo.Timetable AS t
 INNER JOIN dbo.Facultet AS f ON f.id = t.facultet_id
-WHERE f.NFirm = @faculty_id
+WHERE t.id = @effective_timetable_id
+  AND f.NFirm = @faculty_id
   AND NULLIF(LTRIM(RTRIM(t.academic_year)), N'') IS NOT NULL
 ORDER BY t.academic_year DESC, semester;
 
@@ -140,7 +117,7 @@ FactRows AS (
     LEFT JOIN dbo.Prepod AS p ON p.id = sc.prepod_id
     LEFT JOIN dbo.Room AS r ON r.id = sc.room_id
     LEFT JOIN AudienceCounts AS ac ON ac.audience_id = a.id
-    WHERE s.timetable_id = @timetable_id
+    WHERE s.timetable_id = @effective_timetable_id
       AND COALESCE(a.is_active, 1) = 1
       AND (@week_start IS NULL OR (sc.startDt >= @week_start AND sc.startDt < @week_end))
 )

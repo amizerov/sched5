@@ -923,16 +923,30 @@ export async function getSourceGroupStudents(args: {
   facultyId: number
   groupId: number
 }): Promise<SourceStudentSummary[]> {
+  return getSourceGroupsStudents({
+    facultyId: args.facultyId,
+    groupIds: [args.groupId]
+  })
+}
+
+export async function getSourceGroupsStudents(args: {
+  facultyId: number
+  groupIds: number[]
+}): Promise<SourceStudentSummary[]> {
   const facultyId = Number(args.facultyId)
-  const groupId = Number(args.groupId)
-  if (!Number.isFinite(facultyId) || facultyId <= 0 || !Number.isFinite(groupId) || groupId <= 0) return []
+  const groupIds = parseNumericArray(args.groupIds)
+  if (!Number.isFinite(facultyId) || facultyId <= 0 || groupIds.length === 0) return []
+  const groupValuesSql = numericValuesSql(groupIds)
 
   const pool = await getDbPool()
   const result = await pool.request()
     .input('Nfirm', sql.Int, facultyId)
-    .input('Group_ID', sql.Int, groupId)
     .query(`
-      WITH latest_status AS (
+      WITH requested_groups(group_id) AS (
+        SELECT group_id
+        FROM (VALUES ${groupValuesSql}) AS requested(group_id)
+      ),
+      latest_status AS (
         SELECT
           s.FK_Entrant,
           s.NFirm,
@@ -958,10 +972,10 @@ export async function getSourceGroupStudents(args: {
       JOIN dbo.Person p ON p.PrK_Person = en.FK_Person
       JOIN dbo.Group_Stud gs ON gs.PrK_Group_Stud = en.FK_Group_Stud AND gs.Owner = en.Owner_Group AND gs.Nfirm = en.NFirm
       LEFT JOIN latest_status ls ON ls.FK_Entrant = en.PrK_Entrant AND ls.rn = 1
+      INNER JOIN requested_groups requested ON requested.group_id = gs.PrK_Group_Stud
       WHERE en.NFirm = @Nfirm
-        AND gs.PrK_Group_Stud = @Group_ID
         AND (ls.FK_Status_Type IN (1,2,3,4,5,9) OR ls.FK_Status_Type IS NULL)
-      ORDER BY en.PrK_Entrant
+      ORDER BY gs.PrK_Group_Stud, en.PrK_Entrant
     `)
 
   return (result.recordset || []).map((row: any) => {

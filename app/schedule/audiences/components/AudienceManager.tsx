@@ -11,6 +11,7 @@ import {
   getAudienceDetailAction,
   getIndividualStudentsForAudienceAction,
   getAudienceSourceGroupStudentsAction,
+  getAudienceSourceGroupsStudentsAction,
   listCompatibleAudiencesForSeriesAction,
   listAudienceSummariesAction,
   saveAudienceAction,
@@ -48,6 +49,39 @@ type EditorState = {
 }
 
 type AudienceGroupUsage = { id: number; name: string }
+
+function buildGroupUsageById(
+  audiences: AudienceSummary[],
+  currentAudienceId: number | null | undefined
+): Record<number, AudienceGroupUsage[]> {
+  const usageByGroupId = new Map<number, Map<number, AudienceGroupUsage>>()
+
+  for (const audience of audiences) {
+    if (audience.id === currentAudienceId) continue
+
+    const groupIds = new Set<number>()
+    for (const group of audience.groups) groupIds.add(group.groupId)
+    if (audience.sourceGroupId) groupIds.add(audience.sourceGroupId)
+    for (const source of audience.sources) {
+      if (source.sourceEntity.toLowerCase() !== 'group') continue
+      const groupId = Number(source.sourceKey)
+      if (Number.isFinite(groupId) && groupId > 0) groupIds.add(groupId)
+    }
+
+    for (const groupId of groupIds) {
+      const usages = usageByGroupId.get(groupId) ?? new Map<number, AudienceGroupUsage>()
+      usages.set(audience.id, { id: audience.id, name: audience.name })
+      usageByGroupId.set(groupId, usages)
+    }
+  }
+
+  return Object.fromEntries(
+    Array.from(usageByGroupId, ([groupId, usages]) => [
+      groupId,
+      Array.from(usages.values()).sort((left, right) => left.name.localeCompare(right.name, 'ru'))
+    ])
+  )
+}
 
 const emptyEditor: EditorState = {
   id: null,
@@ -271,6 +305,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     .sort()
     .join('|')
   const hasPlanFlowContext = flowGroupMemberIds.size > 0
+  const participantsLoadMode = hasPlanFlowContext ? 'flow' : participantsTab
   const {
     windowStyle: participantsWindowStyle,
     handleHeaderMouseDown: handleParticipantsHeaderMouseDown,
@@ -322,14 +357,37 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       setParticipantsLoading(true)
       setGroupUsageById({})
 
-      Promise.all((createContext?.flowGroups ?? []).map(async (group) => {
-        const allowedIds = flowGroupMemberIds.get(Number(group.groupId)) ?? new Set<number>()
-        const students = (await getAudienceSourceGroupStudentsAction({ facultyId, groupId: Number(group.groupId) }))
-          .filter((student) => allowedIds.has(memberKey(student)))
-        return { group, students }
-      }))
-        .then((loadedGroups) => {
+      const flowGroups = createContext?.flowGroups ?? []
+      Promise.all([
+        getAudienceSourceGroupsStudentsAction({
+          facultyId,
+          groupIds: flowGroups.map((group) => Number(group.groupId))
+        }),
+        listCompatibleAudiencesForSeriesAction({
+          facultyId,
+          timetableId: loadedDetail?.timetableId ?? createContext?.timetableId ?? null,
+          planId: loadedDetail?.educPlanId ?? createContext?.educPlanId ?? null,
+          subPlanId: loadedDetail?.subPlanId ?? createContext?.subPlanId ?? null,
+          yearEnter: loadedDetail?.yearEnter ?? createContext?.yearEnter ?? null,
+          numTerm: loadedDetail?.numTerm ?? createContext?.numTerm ?? null,
+          includeAllFaculty: false
+        })
+      ])
+        .then(([loadedStudents, audiences]) => {
           if (cancelled) return
+          const studentsByGroupId = new Map<number, SourceStudentSummary[]>()
+          for (const student of loadedStudents) {
+            const groupId = Number(student.groupId)
+            const allowedIds = flowGroupMemberIds.get(groupId)
+            if (!allowedIds?.has(memberKey(student))) continue
+            const students = studentsByGroupId.get(groupId) ?? []
+            students.push(student)
+            studentsByGroupId.set(groupId, students)
+          }
+          const loadedGroups = flowGroups.map((group) => ({
+            group,
+            students: studentsByGroupId.get(Number(group.groupId)) ?? []
+          }))
           const groups: SourceGroupSummary[] = loadedGroups.map(({ group, students }) => ({
             groupId: Number(group.groupId),
             groupName: group.groupName,
@@ -350,6 +408,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
           setContextGroups(groups)
           setContextStudents(students)
           setContextGroupMemberIds(memberIdsByGroup)
+          setGroupUsageById(buildGroupUsageById(audiences, loadedDetail?.id))
 
           if (loadedDetail && participantsGroupsInitializedForAudienceRef.current !== loadedDetail.id) {
             const selectedGroups = selectedGroupStateFromDetail(loadedDetail, groups)
@@ -362,6 +421,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
           if (cancelled) return
           setContextGroups([])
           setContextStudents([])
+          setGroupUsageById({})
         })
         .finally(() => {
           if (!cancelled) setParticipantsLoading(false)
@@ -415,29 +475,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         ]).then(([items, audiences]) => {
           if (cancelled) return
           setContextGroups(items)
-          const usageByGroupId = new Map<number, Map<number, AudienceGroupUsage>>()
-          for (const audience of audiences) {
-            if (audience.id === loadedDetail?.id) continue
-            const groupIds = new Set<number>()
-            for (const group of audience.groups) groupIds.add(group.groupId)
-            if (audience.sourceGroupId) groupIds.add(audience.sourceGroupId)
-            for (const source of audience.sources) {
-              if (source.sourceEntity.toLowerCase() !== 'group') continue
-              const groupId = Number(source.sourceKey)
-              if (Number.isFinite(groupId) && groupId > 0) groupIds.add(groupId)
-            }
-            for (const groupId of groupIds) {
-              const usages = usageByGroupId.get(groupId) ?? new Map<number, AudienceGroupUsage>()
-              usages.set(audience.id, { id: audience.id, name: audience.name })
-              usageByGroupId.set(groupId, usages)
-            }
-          }
-          setGroupUsageById(Object.fromEntries(
-            Array.from(usageByGroupId, ([groupId, usages]) => [
-              groupId,
-              Array.from(usages.values()).sort((left, right) => left.name.localeCompare(right.name, 'ru'))
-            ])
-          ))
+          setGroupUsageById(buildGroupUsageById(audiences, loadedDetail?.id))
           if (loadedDetail && participantsGroupsInitializedForAudienceRef.current !== loadedDetail.id) {
             const selectedGroups = selectedGroupStateFromDetail(loadedDetail, items)
             setSelectedContextGroupIds(selectedGroups.groupIds)
@@ -459,7 +497,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       else setContextStudents([])
     }).finally(() => { if (!cancelled) setParticipantsLoading(false) })
     return () => { cancelled = true }
-  }, [createContext?.educPlanId, createContext?.numTerm, createContext?.subPlanId, createContext?.timetableId, createContext?.yearEnter, facultyId, flowGroupsKey, hasPlanFlowContext, isModal, loadedDetail?.educPlanId, loadedDetail?.numTerm, loadedDetail?.subPlanId, loadedDetail?.timetableId, loadedDetail?.yearEnter, participantsOpen, participantsTab])
+  }, [createContext?.educPlanId, createContext?.numTerm, createContext?.subPlanId, createContext?.timetableId, createContext?.yearEnter, facultyId, flowGroupsKey, hasPlanFlowContext, isModal, loadedDetail?.educPlanId, loadedDetail?.id, loadedDetail?.numTerm, loadedDetail?.subPlanId, loadedDetail?.timetableId, loadedDetail?.yearEnter, participantsLoadMode, participantsOpen])
   const [saving, setSaving] = useState(false)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [message, setMessage] = useState('')
@@ -1297,6 +1335,11 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                                 {participantsTab === 'groups' ? 'Название группы' : 'Имя студента'} {participantsNameSort === 'asc' ? '↑' : '↓'}
                               </button>
                             </th>
+                            {participantsTab === 'groups' ? (
+                              <th className="w-48 px-3 py-2">
+                                Используется
+                              </th>
+                            ) : null}
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#e2e8f0]">
@@ -1310,12 +1353,20 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                                   <label className="block cursor-pointer">
                                     <span className="block truncate font-semibold text-[#0b2b50]">{group.groupName}</span>
                                     <span className="block truncate text-xs text-[#64748b]">{group.studentCount ?? 0} студентов{group.specializationName ? ` · ${group.specializationName}` : ''}</span>
-                                    {usedInAudiences.length > 0 ? (
-                                      <span className="mt-0.5 block truncate text-xs font-medium text-[#a16207]" title={`Уже используется: ${usedInAudiences.map((item) => item.name).join(', ')}`}>
-                                        Уже используется: {usedInAudiences.map((item) => item.name).join(', ')}
-                                      </span>
-                                    ) : null}
                                   </label>
+                                </td>
+                                <td className="px-3 py-2">
+                                  {usedInAudiences.length > 0 ? (
+                                    <span
+                                      className="inline-flex cursor-help rounded-full bg-[#fff4cc] px-2.5 py-1 text-xs font-semibold text-[#8a5a00]"
+                                      title={`Составы:\n${usedInAudiences.map((item) => `• ${item.name}`).join('\n')}`}
+                                    >
+                                      Участвует в {usedInAudiences.length}{' '}
+                                      {pluralCount(usedInAudiences.length, 'составе', 'составах', 'составах')}
+                                    </span>
+                                  ) : (
+                                    <span className="text-xs text-[#94a3b8]">Не используется</span>
+                                  )}
                                 </td>
                               </tr>
                             )

@@ -1,7 +1,7 @@
 'use server'
 
 import { getDbPool } from '@/lib/db'
-import { getSeriesAudienceSelections, syncSeriesAudiences, syncSeriesAudiencesFromPlanLoads } from '@/lib/audiences'
+import { getSeriesAudienceSelections, syncSeriesAudiences } from '@/lib/audiences'
 import { resolveRoomLabelById } from '@/lib/rooms'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata'
 import type { AudienceSummary } from '@/lib/audienceTypes'
@@ -1041,6 +1041,7 @@ export async function checkLessonPlacementAction(
   return checkPlacement({
     scheduleId,
     seriesId: seriesIdNumber,
+    timetableId: null,
     startDt,
     endDt,
     roomId: input.roomId,
@@ -1306,7 +1307,13 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           audienceId: planLoad.audienceId
         })
       }
-      await syncSeriesAudiencesFromPlanLoads(tx, idNum)
+      await syncSeriesAudiences(tx, {
+        seriesId: idNum,
+        audienceIds: normalizeTeacherIds([
+          ...(data.series.audiences?.map((audience) => audience.id) ?? []),
+          ...(data.series.planLoads?.flatMap((planLoad) => planLoad.sourceAudienceIds ?? []) ?? [])
+        ])
+      })
     }
 
     for (const lesson of lessonsPayload) {
@@ -1583,7 +1590,8 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
     const placementValidationIds = new Set(
       (data.placementValidationLessonIds ?? []).map((value) => String(value))
     )
-    if (placementValidationIds.size > 0) {
+    const validateAllTemplatePlacements = templateApplyMode !== 'manual-list'
+    if (validateAllTemplatePlacements || placementValidationIds.size > 0) {
       const resolvedScheduleIdByRow = new Map<number, number>(
         (scheduleSyncResult.recordset ?? []).map((row: any) => [
           Number(row.row_number),
@@ -1593,9 +1601,12 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
 
       for (const lesson of lessonsPayload) {
         const sourceLessonId = String(data.lessons[lesson.rowNumber]?.id ?? '')
-        if (!placementValidationIds.has(sourceLessonId)) continue
-
         const resolvedScheduleId = resolvedScheduleIdByRow.get(lesson.rowNumber)
+        const shouldValidate = validateAllTemplatePlacements
+          ? resolvedScheduleId != null
+          : placementValidationIds.has(sourceLessonId)
+        if (!shouldValidate) continue
+
         if (!resolvedScheduleId) {
           throw new Error('Не удалось проверить размещение изменённого занятия.')
         }
@@ -1603,6 +1614,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         const placementCheck = await checkPlacement({
           scheduleId: resolvedScheduleId,
           seriesId: idNum,
+          timetableId: data.series.timetableId,
           startDt: new Date(lesson.startDt),
           endDt: new Date(lesson.endDt),
           roomId: lesson.roomId,

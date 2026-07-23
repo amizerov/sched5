@@ -1,4 +1,17 @@
+import 'server-only'
+
+import { readFileSync } from 'fs'
+import path from 'path'
 import mysql from '@/lib/mysql'
+
+const fetchRoomOptionsSqlPath = path.join(process.cwd(), 'sql', 'fetch_room_options.sql')
+const productionFetchRoomOptionsSql = process.env.NODE_ENV === 'production'
+  ? readFileSync(fetchRoomOptionsSqlPath, 'utf8')
+  : null
+
+function getFetchRoomOptionsSql(): string {
+  return productionFetchRoomOptionsSql ?? readFileSync(fetchRoomOptionsSqlPath, 'utf8')
+}
 
 interface RoomRow {
   room_id: number
@@ -76,44 +89,13 @@ function dedupeRoomOptions(options: RoomOption[]): RoomOption[] {
 }
 
 async function getMysqlRoomOptions(facultyId?: number): Promise<RoomOption[]> {
-  const params: Array<number> = []
-  const facultyFilter = Number.isFinite(Number(facultyId)) && Number(facultyId) > 0
-    ? ' AND r.msu_faculty_id = ?'
-    : ''
-
-  if (facultyFilter) {
-    params.push(Number(facultyId))
-  }
+  const normalizedFacultyId = Number.isFinite(Number(facultyId)) && Number(facultyId) > 0
+    ? Number(facultyId)
+    : null
 
   const [rows] = await mysql.query(
-    `
-      SELECT
-        r.room_id,
-        r.room_number,
-        r.name AS room_name,
-        b.name AS building_name,
-        b.name_short AS building_short,
-        MAX(CASE WHEN rctp.is_primary = 1 THEN rctp.seats_number END) AS capacity,
-        GROUP_CONCAT(DISTINCT ct.name_short ORDER BY ct.name_short SEPARATOR ', ') AS capacity_types
-      FROM room r
-      INNER JOIN building b ON b.building_id = r.building_id
-      LEFT JOIN room_capacity_type_pivot rctp
-        ON rctp.room_id = r.room_id
-       AND rctp.is_deleted = 0
-      LEFT JOIN capacity_type ct ON ct.capacity_type_id = rctp.capacity_type_id
-      WHERE r.is_deleted = 0
-      ${facultyFilter}
-      GROUP BY
-        r.room_id,
-        r.room_number,
-        r.name,
-        b.name,
-        b.name_short
-      ORDER BY
-        COALESCE(b.name_short, b.name, ''),
-        COALESCE(r.room_number, r.name, '')
-      `,
-      params
+    getFetchRoomOptionsSql(),
+    [normalizedFacultyId, normalizedFacultyId]
   )
 
   return (rows as RoomRow[]).map((row) => ({

@@ -49,6 +49,7 @@ export type ScheduleBoardData = {
 
 export type ScheduleBoardFilters = {
   facultyId: number
+  timetableId: number
   academicYear?: string | null
   semester?: 1 | 2 | null
   week?: number | null

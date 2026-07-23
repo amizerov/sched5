@@ -1715,6 +1715,10 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         })
 
         if (!result.success) {
+          setValidationState({
+            isValid: false,
+            errors: result.message.split(/\r?\n/).map((message) => message.trim()).filter(Boolean)
+          })
           setOperationMessage('Ошибка сохранения: ' + result.message)
           return false
         }
@@ -1733,6 +1737,10 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       const result = await saveSeriesToDatabase(seriesData, recordsForSave, templatePayload)
 
       if (!result.success) {
+        setValidationState({
+          isValid: false,
+          errors: result.message.split(/\r?\n/).map((message) => message.trim()).filter(Boolean)
+        })
         setOperationMessage('Ошибка сохранения: ' + result.message)
         return false
       }
@@ -1842,14 +1850,14 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       }
       setSeriesLessons(newSeries)
 
-      await saveSeriesRecords(records, {
+      const saved = await saveSeriesRecords(records, {
         applyTemplateFields: true,
         templateApplyMode,
         goToList: true,
         reloadAfterEdit: true,
         successMessage: `Серия сохранена. Создано ${records.length} занятий по шаблону.`
       })
-      closeTemplateSaveDialog()
+      if (saved) closeTemplateSaveDialog()
     })
   }
 
@@ -2299,22 +2307,44 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
             <div>
               <div className="flex gap-1">
                 <div className="flex min-h-[38px] flex-1 flex-wrap items-center gap-1 rounded-md border border-[#cbd5e1] bg-[#f8fafc] px-2 py-1.5">
-                  {displayAudience ? (
-                    <span
-                      className="inline-flex max-w-full items-center truncate rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-800"
-                      title={displayAudience.name}
-                    >
-                      {displayAudienceLabel}
-                    </span>
-                  ) : null}
+                  {formData.audiences.map((audience) => {
+                    const audienceCount = audience.effectiveMemberCount
+                      ?? audience.actualMemberCount
+                      ?? audience.memberCount
+                      ?? audience.expectedCount
+                      ?? 0
+                    const audienceGroups = audience.groups
+                      .map((group) => group.groupName)
+                      .filter(Boolean)
+                      .join(' + ')
+                    const audienceTitle = audienceGroups && audienceGroups !== audience.name
+                      ? `${audience.name}: ${audienceGroups}`
+                      : audience.name
+
+                    return (
+                      <span
+                        key={audience.id}
+                        className="inline-flex max-w-full items-center rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-800"
+                        title={audienceTitle}
+                      >
+                        <span className="max-w-[220px] truncate">
+                          {audience.name || `Состав #${audience.id}`}
+                          {audienceCount > 0 ? ` (${audienceCount} чел.)` : ''}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => removeAudience(audience.id)}
+                          className="ml-2 cursor-pointer text-[#64748b] hover:text-[#020817]"
+                          aria-label={`Убрать состав ${audience.name || audience.id}`}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    )
+                  })}
                   {formData.audiences.length === 0 && (
                     <span className="text-sm font-semibold text-[#2f6f9f]">Выбрать группы слушателей</span>
                   )}
-                  <input
-                    type="text"
-                    className="flex-1 min-w-[120px] bg-transparent border-none outline-none text-sm"
-                    readOnly
-                  />
                 </div>
                 <button
                   type="button"
@@ -2750,6 +2780,9 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
           : undefined}
         hiddenAudienceIds={activePlanFlow
           ? seriesCtx.planFlow?.unavailableAudienceIds
+          : undefined}
+        hiddenGroupIds={activePlanFlow
+          ? seriesCtx.planFlow?.unavailableGroupIds
           : undefined}
         flowGroups={activePlanFlow ? seriesCtx.planFlow?.groups : undefined}
         onSelect={(audience) => {

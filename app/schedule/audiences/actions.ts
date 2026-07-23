@@ -14,6 +14,7 @@ import {
   getIndividualStudentsForAudience,
   getSeriesAudiences,
   getSourceGroupStudents,
+  getSourceGroupsStudents,
   searchStudentsForSeriesContext,
   listCompatibleAudiencesForSeries,
   listAudiences,
@@ -194,6 +195,13 @@ export async function getAudienceSourceGroupStudentsAction(args: {
   groupId: number
 }): Promise<SourceStudentSummary[]> {
   return getSourceGroupStudents(args)
+}
+
+export async function getAudienceSourceGroupsStudentsAction(args: {
+  facultyId: number
+  groupIds: number[]
+}): Promise<SourceStudentSummary[]> {
+  return getSourceGroupsStudents(args)
 }
 
 export async function searchEligibleStudentsForAudienceSourceAction(args: {

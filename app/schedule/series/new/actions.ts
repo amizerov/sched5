@@ -1,7 +1,7 @@
 'use server'
 
 import { getDbPool } from '@/lib/db';
-import { syncSeriesAudiences, syncSeriesAudiencesFromPlanLoads } from '@/lib/audiences'
+import { syncSeriesAudiences } from '@/lib/audiences'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata';
 import { getSubjects } from '@/lib/subjects';
 import { upsertSeriesPlanLoadLink } from '@/lib/seriesPlanLoads'
@@ -12,6 +12,7 @@ import { readFile } from 'fs/promises';
 import sql from 'mssql';
 import path from 'path';
 import { classifyPlanLoadResolution, getPlanLoadCreationError } from '@/lib/plan-load-resolution'
+import { checkPlacement } from '@/lib/schedule-placement-db'
 
 let getTermDatesSql: string | null = null
 let checkCompTermVariableDisciplineSql: string | null = null
@@ -1279,7 +1280,13 @@ export async function saveSeriesToDatabase(
             audienceId: planLoad.audienceId
           })
         }
-        await syncSeriesAudiencesFromPlanLoads(transaction, seriesId)
+        await syncSeriesAudiences(transaction, {
+          seriesId,
+          audienceIds: uniquePositiveIds([
+            ...(seriesData.audienceIds ?? []),
+            ...(seriesData.planLoads?.flatMap((planLoad) => planLoad.sourceAudienceIds ?? []) ?? [])
+          ])
+        })
       } else if (
         Number.isFinite(componentId) && componentId > 0
         && Number.isFinite(Number(educPlanId)) && Number(educPlanId) > 0
@@ -1301,7 +1308,6 @@ export async function saveSeriesToDatabase(
           weeksCount: Number(seriesData.weeks),
           audienceId: seriesData.audienceIds?.[0] ?? null
         })
-        await syncSeriesAudiencesFromPlanLoads(transaction, seriesId)
       }
 
       // 2. Сохраняем занятия в таблицу Schedule (связанную с Series через series_id)
@@ -1391,6 +1397,28 @@ export async function saveSeriesToDatabase(
               SELECT DISTINCT @schedule_id, v.audience_id, N'participant', 1
               FROM (VALUES ${audienceValuesSql}) AS v(audience_id);
             `)
+        }
+
+        if (scheduleId) {
+          const placementCheck = await checkPlacement({
+            scheduleId,
+            seriesId,
+            timetableId: seriesData.timetableId,
+            startDt: new Date(`${lesson.date}T${lesson.startTime}`),
+            endDt: new Date(`${lesson.date}T${lesson.endTime}`),
+            roomId: resolvedRoomId,
+            roomName: lesson.auditoriya,
+            teacherIds: effectiveLessonTeacherIds,
+            audienceIds: effectiveAudienceIds,
+            facultyId: seriesData.facultetId
+          }, transaction)
+
+          if (!placementCheck.allowed) {
+            throw new Error(placementCheck.violations
+              .filter((violation) => violation.severity === 'hard')
+              .map((violation) => violation.message)
+              .join('\n'))
+          }
         }
       }
 

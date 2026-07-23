@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import { ErrorCloud } from '@/components/InfoCloud'
+import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
 import { loadScheduleBoard } from '../actions'
 import type { ScheduleBoardData } from '../types'
@@ -19,6 +20,7 @@ const EMPTY_DATA: ScheduleBoardData = {
 }
 
 export default function ScheduleBoard({ presentation }: { presentation: boolean }) {
+  const { state: seriesContext, isHydrated: isSeriesContextHydrated } = useSeriesContext()
   const [faculty, setFaculty] = useState<SelectedFaculty | null>(null)
   const [data, setData] = useState<ScheduleBoardData>(EMPTY_DATA)
   const [academicYear, setAcademicYear] = useState('')
@@ -29,6 +31,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
 
   const refresh = useCallback(async (
     selectedFaculty: SelectedFaculty,
+    timetableId: number,
     next: { academicYear?: string | null; semester?: 1 | 2 | null; week?: number | null }
   ) => {
     setLoading(true)
@@ -36,6 +39,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
     try {
       const result = await loadScheduleBoard({
         facultyId: selectedFaculty.id,
+        timetableId,
         academicYear: next.academicYear,
         semester: next.semester,
         week: next.week
@@ -54,10 +58,14 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
   }, [])
 
   useEffect(() => {
+    if (!isSeriesContextHydrated) return
+
     const loadFaculty = () => {
       const selectedFaculty = loadFacultyFromSession()
       setFaculty(selectedFaculty)
-      if (selectedFaculty) void refresh(selectedFaculty, { academicYear: null, semester: null, week: null })
+      if (selectedFaculty && seriesContext.timetableId) {
+        void refresh(selectedFaculty, seriesContext.timetableId, { academicYear: null, semester: null, week: null })
+      }
       else {
         setData(EMPTY_DATA)
         setLoading(false)
@@ -71,26 +79,26 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
       window.removeEventListener(FACULTY_CHANGED_EVENT, loadFaculty)
       window.removeEventListener('storage', loadFaculty)
     }
-  }, [refresh])
+  }, [isSeriesContextHydrated, refresh, seriesContext.timetableId])
 
   const changeAcademicYear = (nextYear: string) => {
-    if (!faculty) return
+    if (!faculty || !seriesContext.timetableId) return
     const matchingSemester = data.periods.find((period) => period.academicYear === nextYear)?.semester ?? 1
     setAcademicYear(nextYear)
     setSemester(matchingSemester)
-    void refresh(faculty, { academicYear: nextYear, semester: matchingSemester, week })
+    void refresh(faculty, seriesContext.timetableId, { academicYear: nextYear, semester: matchingSemester, week })
   }
 
   const changeSemester = (nextSemester: 1 | 2) => {
-    if (!faculty) return
+    if (!faculty || !seriesContext.timetableId) return
     setSemester(nextSemester)
-    void refresh(faculty, { academicYear, semester: nextSemester, week })
+    void refresh(faculty, seriesContext.timetableId, { academicYear, semester: nextSemester, week })
   }
 
   const changeWeek = (nextWeek: number | null) => {
-    if (!faculty) return
+    if (!faculty || !seriesContext.timetableId) return
     setWeek(nextWeek)
-    void refresh(faculty, { academicYear, semester, week: nextWeek })
+    void refresh(faculty, seriesContext.timetableId, { academicYear, semester, week: nextWeek })
   }
 
   return (
@@ -115,6 +123,8 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
 
       {!faculty ? (
         <div className="flex min-h-0 flex-1 items-center justify-center p-8 text-center text-[#64748b]">Выберите факультет в шапке приложения.</div>
+      ) : !seriesContext.timetableId ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center p-8 text-center text-[#64748b]">Выберите расписание в разделе «Расписания».</div>
       ) : (
         <ScheduleBoardGrid audiences={data.audiences} events={data.events} timeSlots={data.timeSlots} presentation={presentation} />
       )}

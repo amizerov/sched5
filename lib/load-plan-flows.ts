@@ -35,7 +35,14 @@ type AudienceBucket = {
 }
 
 const fetchLoadsSql = readFileSync(path.join(process.cwd(), 'sql', 'fetch_plan_flow_loads.sql'), 'utf8')
-const fetchRuntimeSql = readFileSync(path.join(process.cwd(), 'sql', 'fetch_plan_flow_runtime.sql'), 'utf8')
+const fetchRuntimeSqlPath = path.join(process.cwd(), 'sql', 'fetch_plan_flow_runtime.sql')
+const productionFetchRuntimeSql = process.env.NODE_ENV === 'production'
+  ? readFileSync(fetchRuntimeSqlPath, 'utf8')
+  : null
+
+function getFetchRuntimeSql(): string {
+  return productionFetchRuntimeSql ?? readFileSync(fetchRuntimeSqlPath, 'utf8')
+}
 
 function positiveInt(value: unknown): number | null {
   const numeric = Number(value)
@@ -148,7 +155,7 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
     .input('num_term', sql.Int, numTerm)
     .input('academic_year_start', sql.Int, input.academicYearStart)
     .input('kurs', sql.Int, input.kurs)
-    .query(fetchRuntimeSql)
+    .query(getFetchRuntimeSql())
 
   const recordsets = (runtime.recordsets ?? []) as any[]
   const audienceRows = (recordsets[0] ?? []) as any[]

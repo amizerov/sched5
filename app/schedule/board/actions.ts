@@ -71,6 +71,8 @@ function isoDateValue(value: unknown): string | null {
 export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<ScheduleBoardData> {
   const facultyId = positiveInteger(filters.facultyId)
   if (!facultyId) throw new Error('Для загрузки шахматки необходимо выбрать факультет')
+  const timetableId = positiveInteger(filters.timetableId)
+  if (!timetableId) throw new Error('Для загрузки шахматки необходимо выбрать расписание')
 
   const week = filters.week == null ? null : positiveInteger(filters.week)
   const semester = semesterValue(filters.semester)
@@ -80,6 +82,7 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
   const pool = await getMsuSchedDbPool()
   const request = pool.request()
     .input('faculty_id', sql.Int, facultyId)
+    .input('timetable_id', sql.Int, timetableId)
     .input('academic_year', sql.NVarChar(20), academicYear)
     .input('semester', sql.Int, semester)
     .input('week', sql.Int, week)
@@ -159,6 +162,7 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
   if (process.env.NODE_ENV === 'development') {
     console.log('[loadScheduleBoard]', {
       facultyId,
+      timetableId,
       academicYear: selectionRow?.academic_year ?? null,
       semester: selectionRow?.semester ?? null,
       week,
