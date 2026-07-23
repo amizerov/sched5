@@ -145,6 +145,12 @@ function sameStringArray(left: string[] | null | undefined, right: string[] | nu
   return a.length === b.length && a.every((value, index) => value === b[index])
 }
 
+function sameNumberArray(left: number[] | null | undefined, right: number[] | null | undefined): boolean {
+  const a = [...(left ?? [])].map(Number).filter(Number.isFinite).sort((x, y) => x - y)
+  const b = [...(right ?? [])].map(Number).filter(Number.isFinite).sort((x, y) => x - y)
+  return a.length === b.length && a.every((value, index) => value === b[index])
+}
+
 function getManualOverrideMask(previous: LessonRecord | null | undefined, next: Omit<LessonRecord, 'id'>): number {
   if (!previous) {
     return Object.values(MANUAL_OVERRIDE_MASK).reduce((sum, value) => sum | value, 0)
@@ -157,13 +163,18 @@ function getManualOverrideMask(previous: LessonRecord | null | undefined, next: 
   if (!sameStringArray(previous.prepods, next.prepods)) {
     mask |= MANUAL_OVERRIDE_MASK.TEACHERS
   }
-  if (!sameStringArray(previous.groups, next.groups)) {
+  if (!sameStringArray(previous.groups, next.groups) || !sameNumberArray(previous.audienceIds, next.audienceIds)) {
     mask |= MANUAL_OVERRIDE_MASK.GROUPS
   }
   if ((previous.roomId ?? null) !== (next.roomId ?? null) || previous.auditoriya !== next.auditoriya) {
     mask |= MANUAL_OVERRIDE_MASK.ROOM
   }
-  if (previous.subject !== next.subject || previous.lessonType !== next.lessonType) {
+  if (
+    previous.subject !== next.subject
+    || previous.lessonType !== next.lessonType
+    || String(previous.comment ?? '') !== String(next.comment ?? '')
+    || Number(previous.lockMask ?? 0) !== Number(next.lockMask ?? 0)
+  ) {
     mask |= MANUAL_OVERRIDE_MASK.DETAILS
   }
 
@@ -1462,8 +1473,13 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         lessonType: formData.lessonType,
         prepods: preserveManual ? [...(record.prepods ?? [])] : [...formData.prepods],
         groups: preserveManual ? [...(record.groups ?? [])] : [...formData.groups],
+        audienceIds: preserveManual
+          ? [...(record.audienceIds ?? [])]
+          : formData.audiences.map((audience) => audience.id),
         auditoriya: preserveManual ? record.auditoriya : templateAuditoriya,
         roomId: preserveManual ? (record.roomId ?? null) : (templateRoomId ?? null),
+        comment: preserveManual ? (record.comment ?? null) : null,
+        lockMask: preserveManual ? (record.lockMask ?? 0) : 0,
         isManualOverride: preserveManual,
         manualOverrideMask: preserveManual ? (record.manualOverrideMask ?? 0) : 0,
         manualOverrideAt: preserveManual ? (record.manualOverrideAt ?? null) : null
@@ -1560,6 +1576,11 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         auditoriya: preserveManual ? (existingRecord?.auditoriya ?? '') : lesson.auditoriya,
         roomId: preserveManual ? (existingRecord?.roomId ?? null) : (lesson.roomId ?? null),
         groups: [...recordGroups],
+        audienceIds: preserveManual
+          ? [...(existingRecord?.audienceIds ?? [])]
+          : formData.audiences.map((audience) => audience.id),
+        comment: preserveManual ? (existingRecord?.comment ?? null) : null,
+        lockMask: preserveManual ? (existingRecord?.lockMask ?? 0) : 0,
         isManualOverride: preserveManual,
         manualOverrideMask: preserveManual ? (existingRecord?.manualOverrideMask ?? 0) : 0,
         manualOverrideAt: preserveManual ? (existingRecord?.manualOverrideAt ?? null) : null
@@ -1843,7 +1864,10 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       prepods: lessonData.prepods,
       auditoriya: lessonData.auditoriya,
       roomId: lessonData.roomId ?? null,
-      groups: lessonData.groups
+      groups: lessonData.groups,
+      audienceIds: lessonData.audienceIds ?? formData.audiences.map((audience) => audience.id),
+      comment: lessonData.comment ?? null,
+      lockMask: lessonData.lockMask ?? 0
     }
     
     if (editingLesson) {
@@ -2676,7 +2700,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         classTypeId={getLessonClassTypeId(formData.lessonType) ?? seriesCtx.lessonTypeId ?? null}
         fixedLessonType={formData.lessonType}
         fixedGroups={formData.groups}
-        fixedAudienceLabel={displayAudienceLabel}
+        fixedAudienceIds={formData.audiences.map((audience) => audience.id)}
         facultyId={formData.facultetId}
         course={formData.course}
         studyYear={formData.year}
@@ -2684,6 +2708,10 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         typeBusinessId={formData.typeBusiness}
         formEducId={seriesCtx.formEducId ?? undefined}
         subPlanId={seriesCtx.subPlanId ?? undefined}
+        planId={formData.educPlanId ?? seriesCtx.educPlanId ?? null}
+        timetableId={seriesCtx.timetableId ?? null}
+        yearEnter={yearEnter}
+        numTerm={term}
       />
 
       {/* Модальное окно выбора аудитории */}

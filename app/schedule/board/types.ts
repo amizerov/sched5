@@ -16,6 +16,7 @@ export type ScheduleBoardAudience = {
 }
 
 export type ScheduleBoardEvent = {
+  scheduleId: number
   seriesId: number
   subjectName: string
   lessonType: string
@@ -29,6 +30,12 @@ export type ScheduleBoardEvent = {
   endWeek: number | null
   skipWeeks: number
   audienceId: number
+  occurrenceCount: number
+  firstLessonDate: string | null
+  lastLessonDate: string | null
+  isManualOverride: boolean
+  manualOverrideMask: number
+  lockMask: number
 }
 
 export type ScheduleBoardData = {

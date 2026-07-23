@@ -30,6 +30,8 @@ function ScheduleBoardEventCard({ event, conflict, presentation }: {
       <div className="mt-1 text-xs font-medium text-[#3b7fb3]">{event.lessonType}</div>
       <div className="mt-1 truncate text-xs text-[#475569]">{event.roomName ? `ауд. ${event.roomName}` : 'аудитория не указана'}</div>
       <div className="truncate text-xs text-[#475569]">{event.teacherName || 'преподаватель не указан'}</div>
+      {event.isManualOverride ? <div className="mt-1 text-[11px] font-semibold text-[#9a6700]">Изменено вручную</div> : null}
+      {event.lockMask > 0 ? <div className="mt-1 text-[11px] font-semibold text-[#475569]">Размещение закреплено</div> : null}
       {conflict ? <div className="mt-1 text-[11px] font-semibold text-[#b42318]">Возможный конфликт</div> : null}
     </div>
   )
@@ -98,7 +100,7 @@ export default function ScheduleBoardGrid({ audiences, events, timeSlots, presen
                   <td key={audience.id} className={`h-[116px] w-[240px] min-w-[240px] border-b border-r border-[#d8e1e9] p-1.5 align-top ${conflict ? 'bg-[#fff0f0]' : 'bg-white/80'}`}>
                     <div className="flex flex-col gap-1.5">
                       {cellEvents.map((event) => (
-                        <ScheduleBoardEventCard key={`${event.seriesId}-${event.audienceId}-${event.dayOfWeek}-${event.pairNumber}`} event={event} conflict={conflict} presentation={presentation} />
+                        <ScheduleBoardEventCard key={`${event.scheduleId}-${event.seriesId}-${event.audienceId}-${event.dayOfWeek}-${event.pairNumber}`} event={event} conflict={conflict} presentation={presentation} />
                       ))}
                     </div>
                   </td>

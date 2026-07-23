@@ -204,6 +204,9 @@ export interface LessonRecord {
   auditoriya: string
   roomId?: number | null
   groups: string[]
+  audienceIds?: number[]
+  comment?: string | null
+  lockMask?: number
   isManualOverride?: boolean
   manualOverrideMask?: number
   manualOverrideAt?: string | null
@@ -1332,11 +1335,19 @@ export async function saveSeriesToDatabase(
         scheduleReq.input('paraNum', sql.Int, resolvedParaNum);
         scheduleReq.input('startDt', sql.DateTime, new Date(`${lesson.date}T${lesson.startTime}`));
         scheduleReq.input('endDt', sql.DateTime, new Date(`${lesson.date}T${lesson.endTime}`));
+        scheduleReq.input('comment', sql.NVarChar(1000), String(lesson.comment ?? '').trim() || null);
+        scheduleReq.input('lock_mask', sql.Int, Math.max(0, Math.trunc(Number(lesson.lockMask) || 0)));
 
         const scheduleInsert = await scheduleReq.query(`
-          INSERT INTO msu_sched.dbo.Schedule (series_id, prepod_id, classType_id, room_id, room_name, paraNum, startDt, endDt)
+          INSERT INTO msu_sched.dbo.Schedule (
+            series_id, prepod_id, classType_id, room_id, room_name, paraNum,
+            startDt, endDt, [comment], lock_mask, updated_at
+          )
           OUTPUT INSERTED.id AS schedule_id
-          VALUES (@series_id, @prepod_id, @classType_id, @room_id, @room_name, @paraNum, @startDt, @endDt)
+          VALUES (
+            @series_id, @prepod_id, @classType_id, @room_id, @room_name, @paraNum,
+            @startDt, @endDt, @comment, @lock_mask, SYSUTCDATETIME()
+          )
         `);
 
         const scheduleId: number | null = scheduleInsert.recordset?.[0]?.schedule_id ?? null
@@ -1361,6 +1372,25 @@ export async function saveSeriesToDatabase(
               );
             END
           `)
+        }
+
+        const effectiveAudienceIds = uniquePositiveIds(
+          lesson.audienceIds != null ? lesson.audienceIds : (seriesData.audienceIds ?? [])
+        )
+        if (scheduleId && effectiveAudienceIds.length) {
+          const audienceValuesSql = effectiveAudienceIds.map((id) => `(${id})`).join(',')
+          await transaction.request()
+            .input('schedule_id', sql.Int, scheduleId)
+            .query(`
+              INSERT INTO msu_sched.dbo.x_Schedule_Audience (
+                schedule_id,
+                audience_id,
+                role_type,
+                is_inherited
+              )
+              SELECT DISTINCT @schedule_id, v.audience_id, N'participant', 1
+              FROM (VALUES ${audienceValuesSql}) AS v(audience_id);
+            `)
         }
       }
 

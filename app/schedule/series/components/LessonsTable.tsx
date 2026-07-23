@@ -14,6 +14,9 @@ export interface LessonRecord {
   auditoriya: string
   roomId?: number | null
   groups: string[]
+  audienceIds?: number[]
+  comment?: string | null
+  lockMask?: number
   isManualOverride?: boolean
   manualOverrideMask?: number
   manualOverrideAt?: string | null

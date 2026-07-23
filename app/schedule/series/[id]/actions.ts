@@ -543,7 +543,9 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
                classType_id,
                is_manual_override,
                manual_override_mask,
-               manual_override_at
+               manual_override_at,
+               [comment],
+               lock_mask
         FROM ${MSU_SCHED}.Schedule
         WHERE series_id = @series_id
         ORDER BY startDt
@@ -630,6 +632,27 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         `
       )
 
+    const lessonAudienceRes = await pool
+      .request()
+      .input('series_id', sql.Int, idNum)
+      .query(
+        `
+          SELECT
+            link.schedule_id,
+            a.id AS audience_id,
+            COALESCE(
+              NULLIF(LTRIM(RTRIM(a.[Name])), N''),
+              NULLIF(LTRIM(RTRIM(a.[ShortName])), N''),
+              CONCAT(N'Состав #', a.id)
+            ) AS audience_name
+          FROM ${MSU_SCHED}.x_Schedule_Audience AS link
+          JOIN ${MSU_SCHED}.Schedule AS sc ON sc.id = link.schedule_id
+          JOIN ${MSU_SCHED}.Audience AS a ON a.id = link.audience_id
+          WHERE sc.series_id = @series_id
+          ORDER BY link.schedule_id, a.[Name], a.id
+        `
+      )
+
     const seriesTeacherRes = await pool
       .request()
       .input('series_id', sql.Int, idNum)
@@ -665,6 +688,25 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
       const current = prepodsBySchedule.get(scheduleId) ?? []
       current.push(prepodName)
       prepodsBySchedule.set(scheduleId, current)
+    }
+
+    const audienceIdsBySchedule = new Map<string, number[]>()
+    const audienceNamesBySchedule = new Map<string, string[]>()
+    for (const scheduleRow of lessonsRes.recordset || []) {
+      const scheduleId = scheduleRow?.id == null ? '' : String(scheduleRow.id)
+      if (!scheduleId) continue
+      audienceIdsBySchedule.set(scheduleId, [])
+      audienceNamesBySchedule.set(scheduleId, [])
+    }
+    for (const audienceRow of lessonAudienceRes.recordset || []) {
+      const scheduleId = audienceRow?.schedule_id == null ? '' : String(audienceRow.schedule_id)
+      const audienceId = Number(audienceRow?.audience_id)
+      const audienceName = typeof audienceRow?.audience_name === 'string' ? audienceRow.audience_name.trim() : ''
+      if (!scheduleId || !Number.isFinite(audienceId) || audienceId <= 0) continue
+      audienceIdsBySchedule.set(scheduleId, [...(audienceIdsBySchedule.get(scheduleId) ?? []), audienceId])
+      if (audienceName) {
+        audienceNamesBySchedule.set(scheduleId, [...(audienceNamesBySchedule.get(scheduleId) ?? []), audienceName])
+      }
     }
 
     const seriesPrepods: Array<{ id: number; name: string }> = (seriesTeacherRes.recordset || [])
@@ -787,7 +829,10 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         prepods: prepodsBySchedule.get(String(r.id)) ?? [],
         auditoriya: savedRoomName || (roomId == null ? '' : (roomLabelById.get(roomId) ?? `Ауд. #${roomId}`)),
         roomId,
-        groups: [...seriesGroups],
+        groups: [...(audienceNamesBySchedule.get(String(r.id)) ?? seriesGroups)],
+        audienceIds: [...(audienceIdsBySchedule.get(String(r.id)) ?? seriesGroupIds)],
+        comment: typeof r.comment === 'string' ? r.comment : null,
+        lockMask: r.lock_mask == null ? 0 : Number(r.lock_mask),
         isManualOverride: Boolean(r.is_manual_override),
         manualOverrideMask: r.manual_override_mask == null ? 0 : Number(r.manual_override_mask),
         manualOverrideAt: r.manual_override_at ? new Date(r.manual_override_at).toISOString() : null
@@ -1103,6 +1148,11 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         ? lessonSpecificTeacherIds
         : normalizedSeriesTeacherIds
       const nextIsManualOverride = templateApplyMode === 'manual-list' && Boolean(lesson.isManualOverride)
+      const lessonAudienceIds = normalizeTeacherIds(
+        lesson.audienceIds != null
+          ? lesson.audienceIds
+          : (data.series.audiences ?? []).map((audience) => audience.id)
+      )
 
       return {
         rowNumber,
@@ -1117,7 +1167,10 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         paraNum: resolveParaNumForLesson(lesson, resolvedTemplateSlots),
         isManualOverride: nextIsManualOverride,
         manualOverrideMask: nextIsManualOverride ? Number(lesson.manualOverrideMask ?? 0) : 0,
-        teacherIds: lessonTeacherIds
+        comment: String(lesson.comment ?? '').trim() || null,
+        lockMask: Math.max(0, Math.trunc(Number(lesson.lockMask) || 0)),
+        teacherIds: lessonTeacherIds,
+        audienceIds: lessonAudienceIds
       }
     })
 
@@ -1162,7 +1215,9 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         paraNum="${lesson.paraNum}"
         isManualOverride="${lesson.isManualOverride ? 1 : 0}"
         manualOverrideMask="${lesson.manualOverrideMask}"
-      ><teachers>${lesson.teacherIds.map((teacherId) => `<teacher id="${teacherId}" />`).join('')}</teachers></lesson>
+        comment="${escapeXmlAttribute(lesson.comment)}"
+        lockMask="${lesson.lockMask}"
+      ><teachers>${lesson.teacherIds.map((teacherId) => `<teacher id="${teacherId}" />`).join('')}</teachers><audiences>${lesson.audienceIds.map((audienceId) => `<audience id="${audienceId}" />`).join('')}</audiences></lesson>
     `).join('')}</lessons>`
 
     await tx
@@ -1187,7 +1242,10 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           paraNum INT NOT NULL,
           is_manual_override BIT NOT NULL,
           manual_override_mask INT NOT NULL,
-          teacher_ids_xml XML NULL
+          [comment] NVARCHAR(1000) NULL,
+          lock_mask INT NOT NULL,
+          teacher_ids_xml XML NULL,
+          audience_ids_xml XML NULL
         );
 
         DECLARE @lessons_document XML;
@@ -1204,7 +1262,10 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           paraNum,
           is_manual_override,
           manual_override_mask,
-          teacher_ids_xml
+          [comment],
+          lock_mask,
+          teacher_ids_xml,
+          audience_ids_xml
         )
         SELECT
           CONVERT(INT, payload.node.value('(@rowNumber)[1]', 'NVARCHAR(20)')),
@@ -1217,7 +1278,10 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           CONVERT(INT, payload.node.value('(@paraNum)[1]', 'NVARCHAR(20)')),
           CONVERT(BIT, payload.node.value('(@isManualOverride)[1]', 'NVARCHAR(5)')),
           CONVERT(INT, payload.node.value('(@manualOverrideMask)[1]', 'NVARCHAR(20)')),
-          payload.node.query('teachers')
+          NULLIF(LTRIM(RTRIM(payload.node.value('(@comment)[1]', 'NVARCHAR(1000)'))), N''),
+          CONVERT(INT, payload.node.value('(@lockMask)[1]', 'NVARCHAR(20)')),
+          payload.node.query('teachers'),
+          payload.node.query('audiences')
         FROM @lessons_document.nodes('/lessons/lesson') AS payload(node);
 
         IF EXISTS (
@@ -1263,6 +1327,9 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           paraNum = source.paraNum,
           is_manual_override = source.is_manual_override,
           manual_override_mask = source.manual_override_mask,
+          [comment] = source.[comment],
+          lock_mask = source.lock_mask,
+          updated_at = SYSUTCDATETIME(),
           manual_override_at = CASE
             WHEN source.is_manual_override = 1 THEN SYSDATETIME()
             ELSE NULL
@@ -1279,7 +1346,10 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           endDt,
           is_manual_override,
           manual_override_mask,
-          manual_override_at
+          manual_override_at,
+          [comment],
+          lock_mask,
+          updated_at
         )
         VALUES (
           @series_id,
@@ -1292,7 +1362,10 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           source.endDt,
           source.is_manual_override,
           source.manual_override_mask,
-          CASE WHEN source.is_manual_override = 1 THEN SYSDATETIME() ELSE NULL END
+          CASE WHEN source.is_manual_override = 1 THEN SYSDATETIME() ELSE NULL END,
+          source.[comment],
+          source.lock_mask,
+          SYSUTCDATETIME()
         )
         OUTPUT source.row_number, INSERTED.id
         INTO @Resolved (row_number, schedule_id);
@@ -1316,6 +1389,32 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           CROSS APPLY incoming.teacher_ids_xml.nodes('/teachers/teacher') AS teacher(node)
           WHERE CONVERT(INT, teacher.node.value('(@id)[1]', 'NVARCHAR(20)')) > 0;
         END;
+
+        DELETE links
+        FROM ${MSU_SCHED}.x_Schedule_Audience AS links
+        INNER JOIN @Resolved AS resolved
+          ON resolved.schedule_id = links.schedule_id;
+
+        INSERT INTO ${MSU_SCHED}.x_Schedule_Audience (
+          schedule_id,
+          audience_id,
+          role_type,
+          is_inherited,
+          updated_at
+        )
+        SELECT DISTINCT
+          resolved.schedule_id,
+          CONVERT(INT, audience.node.value('(@id)[1]', 'NVARCHAR(20)')),
+          N'participant',
+          CASE WHEN incoming.is_manual_override = 1
+                    AND (incoming.manual_override_mask & 4) = 4
+               THEN 0 ELSE 1 END,
+          SYSUTCDATETIME()
+        FROM @Resolved AS resolved
+        INNER JOIN @Incoming AS incoming
+          ON incoming.row_number = resolved.row_number
+        CROSS APPLY incoming.audience_ids_xml.nodes('/audiences/audience') AS audience(node)
+        WHERE CONVERT(INT, audience.node.value('(@id)[1]', 'NVARCHAR(20)')) > 0;
 
         -- При повторном применении шаблона входной список является полным снимком
         -- автоматически созданных занятий. Устаревшие строки нужно убрать и в

@@ -58,6 +58,16 @@ function semesterValue(value: unknown): 1 | 2 | null {
   return parsed === 1 || parsed === 2 ? parsed : null
 }
 
+function isoDateValue(value: unknown): string | null {
+  if (!value) return null
+  if (typeof value === 'string') {
+    const match = value.match(/^\d{4}-\d{2}-\d{2}/)
+    if (match) return match[0]
+  }
+  const date = value instanceof Date ? value : new Date(String(value))
+  return Number.isNaN(date.getTime()) ? null : date.toISOString().slice(0, 10)
+}
+
 export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<ScheduleBoardData> {
   const facultyId = positiveInteger(filters.facultyId)
   if (!facultyId) throw new Error('Для загрузки шахматки необходимо выбрать факультет')
@@ -103,11 +113,12 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
   const events: ScheduleBoardEvent[] = []
 
   for (const row of eventRows as any[]) {
+    const scheduleId = positiveInteger(row.schedule_id)
     const seriesId = positiveInteger(row.series_id)
     const audienceId = positiveInteger(row.audience_id)
     const pairNumber = positiveInteger(row.pair_number)
     const dayOfWeek = Number(row.day_of_week)
-    if (!seriesId || !audienceId || !pairNumber || !Number.isFinite(dayOfWeek)) continue
+    if (!scheduleId || !seriesId || !audienceId || !pairNumber || !Number.isFinite(dayOfWeek)) continue
 
     const lessonType = classTypeLabel(row.classType_id == null ? null : Number(row.classType_id))
     const audienceName = String(row.audience_name ?? '').trim() || `Состав #${audienceId}`
@@ -118,6 +129,7 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
     })
 
     events.push({
+      scheduleId,
       seriesId,
       subjectName: subjectFromSeriesName(String(row.series_name ?? '').trim(), lessonType),
       lessonType,
@@ -130,7 +142,13 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
       startWeek: positiveInteger(row.start_week),
       endWeek: positiveInteger(row.end_week),
       skipWeeks: Math.max(0, Number(row.skip_weeks) || 0),
-      audienceId
+      audienceId,
+      occurrenceCount: positiveInteger(row.occurrence_count) ?? 1,
+      firstLessonDate: isoDateValue(row.first_lesson_date),
+      lastLessonDate: isoDateValue(row.last_lesson_date),
+      isManualOverride: Boolean(row.is_manual_override),
+      manualOverrideMask: Math.max(0, Number(row.manual_override_mask) || 0),
+      lockMask: Math.max(0, Number(row.lock_mask) || 0)
     })
   }
 

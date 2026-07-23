@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import PrepodPicker from './PrepodPicker';
 import RoomPicker from './RoomPicker';
+import AudiencePicker from './AudiencePicker';
 import Alert from '@/components/Alert';
 import {
   oneCFooterClassName,
@@ -23,6 +24,9 @@ export interface LessonData {
   auditoriya: string;
   roomId?: number | null;
   groups: string[];
+  audienceIds?: number[];
+  comment?: string | null;
+  lockMask?: number;
 }
 
 export interface LessonPickerProps {
@@ -36,7 +40,6 @@ export interface LessonPickerProps {
   classTypeId?: number | null;
   fixedLessonType?: string;
   fixedGroups?: string[];
-  fixedAudienceLabel?: string;
   // Параметры для загрузки предметов из БД
   facultyId?: number;  // Изменено на ID факультета
   course?: string;
@@ -45,6 +48,11 @@ export interface LessonPickerProps {
   typeBusinessId?: number; // Тип бизнеса (1 - бакалавр, 2 - магистр, 3 - специалист)
   formEducId?: number;
   subPlanId?: number;
+  planId?: number | null;
+  timetableId?: number | null;
+  yearEnter?: number | null;
+  numTerm?: number | null;
+  fixedAudienceIds?: number[];
 }
 
 export interface WindowState {
@@ -72,14 +80,18 @@ export default function LessonPicker({
   classTypeId,
   fixedLessonType,
   fixedGroups,
-  fixedAudienceLabel,
   facultyId,
   course,
   studyYear,
   semester,
   typeBusinessId = 1,
   formEducId,
-  subPlanId
+  subPlanId,
+  planId,
+  timetableId,
+  yearEnter,
+  numTerm,
+  fixedAudienceIds
 }: LessonPickerProps) {
   const { windowState, windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
     defaultState: DEFAULT_STATE,
@@ -98,11 +110,15 @@ export default function LessonPicker({
     prepods: editingLesson?.prepods || [],
     auditoriya: editingLesson?.auditoriya || '',
     roomId: editingLesson?.roomId ?? null,
-    groups: editingLesson?.groups || fixedGroups || []
+    groups: editingLesson?.groups || fixedGroups || [],
+    audienceIds: editingLesson?.audienceIds ?? fixedAudienceIds ?? [],
+    comment: editingLesson?.comment ?? '',
+    lockMask: editingLesson?.lockMask ?? 0
   }));
   
   const [isPrepodPickerOpen, setIsPrepodPickerOpen] = useState(false);
   const [isRoomPickerOpen, setIsRoomPickerOpen] = useState(false);
+  const [isAudiencePickerOpen, setIsAudiencePickerOpen] = useState(false);
 
   // Обновляем formData при изменении editingLesson
   useEffect(() => {
@@ -116,7 +132,10 @@ export default function LessonPicker({
         prepods: editingLesson.prepods,
         auditoriya: editingLesson.auditoriya,
         roomId: editingLesson.roomId ?? null,
-        groups: editingLesson.groups?.length ? editingLesson.groups : (fixedGroups || [])
+        groups: editingLesson.groups ?? fixedGroups ?? [],
+        audienceIds: editingLesson.audienceIds ?? fixedAudienceIds ?? [],
+        comment: editingLesson.comment ?? '',
+        lockMask: editingLesson.lockMask ?? 0
       });
     } else {
       setFormData({
@@ -128,10 +147,35 @@ export default function LessonPicker({
         prepods: [],
         auditoriya: '',
         roomId: null,
-        groups: fixedGroups || []
+        groups: fixedGroups || [],
+        audienceIds: fixedAudienceIds ?? [],
+        comment: '',
+        lockMask: 0
       });
     }
-  }, [editingLesson, fixedGroups, fixedLessonType, fixedSubject]);
+  }, [editingLesson, fixedAudienceIds, fixedGroups, fixedLessonType, fixedSubject]);
+
+  const applyAudienceSelection = (audiences: Array<{ id: number; name: string }>) => {
+    const unique = Array.from(new Map(audiences.map((audience) => [audience.id, audience])).values())
+    setFormData((current) => ({
+      ...current,
+      audienceIds: unique.map((audience) => audience.id),
+      groups: unique.map((audience) => audience.name)
+    }))
+    setIsAudiencePickerOpen(false)
+  }
+
+  const removeAudience = (audienceId: number) => {
+    setFormData((current) => {
+      const index = (current.audienceIds ?? []).indexOf(audienceId)
+      if (index < 0) return current
+      return {
+        ...current,
+        audienceIds: (current.audienceIds ?? []).filter((id) => id !== audienceId),
+        groups: current.groups.filter((_, groupIndex) => groupIndex !== index)
+      }
+    })
+  }
 
   const handleSubmit = () => {
     if (formData.date && formData.subject && formData.startTime && formData.endTime) {
@@ -193,7 +237,7 @@ export default function LessonPicker({
   // Закрытие по Escape
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !isAudiencePickerOpen && !isPrepodPickerOpen && !isRoomPickerOpen) {
         onClose();
       }
     };
@@ -202,7 +246,7 @@ export default function LessonPicker({
       document.addEventListener('keydown', handleKeyDown);
       return () => document.removeEventListener('keydown', handleKeyDown);
     }
-  }, [isOpen, onClose]);
+  }, [isAudiencePickerOpen, isOpen, isPrepodPickerOpen, isRoomPickerOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -345,22 +389,38 @@ export default function LessonPicker({
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 Состав слушателей
               </label>
-              <div className={`${oneCPanelClassName} flex min-h-[38px] flex-wrap items-center gap-1 rounded-sm px-2 py-1.5`}>
-                {fixedAudienceLabel ? (
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-blue-100 text-blue-800">
-                    {fixedAudienceLabel}
-                  </span>
-                ) : formData.groups.map((group, index) => (
-                  <span
-                    key={index}
-                    className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-blue-100 text-blue-800"
-                  >
-                    {group}
-                  </span>
-                ))}
-                {!fixedAudienceLabel && formData.groups.length === 0 && (
-                  <span className="text-sm text-gray-500">Состав слушателей не задан</span>
-                )}
+              <div className="flex gap-1">
+                <div className={`${oneCPanelClassName} flex min-h-[38px] flex-1 flex-wrap items-center gap-1 rounded-sm px-2 py-1.5`}>
+                  {formData.groups.map((group, index) => (
+                    <span
+                      key={`${formData.audienceIds?.[index] ?? index}-${group}`}
+                      className="inline-flex items-center rounded-full bg-blue-100 px-2 py-0.5 text-xs text-blue-800"
+                    >
+                      {group}
+                      {formData.audienceIds?.[index] ? (
+                        <button
+                          type="button"
+                          onClick={() => removeAudience(formData.audienceIds![index])}
+                          className="ml-1 cursor-pointer text-blue-600 hover:text-red-700"
+                          title="Убрать состав из занятия"
+                        >
+                          ×
+                        </button>
+                      ) : null}
+                    </span>
+                  ))}
+                  {formData.groups.length === 0 && (
+                    <span className="text-sm text-gray-500">Состав слушателей не задан</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsAudiencePickerOpen(true)}
+                  className="rounded-md bg-gray-500 px-3 py-1.5 text-sm text-white hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-gray-500"
+                  title="Изменить или расширить состав слушателей"
+                >
+                  Выбрать
+                </button>
               </div>
             </div>
 
@@ -377,6 +437,33 @@ export default function LessonPicker({
                 {formData.auditoriya || 'Выберите аудиторию'}
               </button>
             </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Комментарий к занятию
+              </label>
+              <textarea
+                value={formData.comment ?? ''}
+                onChange={(event) => handleInputChange('comment', event.target.value)}
+                maxLength={1000}
+                rows={2}
+                className="w-full resize-y rounded-md border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                placeholder="Например: перенос, замена аудитории, особые условия"
+              />
+            </div>
+
+            <label className="flex cursor-pointer items-start gap-2 text-sm text-gray-700">
+              <input
+                type="checkbox"
+                checked={(formData.lockMask ?? 0) > 0}
+                onChange={(event) => handleInputChange('lockMask', event.target.checked ? 31 : 0)}
+                className="mt-0.5 h-4 w-4"
+              />
+              <span>
+                <span className="block font-medium">Закрепить размещение</span>
+                <span className="block text-xs text-gray-500">Автосоставление не должно менять дату, время, преподавателей, состав и аудиторию.</span>
+              </span>
+            </label>
           </div>
         </div>
 
@@ -449,6 +536,23 @@ export default function LessonPicker({
           setIsRoomPickerOpen(false);
         }}
         facultyId={facultyId}
+      />
+
+      <AudiencePicker
+        isOpen={isAudiencePickerOpen}
+        onClose={() => setIsAudiencePickerOpen(false)}
+        onSelect={(audience) => applyAudienceSelection([audience])}
+        onSelectMany={applyAudienceSelection}
+        selectedAudienceIds={formData.audienceIds ?? []}
+        facultyId={facultyId}
+        lessonType={formData.lessonType}
+        planId={planId}
+        subPlanId={subPlanId}
+        yearEnter={yearEnter}
+        numTerm={numTerm}
+        subjectId={subjectId}
+        timetableId={timetableId}
+        subjectName={formData.subject}
       />
       {/* Alert для подтверждения удаления */}
       <Alert
