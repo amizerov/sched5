@@ -1,18 +1,17 @@
 /*
   MySQL. Получение аудиторий из базы аудиторного фонда.
 
-  Параметры (оба placeholder получают одно значение):
-    1. faculty_id INT NULL
-    2. faculty_id INT NULL
+  @pfid = NULL возвращает аудитории всех факультетов.
+  @pfid = ID факультета возвращает только аудитории этого факультета.
 
-  Если faculty_id = NULL, возвращаются аудитории всех факультетов.
-  Если faculty_id задан, возвращаются только аудитории этого факультета.
-
-  Для ручного запуска в MySQL Workbench замените оба символа ?:
-    - на NULL, чтобы получить все аудитории;
-    - на ID факультета, например 5, чтобы применить фильтр.
+  Для ручного запуска в MySQL Workbench измените значение ниже.
+  Приложение устанавливает @pfid отдельно на том же соединении и выполняет
+  часть файла после маркера APP_QUERY_BEGIN.
 */
 
+SET @pfid := NULL;
+
+-- APP_QUERY_BEGIN
 SELECT
     r.room_id,
     r.room_number,
@@ -43,8 +42,8 @@ LEFT JOIN capacity_type AS ct
 WHERE r.is_deleted = 0
   AND
   (
-      ? IS NULL
-      OR r.msu_faculty_id = ?
+      @pfid IS NULL
+      OR r.msu_faculty_id = @pfid
   )
 GROUP BY
     r.room_id,

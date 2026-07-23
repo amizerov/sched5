@@ -24,7 +24,13 @@ const productionCheckPlacementSql = process.env.NODE_ENV === 'production'
   : null
 
 function getCheckPlacementSql(): string {
-  return productionCheckPlacementSql ?? readFileSync(checkPlacementSqlPath, 'utf8')
+  const sqlFile = productionCheckPlacementSql ?? readFileSync(checkPlacementSqlPath, 'utf8')
+  const queryMarker = '-- APP_QUERY_BEGIN'
+  const markerIndex = sqlFile.indexOf(queryMarker)
+  if (markerIndex < 0) {
+    throw new Error(`В ${path.basename(checkPlacementSqlPath)} отсутствует маркер ${queryMarker}`)
+  }
+  return sqlFile.slice(markerIndex + queryMarker.length).trim()
 }
 
 export interface CheckPlacementInput {

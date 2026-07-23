@@ -10,7 +10,13 @@ const productionFetchRoomOptionsSql = process.env.NODE_ENV === 'production'
   : null
 
 function getFetchRoomOptionsSql(): string {
-  return productionFetchRoomOptionsSql ?? readFileSync(fetchRoomOptionsSqlPath, 'utf8')
+  const sqlFile = productionFetchRoomOptionsSql ?? readFileSync(fetchRoomOptionsSqlPath, 'utf8')
+  const queryMarker = '-- APP_QUERY_BEGIN'
+  const markerIndex = sqlFile.indexOf(queryMarker)
+  if (markerIndex < 0) {
+    throw new Error(`В ${path.basename(fetchRoomOptionsSqlPath)} отсутствует маркер ${queryMarker}`)
+  }
+  return sqlFile.slice(markerIndex + queryMarker.length).trim()
 }
 
 interface RoomRow {
@@ -93,10 +99,14 @@ async function getMysqlRoomOptions(facultyId?: number): Promise<RoomOption[]> {
     ? Number(facultyId)
     : null
 
-  const [rows] = await mysql.query(
-    getFetchRoomOptionsSql(),
-    [normalizedFacultyId, normalizedFacultyId]
-  )
+  const connection = await mysql.getConnection()
+  let rows: unknown
+  try {
+    await connection.query('SET @pfid := ?', [normalizedFacultyId])
+    ;[rows] = await connection.query(getFetchRoomOptionsSql())
+  } finally {
+    connection.release()
+  }
 
   return (rows as RoomRow[]).map((row) => ({
     id: row.room_id,

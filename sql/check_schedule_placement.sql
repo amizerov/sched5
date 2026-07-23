@@ -19,6 +19,17 @@
   Проверка выполняется только внутри одного timetable_id.
 */
 
+-- Значения для ручного запуска в SSMS.
+DECLARE @schedule_id INT = NULL;
+DECLARE @series_id INT = NULL;
+DECLARE @timetable_id INT = NULL;
+DECLARE @start_dt DATETIME2 = '2025-09-01T08:30:00';
+DECLARE @end_dt DATETIME2 = '2025-09-01T10:00:00';
+DECLARE @room_id INT = NULL;
+DECLARE @teacher_ids_xml NVARCHAR(MAX) = N'<ids />';
+DECLARE @audience_ids_xml NVARCHAR(MAX) = N'<ids />';
+
+-- APP_QUERY_BEGIN
 SET NOCOUNT ON;
 
 DECLARE @effective_timetable_id INT = @timetable_id;
