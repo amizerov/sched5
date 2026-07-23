@@ -9,6 +9,8 @@ import type { CommonSeriesPlanLoadInput } from '@/lib/plan-flow-types'
 import { deleteSeriesPlanLoadLinks, upsertSeriesPlanLoadLink } from '@/lib/seriesPlanLoads'
 import { selectPlanLoadsRequiringValidation, validatePlanLoadAudienceAssignments, validatePlanLoadsForScheduling } from '@/lib/plan-load-validation'
 import { resolvePlanLoadAudienceAssignments } from '@/lib/plan-load-audience-resolution'
+import { checkPlacement } from '@/lib/schedule-placement-db'
+import { buildPlacementCheck, type PlacementCheck } from '@/lib/schedule-placement'
 import type { LessonRecord } from '../components/LessonsTable'
 import { ensureTeacherRefs, enrichTemplateSlotsWithResolvedRooms, syncSeriesTemplate, type SeriesTemplateSlot, type SeriesWeekParity } from '../new/actions'
 import sql from 'mssql'
@@ -17,6 +19,7 @@ type Semestr = 1 | 2
 
 export interface SeriesEditorData {
   templateApplyMode?: 'template-safe' | 'template-overwrite' | 'manual-list'
+  placementValidationLessonIds?: string[]
   series: {
     id: string
     name: string
@@ -72,6 +75,20 @@ function escapeXmlAttribute(value: unknown): string {
     .replace(/"/g, '&quot;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
+}
+
+export interface LessonPlacementInput {
+  scheduleId?: string | number | null
+  date: string
+  startTime: string
+  endTime: string
+  roomId?: number | null
+  roomName?: string | null
+  prepods: string[]
+  audienceIds: number[]
+  facultyId?: number | null
+  listenerCount?: number | null
+  roomCapacity?: number | null
 }
 
 function parseId(value: string): number {
@@ -945,6 +962,97 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
   }
 }
 
+export async function checkLessonPlacementAction(
+  seriesId: string,
+  input: LessonPlacementInput
+): Promise<PlacementCheck> {
+  const seriesIdNumber = parseId(seriesId)
+  if (!Number.isFinite(seriesIdNumber)) {
+    return {
+      allowed: false,
+      violations: [{
+        ruleCode: 'INVALID_INTERVAL',
+        severity: 'hard',
+        message: 'Некорректный ID серии.',
+        resourceIds: [],
+        conflictingScheduleIds: [],
+        penalty: 0
+      }]
+    }
+  }
+
+  const startDt = toDateTime(input.date, input.startTime)
+  const endDt = toDateTime(input.date, input.endTime)
+  if (Number.isNaN(startDt.getTime()) || Number.isNaN(endDt.getTime()) || endDt <= startDt) {
+    return buildPlacementCheck({
+      startDt,
+      endDt,
+      roomId: input.roomId,
+      roomName: input.roomName,
+      teacherIds: [],
+      audienceIds: input.audienceIds ?? [],
+      listenerCount: null,
+      roomCapacity: null,
+      conflicts: []
+    })
+  }
+
+  const pool = await getDbPool()
+  const teacherNames = Array.from(new Set(
+    (input.prepods ?? [])
+      .map((name) => normalizeTeacherName(name))
+      .filter(Boolean)
+  ))
+  const teacherNamesXml = `<teachers>${teacherNames
+    .map((name) => `<teacher name="${escapeXmlAttribute(name)}" />`)
+    .join('')}</teachers>`
+
+  const teacherResult = await pool
+    .request()
+    .input('teacher_names_xml', sql.NVarChar(sql.MAX), teacherNamesXml)
+    .query(`
+      DECLARE @teacher_document XML = CONVERT(XML, @teacher_names_xml);
+
+      SELECT DISTINCT prepod.id
+      FROM @teacher_document.nodes('/teachers/teacher') AS teacher(node)
+      INNER JOIN ${MSU_SCHED}.Prepod AS prepod
+        ON LOWER(LTRIM(RTRIM(prepod.[Name])))
+         = LOWER(LTRIM(RTRIM(teacher.node.value('(@name)[1]', 'NVARCHAR(150)'))));
+    `)
+
+  const requestedScheduleId = Number(input.scheduleId)
+  let scheduleId: number | null = null
+  if (Number.isSafeInteger(requestedScheduleId) && requestedScheduleId > 0) {
+    const ownershipResult = await pool
+      .request()
+      .input('schedule_id', sql.Int, requestedScheduleId)
+      .input('series_id', sql.Int, seriesIdNumber)
+      .query(`
+        SELECT TOP (1) id
+        FROM ${MSU_SCHED}.Schedule
+        WHERE id = @schedule_id
+          AND series_id = @series_id;
+      `)
+    scheduleId = ownershipResult.recordset?.[0]?.id == null
+      ? null
+      : Number(ownershipResult.recordset[0].id)
+  }
+
+  return checkPlacement({
+    scheduleId,
+    seriesId: seriesIdNumber,
+    startDt,
+    endDt,
+    roomId: input.roomId,
+    roomName: input.roomName,
+    teacherIds: (teacherResult.recordset ?? []).map((row: any) => Number(row.id)),
+    audienceIds: input.audienceIds ?? [],
+    facultyId: input.facultyId,
+    listenerCountFallback: input.listenerCount,
+    roomCapacityFallback: input.roomCapacity
+  }, pool)
+}
+
 export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) {
   const idNum = parseId(seriesId)
   if (!Number.isFinite(idNum)) {
@@ -1226,7 +1334,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       ><teachers>${lesson.teacherIds.map((teacherId) => `<teacher id="${teacherId}" />`).join('')}</teachers><audiences>${lesson.audienceIds.map((audienceId) => `<audience id="${audienceId}" />`).join('')}</audiences></lesson>
     `).join('')}</lessons>`
 
-    await tx
+    const scheduleSyncResult = await tx
       .request()
       .input('series_id', sql.Int, idNum)
       .input('classType_id', sql.Int, classTypeId)
@@ -1466,7 +1574,52 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           INNER JOIN @ToDelete AS deleted
             ON deleted.schedule_id = s.id;
         END;
+
+        SELECT row_number, schedule_id
+        FROM @Resolved
+        ORDER BY row_number;
       `)
+
+    const placementValidationIds = new Set(
+      (data.placementValidationLessonIds ?? []).map((value) => String(value))
+    )
+    if (placementValidationIds.size > 0) {
+      const resolvedScheduleIdByRow = new Map<number, number>(
+        (scheduleSyncResult.recordset ?? []).map((row: any) => [
+          Number(row.row_number),
+          Number(row.schedule_id)
+        ])
+      )
+
+      for (const lesson of lessonsPayload) {
+        const sourceLessonId = String(data.lessons[lesson.rowNumber]?.id ?? '')
+        if (!placementValidationIds.has(sourceLessonId)) continue
+
+        const resolvedScheduleId = resolvedScheduleIdByRow.get(lesson.rowNumber)
+        if (!resolvedScheduleId) {
+          throw new Error('Не удалось проверить размещение изменённого занятия.')
+        }
+
+        const placementCheck = await checkPlacement({
+          scheduleId: resolvedScheduleId,
+          seriesId: idNum,
+          startDt: new Date(lesson.startDt),
+          endDt: new Date(lesson.endDt),
+          roomId: lesson.roomId,
+          roomName: lesson.roomName,
+          teacherIds: lesson.teacherIds,
+          audienceIds: lesson.audienceIds,
+          facultyId: data.series.facultetId
+        }, tx)
+
+        if (!placementCheck.allowed) {
+          throw new Error(placementCheck.violations
+            .filter((violation) => violation.severity === 'hard')
+            .map((violation) => violation.message)
+            .join('\n'))
+        }
+      }
+    }
 
     await tx.commit()
     return { success: true, message: 'Серия сохранена' }

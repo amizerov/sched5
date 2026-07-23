@@ -167,7 +167,6 @@ export type PlanFlowSeriesContext = {
   groupCount: number
   groups: Array<PlanFlowListenerGroup & { subPlanIds: number[] }>
   unavailableAudienceIds: number[]
-  unavailableGroupIds: number[]
   loads: Array<Omit<CommonSeriesPlanLoadInput, 'audienceId'> & {
     subPlanName: string
     subPlanNum: number | null

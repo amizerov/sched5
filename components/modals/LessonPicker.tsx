@@ -32,7 +32,13 @@ export interface LessonData {
 export interface LessonPickerProps {
   isOpen: boolean;
   onClose: () => void;
-  onSubmit: (lessonData: LessonData) => void;
+  onSubmit: (lessonData: LessonData) => void | {
+    success: boolean;
+    errors?: string[];
+  } | Promise<void | {
+    success: boolean;
+    errors?: string[];
+  }>;
   onDelete?: (lessonId: string) => void; // Добавляем колбэк для удаления
   editingLesson?: LessonData & { id: string } | null;
   fixedSubject?: string;
@@ -100,6 +106,8 @@ export default function LessonPicker({
     storageKey: 'lessonPicker'
   });
   const [deleteAlert, setDeleteAlert] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submissionErrors, setSubmissionErrors] = useState<string[]>([]);
   
   const [formData, setFormData] = useState<LessonData>(() => ({
     date: editingLesson?.date || new Date().toISOString().split('T')[0],
@@ -122,6 +130,8 @@ export default function LessonPicker({
 
   // Обновляем formData при изменении editingLesson
   useEffect(() => {
+    setSubmissionErrors([]);
+    setIsSubmitting(false);
     if (editingLesson) {
       setFormData({
         date: editingLesson.date,
@@ -157,6 +167,7 @@ export default function LessonPicker({
 
   const applyAudienceSelection = (audiences: Array<{ id: number; name: string }>) => {
     const unique = Array.from(new Map(audiences.map((audience) => [audience.id, audience])).values())
+    setSubmissionErrors([])
     setFormData((current) => ({
       ...current,
       audienceIds: unique.map((audience) => audience.id),
@@ -166,6 +177,7 @@ export default function LessonPicker({
   }
 
   const removeAudience = (audienceId: number) => {
+    setSubmissionErrors([])
     setFormData((current) => {
       const index = (current.audienceIds ?? []).indexOf(audienceId)
       if (index < 0) return current
@@ -177,10 +189,27 @@ export default function LessonPicker({
     })
   }
 
-  const handleSubmit = () => {
-    if (formData.date && formData.subject && formData.startTime && formData.endTime) {
-      onSubmit(formData);
-      onClose();
+  const handleSubmit = async () => {
+    if (!formData.date || !formData.subject || !formData.startTime || !formData.endTime) return
+
+    setIsSubmitting(true)
+    setSubmissionErrors([])
+
+    try {
+      const result = await onSubmit(formData)
+      if (result && !result.success) {
+        setSubmissionErrors(result.errors?.length ? result.errors : ['Размещение занятия недопустимо.'])
+        return
+      }
+      onClose()
+    } catch (error) {
+      setSubmissionErrors([
+        error instanceof Error && error.message.trim()
+          ? error.message
+          : 'Не удалось проверить размещение занятия.'
+      ])
+    } finally {
+      setIsSubmitting(false)
     }
   };
 
@@ -201,6 +230,7 @@ export default function LessonPicker({
   };
 
   const handleInputChange = (field: keyof LessonData, value: any) => {
+    setSubmissionErrors([])
     setFormData(prev => ({
       ...prev,
       [field]: value
@@ -208,6 +238,7 @@ export default function LessonPicker({
   };
 
   const removePrepod = (prepod: string) => {
+    setSubmissionErrors([])
     setFormData(prev => ({
       ...prev,
       prepods: prev.prepods.filter(p => p !== prepod)
@@ -215,6 +246,7 @@ export default function LessonPicker({
   };
 
   const selectPrepod = (prepod: string, prepodId?: number) => {
+    setSubmissionErrors([])
     if (!formData.prepods.includes(prepod)) {
       setFormData(prev => ({
         ...prev,
@@ -226,6 +258,7 @@ export default function LessonPicker({
 
   const selectRoom = (room: { id?: string | number; value: string }) => {
     const roomId = room.id == null ? NaN : Number(room.id)
+    setSubmissionErrors([])
     setFormData(prev => ({
       ...prev,
       auditoriya: room.value,
@@ -282,6 +315,21 @@ export default function LessonPicker({
         {/* Содержимое формы */}
         <div className="flex-1 overflow-y-auto p-4">
           <div className="space-y-4">
+            {submissionErrors.length > 0 ? (
+              <div
+                className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800"
+                role="alert"
+                aria-live="assertive"
+              >
+                <div className="mb-1 font-semibold">Занятие нельзя сохранить</div>
+                <ul className="list-disc space-y-1 pl-5">
+                  {submissionErrors.map((message, index) => (
+                    <li key={`${index}-${message}`}>{message}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
             {/* Дата и время занятия */}
             <div className="grid grid-cols-3 gap-3">
               <div>
@@ -496,11 +544,11 @@ export default function LessonPicker({
             </button>
             <button
               type="button"
-              onClick={handleSubmit}
-              disabled={!formData.date || !formData.subject || !formData.startTime || !formData.endTime}
+              onClick={() => void handleSubmit()}
+              disabled={isSubmitting || !formData.date || !formData.subject || !formData.startTime || !formData.endTime}
               className="cursor-pointer rounded-md bg-[#3b7fb3] px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-[#7fb0d4] disabled:opacity-70"
             >
-              {editingLesson ? 'Обновить' : 'Добавить'}
+              {isSubmitting ? 'Проверка...' : editingLesson ? 'Обновить' : 'Добавить'}
             </button>
           </div>
         </div>

@@ -54,6 +54,7 @@ type AudiencePickerProps = {
     name: string
   }>
   allowedAudienceIds?: number[]
+  hiddenAudienceIds?: number[]
   unavailableAudienceIds?: number[]
   unavailableGroupIds?: number[]
   flowGroups?: Array<{
@@ -237,6 +238,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     allowedSubPlanIds,
     allowedSubPlans,
     allowedAudienceIds,
+    hiddenAudienceIds,
     unavailableAudienceIds,
     unavailableGroupIds: unavailableGroupIdsProp,
     flowGroups
@@ -339,6 +341,14 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   const allowedAudienceKey = useMemo(
     () => Array.from(new Set((allowedAudienceIds ?? []).filter((id) => Number.isFinite(id) && id > 0))).sort((a, b) => a - b).join(','),
     [allowedAudienceIds]
+  )
+  const hiddenAudienceKey = useMemo(
+    () => Array.from(new Set((hiddenAudienceIds ?? []).filter((id) => Number.isFinite(id) && id > 0))).sort((a, b) => a - b).join(','),
+    [hiddenAudienceIds]
+  )
+  const hiddenAudienceIdSet = useMemo(
+    () => new Set(hiddenAudienceKey.split(',').map(Number).filter(Boolean)),
+    [hiddenAudienceKey]
   )
   const unavailableAudienceKey = useMemo(
     () => Array.from(new Set((unavailableAudienceIds ?? []).filter((id) => Number.isFinite(id) && id > 0))).sort((a, b) => a - b).join(','),
@@ -677,6 +687,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   const specialityLabel = groupsSpecialityLabel(renderGroups, isLoading)
   const renderedSavedAudiences = useMemo(() => {
     return savedAudiences
+      .filter((audience) => !hiddenAudienceIdSet.has(audience.id))
       .map((audience) => ({
         audience,
         compatibility: getAudienceCompatibility(audience, {
@@ -692,11 +703,15 @@ export default function AudiencePicker(props: AudiencePickerProps) {
         if (compatibleDelta !== 0) return compatibleDelta
         return left.audience.name.localeCompare(right.audience.name, 'ru')
       })
-  }, [effectiveSubPlanId, normalizedSelectedAudienceIds, numTerm, planId, savedAudiences, yearEnter])
+  }, [effectiveSubPlanId, hiddenAudienceIdSet, normalizedSelectedAudienceIds, numTerm, planId, savedAudiences, yearEnter])
   const selectedSavedAudience = savedAudiences.find((audience) => audience.id === selectedSavedAudienceId) ?? null
   const selectedSavedAudiences = useMemo(
-    () => savedAudiences.filter((audience) => selectedSavedAudienceIds.has(audience.id) && !unavailableSavedAudienceIdSet.has(audience.id)),
-    [savedAudiences, selectedSavedAudienceIds, unavailableSavedAudienceIdSet]
+    () => savedAudiences.filter((audience) => (
+      selectedSavedAudienceIds.has(audience.id)
+      && !hiddenAudienceIdSet.has(audience.id)
+      && !unavailableSavedAudienceIdSet.has(audience.id)
+    )),
+    [hiddenAudienceIdSet, savedAudiences, selectedSavedAudienceIds, unavailableSavedAudienceIdSet]
   )
   const splitBaseName = splitNameDraft.trim() || (subjectName ? `${subjectName}: расписочные группы` : 'Расписочные группы')
   const sortedStudents = useMemo(
@@ -785,13 +800,17 @@ export default function AudiencePicker(props: AudiencePickerProps) {
       return
     }
 
-    if (!selectedSavedAudience || unavailableSavedAudienceIdSet.has(selectedSavedAudience.id)) return
+    if (
+      !selectedSavedAudience
+      || hiddenAudienceIdSet.has(selectedSavedAudience.id)
+      || unavailableSavedAudienceIdSet.has(selectedSavedAudience.id)
+    ) return
     onSelect(selectedSavedAudience)
     onClose()
   }
 
   const toggleSavedAudience = (audienceId: number, checked: boolean) => {
-    if (unavailableSavedAudienceIdSet.has(audienceId)) return
+    if (hiddenAudienceIdSet.has(audienceId) || unavailableSavedAudienceIdSet.has(audienceId)) return
     setSelectedSavedAudienceIds((current) => {
       return checked ? new Set([audienceId]) : new Set()
     })
@@ -1413,7 +1432,11 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                     <button
                       type="button"
                       onClick={handleSelectSavedAudience}
-                      disabled={selectedSavedAudiences.length === 0 && (!selectedSavedAudience || unavailableSavedAudienceIdSet.has(selectedSavedAudience.id))}
+                      disabled={selectedSavedAudiences.length === 0 && (
+                        !selectedSavedAudience
+                        || hiddenAudienceIdSet.has(selectedSavedAudience.id)
+                        || unavailableSavedAudienceIdSet.has(selectedSavedAudience.id)
+                      )}
                       className="inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:bg-[#7fb0d4] disabled:opacity-70"
                     >
                       Выбрать состав

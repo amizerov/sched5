@@ -7,7 +7,7 @@ import AppShell from '@/components/AppShell'
 import { validateScheduleData, saveSeriesToDatabase, SeriesData, getSubjectHours, getTermDates, type SeriesTemplateSlot, type SubjectHoursData, type TermDatesResult } from '../new/actions'
 import { getSubPlanSummaryById } from '../actions'
 import type { SubPlanRow } from '@/app/educplans/actions'
-import { deleteSeries, loadSeriesForEdit, saveSeriesEdits } from '../[id]/actions'
+import { checkLessonPlacementAction, deleteSeries, loadSeriesForEdit, saveSeriesEdits } from '../[id]/actions'
 import RoomPicker from '@/components/modals/RoomPicker'
 import SubjectPicker, { type SubjectSelectionDetails } from '@/components/modals/SubjectPicker'
 import PrepodPicker from '@/components/modals/PrepodPicker'
@@ -1647,6 +1647,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       goToList?: boolean
       reloadAfterEdit?: boolean
       successMessage?: string
+      placementValidationLessonIds?: string[]
     } = {}
   ): Promise<boolean> => {
     const templateApplyMode = options.templateApplyMode ?? (options.applyTemplateFields ? 'template-safe' : 'manual-list')
@@ -1709,7 +1710,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
           },
           lessons: recordsForSave,
           templateSlots: templatePayload.slots,
-          templateApplyMode
+          templateApplyMode,
+          placementValidationLessonIds: options.placementValidationLessonIds
         })
 
         if (!result.success) {
@@ -1866,7 +1868,11 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     setValidationState(null)
   }
 
-  const persistLessonList = (nextRecords: LessonRecord[], successMessage: string) => {
+  const persistLessonList = (
+    nextRecords: LessonRecord[],
+    successMessage: string,
+    placementValidationLessonIds: string[] = []
+  ) => {
     setLessonRecords(nextRecords)
     if (!isEditMode || !editSeriesId) return
 
@@ -1874,7 +1880,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       const saved = await saveSeriesRecords(nextRecords, {
         templateApplyMode: 'manual-list',
         reloadAfterEdit: true,
-        successMessage
+        successMessage,
+        placementValidationLessonIds
       })
 
       if (!saved) {
@@ -1891,10 +1898,50 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       manualOverrideMask: getManualOverrideMask(null, record),
       manualOverrideAt: new Date().toISOString()
     }
-    persistLessonList([...lessonRecords, newRecord], 'Занятие добавлено')
+    persistLessonList([...lessonRecords, newRecord], 'Занятие добавлено', [newRecord.id])
   }
 
-  const handleAddLessonSubmit = (lessonData: LessonData) => {
+  const handleAddLessonSubmit = async (lessonData: LessonData) => {
+    if (isEditMode && editSeriesId) {
+      const selectedAudienceIds = lessonData.audienceIds ?? formData.audiences.map((audience) => audience.id)
+      const selectedAudienceSummaries = selectedAudienceIds
+        .map((audienceId) => formData.audiences.find((audience) => audience.id === audienceId))
+        .filter((audience): audience is AudienceSummary => audience != null)
+      const listenerCountFallback = selectedAudienceSummaries.length === selectedAudienceIds.length
+        ? selectedAudienceSummaries.reduce((sum, audience) => sum + (
+            audience.effectiveMemberCount
+            ?? audience.actualMemberCount
+            ?? audience.memberCount
+            ?? audience.expectedCount
+            ?? 0
+          ), 0)
+        : null
+      const roomCapacityMatch = lessonData.auditoriya.match(/\((\d+)\s+мест/i)
+
+      const placementCheck = await checkLessonPlacementAction(editSeriesId, {
+        scheduleId: editingLesson?.id ?? null,
+        date: lessonData.date,
+        startTime: lessonData.startTime,
+        endTime: lessonData.endTime,
+        roomId: lessonData.roomId ?? null,
+        roomName: lessonData.auditoriya,
+        prepods: lessonData.prepods,
+        audienceIds: selectedAudienceIds,
+        facultyId: formData.facultetId,
+        listenerCount: listenerCountFallback,
+        roomCapacity: roomCapacityMatch ? Number(roomCapacityMatch[1]) : null
+      })
+
+      if (!placementCheck.allowed) {
+        return {
+          success: false,
+          errors: placementCheck.violations
+            .filter((violation) => violation.severity === 'hard')
+            .map((violation) => violation.message)
+        }
+      }
+    }
+
     const record: Omit<LessonRecord, 'id'> = {
       date: lessonData.date,
       startTime: lessonData.startTime,
@@ -1918,6 +1965,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     }
     
     setIsAddLessonPickerOpen(false)
+    return { success: true }
   }
 
   const updateLessonRecord = (id: string, record: Omit<LessonRecord, 'id'>) => {
@@ -1934,7 +1982,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
           }
         : item
     )
-    persistLessonList(nextRecords, 'Занятие обновлено')
+    persistLessonList(nextRecords, 'Занятие обновлено', [id])
     setEditingLesson(null)
   }
 
@@ -2700,11 +2748,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         allowedAudienceIds={activePlanFlow
           ? seriesCtx.planFlow?.loads.map((load) => load.audienceId).filter((id): id is number => id != null)
           : undefined}
-        unavailableAudienceIds={activePlanFlow
+        hiddenAudienceIds={activePlanFlow
           ? seriesCtx.planFlow?.unavailableAudienceIds
-          : undefined}
-        unavailableGroupIds={activePlanFlow
-          ? seriesCtx.planFlow?.unavailableGroupIds
           : undefined}
         flowGroups={activePlanFlow ? seriesCtx.planFlow?.groups : undefined}
         onSelect={(audience) => {
