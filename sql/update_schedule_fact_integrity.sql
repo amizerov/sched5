@@ -49,9 +49,11 @@ END;
 
 IF OBJECT_ID(N'dbo.CK_Schedule_lock_mask_nonnegative', N'C') IS NULL
 BEGIN
-    ALTER TABLE dbo.Schedule WITH CHECK
-        ADD CONSTRAINT CK_Schedule_lock_mask_nonnegative
-            CHECK (lock_mask >= 0);
+    EXEC sys.sp_executesql N'
+        ALTER TABLE dbo.Schedule WITH CHECK
+            ADD CONSTRAINT CK_Schedule_lock_mask_nonnegative
+                CHECK (lock_mask >= 0);
+    ';
 END;
 
 IF OBJECT_ID(N'dbo.x_Schedule_Audience', N'U') IS NULL
@@ -108,9 +110,11 @@ IF NOT EXISTS (
       AND name = N'IX_Schedule_time'
 )
 BEGIN
-    CREATE NONCLUSTERED INDEX IX_Schedule_time
-        ON dbo.Schedule (startDt, endDt)
-        INCLUDE (series_id, prepod_id, room_id, paraNum, is_manual_override, lock_mask);
+    EXEC sys.sp_executesql N'
+        CREATE NONCLUSTERED INDEX IX_Schedule_time
+            ON dbo.Schedule (startDt, endDt)
+            INCLUDE (series_id, prepod_id, room_id, paraNum, is_manual_override, lock_mask);
+    ';
 END;
 
 IF NOT EXISTS (
@@ -120,9 +124,11 @@ IF NOT EXISTS (
       AND name = N'IX_Schedule_room_time'
 )
 BEGIN
-    CREATE NONCLUSTERED INDEX IX_Schedule_room_time
-        ON dbo.Schedule (room_id, startDt, endDt)
-        INCLUDE (series_id, paraNum);
+    EXEC sys.sp_executesql N'
+        CREATE NONCLUSTERED INDEX IX_Schedule_room_time
+            ON dbo.Schedule (room_id, startDt, endDt)
+            INCLUDE (series_id, paraNum);
+    ';
 END;
 
 IF NOT EXISTS (

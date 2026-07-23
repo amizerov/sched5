@@ -155,7 +155,7 @@ export default function LessonsTable({
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
               {pagedLessons.map((lesson) => (
-                <tr 
+                <tr
                   key={lesson.id}
                   onClick={() => onEdit(lesson)}
                   className="hover:bg-gray-50 cursor-pointer group transition-colors"
@@ -177,14 +177,18 @@ export default function LessonsTable({
                     {lesson.prepods.join(', ')}
                   </td>
                   <td className="px-4 py-4 text-sm text-gray-500">
-                    {selectedAudienceLabel || (lesson.groups.length ? lesson.groups : selectedGroups)
-                      .map((groupName) => {
-                        const studentCount = groupCountMap.get(groupName)
-                        return typeof studentCount === 'number' && studentCount > 0
-                          ? `${groupName} (${studentCount})`
-                          : groupName
-                      })
-                      .join(', ')}
+                    {lesson.groups.length
+                      ? lesson.groups
+                        .map((groupName) => {
+                          const studentCount = groupCountMap.get(groupName)
+                          return typeof studentCount === 'number' && studentCount > 0
+                            ? `${groupName} (${studentCount})`
+                            : groupName
+                        })
+                        .join(', ')
+                      : Boolean(lesson.isManualOverride) && ((lesson.manualOverrideMask ?? 0) & 4) === 4
+                        ? 'Состав не задан'
+                        : selectedAudienceLabel || selectedGroups.join(', ') || 'Состав не задан'}
                   </td>
                   <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500 relative">
                     <div className="flex items-center justify-between">

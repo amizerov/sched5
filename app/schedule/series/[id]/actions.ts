@@ -533,22 +533,36 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
       .input('series_id', sql.Int, idNum)
       .query(
         `
-        SELECT id,
-               startDt,
-               endDt,
-               paraNum,
-               room_id,
-               room_name,
-               prepod_id,
-               classType_id,
-               is_manual_override,
-               manual_override_mask,
-               manual_override_at,
-               [comment],
-               lock_mask
-        FROM ${MSU_SCHED}.Schedule
-        WHERE series_id = @series_id
-        ORDER BY startDt
+        SELECT sc.id,
+               sc.startDt,
+               sc.endDt,
+               sc.paraNum,
+               sc.room_id,
+               sc.room_name,
+               sc.prepod_id,
+               sc.classType_id,
+               sc.is_manual_override,
+               sc.manual_override_mask,
+               sc.manual_override_at,
+               sc.[comment],
+               sc.lock_mask,
+               (
+                 SELECT
+                   link.audience_id AS id,
+                   COALESCE(
+                     NULLIF(LTRIM(RTRIM(a.[Name])), N''),
+                     NULLIF(LTRIM(RTRIM(a.[ShortName])), N''),
+                     CONCAT(N'Состав #', a.id)
+                   ) AS [name]
+                 FROM ${MSU_SCHED}.x_Schedule_Audience AS link
+                 JOIN ${MSU_SCHED}.Audience AS a ON a.id = link.audience_id
+                 WHERE link.schedule_id = sc.id
+                 ORDER BY a.[Name], a.id
+                 FOR JSON PATH
+               ) AS audiences_json
+        FROM ${MSU_SCHED}.Schedule AS sc
+        WHERE sc.series_id = @series_id
+        ORDER BY sc.startDt
         `
       )
 
@@ -632,27 +646,6 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         `
       )
 
-    const lessonAudienceRes = await pool
-      .request()
-      .input('series_id', sql.Int, idNum)
-      .query(
-        `
-          SELECT
-            link.schedule_id,
-            a.id AS audience_id,
-            COALESCE(
-              NULLIF(LTRIM(RTRIM(a.[Name])), N''),
-              NULLIF(LTRIM(RTRIM(a.[ShortName])), N''),
-              CONCAT(N'Состав #', a.id)
-            ) AS audience_name
-          FROM ${MSU_SCHED}.x_Schedule_Audience AS link
-          JOIN ${MSU_SCHED}.Schedule AS sc ON sc.id = link.schedule_id
-          JOIN ${MSU_SCHED}.Audience AS a ON a.id = link.audience_id
-          WHERE sc.series_id = @series_id
-          ORDER BY link.schedule_id, a.[Name], a.id
-        `
-      )
-
     const seriesTeacherRes = await pool
       .request()
       .input('series_id', sql.Int, idNum)
@@ -688,25 +681,6 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
       const current = prepodsBySchedule.get(scheduleId) ?? []
       current.push(prepodName)
       prepodsBySchedule.set(scheduleId, current)
-    }
-
-    const audienceIdsBySchedule = new Map<string, number[]>()
-    const audienceNamesBySchedule = new Map<string, string[]>()
-    for (const scheduleRow of lessonsRes.recordset || []) {
-      const scheduleId = scheduleRow?.id == null ? '' : String(scheduleRow.id)
-      if (!scheduleId) continue
-      audienceIdsBySchedule.set(scheduleId, [])
-      audienceNamesBySchedule.set(scheduleId, [])
-    }
-    for (const audienceRow of lessonAudienceRes.recordset || []) {
-      const scheduleId = audienceRow?.schedule_id == null ? '' : String(audienceRow.schedule_id)
-      const audienceId = Number(audienceRow?.audience_id)
-      const audienceName = typeof audienceRow?.audience_name === 'string' ? audienceRow.audience_name.trim() : ''
-      if (!scheduleId || !Number.isFinite(audienceId) || audienceId <= 0) continue
-      audienceIdsBySchedule.set(scheduleId, [...(audienceIdsBySchedule.get(scheduleId) ?? []), audienceId])
-      if (audienceName) {
-        audienceNamesBySchedule.set(scheduleId, [...(audienceNamesBySchedule.get(scheduleId) ?? []), audienceName])
-      }
     }
 
     const seriesPrepods: Array<{ id: number; name: string }> = (seriesTeacherRes.recordset || [])
@@ -760,6 +734,17 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
     // Составляем массив количества студентов в том же порядке, что и seriesGroups
     const seriesGroupStudentCounts: Array<number | null> = []
     const linkedAudiences = await getSeriesAudienceSelections(idNum)
+    for (const audience of linkedAudiences) {
+      seriesGroups.push(audience.name)
+      seriesGroupIds.push(audience.id)
+      seriesGroupStudentCounts.push(
+        audience.effectiveMemberCount
+          ?? audience.actualMemberCount
+          ?? audience.memberCount
+          ?? audience.expectedCount
+          ?? null
+      )
+    }
     const planLoadLinksResult = await pool.request()
       .input('series_id', sql.Int, idNum)
       .query(`
@@ -819,6 +804,27 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
     const lessons: LessonRecord[] = (lessonsRes.recordset || []).map((r: any) => {
       const roomId = r.room_id == null ? null : Number(r.room_id)
       const savedRoomName = typeof r.room_name === 'string' ? r.room_name.trim() : ''
+      const manualOverrideMask = r.manual_override_mask == null ? 0 : Number(r.manual_override_mask)
+      const hasManualAudienceOverride = Boolean(r.is_manual_override) && (manualOverrideMask & 4) === 4
+      let factAudiences: Array<{ id: number; name: string }> = []
+      try {
+        const parsed = JSON.parse(String(r.audiences_json ?? '[]'))
+        if (Array.isArray(parsed)) {
+          factAudiences = parsed
+            .map((audience: any) => ({
+              id: Number(audience?.id),
+              name: String(audience?.name ?? '').trim()
+            }))
+            .filter((audience: { id: number; name: string }) =>
+              Number.isFinite(audience.id) && audience.id > 0 && Boolean(audience.name)
+            )
+        }
+      } catch {
+        factAudiences = []
+      }
+      const factAudienceIds = factAudiences.map((audience) => audience.id)
+      const factAudienceNames = factAudiences.map((audience) => audience.name)
+      const shouldInheritSeriesAudience = factAudienceIds.length === 0 && !hasManualAudienceOverride
       const lesson: LessonRecord = {
         id: String(r.id),
         date: toIsoDate(r.startDt),
@@ -829,12 +835,12 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         prepods: prepodsBySchedule.get(String(r.id)) ?? [],
         auditoriya: savedRoomName || (roomId == null ? '' : (roomLabelById.get(roomId) ?? `Ауд. #${roomId}`)),
         roomId,
-        groups: [...(audienceNamesBySchedule.get(String(r.id)) ?? seriesGroups)],
-        audienceIds: [...(audienceIdsBySchedule.get(String(r.id)) ?? seriesGroupIds)],
+        groups: [...(shouldInheritSeriesAudience ? seriesGroups : factAudienceNames)],
+        audienceIds: [...(shouldInheritSeriesAudience ? seriesGroupIds : factAudienceIds)],
         comment: typeof r.comment === 'string' ? r.comment : null,
         lockMask: r.lock_mask == null ? 0 : Number(r.lock_mask),
         isManualOverride: Boolean(r.is_manual_override),
-        manualOverrideMask: r.manual_override_mask == null ? 0 : Number(r.manual_override_mask),
+        manualOverrideMask,
         manualOverrideAt: r.manual_override_at ? new Date(r.manual_override_at).toISOString() : null
       }
 

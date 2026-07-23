@@ -244,6 +244,40 @@ function normalizeLoadedLessons(lessons: LessonRecord[]): LessonRecord[] {
   })
 }
 
+function applyInheritedAudiences(
+  lessons: LessonRecord[],
+  seriesAudiences: AudienceSummary[] | null | undefined
+): LessonRecord[] {
+  const audienceIds = (seriesAudiences ?? []).map((audience) => audience.id)
+  const audienceNames = (seriesAudiences ?? []).map((audience) => audience.name)
+  const audienceNameById = new Map(
+    (seriesAudiences ?? []).map((audience) => [audience.id, audience.name] as const)
+  )
+  if (!audienceIds.length) return lessons
+
+  return lessons.map((lesson) => {
+    const hasManualAudienceOverride = Boolean(lesson.isManualOverride)
+      && ((lesson.manualOverrideMask ?? 0) & MANUAL_OVERRIDE_MASK.GROUPS) === MANUAL_OVERRIDE_MASK.GROUPS
+    if (hasManualAudienceOverride) return lesson
+
+    if ((lesson.audienceIds?.length ?? 0) > 0) {
+      if (lesson.groups.length > 0) return lesson
+      const resolvedNames = lesson.audienceIds!
+        .map((audienceId) => audienceNameById.get(audienceId) ?? '')
+        .filter(Boolean)
+      return resolvedNames.length > 0
+        ? { ...lesson, groups: resolvedNames }
+        : lesson
+    }
+
+    return {
+      ...lesson,
+      audienceIds: [...audienceIds],
+      groups: [...audienceNames]
+    }
+  })
+}
+
 function createEmptyWeekTemplate(): ScheduleSlot[][] {
   return Array.from({ length: 6 }, (_, day) =>
     Array.from({ length: 6 }, (_, slot) => ({
@@ -806,7 +840,10 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       .then((data) => {
         if (cancelled) return
 
-        const loadedLessons = normalizeLoadedLessons(data.lessons || [])
+        const loadedLessons = applyInheritedAudiences(
+          normalizeLoadedLessons(data.lessons || []),
+          data.series.audiences
+        )
         const loadedWeeks = data.series.weeksCount ?? deriveWeeksFromLessons(loadedLessons)
         const nextBellScheduleId = data.series.bellScheduleId || 1
         const inferredWeekPattern = inferWeekPatternFromLessons(
@@ -1596,7 +1633,10 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   const reloadLessonsFromDatabase = async () => {
     if (!editSeriesId) return
     const data = await loadSeriesForEdit(editSeriesId)
-    setLessonRecords(normalizeLoadedLessons(data.lessons || []))
+    setLessonRecords(applyInheritedAudiences(
+      normalizeLoadedLessons(data.lessons || []),
+      data.series.audiences
+    ))
   }
 
   const saveSeriesRecords = async (
@@ -2381,7 +2421,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
             subject={formData.subject}
             lessonType={formData.lessonType}
             onEdit={(lesson) => {
-              setEditingLesson(lesson)
+              setEditingLesson(applyInheritedAudiences([lesson], formData.audiences)[0])
               setIsAddLessonPickerOpen(true)
             }}
             onDelete={deleteLessonRecord}
