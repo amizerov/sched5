@@ -348,7 +348,7 @@ export default function LessonPicker({
                 Преподаватели
               </label>
               <div className="flex gap-1">
-                <div className={`${oneCPanelClassName} flex min-h-[38px] flex-1 flex-wrap items-center gap-1 rounded-sm px-2 py-1.5 focus-within:ring-1 focus-within:ring-[#f3d36b]`}>
+                <div className="flex min-h-[38px] flex-1 flex-wrap items-center gap-1 rounded-md border border-gray-300 bg-white px-2 py-1.5">
                   {formData.prepods.map((prepod, index) => (
                     <span
                       key={index}
@@ -376,10 +376,10 @@ export default function LessonPicker({
                 <button
                   type="button"
                   onClick={() => setIsPrepodPickerOpen(true)}
-                  className="px-3 py-1.5 bg-gray-500 text-white rounded-md hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-gray-500 text-sm cursor-pointer"
+                  className="min-w-[88px] cursor-pointer rounded-md bg-gray-500 px-3 py-1.5 text-sm text-white hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-gray-500"
                   title="Выбрать из списка"
                 >
-                  📋
+                  Выбрать
                 </button>
               </div>
             </div>
@@ -390,18 +390,18 @@ export default function LessonPicker({
                 Состав слушателей
               </label>
               <div className="flex gap-1">
-                <div className={`${oneCPanelClassName} flex min-h-[38px] flex-1 flex-wrap items-center gap-1 rounded-sm px-2 py-1.5`}>
+                <div className="flex min-h-[38px] flex-1 flex-wrap items-center gap-1 rounded-md border border-gray-300 bg-white px-2 py-1.5">
                   {formData.groups.map((group, index) => (
                     <span
                       key={`${formData.audienceIds?.[index] ?? index}-${group}`}
-                      className="inline-flex items-center rounded-full bg-blue-100 px-2 py-0.5 text-xs text-blue-800"
+                      className="inline-flex items-center rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-800"
                     >
                       {group}
                       {formData.audienceIds?.[index] ? (
                         <button
                           type="button"
                           onClick={() => removeAudience(formData.audienceIds![index])}
-                          className="ml-1 cursor-pointer text-blue-600 hover:text-red-700"
+                          className="ml-1 cursor-pointer text-gray-600 hover:text-red-700"
                           title="Убрать состав из занятия"
                         >
                           ×
@@ -416,7 +416,7 @@ export default function LessonPicker({
                 <button
                   type="button"
                   onClick={() => setIsAudiencePickerOpen(true)}
-                  className="rounded-md bg-gray-500 px-3 py-1.5 text-sm text-white hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-gray-500"
+                  className="min-w-[88px] cursor-pointer rounded-md bg-gray-500 px-3 py-1.5 text-sm text-white hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-gray-500"
                   title="Изменить или расширить состав слушателей"
                 >
                   Выбрать
@@ -429,13 +429,19 @@ export default function LessonPicker({
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 Аудитория
               </label>
-              <button
-                type="button"
-                onClick={() => setIsRoomPickerOpen(true)}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-left bg-white hover:bg-gray-50 cursor-pointer"
-              >
-                {formData.auditoriya || 'Выберите аудиторию'}
-              </button>
+              <div className="flex gap-1">
+                <div className="flex min-h-[38px] flex-1 items-center rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700">
+                  {formData.auditoriya || <span className="text-gray-500">Аудитория не выбрана</span>}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsRoomPickerOpen(true)}
+                  className="min-w-[88px] cursor-pointer rounded-md bg-gray-500 px-3 py-1.5 text-sm text-white hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-gray-500"
+                  title="Выбрать аудиторию"
+                >
+                  Выбрать
+                </button>
+              </div>
             </div>
 
             <div>
@@ -492,7 +498,7 @@ export default function LessonPicker({
               type="button"
               onClick={handleSubmit}
               disabled={!formData.date || !formData.subject || !formData.startTime || !formData.endTime}
-              className="px-4 py-2 text-sm text-white bg-blue-600 rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              className="cursor-pointer rounded-md bg-[#3b7fb3] px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-[#7fb0d4] disabled:opacity-70"
             >
               {editingLesson ? 'Обновить' : 'Добавить'}
             </button>

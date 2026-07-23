@@ -2235,14 +2235,14 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                   type="button"
                   onClick={() => !formData.subject || setIsPrepodPickerOpen(true)}
                   disabled={!formData.subject}
-                  className={`px-3 py-1.5 rounded-md text-sm ${
+                  className={`min-w-[88px] px-3 py-1.5 rounded-md text-sm ${
                     !formData.subject
                       ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
                       : 'cursor-pointer bg-[#475569] text-white hover:bg-[#334155] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
                   }`}
                   title={!formData.subject ? 'Сначала выберите предмет' : 'Выбрать из списка'}
                 >
-                  📋
+                  Выбрать
                 </button>
               </div>
             </div>
@@ -2250,12 +2250,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
             {/* Составы */}
             <div>
               <div className="flex gap-1">
-                <div
-                  onClick={() => !formData.facultetId || setIsAudiencePickerOpen(true)}
-                  className={`flex min-h-[38px] flex-1 flex-wrap items-center gap-1 rounded-md border border-[#cbd5e1] bg-[#f8fafc] px-2 py-1.5 focus-within:border-[#3b82b6] focus-within:ring-2 focus-within:ring-[#3b82b6]/25 ${
-                    formData.facultetId ? 'cursor-pointer hover:bg-[#eaf3fb]' : 'cursor-not-allowed'
-                  }`}
-                >
+                <div className="flex min-h-[38px] flex-1 flex-wrap items-center gap-1 rounded-md border border-[#cbd5e1] bg-[#f8fafc] px-2 py-1.5">
                   {displayAudience ? (
                     <span
                       className="inline-flex max-w-full items-center truncate rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-800"
@@ -2277,14 +2272,14 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                   type="button"
                   onClick={() => !formData.facultetId || setIsAudiencePickerOpen(true)}
                   disabled={!formData.facultetId}
-                  className={`px-3 py-1.5 rounded-md text-sm ${
+                  className={`min-w-[88px] px-3 py-1.5 rounded-md text-sm ${
                     !formData.facultetId
                       ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
                       : 'cursor-pointer bg-[#475569] text-white hover:bg-[#334155] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
                   }`}
                   title={!formData.facultetId ? 'Сначала выберите факультет' : 'Выбрать состав'}
                 >
-                  📋
+                  Выбрать
                 </button>
               </div>
             </div>
