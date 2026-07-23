@@ -34,10 +34,28 @@ DECLARE @QueryTokens TABLE
     token nvarchar(200) NOT NULL PRIMARY KEY
 );
 
-INSERT INTO @QueryTokens (token)
-SELECT DISTINCT LTRIM(RTRIM(value))
-FROM STRING_SPLIT(@normalized_subject_name, N' ')
-WHERE LEN(LTRIM(RTRIM(value))) >= 4;
+DECLARE @remaining_query nvarchar(400) = @normalized_subject_name + N' ';
+DECLARE @space_position int;
+DECLARE @query_token nvarchar(200);
+
+WHILE LEN(@remaining_query) > 0
+BEGIN
+    SET @space_position = CHARINDEX(N' ', @remaining_query);
+    IF @space_position = 0 BREAK;
+
+    SET @query_token = LTRIM(RTRIM(LEFT(@remaining_query, @space_position - 1)));
+    SET @remaining_query = SUBSTRING(
+        @remaining_query,
+        @space_position + 1,
+        LEN(@remaining_query)
+    );
+
+    IF LEN(@query_token) >= 4
+       AND NOT EXISTS (SELECT 1 FROM @QueryTokens WHERE token = @query_token)
+    BEGIN
+        INSERT INTO @QueryTokens (token) VALUES (@query_token);
+    END;
+END;
 
 DECLARE @query_token_count int = (SELECT COUNT(*) FROM @QueryTokens);
 
@@ -81,18 +99,7 @@ DECLARE @query_token_count int = (SELECT COUNT(*) FROM @QueryTokens);
             )
         ) AS normalized_name
     FROM nagruzka.dbo.Subject_Name AS subject
-),
-CandidateTokens AS
-(
-    SELECT
-        candidate.subject_id,
-        candidate.subject_nfirm,
-        candidate.subject_name,
-        candidate.normalized_name,
-        LTRIM(RTRIM(token.value)) AS token
-    FROM CandidateBase AS candidate
-    CROSS APPLY STRING_SPLIT(candidate.normalized_name, N' ') AS token
-    WHERE LEN(LTRIM(RTRIM(token.value))) >= 4
+    WHERE LEN(LTRIM(RTRIM(CONVERT(nvarchar(200), subject.Full_Subject_Name)))) >= 4
 ),
 CandidateScores AS
 (
@@ -102,9 +109,10 @@ CandidateScores AS
         candidate.subject_name,
         candidate.normalized_name,
         COUNT(DISTINCT query_token.token) AS matching_token_count
-    FROM CandidateTokens AS candidate
+    FROM CandidateBase AS candidate
     LEFT JOIN @QueryTokens AS query_token
-        ON query_token.token = candidate.token COLLATE DATABASE_DEFAULT
+        ON (N' ' + candidate.normalized_name + N' ') COLLATE DATABASE_DEFAULT
+           LIKE (N'% ' + query_token.token + N' %') COLLATE DATABASE_DEFAULT
     GROUP BY
         candidate.subject_id,
         candidate.subject_nfirm,
@@ -148,11 +156,14 @@ RankedCandidates AS
     LEFT JOIN TeacherHistory AS history
         ON history.subject_id = candidate.subject_id
        AND history.subject_nfirm = candidate.subject_nfirm
-    WHERE candidate.matching_token_count > 0
+    WHERE LEN(candidate.normalized_name) >= 4
+      AND (
+          candidate.matching_token_count > 0
        OR candidate.normalized_name COLLATE DATABASE_DEFAULT
           LIKE N'%' + @normalized_subject_name + N'%' COLLATE DATABASE_DEFAULT
        OR @normalized_subject_name COLLATE DATABASE_DEFAULT
           LIKE N'%' + candidate.normalized_name + N'%' COLLATE DATABASE_DEFAULT
+      )
 )
 SELECT TOP (@suggestion_limit)
     candidate.subject_id,
