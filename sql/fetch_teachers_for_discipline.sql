@@ -21,17 +21,16 @@ Returns:
 NewStud и nagruzka используются только для чтения.
 */
 
-/*
-SSMS test parameters (uncomment before running the file manually):
-
+/* Значения для ручного запуска файла в SSMS. */
 DECLARE @faculty_nfirm int = 5;
-DECLARE @subject_name nvarchar(200) = N'Биофизика';
-DECLARE @newstud_subject_id int = 186;
+DECLARE @subject_name nvarchar(200) = N'Физиология растений';
+DECLARE @newstud_subject_id int = 833;
 DECLARE @newstud_subject_nfirm int = 99;
-DECLARE @class_type_id int = 1; -- Лекция
+DECLARE @class_type_id int = 3; -- Лабораторная работа
 DECLARE @years_back int = 10;
 DECLARE @teacher_scope tinyint = 1;
-*/
+
+-- APP_QUERY_BEGIN
 
 SET NOCOUNT ON;
 
@@ -58,7 +57,10 @@ DECLARE
     @source_subject_count     int = 0,
     @normalized_subject_name  nvarchar(200),
     @best_priority            int,
-    @best_candidate_count     int;
+    @best_candidate_count     int,
+    @subject_match_method     varchar(40),
+    @activity_match_level     tinyint,
+    @activity_match_code      varchar(30);
 
 IF @newstud_subject_id IS NOT NULL
 BEGIN
@@ -224,6 +226,9 @@ SELECT @best_candidate_count = COUNT(*)
 FROM #subject_candidates AS candidate
 WHERE candidate.match_priority = @best_priority;
 
+IF @best_candidate_count > 1 AND @best_priority = 1
+    THROW 50010, N'fetch_teachers_for_discipline: точный ID NewStud связан с несколькими дисциплинами nagruzka.', 1;
+
 IF @best_candidate_count > 1
     THROW 50008, N'fetch_teachers_for_discipline: название неоднозначно; требуется точный ID NewStud.', 1;
 
@@ -248,23 +253,94 @@ SELECT
 FROM #subject_candidates AS candidate
 WHERE candidate.match_priority = @best_priority;
 
+SELECT @subject_match_method = resolved_subject.match_method
+FROM #resolved_subject AS resolved_subject;
+
+DECLARE @ExactActivityTypes TABLE
+(
+    activity_type_id int NOT NULL PRIMARY KEY
+);
+
+DECLARE @CompatibleActivityTypes TABLE
+(
+    activity_type_id int NOT NULL PRIMARY KEY
+);
+
+INSERT INTO @ExactActivityTypes (activity_type_id)
+SELECT mapping.activity_type_id
+FROM (VALUES
+    (1,  1), (1,  2),
+    (2, 10), (2, 12),
+    (3, 13),
+    (4,  9), (4, 11),
+    (5, 24), (5, 25), (5, 26), (5, 61)
+) AS mapping(class_type_id, activity_type_id)
+WHERE mapping.class_type_id = @class_type_id;
+
+/*
+Лабораторные занятия в старой нагрузке некоторых факультетов записывались
+как практические занятия. Это совместимость исторических данных, а не
+автоматическое изменение типа занятия создаваемой серии.
+*/
+IF @class_type_id = 3
+BEGIN
+    INSERT INTO @CompatibleActivityTypes (activity_type_id)
+    VALUES (9), (11);
+END;
+
+IF @class_type_id IS NULL
+BEGIN
+    SET @activity_match_level = 3;
+    SET @activity_match_code = 'subject_any';
+END
+ELSE IF EXISTS
+(
+    SELECT 1
+    FROM nagruzka.dbo.Teacher_Activity AS activity
+    INNER JOIN #resolved_subject AS resolved_subject
+        ON resolved_subject.nagruzka_subject_id = activity.Fk_Subject_Id
+       AND resolved_subject.nagruzka_subject_nfirm = activity.NFirm
+    INNER JOIN nagruzka.dbo.Educ_Year AS educ_year
+        ON educ_year.Prk_Educ_Year = activity.Fk_Educ_Year
+    INNER JOIN @ExactActivityTypes AS exact_type
+        ON exact_type.activity_type_id = activity.Fk_Activity_Type
+    WHERE educ_year.Start_Year >= @min_year
+      AND activity.Plan_Fact = 2
+)
+BEGIN
+    SET @activity_match_level = 1;
+    SET @activity_match_code = 'exact';
+END
+ELSE IF EXISTS
+(
+    SELECT 1
+    FROM nagruzka.dbo.Teacher_Activity AS activity
+    INNER JOIN #resolved_subject AS resolved_subject
+        ON resolved_subject.nagruzka_subject_id = activity.Fk_Subject_Id
+       AND resolved_subject.nagruzka_subject_nfirm = activity.NFirm
+    INNER JOIN nagruzka.dbo.Educ_Year AS educ_year
+        ON educ_year.Prk_Educ_Year = activity.Fk_Educ_Year
+    INNER JOIN @CompatibleActivityTypes AS compatible_type
+        ON compatible_type.activity_type_id = activity.Fk_Activity_Type
+    WHERE educ_year.Start_Year >= @min_year
+      AND activity.Plan_Fact = 2
+)
+BEGIN
+    SET @activity_match_level = 2;
+    SET @activity_match_code = 'compatible';
+END
+ELSE
+BEGIN
+    SET @activity_match_level = 3;
+    SET @activity_match_code = 'subject_any';
+END;
+
 ;WITH
 /*
 Типы занятий msu_sched и виды учебной работы nagruzka имеют разные ID.
 Карта основана на справочнике nagruzka.dbo.Activity_Type. Для комбинированного
 типа "Зачёт/Экзамен" учитываются все формы зачёта и экзамена.
 */
-ClassTypeActivityMap AS
-(
-    SELECT mapping.class_type_id, mapping.activity_type_id
-    FROM (VALUES
-        (1,  1), (1,  2),
-        (2, 10), (2, 12),
-        (3, 13),
-        (4,  9), (4, 11),
-        (5, 24), (5, 25), (5, 26), (5, 61)
-    ) AS mapping(class_type_id, activity_type_id)
-),
 SubjectActivity AS
 (
     SELECT
@@ -283,13 +359,24 @@ SubjectActivity AS
       /* Для ответа "кто вёл" нужна фактическая, а не плановая нагрузка. */
       AND activity.Plan_Fact = 2
       AND (
-            @class_type_id IS NULL
-            OR EXISTS
-            (
-                SELECT 1
-                FROM ClassTypeActivityMap AS mapping
-                WHERE mapping.class_type_id = @class_type_id
-                  AND mapping.activity_type_id = activity.Fk_Activity_Type
+            @activity_match_level = 3
+            OR (
+                @activity_match_level = 1
+                AND EXISTS
+                (
+                    SELECT 1
+                    FROM @ExactActivityTypes AS exact_type
+                    WHERE exact_type.activity_type_id = activity.Fk_Activity_Type
+                )
+            )
+            OR (
+                @activity_match_level = 2
+                AND EXISTS
+                (
+                    SELECT 1
+                    FROM @CompatibleActivityTypes AS compatible_type
+                    WHERE compatible_type.activity_type_id = activity.Fk_Activity_Type
+                )
             )
           )
 ),
@@ -401,7 +488,10 @@ SELECT
     faculty.Current_Faculty_Name,
     last_faculty.Last_Subject_Faculty_Year,
     last_faculty.Last_Subject_Faculty_Id,
-    last_faculty.Last_Subject_Faculty_Name
+    last_faculty.Last_Subject_Faculty_Name,
+    @subject_match_method AS Subject_Match_Method,
+    @activity_match_level AS Activity_Match_Level,
+    @activity_match_code AS Activity_Match_Code
 FROM TeacherStats AS stats
 INNER JOIN nagruzka.dbo.Teacher AS teacher
     ON teacher.Prk_Teacher = stats.Fk_Teacher
@@ -438,3 +528,8 @@ ORDER BY
     teacher.Last_Name,
     teacher.First_Name,
     teacher.Second_Name;
+
+SELECT
+    @subject_match_method AS Subject_Match_Method,
+    @activity_match_level AS Activity_Match_Level,
+    @activity_match_code AS Activity_Match_Code;

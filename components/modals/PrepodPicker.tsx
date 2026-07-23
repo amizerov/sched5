@@ -1,7 +1,14 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { getTeachers1, getTeachers2, getTeachers3, TeacherDisplay } from '@/lib/teachers';
+import {
+  getTeachers1,
+  getTeachers2,
+  getTeachers3,
+  type TeacherDisplay,
+  type TeacherSearchResolution,
+  type TeacherSubjectSuggestion,
+} from '@/lib/teachers';
 import {
   oneCFooterClassName,
   oneCHeaderClassName,
@@ -45,6 +52,9 @@ interface SectionState {
   loading: boolean
   loaded: boolean
   open: boolean
+  resolution?: TeacherSearchResolution | null
+  suggestions?: TeacherSubjectSuggestion[]
+  error?: string | null
 }
 
 function SortIcon({ active, dir }: { active: boolean; dir: SortDir }) {
@@ -208,7 +218,12 @@ function SectionBlock({
           {state.loading && (
             <div className="text-xs text-gray-400 px-3 py-3 text-center">Загрузка...</div>
           )}
-          {!state.loading && state.loaded && sorted.length === 0 && (
+          {!state.loading && state.loaded && state.error && (
+            <div className="border-t border-red-200 bg-red-50 px-3 py-3 text-xs text-red-800" role="alert">
+              {state.error}
+            </div>
+          )}
+          {!state.loading && state.loaded && !state.error && sorted.length === 0 && (
             <div className="text-xs text-gray-400 px-3 py-3 text-center">Нет данных</div>
           )}
           {!state.loading && sorted.length > 0 && (
@@ -225,6 +240,71 @@ function SectionBlock({
             </div>
           )}
         </>
+      )}
+    </div>
+  )
+}
+
+function SearchDiagnostics({ state }: { state: SectionState }) {
+  if (!state.loaded || state.loading) return null
+
+  const notices: string[] = []
+  if (state.resolution?.activityMatch === 'compatible') {
+    notices.push(
+      'Для точного типа занятия история не найдена. Показаны преподаватели, которые вели этот предмет как практическое занятие.',
+    )
+  } else if (state.resolution?.activityMatch === 'subject_any') {
+    notices.push(
+      'Для точного и совместимого типа занятия история не найдена. Показаны преподаватели, которые вели этот предмет с другими видами занятий.',
+    )
+  }
+
+  if (
+    state.resolution?.subjectMatchMethod
+    && state.resolution.subjectMatchMethod !== 'subject_new_id'
+  ) {
+    notices.push('Дисциплина сопоставлена по точному нормализованному названию.')
+  }
+
+  const suggestions = state.suggestions ?? []
+  if (notices.length === 0 && suggestions.length === 0) return null
+
+  return (
+    <div className="shrink-0 space-y-2 border-b border-[#d6dbe2] bg-white px-3 py-2">
+      {notices.map((notice) => (
+        <div
+          key={notice}
+          className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900"
+        >
+          {notice}
+        </div>
+      ))}
+
+      {suggestions.length > 0 && (
+        <div className="rounded border border-blue-200 bg-blue-50 px-3 py-2">
+          <div className="text-xs font-semibold text-blue-900">
+            Возможные совпадения — только для проверки, автоматически не выбраны:
+          </div>
+          <div className="mt-1 space-y-1">
+            {suggestions.map((suggestion) => (
+              <div
+                key={`${suggestion.subjectNfirm}:${suggestion.subjectId}`}
+                className="flex items-start justify-between gap-3 text-xs text-blue-900"
+              >
+                <span className="min-w-0">
+                  <span className="font-medium">{suggestion.subjectName}</span>
+                  <span className="ml-1 text-blue-700">
+                    ID {suggestion.subjectId}, NFirm {suggestion.subjectNfirm}
+                  </span>
+                </span>
+                <span className="shrink-0 text-blue-700">
+                  {suggestion.similarityPercent}% · {suggestion.teacherCount} преп.
+                  {suggestion.lastYear ? ` · ${suggestion.lastYear}` : ''}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
       )}
     </div>
   )
@@ -273,8 +353,23 @@ export default function PrepodPicker({
     setS3({ teachers: [], loading: false, loaded: false, open: false })
 
     getTeachers1(facultyId, subjectName, subjectId, classTypeId)
-      .then((data) => setS1({ teachers: data, loading: false, loaded: true, open: true }))
-      .catch(() => setS1({ teachers: [], loading: false, loaded: true, open: true }))
+      .then((data) => setS1({
+        teachers: data.teachers,
+        resolution: data.resolution,
+        suggestions: data.suggestions,
+        error: data.error,
+        loading: false,
+        loaded: true,
+        open: true,
+      }))
+      .catch((error) => setS1({
+        teachers: [],
+        suggestions: [],
+        error: error instanceof Error ? error.message : 'Ошибка загрузки преподавателей',
+        loading: false,
+        loaded: true,
+        open: true,
+      }))
   }, [isOpen, facultyId, subjectName, subjectId, classTypeId])
 
   // Escape
@@ -290,8 +385,23 @@ export default function PrepodPicker({
       if (!s2.open && !s2.loaded) {
         setS2((prev) => ({ ...prev, open: true, loading: true }))
         getTeachers2(facultyId, subjectName, subjectId, classTypeId)
-          .then((data) => setS2({ teachers: data, loading: false, loaded: true, open: true }))
-          .catch(() => setS2({ teachers: [], loading: false, loaded: true, open: true }))
+          .then((data) => setS2({
+            teachers: data.teachers,
+            resolution: data.resolution,
+            suggestions: data.suggestions,
+            error: data.error,
+            loading: false,
+            loaded: true,
+            open: true,
+          }))
+          .catch((error) => setS2({
+            teachers: [],
+            suggestions: [],
+            error: error instanceof Error ? error.message : 'Ошибка загрузки преподавателей',
+            loading: false,
+            loaded: true,
+            open: true,
+          }))
       } else {
         setS2((prev) => ({ ...prev, open: !prev.open }))
       }
@@ -299,8 +409,23 @@ export default function PrepodPicker({
       if (!s3.open && !s3.loaded) {
         setS3((prev) => ({ ...prev, open: true, loading: true }))
         getTeachers3(facultyId, subjectName, subjectId, classTypeId)
-          .then((data) => setS3({ teachers: data, loading: false, loaded: true, open: true }))
-          .catch(() => setS3({ teachers: [], loading: false, loaded: true, open: true }))
+          .then((data) => setS3({
+            teachers: data.teachers,
+            resolution: data.resolution,
+            suggestions: data.suggestions,
+            error: data.error,
+            loading: false,
+            loaded: true,
+            open: true,
+          }))
+          .catch((error) => setS3({
+            teachers: [],
+            suggestions: [],
+            error: error instanceof Error ? error.message : 'Ошибка загрузки преподавателей',
+            loading: false,
+            loaded: true,
+            open: true,
+          }))
       } else {
         setS3((prev) => ({ ...prev, open: !prev.open }))
       }
@@ -352,6 +477,7 @@ export default function PrepodPicker({
         </div>
 
         {/* Заголовки колонок с сортировкой */}
+        <SearchDiagnostics state={s1} />
         <SortHeader col={sortCol} dir={sortDir} onSort={handleSort} />
 
         {/* Секции */}

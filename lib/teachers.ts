@@ -7,16 +7,37 @@ import { getDbPool, sql } from '@/lib/db'
 type TeacherScope = 1 | 2 | 3
 
 let fetchTeachersForDisciplineSqlPromise: Promise<string> | null = null
+let findSimilarTeacherSubjectsSqlPromise: Promise<string> | null = null
+
+function getApplicationQuery(sqlFile: string, fileName: string): string {
+  const queryMarker = '-- APP_QUERY_BEGIN'
+  const markerIndex = sqlFile.indexOf(queryMarker)
+  if (markerIndex < 0) {
+    throw new Error(`В ${fileName} отсутствует маркер ${queryMarker}`)
+  }
+  return sqlFile.slice(markerIndex + queryMarker.length).trim()
+}
 
 function getFetchTeachersForDisciplineSql(): Promise<string> {
   if (!fetchTeachersForDisciplineSqlPromise) {
     fetchTeachersForDisciplineSqlPromise = readFile(
       path.join(process.cwd(), 'sql', 'fetch_teachers_for_discipline.sql'),
       'utf8',
-    )
+    ).then((sqlFile) => getApplicationQuery(sqlFile, 'fetch_teachers_for_discipline.sql'))
   }
 
   return fetchTeachersForDisciplineSqlPromise
+}
+
+function getFindSimilarTeacherSubjectsSql(): Promise<string> {
+  if (!findSimilarTeacherSubjectsSqlPromise) {
+    findSimilarTeacherSubjectsSqlPromise = readFile(
+      path.join(process.cwd(), 'sql', 'find_similar_teacher_subjects.sql'),
+      'utf8',
+    ).then((sqlFile) => getApplicationQuery(sqlFile, 'find_similar_teacher_subjects.sql'))
+  }
+
+  return findSimilarTeacherSubjectsSqlPromise
 }
 
 export interface Teacher {
@@ -58,12 +79,110 @@ export interface TeacherDisplay {
   lastSubjectFacultyName: string | null
 }
 
+export type TeacherActivityMatch = 'exact' | 'compatible' | 'subject_any'
+
+export interface TeacherSearchResolution {
+  subjectMatchMethod: string | null
+  activityMatch: TeacherActivityMatch
+}
+
+export interface TeacherSubjectSuggestion {
+  subjectId: number
+  subjectNfirm: number
+  subjectName: string
+  similarityPercent: number
+  matchingTokenCount: number
+  teacherCount: number
+  lastYear: number | null
+}
+
+export interface TeacherSearchResult {
+  teachers: TeacherDisplay[]
+  resolution: TeacherSearchResolution | null
+  suggestions: TeacherSubjectSuggestion[]
+  error: string | null
+}
+
+interface TeacherResolutionRow {
+  Subject_Match_Method?: string | null
+  Activity_Match_Code?: string | null
+}
+
+interface TeacherSubjectSuggestionRow {
+  subject_id: number
+  subject_nfirm: number
+  subject_name: string
+  similarity_percent: number
+  matching_token_count: number
+  teacher_count: number
+  last_year: number | null
+}
+
+function asActivityMatch(value: unknown): TeacherActivityMatch {
+  if (value === 'compatible' || value === 'subject_any') return value
+  return 'exact'
+}
+
+function getDatabaseErrorNumber(error: unknown): number | null {
+  if (!error || typeof error !== 'object') return null
+  const value = 'number' in error ? Number(error.number) : Number.NaN
+  return Number.isInteger(value) ? value : null
+}
+
+function getDatabaseErrorMessage(error: unknown): string {
+  if (error instanceof Error && error.message.trim()) return error.message.trim()
+  return 'Неизвестная ошибка базы данных'
+}
+
+function getTeacherSearchErrorMessage(errorNumber: number | null, error: unknown): string {
+  if (errorNumber === 50005) {
+    return 'Дисциплина с переданным ID не найдена в NewStud.'
+  }
+  if (errorNumber === 50006) {
+    return 'ID дисциплины неоднозначен: для точного поиска требуется NFirm дисциплины.'
+  }
+  if (errorNumber === 50007) {
+    return 'Точное соответствие дисциплины в исторической базе нагрузки не найдено.'
+  }
+  if (errorNumber === 50008) {
+    return 'Название дисциплины соответствует нескольким предметам в исторической базе.'
+  }
+  if (errorNumber === 50010) {
+    return 'ID дисциплины связан с несколькими предметами в исторической базе. Требуется проверить Subject_New.'
+  }
+  return `Ошибка загрузки преподавателей: ${getDatabaseErrorMessage(error)}`
+}
+
+async function findSimilarTeacherSubjects(
+  facultyId: number,
+  subjectName: string,
+): Promise<TeacherSubjectSuggestion[]> {
+  const pool = await getDbPool()
+  const query = await getFindSimilarTeacherSubjectsSql()
+  const result = await pool
+    .request()
+    .input('subject_name', sql.NVarChar(200), subjectName)
+    .input('faculty_nfirm', sql.Int, facultyId)
+    .input('suggestion_limit', sql.Int, 8)
+    .query(query)
+
+  return (result.recordset as TeacherSubjectSuggestionRow[]).map((row) => ({
+    subjectId: Number(row.subject_id),
+    subjectNfirm: Number(row.subject_nfirm),
+    subjectName: String(row.subject_name ?? '').trim(),
+    similarityPercent: Number(row.similarity_percent) || 0,
+    matchingTokenCount: Number(row.matching_token_count) || 0,
+    teacherCount: Number(row.teacher_count) || 0,
+    lastYear: Number(row.last_year) > 0 ? Number(row.last_year) : null,
+  }))
+}
+
 export async function getTeachers1(
   facultyId: number,
   subjectName: string,
   subjectId?: number | null,
   classTypeId?: number | null,
-): Promise<TeacherDisplay[]> {
+): Promise<TeacherSearchResult> {
   return fetchTeachersForDiscipline(1, facultyId, subjectName, subjectId, classTypeId)
 }
 
@@ -72,7 +191,7 @@ export async function getTeachers2(
   subjectName: string,
   subjectId?: number | null,
   classTypeId?: number | null,
-): Promise<TeacherDisplay[]> {
+): Promise<TeacherSearchResult> {
   return fetchTeachersForDiscipline(2, facultyId, subjectName, subjectId, classTypeId)
 }
 
@@ -81,7 +200,7 @@ export async function getTeachers3(
   subjectName: string,
   subjectId?: number | null,
   classTypeId?: number | null,
-): Promise<TeacherDisplay[]> {
+): Promise<TeacherSearchResult> {
   return fetchTeachersForDiscipline(3, facultyId, subjectName, subjectId, classTypeId)
 }
 
@@ -91,7 +210,7 @@ async function fetchTeachersForDiscipline(
   subjectName: string,
   subjectId?: number | null,
   classTypeId?: number | null,
-): Promise<TeacherDisplay[]> {
+): Promise<TeacherSearchResult> {
   try {
     const pool = await getDbPool()
     const query = await getFetchTeachersForDisciplineSql()
@@ -125,7 +244,8 @@ async function fetchTeachersForDiscipline(
       .input('teacher_scope', sql.TinyInt, scope)
       .query(query)
 
-    const teachers: TeacherDisplay[] = result.recordset.map((teacher: Teacher) => {
+    const recordsets = Object.values(result.recordsets)
+    const teachers: TeacherDisplay[] = (result.recordset as Teacher[]).map((teacher: Teacher) => {
       const lastName = teacher.Last_Name?.trim() ?? ''
       const firstName = teacher.First_Name?.trim() ?? ''
       const secondName = teacher.Second_Name?.trim() ?? ''
@@ -185,9 +305,41 @@ async function fetchTeachersForDiscipline(
       }
     })
 
-    return teachers.sort((a, b) => a.initials.localeCompare(b.initials, 'ru'))
+    const resolutionRow = (recordsets[1]?.[0] ?? null) as TeacherResolutionRow | null
+    const fallbackResolutionRow = (recordsets[0]?.[0] ?? null) as TeacherResolutionRow | null
+    const rawResolution = resolutionRow ?? fallbackResolutionRow
+    const resolution: TeacherSearchResolution = {
+      subjectMatchMethod:
+        typeof rawResolution?.Subject_Match_Method === 'string'
+          ? rawResolution.Subject_Match_Method
+          : null,
+      activityMatch: asActivityMatch(rawResolution?.Activity_Match_Code),
+    }
+
+    return {
+      teachers: teachers.sort((a, b) => a.initials.localeCompare(b.initials, 'ru')),
+      resolution,
+      suggestions: [],
+      error: null,
+    }
   } catch (error) {
     console.error('Ошибка получения списка преподавателей:', error)
-    return []
+    const errorNumber = getDatabaseErrorNumber(error)
+    let suggestions: TeacherSubjectSuggestion[] = []
+
+    if (errorNumber === 50005 || errorNumber === 50007 || errorNumber === 50008) {
+      try {
+        suggestions = await findSimilarTeacherSubjects(facultyId, subjectName)
+      } catch (suggestionError) {
+        console.error('Ошибка диагностического поиска похожих дисциплин:', suggestionError)
+      }
+    }
+
+    return {
+      teachers: [],
+      resolution: null,
+      suggestions,
+      error: getTeacherSearchErrorMessage(errorNumber, error),
+    }
   }
 }
