@@ -63,8 +63,9 @@ function subPlanSummary(cluster: PlanFlowCluster): { label: string; title: strin
     subPlans.set(load.subPlanId, load.subPlanName.trim() || `ID ${load.subPlanId}`)
   }
   const names = Array.from(subPlans.values()).sort((left, right) => left.localeCompare(right, 'ru'))
+  const subPlanId = subPlans.keys().next().value
   return {
-    label: names.length === 1 ? `Подплан(${11}): ${names[0]}` : `Подпланы: ${names.length}`,
+    label: names.length === 1 ? `Подплан(${subPlanId}): ${names[0]}` : `Подпланы: ${names.length}`,
     title: names.join('\n')
   }
 }
