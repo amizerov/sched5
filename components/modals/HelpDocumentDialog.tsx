@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { CircleHelp, X } from 'lucide-react'
+import { CircleHelp, ExternalLink, X } from 'lucide-react'
 
 import HelpHtmlFrame from '@/components/modals/HelpHtmlFrame'
 import { ResizeHandles, useWindowChrome } from '@/components/modals/windowChrome'
@@ -14,6 +14,7 @@ type HelpDocumentDialogProps = {
   summary: string
   slug: string
   frameTitle: string
+  standaloneHref?: string
 }
 
 export default function HelpDocumentDialog({
@@ -22,7 +23,8 @@ export default function HelpDocumentDialog({
   title,
   summary,
   slug,
-  frameTitle
+  frameTitle,
+  standaloneHref
 }: HelpDocumentDialogProps) {
   const closeButtonRef = useRef<HTMLButtonElement>(null)
   const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
@@ -96,13 +98,26 @@ export default function HelpDocumentDialog({
           <span className="text-xs text-[#64748b]">
             Esc — закрыть · перетаскивание — за заголовок · размер — за границы окна
           </span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="h-9 rounded-md bg-[#3b7fb3] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
-          >
-            Закрыть
-          </button>
+          <div className="flex items-center gap-2">
+            {standaloneHref ? (
+              <a
+                href={standaloneHref}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-9 items-center gap-2 rounded-md border border-[#9db8ce] bg-white px-4 text-sm font-semibold text-[#2f6f9f] transition-colors hover:bg-[#eef7fd] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
+              >
+                <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                Открыть отдельной страницей
+              </a>
+            ) : null}
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-9 rounded-md bg-[#3b7fb3] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
+            >
+              Закрыть
+            </button>
+          </div>
         </footer>
         <ResizeHandles onResizeMouseDown={handleResizeMouseDown} />
       </div>

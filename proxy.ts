@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { verifySession, SESSION_COOKIE_NAME } from '@/lib/auth/session'
 
-const publicRoutes = ['/login', '/forgot-password', '/reset-password']
+const publicRoutes = ['/login', '/forgot-password', '/reset-password', '/help/roadmap']
 const publicRoutePrefixes = ['/docs']
 
 const redirectIfAuthedRoutes = ['/login', '/forgot-password']

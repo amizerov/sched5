@@ -178,6 +178,7 @@ export default function HomeClient({ faculties, user }: HomeClientProps) {
         summary="Сопоставление с 1С АСР, недостающие функции, модель правил, алгоритм и проект шахматки"
         slug="home-roadmap"
         frameTitle="Проект развития sched5 по материалам 1С АСР"
+        standaloneHref="/help/roadmap"
       />
     </>
   )
