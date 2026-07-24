@@ -1,14 +1,17 @@
 'use client'
 
+import type { ScheduleBoardView } from '../types'
 import FullscreenButton from './FullscreenButton'
 
 type Props = {
   presentation: boolean
   timetableName: string
+  view: ScheduleBoardView
   week: number | null
   loading: boolean
   unassignedCount: number
   unassignedVisible: boolean
+  onViewChange: (value: ScheduleBoardView) => void
   onWeekChange: (value: number | null) => void
   onToggleUnassigned: () => void
 }
@@ -16,10 +19,12 @@ type Props = {
 export default function ScheduleBoardToolbar({
   presentation,
   timetableName,
+  view,
   week,
   loading,
   unassignedCount,
   unassignedVisible,
+  onViewChange,
   onWeekChange,
   onToggleUnassigned
 }: Props) {
@@ -51,8 +56,15 @@ export default function ScheduleBoardToolbar({
 
       <label className="flex items-center gap-1.5 font-medium text-[#334155]">
         Вид
-        <select value="audiences" disabled className="h-9 rounded-md border border-[#cbd5e1] bg-[#f8fafc] px-2 text-sm text-[#334155]">
+        <select
+          value={view}
+          disabled={loading}
+          onChange={(event) => onViewChange(event.target.value as ScheduleBoardView)}
+          className="h-9 rounded-md border border-[#cbd5e1] bg-white px-2 text-sm text-[#334155]"
+        >
           <option value="audiences">По составам</option>
+          <option value="rooms">По аудиториям</option>
+          <option value="teachers">По преподавателям</option>
         </select>
       </label>
 

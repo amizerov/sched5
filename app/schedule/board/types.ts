@@ -17,21 +17,31 @@ export type ScheduleBoardAudience = {
   studentCount: number
 }
 
+export type ScheduleBoardTeacher = {
+  id: number
+  name: string
+}
+
+export type ScheduleBoardView = 'audiences' | 'rooms' | 'teachers'
+
 export type ScheduleBoardEvent = {
   scheduleId: number
   seriesId: number
   subjectName: string
   lessonType: string
   teacherName: string | null
+  teachers: ScheduleBoardTeacher[]
   dayOfWeek: number
   pairNumber: number
   startTime: string
   endTime: string
+  roomId: number | null
   roomName: string | null
   startWeek: number | null
   endWeek: number | null
   skipWeeks: number
   audienceId: number
+  audiences: ScheduleBoardAudience[]
   occurrenceCount: number
   firstLessonDate: string | null
   lastLessonDate: string | null

@@ -3,6 +3,7 @@ import path from 'path'
 import { NextResponse } from 'next/server'
 
 const ASSETS: Record<string, { name: string; type: string }> = {
+  'help-page-layout.css': { name: 'help-page-layout.css', type: 'text/css; charset=utf-8' },
   'help-sql.css': { name: 'help-sql.css', type: 'text/css; charset=utf-8' },
   'help-sql.js': { name: 'help-sql.js', type: 'text/javascript; charset=utf-8' }
 }

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Шахматка расписания — справка</title><link rel="stylesheet" href="/api/help-assets/help-sql.css"><link rel="stylesheet" href="/api/help-assets/help-page-layout.css"><script defer src="/api/help-assets/help-sql.js"></script>
+<style>:root{--n:#0b2b50;--b:#2f6f9f;--m:#64748b;--l:#dbe4ee;--bg:#f8fafc;--note:#eef7fd}*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:#334155;font:14px/1.62 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial}main{max-width:1220px;margin:auto;padding:24px}h1,h2,h3{color:var(--n);line-height:1.25}h1{margin:0;font-size:27px}h2{margin:0 0 14px;font-size:20px}h3{font-size:16px}a{color:var(--b)}nav,.card,.lead{margin-top:18px;border:1px solid var(--l);border-radius:10px;background:#fff;padding:20px;box-shadow:0 1px 3px #0f172a12}.lead{background:var(--note);border-color:#bfd8eb}nav a{display:inline-block;margin:4px 17px 4px 0;font-weight:650}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:12px}.box{border:1px solid #bfd8eb;border-radius:8px;background:#fff;padding:13px}table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid var(--l);padding:9px;text-align:left;vertical-align:top}th{color:var(--n);background:#f8fafc}pre{overflow:auto;border-radius:8px;background:#0f172a;color:#e2e8f0;padding:16px;font:12px/1.55 Consolas,monospace}code{font-family:Consolas,monospace}.warning{border-left:4px solid #e7a400;background:#fff8df;padding:12px 14px}.ok{border-left:4px solid #22a06b;background:#effbf5;padding:12px 14px}@media(max-width:700px){main{padding:14px}}</style></head>
+<body><div class="help-layout">
+<aside class="help-sidebar" aria-label="Разделы">
+  <div class="help-sidebar__kicker">АИС Расписание</div>
+  <div class="help-sidebar__title">Шахматка расписания</div>
+  <nav>
+    <a href="#context">Рабочий контекст</a>
+    <a href="#views">Разрезы</a>
+    <a href="#conflicts">Конфликты</a>
+    <a href="#controls">Управление</a>
+    <a href="#sql">SQL</a>
+    <a href="#technical">Технический поток</a>
+  </nav>
+</aside>
+<main class="help-content">
+<h1>Шахматка фактического расписания</h1>
+<p class="lead">Шахматка показывает сохранённые занятия <code>Schedule</code> только назначенного рабочего расписания факультета. Год и семестр являются свойствами этого расписания и не переключаются внутри шахматки. Одни и те же фактические занятия можно рассматривать в трёх разрезах: по составам слушателей, аудиториям и преподавателям.</p>
+<nav><strong>Разделы:</strong><br><a href="#context">Рабочий контекст</a><a href="#views">Разрезы</a><a href="#conflicts">Конфликты</a><a href="#controls">Управление</a><a href="#sql">SQL</a><a href="#technical">Технический поток</a></nav>
+
+<section id="context" class="card"><h2>Рабочий контекст</h2><div class="grid">
+  <div class="box"><b>Расписание</b><br>Сервер выбирает только переданный <code>Timetable</code> выбранного факультета с <code>is_working=1</code>.</div>
+  <div class="box"><b>Название в шапке</b><br>Название рабочего расписания является ссылкой на реестр, где можно переключить рабочий контейнер.</div>
+  <div class="box"><b>Фактические данные</b><br>Источник карточек — конкретные <code>Schedule</code>, а не шаблонные слоты <code>SeriesSlot</code>.</div>
+  <div class="box"><b>Неделя</b><br>«Все регулярные» объединяет повторяющиеся занятия серии. Номер недели ограничивает выборку реальными датами этой недели.</div>
+</div></section>
+
+<section id="views" class="card"><h2>Разрезы шахматки</h2><table><tr><th>Вид</th><th>Колонки</th><th>Что показывает карточка</th></tr>
+  <tr><td><strong>По составам</strong></td><td>Канонические составы <code>Audience</code> и их численность.</td><td>Дисциплина, тип, аудитория и все преподаватели занятия.</td></tr>
+  <tr><td><strong>По аудиториям</strong></td><td>Сохранённые <code>room_id</code>; при его отсутствии — фактическое <code>room_name</code>. Неуказанные аудитории вынесены отдельно.</td><td>Дисциплина, тип, участвующие составы и преподаватели.</td></tr>
+  <tr><td><strong>По преподавателям</strong></td><td>Все преподаватели из <code>x_Schedule_Prepod</code>; главный <code>Schedule.prepod_id</code> используется, если связей нет.</td><td>Дисциплина, тип, составы и аудитория.</td></tr>
+</table><p class="ok">Одно занятие может одновременно появляться в нескольких колонках: например, у двух составов или у двух преподавателей. Это разные проекции одной записи, а не дубли занятий в базе.</p></section>
+
+<section id="conflicts" class="card"><h2>Как подсвечиваются конфликты</h2><p>Если в одной ячейке одного реального ресурса находится больше одного занятия, ячейка и карточки получают красную подсветку:</p><ul><li>в разрезе составов — одновременные занятия одного состава;</li><li>в разрезе аудиторий — одновременное использование одной аудитории;</li><li>в разрезе преподавателей — одновременные занятия одного преподавателя.</li></ul><p class="warning">Колонки «Аудитория не указана» и «Преподаватель не указан» не считаются единым ресурсом и поэтому сами по себе не создают конфликт. Подсветка шахматки является быстрым индикатором; сохранение и редактирование используют полный серверный валидатор.</p></section>
+
+<section id="controls" class="card"><h2>Управление</h2><table><tr><th>Элемент</th><th>Действие</th></tr>
+  <tr><td>Неделя</td><td>Показывает регулярную сводку или конкретную календарную неделю.</td></tr>
+  <tr><td>Вид</td><td>Перестраивает только представление на клиенте; повторного SQL-запроса и изменения базы нет.</td></tr>
+  <tr><td>Нераспределённые</td><td>Открывает панель непокрытых и частично покрытых плановых нагрузок текущего контекста.</td></tr>
+  <tr><td>Карточка занятия</td><td>Переходит в редактор серии, кроме режима полноэкранной презентации.</td></tr>
+  <tr><td>На весь экран</td><td>Открывает презентационный режим без боковой панели.</td></tr>
+</table></section>
+
+<section id="sql" class="card"><h2>SQL-запрос</h2><p>Полный исполняемый файл: <code>sql/fetch_schedule_board.sql</code>. Его входные параметры для проверки в SSMS:</p><pre>DECLARE @faculty_id int = 5;
+DECLARE @timetable_id int = 2204;
+DECLARE @academic_year nvarchar(20) = N'2025-2026';
+DECLARE @semester int = 1;
+DECLARE @week int = NULL; -- NULL = все регулярные занятия
+
+SELECT t.id, t.academic_year, t.period_name
+FROM msu_sched.dbo.Timetable AS t
+INNER JOIN msu_sched.dbo.Facultet AS f ON f.id = t.facultet_id
+WHERE t.id = @timetable_id
+  AND f.NFirm = @faculty_id
+  AND t.is_working = 1;</pre>
+<p>Основная выборка связывает <code>Series → Schedule → x_Schedule_Audience → Audience</code>, подключает <code>Room</code>, а преподавателей получает из <code>x_Schedule_Prepod → Prepod</code> с резервом на главного преподавателя занятия.</p></section>
+
+<section id="technical" class="card"><h2>Технический поток</h2><ol>
+  <li><code>ScheduleBoard</code> получает факультет из сессии и рабочий <code>Timetable</code> из реестра.</li>
+  <li><code>loadScheduleBoard</code> параллельно загружает фактические занятия и панель нераспределённых нагрузок.</li>
+  <li>Сервер объединяет повторения одного занятия и собирает массивы всех его составов и преподавателей.</li>
+  <li><code>buildScheduleBoardColumns</code> строит колонки выбранного разреза, а <code>eventColumnKeys</code> проецирует занятие во все относящиеся к нему колонки.</li>
+  <li>Переключение разреза переиндексирует уже загруженные данные через <code>useMemo</code> и не обращается к базе повторно.</li>
+</ol></section>
+</main></div></body></html>

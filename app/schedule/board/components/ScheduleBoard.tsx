@@ -6,9 +6,11 @@ import { ErrorCloud } from '@/components/InfoCloud'
 import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import { listTimetablesByFaculty, type TimetableRow } from '@/app/schedule/timetable/actions'
 import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
+import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
 import { loadScheduleBoard } from '../actions'
-import type { ScheduleBoardData } from '../types'
+import type { ScheduleBoardData, ScheduleBoardView } from '../types'
 import ScheduleBoardGrid from './ScheduleBoardGrid'
+import ScheduleBoardHelpDialog from './ScheduleBoardHelpDialog'
 import ScheduleBoardToolbar from './ScheduleBoardToolbar'
 import ScheduleBoardUnassignedPanel from './ScheduleBoardUnassignedPanel'
 
@@ -34,8 +36,10 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
   const [workingTimetable, setWorkingTimetable] = useState<TimetableRow | null>(null)
   const [data, setData] = useState<ScheduleBoardData>(EMPTY_DATA)
   const [week, setWeek] = useState<number | null>(null)
+  const [view, setView] = useState<ScheduleBoardView>('audiences')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [isHelpOpen, setIsHelpOpen] = useState(false)
   const [unassignedVisible, setUnassignedVisible] = useState(!presentation)
 
   const refresh = useCallback(async (
@@ -74,6 +78,12 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
     seriesContext.kurs,
     seriesContext.timetableId
   ])
+
+  useEffect(() => {
+    const openHelp = () => setIsHelpOpen(true)
+    window.addEventListener(OPEN_PAGE_HELP_EVENT, openHelp)
+    return () => window.removeEventListener(OPEN_PAGE_HELP_EVENT, openHelp)
+  }, [])
 
   useEffect(() => {
     if (!isSeriesContextHydrated) return
@@ -187,10 +197,12 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
       <ScheduleBoardToolbar
         presentation={presentation}
         timetableName={workingTimetable?.name ?? ''}
+        view={view}
         week={week}
         loading={loading}
         unassignedCount={data.unassignedItems.length}
         unassignedVisible={unassignedVisible}
+        onViewChange={setView}
         onWeekChange={changeWeek}
         onToggleUnassigned={() => setUnassignedVisible((visible) => !visible)}
       />
@@ -215,7 +227,13 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
             </div>
           </div>
         ) : (
-          <ScheduleBoardGrid audiences={data.audiences} events={data.events} timeSlots={data.timeSlots} presentation={presentation} />
+          <ScheduleBoardGrid
+            audiences={data.audiences}
+            events={data.events}
+            timeSlots={data.timeSlots}
+            view={view}
+            presentation={presentation}
+          />
         )}
       </div>
 
@@ -224,6 +242,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
           <div className="rounded-lg border border-[#d7e0e9] bg-white px-5 py-3 text-sm font-medium text-[#334155] shadow-lg">Загрузка шахматки…</div>
         </div>
       ) : null}
+      <ScheduleBoardHelpDialog open={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
     </section>
   )
 }

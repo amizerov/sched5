@@ -1,0 +1,124 @@
+:root {
+  --help-layout-navy: #0b2b50;
+  --help-layout-blue: #2f6f9f;
+  --help-layout-line: #dbe4ee;
+  --help-layout-note: #eef7fd;
+}
+
+.help-layout {
+  display: grid;
+  grid-template-columns: 270px minmax(0, 1fr);
+  min-height: 100vh;
+}
+
+.help-layout > .help-sidebar {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
+  border-right: 1px solid var(--help-layout-line);
+  background: #fffdf5;
+  padding: 22px 18px 32px;
+}
+
+.help-sidebar__kicker {
+  color: #a06c00;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+}
+
+.help-sidebar__title {
+  margin: 5px 0 15px;
+  color: var(--help-layout-navy);
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.help-layout > .help-sidebar nav {
+  position: static;
+  z-index: auto;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+  box-shadow: none;
+}
+
+.help-layout > .help-sidebar nav a {
+  display: block;
+  margin: 0;
+  border: 0;
+  border-left: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  padding: 6px 9px;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 650;
+  text-decoration: none;
+  transition: .15s ease;
+}
+
+.help-layout > .help-sidebar nav a:hover,
+.help-layout > .help-sidebar nav a:focus-visible {
+  border-left-color: #3b82b6;
+  background: var(--help-layout-note);
+  color: var(--help-layout-navy);
+  outline: none;
+}
+
+.help-layout > .help-content {
+  width: min(1220px, calc(100% - 40px));
+  max-width: none;
+  margin: 24px auto 64px;
+  padding: 0;
+}
+
+/* Старое горизонтальное оглавление скрывается после перехода на боковое меню. */
+.help-layout > .help-content > nav {
+  display: none;
+}
+
+@media (max-width: 860px) {
+  .help-layout {
+    display: block;
+  }
+
+  .help-layout > .help-sidebar {
+    position: static;
+    width: 100%;
+    height: auto;
+    overflow: visible;
+    border-right: 0;
+    border-bottom: 1px solid var(--help-layout-line);
+    padding: 14px;
+  }
+
+  .help-layout > .help-sidebar nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .help-layout > .help-sidebar nav a {
+    display: inline-block;
+    border: 1px solid var(--help-layout-line);
+    border-radius: 999px;
+    background: #fff;
+    padding: 5px 10px;
+  }
+
+  .help-layout > .help-sidebar nav a:hover,
+  .help-layout > .help-sidebar nav a:focus-visible {
+    border-color: #9dbbd2;
+  }
+
+  .help-layout > .help-content {
+    width: calc(100% - 24px);
+    margin: 12px auto 36px;
+  }
+}

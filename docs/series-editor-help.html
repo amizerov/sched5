@@ -5,12 +5,30 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Редактор серии занятий — подробная справка</title>
   <link rel="stylesheet" href="/api/help-assets/help-sql.css">
+  <link rel="stylesheet" href="/api/help-assets/help-page-layout.css">
   <script defer src="/api/help-assets/help-sql.js"></script>
   <style>
     :root{--n:#0b2b50;--b:#2f6f9f;--l:#dbe4ee;--bg:#f8fafc;--note:#eef7fd;--warn:#fff8df;--ok:#edf9f1}*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:#334155;font:14px/1.62 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}main{max-width:1220px;margin:auto;padding:24px}h1,h2,h3{color:var(--n);line-height:1.25}h1{margin:0;font-size:27px}h2{margin:0 0 14px;font-size:20px}h3{margin:20px 0 8px;font-size:16px}a{color:var(--b)}nav,.card,.lead{margin-top:18px;border:1px solid var(--l);border-radius:10px;background:#fff;padding:20px;box-shadow:0 1px 3px #0f172a12}.lead{background:var(--note);border-color:#bfd8eb}nav{position:sticky;top:0;z-index:3}nav a{display:inline-block;margin:4px 17px 4px 0;font-weight:650}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:12px}.box{border:1px solid #bfd8eb;border-radius:8px;background:#fff;padding:13px}.formula{margin:10px 0;border-left:4px solid #3b7fb3;background:#f3f8fc;padding:12px 15px;font:14px/1.65 Consolas,monospace;color:#0b2b50}.warning{border-left:4px solid #e7a400;background:var(--warn);padding:12px 15px}.ok{border-left:4px solid #2d9b59;background:var(--ok);padding:12px 15px}table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid var(--l);padding:9px;text-align:left;vertical-align:top}th{color:var(--n);background:#f8fafc}.flow,.schema{display:flex;align-items:stretch;gap:8px;overflow:auto;padding:8px 0}.node{min-width:175px;border:1px solid #9dbbd2;border-radius:8px;background:#f8fbff;padding:10px}.node strong{display:block;color:var(--n);margin-bottom:5px}.arrow{display:flex;align-items:center;color:var(--b);font-size:19px;font-weight:bold;white-space:nowrap}code{font-family:Consolas,monospace}.small{font-size:12px;color:#64748b}@media(max-width:760px){main{padding:14px}nav{position:static}.flow,.schema{flex-direction:column}.arrow{transform:rotate(90deg);align-self:center}}
   </style>
 </head>
-<body><main>
+<body><div class="help-layout">
+<aside class="help-sidebar" aria-label="Разделы">
+  <div class="help-sidebar__kicker">АИС Расписание</div>
+  <div class="help-sidebar__title">Редактор серии</div>
+  <nav>
+    <a href="#context">Контекст</a>
+    <a href="#controls">Поля и управление</a>
+    <a href="#weeks">Недели</a>
+    <a href="#generation">Генерация занятий</a>
+    <a href="#audiences">Аудитории</a>
+    <a href="#save">Сохранение</a>
+    <a href="#manual">Ручные изменения</a>
+    <a href="#sql">SQL-запросы</a>
+    <a href="#diagram">Диаграмма</a>
+    <a href="#files">Маршруты и файлы</a>
+  </nav>
+</aside>
+<main class="help-content">
   <h1>Создание и редактирование серии занятий</h1>
   <p class="lead">Экран внутри назначенного рабочего расписания превращает выбранную плановую нагрузку в <strong>шаблон серии</strong> и набор конкретных занятий. Серия хранит общие параметры и недельные слоты, а каждая запись <code>Schedule</code> является самостоятельным занятием. Это различие важно: после создания преподаватель, аудитория, состав и время отдельного занятия могут быть изменены вручную.</p>
 
@@ -208,4 +226,4 @@ GROUP BY scheduleRow.series_id;</pre>
   <section id="files" class="card"><h2>10. Маршруты и исходные файлы</h2><table><tr><th>Назначение</th><th>Маршрут или файл</th></tr><tr><td>Создание серии</td><td><code>/schedule/series/new</code></td></tr><tr><td>Редактирование серии</td><td><code>/schedule/series/[id]</code></td></tr><tr><td>Исходный экран плановых нагрузок</td><td><code>/schedule/timetable/[id]/flows</code></td></tr><tr><td>Клиентская логика, сетка и формулы</td><td><code>app/schedule/series/components/seriesEditor.tsx</code></td></tr><tr><td>Создание Series, SeriesSlot и Schedule</td><td><code>app/schedule/series/new/actions.ts</code></td></tr><tr><td>Безопасное редактирование серии</td><td><code>app/schedule/series/[id]/actions.ts</code></td></tr><tr><td>Расчёт дат семестра</td><td><code>sql/get_term_dates_from_graph.sql</code></td></tr><tr><td>Процедура создания шаблона</td><td><code>sql/create_SaveSeriesTemplate.sql</code></td></tr><tr><td>Связь с нагрузкой</td><td><code>sql/upsert_series_plan_load_link.sql</code></td></tr><tr><td>Модель слотов серии</td><td><code>sql/create_series_template_tables.sql</code></td></tr><tr><td>Флаги ручных изменений</td><td><code>sql/update_schedule_manual_overrides.sql</code></td></tr></table>
     <p class="small">Документ описывает фактическую реализацию экрана на момент сборки. При изменении формул, таблиц или порядка транзакции справку следует обновлять вместе с кодом.</p>
   </section>
-</main></body></html>
+</main></div></body></html>

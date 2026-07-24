@@ -19,7 +19,8 @@ SELECT TOP (1)
 FROM dbo.Timetable AS t
 INNER JOIN dbo.Facultet AS f ON f.id = t.facultet_id
 WHERE t.id = @requested_timetable_id
-  AND f.NFirm = @faculty_id;
+  AND f.NFirm = @faculty_id
+  AND t.is_working = 1;
 
 DECLARE @first_monday DATE = CASE
     WHEN @period_start IS NULL THEN NULL
@@ -80,17 +81,52 @@ AudienceCounts AS (
     FROM AudienceStudents
     GROUP BY audience_id
 ),
+RelevantSchedules AS (
+    SELECT schedule.*
+    FROM dbo.Schedule AS schedule
+    INNER JOIN dbo.Series AS series ON series.id = schedule.series_id
+    WHERE series.timetable_id = @effective_timetable_id
+      AND (
+        @week_start IS NULL
+        OR (schedule.startDt >= @week_start AND schedule.startDt < @week_end)
+      )
+),
+ScheduleTeacherRows AS (
+    SELECT
+        link.schedule_id,
+        prepod.id AS teacher_id,
+        NULLIF(LTRIM(RTRIM(prepod.[Name])), N'') AS teacher_name
+    FROM RelevantSchedules AS schedule
+    INNER JOIN dbo.x_Schedule_Prepod AS link ON link.schedule_id = schedule.id
+    INNER JOIN dbo.Prepod AS prepod ON prepod.id = link.prepod_id
+
+    UNION ALL
+
+    SELECT
+        schedule.id AS schedule_id,
+        prepod.id AS teacher_id,
+        NULLIF(LTRIM(RTRIM(prepod.[Name])), N'') AS teacher_name
+    FROM RelevantSchedules AS schedule
+    INNER JOIN dbo.Prepod AS prepod ON prepod.id = schedule.prepod_id
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM dbo.x_Schedule_Prepod AS link
+        WHERE link.schedule_id = schedule.id
+    )
+),
 FactRows AS (
     SELECT
         sc.id AS schedule_id,
         sc.series_id,
         s.[Name] AS series_name,
         sc.classType_id,
-        NULLIF(LTRIM(RTRIM(p.[Name])), N'') AS teacher_name,
+        teacher.teacher_id,
+        teacher.teacher_name,
         ((DATEDIFF(DAY, CONVERT(DATE, '19000101', 112), CONVERT(DATE, sc.startDt)) % 7 + 7) % 7) AS day_of_week,
         sc.paraNum AS pair_number,
         CONVERT(CHAR(5), sc.startDt, 108) AS start_time,
         CONVERT(CHAR(5), sc.endDt, 108) AS end_time,
+        sc.room_id,
         COALESCE(
             NULLIF(LTRIM(RTRIM(sc.room_name)), N''),
             NULLIF(LTRIM(RTRIM(r.[Number])), N'')
@@ -110,27 +146,27 @@ FactRows AS (
             CONCAT(N'Состав #', a.id)
         ) AS audience_name,
         COALESCE(ac.student_count, 0) AS student_count
-    FROM dbo.Schedule AS sc
+    FROM RelevantSchedules AS sc
     INNER JOIN dbo.Series AS s ON s.id = sc.series_id
     INNER JOIN dbo.x_Schedule_Audience AS xsa ON xsa.schedule_id = sc.id
     INNER JOIN dbo.Audience AS a ON a.id = xsa.audience_id
-    LEFT JOIN dbo.Prepod AS p ON p.id = sc.prepod_id
+    LEFT JOIN ScheduleTeacherRows AS teacher ON teacher.schedule_id = sc.id
     LEFT JOIN dbo.Room AS r ON r.id = sc.room_id
     LEFT JOIN AudienceCounts AS ac ON ac.audience_id = a.id
-    WHERE s.timetable_id = @effective_timetable_id
-      AND COALESCE(a.is_active, 1) = 1
-      AND (@week_start IS NULL OR (sc.startDt >= @week_start AND sc.startDt < @week_end))
+    WHERE COALESCE(a.is_active, 1) = 1
 )
 SELECT
     MIN(schedule_id) AS schedule_id,
     series_id,
     series_name,
     classType_id,
+    teacher_id,
     teacher_name,
     day_of_week,
     pair_number,
     start_time,
     end_time,
+    room_id,
     room_name,
     MIN(week_number) AS start_week,
     MAX(week_number) AS end_week,
@@ -150,11 +186,13 @@ GROUP BY
     series_id,
     series_name,
     classType_id,
+    teacher_id,
     teacher_name,
     day_of_week,
     pair_number,
     start_time,
     end_time,
+    room_id,
     room_name,
     audience_id,
     audience_name,

@@ -8,6 +8,7 @@ const HELP_FILES: Record<string, string> = {
   'timetable-editor': 'timetable-editor-help.html',
   'plan-flows': 'plan-flows-help.html',
   'series-editor': 'series-editor-help.html',
+  'schedule-board': 'schedule-board-help.html',
   'teacher-picker': 'teacher-picker-help.html'
 }
 

@@ -5,12 +5,26 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Список расписаний факультета — справка</title>
   <link rel="stylesheet" href="/api/help-assets/help-sql.css">
+  <link rel="stylesheet" href="/api/help-assets/help-page-layout.css">
   <script defer src="/api/help-assets/help-sql.js"></script>
   <style>
     :root{color-scheme:light;--navy:#0b2b50;--blue:#2f6f9f;--muted:#64748b;--line:#dbe4ee;--bg:#f8fafc;--note:#eef7fd}*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:#334155;font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}main{max-width:1180px;margin:auto;padding:24px}h1,h2,h3{color:var(--navy);line-height:1.25}h1{margin:0;font-size:26px}h2{margin:0 0 14px;font-size:19px}h3{margin:0 0 8px;font-size:15px}a{color:var(--blue)}nav,.card{margin-top:18px;border:1px solid var(--line);border-radius:10px;background:white;padding:20px;box-shadow:0 1px 3px #0f172a12}nav a{display:inline-block;margin:4px 18px 4px 0;font-weight:600}.lead{margin-top:16px;border:1px solid #bfd8eb;border-radius:10px;background:var(--note);padding:18px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}.box{border:1px solid #bfd8eb;border-radius:8px;background:white;padding:12px}.arrow{text-align:center;color:var(--blue);font-size:22px;font-weight:bold}.schema{display:grid;grid-template-columns:minmax(190px,1fr) 42px minmax(190px,1fr) 42px minmax(260px,1.2fr);align-items:center;gap:6px}.db-table{border:2px solid #9dbbd2;border-radius:8px;background:#f8fbff;overflow:hidden}.db-table strong{display:block;background:#e7f2fb;padding:9px 12px;color:var(--navy)}.db-table ul{margin:8px 12px 12px;padding-left:18px}pre{overflow:auto;border-radius:8px;background:#0f172a;color:#e2e8f0;padding:16px;font:12px/1.55 Consolas,monospace}code{font-family:Consolas,monospace}table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid var(--line);padding:9px;text-align:left;vertical-align:top}th{color:var(--navy);background:#f8fafc}.warning{border-left:4px solid #e7a400;background:#fff8df;padding:12px 14px}.ok{border-left:4px solid #22a06b;background:#effbf5;padding:12px 14px}@media(max-width:800px){.schema{grid-template-columns:1fr}.arrow{transform:rotate(90deg)}main{padding:14px}}
   </style>
 </head>
-<body><main>
+<body><div class="help-layout">
+<aside class="help-sidebar" aria-label="Разделы">
+  <div class="help-sidebar__kicker">АИС Расписание</div>
+  <div class="help-sidebar__title">Расписания факультета</div>
+  <nav>
+    <a href="#logic">Логика экрана</a>
+    <a href="#statuses">Рабочее и действующее</a>
+    <a href="#links">Ссылки и переходы</a>
+    <a href="#sql">SQL-запросы</a>
+    <a href="#diagram">Диаграмма таблиц</a>
+    <a href="#technical">Технический поток</a>
+  </nav>
+</aside>
+<main class="help-content">
   <h1>Список расписаний факультета</h1>
   <p class="lead">Это реестр всех расписаний выбранного факультета и единая точка выбора <strong>рабочего расписания</strong>. Рабочее расписание задаёт фактический контекст для редактора, плановых нагрузок, серий и шахматки. Остальные расписания остаются в базе как черновики, действующие или архивные и не участвуют в текущей работе, пока пользователь явно не назначит одно из них рабочим.</p>
 
@@ -126,4 +140,4 @@ WHERE is_working = 1;</pre>
     <li>После успеха обновляется <code>SeriesContext</code>; редакторы и шахматка получают год, семестр и ID из выбранного рабочего <code>Timetable</code>.</li>
     <li>Прямое открытие редактора нерабочего расписания перенаправляет обратно к этому списку.</li>
   </ol></section>
-</main></body></html>
+</main></div></body></html>

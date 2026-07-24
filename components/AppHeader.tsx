@@ -75,6 +75,7 @@ function shouldShowFacultyInHeader(pathname: string): boolean {
 function shouldShowPageHelp(pathname: string): boolean {
   return pathname === '/'
     || pathname === '/schedule/timetable'
+    || pathname === '/schedule/board'
     || /^\/schedule\/timetable\/\d+$/.test(pathname)
     || /^\/schedule\/timetable\/\d+\/flows$/.test(pathname)
     || pathname === '/schedule/series/new'

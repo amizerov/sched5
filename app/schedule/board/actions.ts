@@ -166,7 +166,11 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
   })
 
   const audienceMap = new Map<number, ScheduleBoardAudience>()
-  const events: ScheduleBoardEvent[] = []
+  const eventMap = new Map<string, {
+    event: ScheduleBoardEvent
+    audienceIds: Set<number>
+    teacherIds: Set<number>
+  }>()
 
   for (const row of eventRows as any[]) {
     const scheduleId = positiveInteger(row.schedule_id)
@@ -183,30 +187,94 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
       name: audienceName,
       studentCount: Math.max(0, Number(row.student_count) || 0)
     })
-
-    events.push({
-      scheduleId,
+    const audience = audienceMap.get(audienceId)!
+    const teacherId = positiveInteger(row.teacher_id)
+    const teacherName = String(row.teacher_name ?? '').trim()
+    const roomId = positiveInteger(row.room_id)
+    const roomName = String(row.room_name ?? '').trim() || null
+    const startTime = String(row.start_time ?? '').trim()
+    const endTime = String(row.end_time ?? '').trim()
+    const startWeek = positiveInteger(row.start_week)
+    const endWeek = positiveInteger(row.end_week)
+    const skipWeeks = Math.max(0, Number(row.skip_weeks) || 0)
+    const eventKey = [
       seriesId,
-      subjectName: subjectFromSeriesName(String(row.series_name ?? '').trim(), lessonType),
-      lessonType,
-      teacherName: String(row.teacher_name ?? '').trim() || null,
       dayOfWeek,
       pairNumber,
-      startTime: String(row.start_time ?? '').trim(),
-      endTime: String(row.end_time ?? '').trim(),
-      roomName: String(row.room_name ?? '').trim() || null,
-      startWeek: positiveInteger(row.start_week),
-      endWeek: positiveInteger(row.end_week),
-      skipWeeks: Math.max(0, Number(row.skip_weeks) || 0),
-      audienceId,
-      occurrenceCount: positiveInteger(row.occurrence_count) ?? 1,
-      firstLessonDate: isoDateValue(row.first_lesson_date),
-      lastLessonDate: isoDateValue(row.last_lesson_date),
-      isManualOverride: Boolean(row.is_manual_override),
-      manualOverrideMask: Math.max(0, Number(row.manual_override_mask) || 0),
-      lockMask: Math.max(0, Number(row.lock_mask) || 0)
+      startTime,
+      endTime,
+      roomId ?? roomName ?? '',
+      startWeek ?? '',
+      endWeek ?? '',
+      skipWeeks
+    ].join('\u001f')
+    const existing = eventMap.get(eventKey)
+
+    if (existing) {
+      existing.event.scheduleId = Math.min(existing.event.scheduleId, scheduleId)
+      existing.event.occurrenceCount = Math.max(
+        existing.event.occurrenceCount,
+        positiveInteger(row.occurrence_count) ?? 1
+      )
+      existing.event.isManualOverride ||= Boolean(row.is_manual_override)
+      existing.event.manualOverrideMask = Math.max(
+        existing.event.manualOverrideMask,
+        Math.max(0, Number(row.manual_override_mask) || 0)
+      )
+      existing.event.lockMask = Math.max(
+        existing.event.lockMask,
+        Math.max(0, Number(row.lock_mask) || 0)
+      )
+      if (!existing.audienceIds.has(audienceId)) {
+        existing.audienceIds.add(audienceId)
+        existing.event.audiences.push(audience)
+      }
+      if (teacherId && teacherName && !existing.teacherIds.has(teacherId)) {
+        existing.teacherIds.add(teacherId)
+        existing.event.teachers.push({ id: teacherId, name: teacherName })
+      }
+      continue
+    }
+
+    const teachers = teacherId && teacherName ? [{ id: teacherId, name: teacherName }] : []
+    eventMap.set(eventKey, {
+      event: {
+        scheduleId,
+        seriesId,
+        subjectName: subjectFromSeriesName(String(row.series_name ?? '').trim(), lessonType),
+        lessonType,
+        teacherName: teacherName || null,
+        teachers,
+        dayOfWeek,
+        pairNumber,
+        startTime,
+        endTime,
+        roomId,
+        roomName,
+        startWeek,
+        endWeek,
+        skipWeeks,
+        audienceId,
+        audiences: [audience],
+        occurrenceCount: positiveInteger(row.occurrence_count) ?? 1,
+        firstLessonDate: isoDateValue(row.first_lesson_date),
+        lastLessonDate: isoDateValue(row.last_lesson_date),
+        isManualOverride: Boolean(row.is_manual_override),
+        manualOverrideMask: Math.max(0, Number(row.manual_override_mask) || 0),
+        lockMask: Math.max(0, Number(row.lock_mask) || 0)
+      },
+      audienceIds: new Set([audienceId]),
+      teacherIds: new Set(teacherId ? [teacherId] : [])
     })
   }
+
+  const events = Array.from(eventMap.values()).map(({ event }) => {
+    event.audiences.sort((left, right) => left.name.localeCompare(right.name, 'ru', { numeric: true }))
+    event.teachers.sort((left, right) => left.name.localeCompare(right.name, 'ru'))
+    event.audienceId = event.audiences[0]?.id ?? event.audienceId
+    event.teacherName = event.teachers.map((teacher) => teacher.name).join(', ') || null
+    return event
+  })
 
   const audiences = Array.from(audienceMap.values()).sort((left, right) =>
     left.name.localeCompare(right.name, 'ru', { numeric: true })
