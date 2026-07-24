@@ -5,6 +5,7 @@ import Alert from '@/components/Alert';
 
 export interface LessonRecord {
   id: string
+  rowVersion?: string | null
   date: string
   startTime: string
   endTime: string

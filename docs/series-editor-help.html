@@ -18,6 +18,7 @@
   <nav>
     <a href="#context">Контекст</a>
     <a href="#access">Доступ и роли</a>
+    <a href="#concurrency">Совместное редактирование</a>
     <a href="#controls">Поля и управление</a>
     <a href="#weeks">Недели</a>
     <a href="#generation">Генерация занятий</a>
@@ -54,6 +55,16 @@
     <p class="warning">Проверка выполняется до открытия транзакции изменения. При отсутствии миграции доступ закрывается без legacy-fallback.</p>
   </section>
 
+  <section id="concurrency" class="card"><h2>2.1. Совместное редактирование</h2>
+    <p>При открытии страницы загружаются <code>Series.row_version</code> и версии всех входящих в серию строк <code>Schedule</code>. При сохранении браузер возвращает этот снимок серверу.</p>
+    <div class="grid">
+      <div class="box"><strong>Series</strong><br>Обновляется только при совпадении текущей и ожидаемой версии.</div>
+      <div class="box"><strong>Schedule</strong><br>Проверяются версии не только редактируемых, но и удаляемых занятий.</div>
+      <div class="box"><strong>Атомарность</strong><br>Любое несовпадение отменяет всю транзакцию: частично сохранённой серии не остаётся.</div>
+    </div>
+    <p class="warning">Технические коды <code>ROW_VERSION_CONFLICT:Series</code> и <code>ROW_VERSION_CONFLICT:Schedule</code> означают, что данные изменились после открытия страницы. Пользовательское окно разрешения конфликта добавляется следующим этапом.</p>
+  </section>
+
   <section id="controls" class="card"><h2>3. Что означает каждый блок интерфейса</h2>
     <table><tr><th>Элемент</th><th>Логика</th><th>Что сохраняется</th></tr>
       <tr><td>Шапка контекста</td><td>Показывает год, семестр, курс, уровень, форму, план, предмет, тип и норматив.</td><td>Связи Series с Timetable, EducPlan и плановой нагрузкой.</td></tr>
@@ -88,7 +99,7 @@
 
   <section id="save" class="card"><h2>7. Порядок сохранения новой серии</h2>
     <div class="flow"><div class="node"><strong>1. Проверка</strong>Предмет, тип, часы, преподаватели, нагрузки и составы.</div><div class="arrow">→</div><div class="node"><strong>2. Транзакция</strong>Открывается одна SQL-транзакция.</div><div class="arrow">→</div><div class="node"><strong>3. Series</strong>Создаётся шаблон и связи преподавателей.</div><div class="arrow">→</div><div class="node"><strong>4. Контекст</strong>Обновляются timetable, plan, subplan, курс, форма и год.</div><div class="arrow">→</div><div class="node"><strong>5. Слоты и составы</strong>SeriesSlot, x_Series_PlanLoad, x_Series_Audience.</div><div class="arrow">→</div><div class="node"><strong>6. Занятия</strong>Schedule и x_Schedule_Prepod.</div></div>
-    <p>Любая ошибка приводит к <code>ROLLBACK</code>; частично созданной серии оставаться не должно. После успеха выполняется <code>COMMIT</code> и переход на список занятий новой серии.</p>
+    <p>Любая ошибка, включая несовпадение <code>row_version</code>, приводит к <code>ROLLBACK</code>; частично созданной или обновлённой серии оставаться не должно. После успеха выполняется <code>COMMIT</code> и переход на список занятий новой серии.</p>
   </section>
 
   <section id="manual" class="card"><h2>8. Шаблон и ручные изменения занятий</h2>
@@ -223,14 +234,14 @@ GROUP BY scheduleRow.series_id;</pre>
   </section>
 
   <section id="diagram" class="card"><h2>10. Диаграмма таблиц и связей</h2>
-    <div class="schema"><div class="node"><strong>Timetable</strong>id, факультет, период</div><div class="arrow">1 → N</div><div class="node"><strong>Series</strong>шаблон, предмет, главный преподаватель</div><div class="arrow">1 → N</div><div class="node"><strong>SeriesSlot</strong>день, пара, недели, аудитория</div></div>
-    <div class="schema"><div class="node"><strong>Series</strong></div><div class="arrow">1 → N</div><div class="node"><strong>Schedule</strong>конкретная дата/время, room, manual override</div><div class="arrow">N ↔ N</div><div class="node"><strong>x_Schedule_Prepod</strong></div><div class="arrow">N → 1</div><div class="node"><strong>Prepod</strong></div></div>
+    <div class="schema"><div class="node"><strong>Timetable</strong>id, факультет, период, row_version</div><div class="arrow">1 → N</div><div class="node"><strong>Series</strong>шаблон, предмет, главный преподаватель, row_version</div><div class="arrow">1 → N</div><div class="node"><strong>SeriesSlot</strong>день, пара, недели, аудитория</div></div>
+    <div class="schema"><div class="node"><strong>Series</strong></div><div class="arrow">1 → N</div><div class="node"><strong>Schedule</strong>конкретная дата/время, room, manual override, row_version</div><div class="arrow">N ↔ N</div><div class="node"><strong>x_Schedule_Prepod</strong></div><div class="arrow">N → 1</div><div class="node"><strong>Prepod</strong></div></div>
     <div class="schema"><div class="node"><strong>Comp_Term</strong>норматив нагрузки</div><div class="arrow">логическая ссылка</div><div class="node"><strong>x_Series_PlanLoad</strong>точная нагрузка и audience_id</div><div class="arrow">N → 1</div><div class="node"><strong>Series</strong></div></div>
     <div class="schema"><div class="node"><strong>Series</strong></div><div class="arrow">N ↔ N</div><div class="node"><strong>x_Series_Audience</strong></div><div class="arrow">N → 1</div><div class="node"><strong>Audience</strong></div><div class="arrow">1 → N</div><div class="node"><strong>AudienceMember / AudiencePart</strong></div></div>
     <div class="schema"><div class="node"><strong>Series</strong></div><div class="arrow">N ↔ N</div><div class="node"><strong>x_Prepod_Series</strong></div><div class="arrow">N → 1</div><div class="node"><strong>Prepod</strong></div></div>
   </section>
 
   <section id="files" class="card"><h2>11. Маршруты и исходные файлы</h2><table><tr><th>Назначение</th><th>Маршрут или файл</th></tr><tr><td>Создание серии</td><td><code>/schedule/series/new</code></td></tr><tr><td>Редактирование серии</td><td><code>/schedule/series/[id]</code></td></tr><tr><td>Исходный экран плановых нагрузок</td><td><code>/schedule/timetable/[id]/flows</code></td></tr><tr><td>Клиентская логика, сетка и формулы</td><td><code>app/schedule/series/components/seriesEditor.tsx</code></td></tr><tr><td>Создание Series, SeriesSlot и Schedule</td><td><code>app/schedule/series/new/actions.ts</code></td></tr><tr><td>Безопасное редактирование серии</td><td><code>app/schedule/series/[id]/actions.ts</code></td></tr><tr><td>Расчёт дат семестра</td><td><code>sql/get_term_dates_from_graph.sql</code></td></tr><tr><td>Процедура создания шаблона</td><td><code>sql/create_SaveSeriesTemplate.sql</code></td></tr><tr><td>Связь с нагрузкой</td><td><code>sql/upsert_series_plan_load_link.sql</code></td></tr><tr><td>Модель слотов серии</td><td><code>sql/create_series_template_tables.sql</code></td></tr><tr><td>Флаги ручных изменений</td><td><code>sql/update_schedule_manual_overrides.sql</code></td></tr><tr><td>Роли и области доступа</td><td><code>sql/update_authorization_roles.sql</code>, <code>sql/check_authorization.sql</code></td></tr></table>
-    <p class="small">Документ описывает фактическую реализацию экрана на момент сборки. При изменении формул, таблиц или порядка транзакции справку следует обновлять вместе с кодом.</p>
+    <p class="small">Документ описывает фактическую реализацию экрана на момент сборки. Миграция версий строк: <code>sql/update_schedule_rowversion.sql</code>. При изменении формул, таблиц или порядка транзакции справку следует обновлять вместе с кодом.</p>
   </section>
 </main></div></body></html>

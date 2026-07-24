@@ -5,6 +5,11 @@ import { readFile } from 'fs/promises'
 import sql from 'mssql'
 import path from 'path'
 import { authorize } from '@/lib/auth/authorization'
+import {
+  requireExpectedRowVersion,
+  rowVersionToHex,
+  throwRowVersionConflict
+} from '@/lib/row-version'
 
 const MSU_SCHED = 'msu_sched.dbo'
 let fetchActiveEducPlansSql: string | null = null
@@ -76,6 +81,7 @@ export interface TimetableRow {
   workingSelectedAt: string | null
   createdAt: string
   updatedAt: string
+  rowVersion: string
 }
 
 export type TimetableListResult =
@@ -98,6 +104,7 @@ export interface UpdateTimetableInput {
   startDate: string // YYYY-MM-DD
   endDate: string // YYYY-MM-DD
   status: TimetableStatus
+  expectedRowVersion: string
 }
 
 export interface TimetableSeriesRow {
@@ -297,7 +304,8 @@ export async function listTimetablesByFaculty(nFirm: number): Promise<TimetableL
           t.is_working,
           t.working_selected_at,
           t.created_at,
-          t.updated_at
+          t.updated_at,
+          t.row_version
         FROM ${MSU_SCHED}.Timetable t
         WHERE t.facultet_id = @facultet_id
         ORDER BY t.academic_year DESC, t.period_name ASC, t.id DESC
@@ -316,7 +324,8 @@ export async function listTimetablesByFaculty(nFirm: number): Promise<TimetableL
       isWorking: Boolean(r.is_working),
       workingSelectedAt: toIsoDateTimeOrNull(r.working_selected_at),
       createdAt: toIsoDateTime(r.created_at),
-      updatedAt: toIsoDateTime(r.updated_at)
+      updatedAt: toIsoDateTime(r.updated_at),
+      rowVersion: rowVersionToHex(r.row_version) ?? ''
     }))
     return { success: true, rows }
   } catch (error) {
@@ -495,7 +504,8 @@ export async function getTimetableById(id: number): Promise<TimetableDetails | n
           t.is_working,
           t.working_selected_at,
           t.created_at,
-          t.updated_at
+          t.updated_at,
+          t.row_version
         FROM ${MSU_SCHED}.Timetable t
         LEFT JOIN ${MSU_SCHED}.Facultet f ON f.id = t.facultet_id
         LEFT JOIN dbo.Firm ff ON ff.NFirm = f.NFirm
@@ -522,7 +532,8 @@ export async function getTimetableById(id: number): Promise<TimetableDetails | n
       isWorking: Boolean(r.is_working),
       workingSelectedAt: toIsoDateTimeOrNull(r.working_selected_at),
       createdAt: toIsoDateTime(r.created_at),
-      updatedAt: toIsoDateTime(r.updated_at)
+      updatedAt: toIsoDateTime(r.updated_at),
+      rowVersion: rowVersionToHex(r.row_version) ?? ''
     }
   } catch (error) {
     console.error('getTimetableById DB error:', error)
@@ -533,7 +544,7 @@ export async function getTimetableById(id: number): Promise<TimetableDetails | n
 export async function updateTimetable(
   id: number,
   input: UpdateTimetableInput
-): Promise<{ success: boolean; message: string }>
+): Promise<{ success: boolean; message: string; rowVersion?: string }>
 {
   try {
     const idNum = parseId(id)
@@ -551,6 +562,7 @@ export async function updateTimetable(
     const endDate = (input.endDate || '').trim()
     const status = input.status
     const educPlanId = input.educPlanId == null ? null : parseId(input.educPlanId)
+    const expectedRowVersion = requireExpectedRowVersion(input.expectedRowVersion, 'Timetable')
 
     if (!name) return { success: false, message: 'Название расписания обязательно' }
     if (!academicYear) return { success: false, message: 'Учебный год обязателен' }
@@ -567,7 +579,7 @@ export async function updateTimetable(
     }
 
     const pool = await getDbPool()
-    await pool
+    const updateResult = await pool
       .request()
       .input('id', sql.Int, idNum)
       .input('name', sql.NVarChar(255), name)
@@ -579,6 +591,7 @@ export async function updateTimetable(
       .input('start_date', sql.Date, startDate)
       .input('end_date', sql.Date, endDate)
       .input('status', sql.NVarChar(20), status)
+      .input('expected_row_version', sql.VarBinary(8), expectedRowVersion)
       .query(
         `
         IF @status = N'archived'
@@ -604,11 +617,18 @@ export async function updateTimetable(
           end_date = @end_date,
           status = @status,
           updated_at = GETDATE()
+        OUTPUT INSERTED.row_version AS row_version
         WHERE id = @id
+          AND row_version = @expected_row_version
         `
       )
 
-    return { success: true, message: 'Расписание сохранено' }
+    const nextRowVersion = rowVersionToHex(updateResult.recordset?.[0]?.row_version)
+    if (!nextRowVersion) {
+      throwRowVersionConflict('Timetable')
+    }
+
+    return { success: true, message: 'Расписание сохранено', rowVersion: nextRowVersion }
   } catch (error) {
     console.error('updateTimetable DB error:', error)
     return { success: false, message: error instanceof Error ? error.message : 'Ошибка сохранения расписания' }

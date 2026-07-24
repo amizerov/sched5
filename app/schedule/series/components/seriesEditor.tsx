@@ -480,6 +480,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   const [isEditSeriesLoaded, setIsEditSeriesLoaded] = useState(false)
   const [isDeleteSeriesAlertOpen, setIsDeleteSeriesAlertOpen] = useState(false)
   const [isHelpOpen, setIsHelpOpen] = useState(false)
+  const [seriesRowVersion, setSeriesRowVersion] = useState<string | null>(null)
+  const [expectedLessonVersions, setExpectedLessonVersions] = useState<Array<{ id: string; rowVersion: string }>>([])
 
   useEffect(() => {
     const openHelp = () => setIsHelpOpen(true)
@@ -856,6 +858,10 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
         setSelectedBellSchedule(nextBellScheduleId)
         setLessonRecords(loadedLessons)
+        setSeriesRowVersion(data.series.rowVersion ?? null)
+        setExpectedLessonVersions(loadedLessons.flatMap((lesson) => (
+          lesson.rowVersion ? [{ id: lesson.id, rowVersion: lesson.rowVersion }] : []
+        )))
         setWeekTemplate(
           data.templateSlots?.length
             ? buildWeekTemplateFromTemplateSlots(data.templateSlots)
@@ -1546,6 +1552,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
       return {
         id: existingRecord?.id ?? `${lesson.day}-${lesson.slot}-${index}`,
+        rowVersion: existingRecord?.rowVersion ?? null,
         date,
         startTime: lesson.startTime,
         endTime: lesson.endTime,
@@ -1575,10 +1582,15 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   const reloadLessonsFromDatabase = async () => {
     if (!editSeriesId) return
     const data = await loadSeriesForEdit(editSeriesId)
-    setLessonRecords(applyInheritedAudiences(
+    const loadedLessons = applyInheritedAudiences(
       normalizeLoadedLessons(data.lessons || []),
       data.series.audiences
-    ))
+    )
+    setLessonRecords(loadedLessons)
+    setSeriesRowVersion(data.series.rowVersion ?? null)
+    setExpectedLessonVersions(loadedLessons.flatMap((lesson) => (
+      lesson.rowVersion ? [{ id: lesson.id, rowVersion: lesson.rowVersion }] : []
+    )))
   }
 
   const saveSeriesRecords = async (
@@ -1620,6 +1632,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         const result = await saveSeriesEdits(editSeriesId, {
           series: {
             id: editSeriesId,
+            rowVersion: seriesRowVersion,
             name: `${formData.subject} - ${formData.lessonType}`,
             subject: formData.subject,
             course: formData.course,
@@ -1651,6 +1664,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
             planLoads: seriesData.planLoads
           },
           lessons: recordsForSave,
+          expectedLessonVersions,
           templateSlots: templatePayload.slots,
           templateApplyMode,
           placementValidationLessonIds: options.placementValidationLessonIds
@@ -1928,6 +1942,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         ? {
             ...record,
             id,
+            rowVersion: previousRecord?.rowVersion ?? null,
             isManualOverride,
             manualOverrideMask: nextManualMask,
             manualOverrideAt: isManualOverride

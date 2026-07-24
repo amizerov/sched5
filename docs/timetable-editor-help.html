@@ -6,6 +6,7 @@
   <nav>
     <a href="#logic">Логика</a>
     <a href="#access">Доступ и роли</a>
+    <a href="#concurrency">Совместное редактирование</a>
     <a href="#links">Ссылки</a>
     <a href="#sql">SQL</a>
     <a href="#diagram">Диаграмма</a>
@@ -16,6 +17,7 @@
 <h1>Параметры рабочего расписания и учебные планы</h1><p class="lead">Экран редактирует свойства назначенного <strong>рабочего</strong> <code>Timetable</code> и формирует контекст учебного плана, курса и семестра для перехода к плановым нагрузкам и сериям. Год и семестр жёстко берутся из рабочего расписания; выбрать на этой странице другой контейнер нельзя.</p>
 <section id="logic" class="card"><h2>Логика экрана</h2><div class="grid"><div class="box"><b>Рабочий контекст</b><br>Маршрут открывается только для строки с <code>is_working=1</code>. Попытка открыть другое расписание возвращает пользователя к реестру расписаний.</div><div class="box"><b>Параметры</b><br>Редактируются название, описание и статус. Год, семестр и даты показаны только для чтения. Рабочее расписание нельзя архивировать или удалить, пока рабочим не назначено другое.</div><div class="box"><b>Курс</b><br>Диапазон 1–6. <code>NumTerm=(курс−1)×2+семестр</code>. Выбор запоминается для расписания.</div><div class="box"><b>Планы</b><br>Загружаются активные планы с контингентом для NFirm, года и NumTerm.</div><div class="box"><b>Подпланы</b><br>Раскрываются по стрелке; показывают студентов, предметы и покрытие нагрузок сериями.</div></div></section>
 <section id="access" class="card"><h2>Доступ и роли</h2><p>Сервер получает пользователя только из подписанной сессии и перед сохранением требует <code>schedule.edit</code> для конкретного <code>Timetable</code>. Право действует, если область роли — весь университет, факультет этого расписания либо само расписание.</p><p class="warning">Статус является второй независимой защитой: архивное расписание нельзя изменить даже с ролью редактора. Доступ администратора больше не определяется логином <code>admin</code>.</p><p>Проверяемый SQL находится в <code>sql/check_authorization.sql</code>, схема ролей — в <code>sql/update_authorization_roles.sql</code>.</p></section>
+<section id="concurrency" class="card"><h2>Совместное редактирование</h2><p>При загрузке редактор получает <code>Timetable.row_version</code>. Сохранение отправляет эту ожидаемую версию обратно и выполняет условный <code>UPDATE</code>. Если другой пользователь уже сохранил ту же запись, версия отличается и устаревшая вкладка не перезаписывает новые данные.</p><p class="warning">На текущем этапе сервер возвращает технический код <code>ROW_VERSION_CONFLICT:Timetable</code>. Понятное окно с предложением перечитать данные относится к следующему этапу интерфейса конфликтов.</p></section>
 <section id="links" class="card"><h2>Ссылки и переходы</h2><table><tr><th>Элемент</th><th>Маршрут</th><th>Контекст</th></tr><tr><td>Назад</td><td><a href="/schedule/timetable" target="_top">/schedule/timetable</a></td><td>Список расписаний</td></tr><tr><td>Строка плана</td><td><code>/schedule/timetable/[id]/flows</code></td><td>В SeriesContext записываются расписание, план, курс и семестр</td></tr><tr><td>Строка подплана</td><td><a href="/schedule/series" target="_top">/schedule/series</a></td><td>Дополнительно передаётся подплан и контингент</td></tr></table><p>Компоненты: <code>TimetableEditor.tsx</code>, <code>components/details.tsx</code>, <code>components/educplans.tsx</code>.</p></section>
 <section id="sql" class="card"><h2>SQL-запросы</h2><h3>Загрузка расписания</h3><pre>DECLARE @id int = 2203;
 
@@ -27,11 +29,14 @@ WHERE t.id = @id;</pre><h3>Сохранение свойств</h3><pre>DECLARE 
 DECLARE @name nvarchar(255) = N'БИОЛОГИЧЕСКИЙ ФАКУЛЬТЕТ 2025-2026 Осенний';
 DECLARE @description nvarchar(max) = N'Тестовое описание';
 DECLARE @status nvarchar(30) = N'draft';
+DECLARE @expected_row_version binary(8) = 0x0000000000000001;
 
 UPDATE msu_sched.dbo.Timetable
 SET name=@name, description=@description, status=@status,
     updated_at=GETDATE()
-WHERE id=@id;</pre><h3>Основная логика выборки планов</h3><pre>DECLARE @Nfirm int = 5;
+OUTPUT INSERTED.row_version
+WHERE id=@id
+  AND row_version=@expected_row_version;</pre><h3>Основная логика выборки планов</h3><pre>DECLARE @Nfirm int = 5;
 DECLARE @Year_Study int = 2025;
 DECLARE @Num_Term int = 5;
 DECLARE @Fk_Form_Educ int = 0; -- 0 = все формы
@@ -87,6 +92,6 @@ WHERE ep.NFirm = @Nfirm
         AND (ct.End_Act = 0 OR ct.End_Act &gt;= @Year_Enter)
   )
 ORDER BY ep.Name_Plan;</pre><p>Полная производственная версия с определением уровня образования находится в <code>sql/fetch_active_educ_plans.sql</code>.</p></section>
-<section id="diagram" class="card"><h2>Диаграмма участвующих таблиц</h2><div class="schema"><div class="table"><strong>Firm</strong><br>NFirm, Firm_Name</div><div class="arrow">→</div><div class="table"><strong>Facultet</strong><br>id, NFirm</div><div class="arrow">1→N</div><div class="table"><strong>Timetable</strong><br>id, facultet_id, period</div></div><div class="schema"><div class="table"><strong>Educ_Plan</strong><br>PrK_Plan, NFirm</div><div class="arrow">1→N</div><div class="table"><strong>Plan_Year_Enter</strong><br>FK_Plan, Year_Enter</div><div class="arrow">→</div><div class="table"><strong>Group_Stud</strong><br>FK_Plan_Year</div><div class="arrow">→</div><div class="table"><strong>Entrant / Status</strong><br>активный контингент</div></div><div class="schema"><div class="table"><strong>Educ_Plan</strong></div><div class="arrow">1→N</div><div class="table"><strong>Sub_Plan</strong></div><div class="arrow">→</div><div class="table"><strong>Subject_Name_Order</strong></div><div class="arrow">→</div><div class="table"><strong>Comp_Term</strong><br>Num_Term, нагрузки</div></div></section>
+<section id="diagram" class="card"><h2>Диаграмма участвующих таблиц</h2><div class="schema"><div class="table"><strong>Firm</strong><br>NFirm, Firm_Name</div><div class="arrow">→</div><div class="table"><strong>Facultet</strong><br>id, NFirm</div><div class="arrow">1→N</div><div class="table"><strong>Timetable</strong><br>id, facultet_id, period, row_version</div></div><div class="schema"><div class="table"><strong>Educ_Plan</strong><br>PrK_Plan, NFirm</div><div class="arrow">1→N</div><div class="table"><strong>Plan_Year_Enter</strong><br>FK_Plan, Year_Enter</div><div class="arrow">→</div><div class="table"><strong>Group_Stud</strong><br>FK_Plan_Year</div><div class="arrow">→</div><div class="table"><strong>Entrant / Status</strong><br>активный контингент</div></div><div class="schema"><div class="table"><strong>Educ_Plan</strong></div><div class="arrow">1→N</div><div class="table"><strong>Sub_Plan</strong></div><div class="arrow">→</div><div class="table"><strong>Subject_Name_Order</strong></div><div class="arrow">→</div><div class="table"><strong>Comp_Term</strong><br>Num_Term, нагрузки</div></div></section>
 <section id="rules" class="card"><h2>Правила сохранения</h2><p class="warning">Сохранение параметров расписания не применяет шаблон серии к занятиям. Серия — источник умолчаний, а каждое Schedule самостоятельно. Ручные изменения преподавателей, групп, аудиторий и комментариев защищаются логикой редактора серии.</p></section>
 </main></div></body></html>

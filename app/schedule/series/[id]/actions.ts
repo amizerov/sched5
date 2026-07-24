@@ -15,14 +15,21 @@ import type { LessonRecord } from '../components/LessonsTable'
 import { ensureTeacherRefs, enrichTemplateSlotsWithResolvedRooms, syncSeriesTemplate, type SeriesTemplateSlot, type SeriesWeekParity } from '../new/actions'
 import sql from 'mssql'
 import { authorize } from '@/lib/auth/authorization'
+import {
+  requireExpectedRowVersion,
+  rowVersionToHex,
+  throwRowVersionConflict
+} from '@/lib/row-version'
 
 type Semestr = 1 | 2
 
 export interface SeriesEditorData {
   templateApplyMode?: 'template-safe' | 'template-overwrite' | 'manual-list'
   placementValidationLessonIds?: string[]
+  expectedLessonVersions?: Array<{ id: string; rowVersion: string }>
   series: {
     id: string
+    rowVersion?: string | null
     name: string
     subject: string
     course: string
@@ -416,6 +423,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         `
         SELECT TOP 1
           s.id            AS series_id,
+          s.row_version   AS series_row_version,
           s.Name          AS series_name,
           s.Description   AS series_description,
           s.hoursLoad     AS hoursLoad,
@@ -552,6 +560,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
       .query(
         `
         SELECT sc.id,
+               sc.row_version,
                sc.startDt,
                sc.endDt,
                sc.paraNum,
@@ -845,6 +854,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
       const shouldInheritSeriesAudience = factAudienceIds.length === 0 && !hasManualAudienceOverride
       const lesson: LessonRecord = {
         id: String(r.id),
+        rowVersion: rowVersionToHex(r.row_version),
         date: toIsoDate(r.startDt),
         startTime: toHHmm(r.startDt),
         endTime: toHHmm(r.endDt),
@@ -874,6 +884,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
     return {
       series: {
         id: String(row.series_id),
+        rowVersion: rowVersionToHex(row.series_row_version),
         name: seriesName,
         subject: subjectName,
         course: courseLabelFromNumber(kursNumber),
@@ -1078,6 +1089,20 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
   await tx.begin()
 
   try {
+    const expectedSeriesRowVersion = requireExpectedRowVersion(data.series.rowVersion, 'Series')
+    const expectedLessonVersions = (data.expectedLessonVersions ?? []).map((entry) => ({
+      id: Number(entry.id),
+      rowVersion: rowVersionToHex(entry.rowVersion)
+    }))
+    if (expectedLessonVersions.some((entry) => (
+      !Number.isSafeInteger(entry.id)
+      || entry.id <= 0
+      || entry.id > 2_147_483_647
+      || !entry.rowVersion
+    ))) {
+      throw new Error('ROW_VERSION_REQUIRED:Schedule')
+    }
+
     let planLoadsForSave = data.series.planLoads
     if (data.series.planLoads) {
       const existingLinksResult = await tx.request()
@@ -1164,6 +1189,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       .input('prepod_id', sql.Int, mainSeriesTeacherId)
       .input('timetable_id', sql.Int, data.series.timetableId ?? null)
       .input('educplan_id', sql.Int, data.series.educPlanId ?? null)
+      .input('expected_row_version', sql.VarBinary(8), expectedSeriesRowVersion)
 
     const optionalAssignments: string[] = []
 
@@ -1192,7 +1218,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       optionalAssignments.push('educ_year_start = COALESCE(@educ_year_start, educ_year_start)')
     }
 
-    await updateSeriesReq.query(
+    const updateSeriesResult = await updateSeriesReq.query(
       `
         UPDATE ${MSU_SCHED}.Series
         SET Name = @Name,
@@ -1202,9 +1228,14 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
             prepod_id = @prepod_id,
             timetable_id = COALESCE(@timetable_id, timetable_id),
             educplan_id = COALESCE(@educplan_id, educplan_id)${optionalAssignments.length ? `,\n            ${optionalAssignments.join(',\n            ')}` : ''}
+        OUTPUT INSERTED.row_version AS row_version
         WHERE id = @id
+          AND row_version = @expected_row_version
       `
     )
+    if (!rowVersionToHex(updateSeriesResult.recordset?.[0]?.row_version)) {
+      throwRowVersionConflict('Series')
+    }
 
     await tx.request().input('series_id', sql.Int, idNum).query(`
       IF OBJECT_ID(N'${MSU_SCHED}.x_Prepod_Series', N'U') IS NOT NULL
@@ -1287,6 +1318,9 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         existingId: Number.isSafeInteger(parsedLessonId) && parsedLessonId > 0 && parsedLessonId <= 2_147_483_647
           ? parsedLessonId
           : null,
+        expectedRowVersion: Number.isSafeInteger(parsedLessonId) && parsedLessonId > 0 && parsedLessonId <= 2_147_483_647
+          ? rowVersionToHex(lesson.rowVersion)
+          : null,
         startDt: `${String(lesson.date ?? '').slice(0, 10)}T${String(lesson.startTime ?? '').slice(0, 5)}:00`,
         endDt: `${String(lesson.date ?? '').slice(0, 10)}T${String(lesson.endTime ?? '').slice(0, 5)}:00`,
         prepodId: lessonTeacherIds[0] ?? mainSeriesTeacherId,
@@ -1335,12 +1369,16 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) {
         throw new Error('Некорректные дата или время занятия')
       }
+      if (lesson.existingId != null && !lesson.expectedRowVersion) {
+        throw new Error('ROW_VERSION_REQUIRED:Schedule')
+      }
     }
 
     const lessonsXml = `<lessons>${lessonsPayload.map((lesson) => `
       <lesson
         rowNumber="${lesson.rowNumber}"
         existingId="${lesson.existingId ?? ''}"
+        expectedRowVersion="${lesson.expectedRowVersion ?? ''}"
         startDt="${escapeXmlAttribute(lesson.startDt)}"
         endDt="${escapeXmlAttribute(lesson.endDt)}"
         prepodId="${lesson.prepodId ?? ''}"
@@ -1353,6 +1391,12 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         lockMask="${lesson.lockMask}"
       ><teachers>${lesson.teacherIds.map((teacherId) => `<teacher id="${teacherId}" />`).join('')}</teachers><audiences>${lesson.audienceIds.map((audienceId) => `<audience id="${audienceId}" />`).join('')}</audiences></lesson>
     `).join('')}</lessons>`
+    const expectedLessonVersionsXml = `<versions>${expectedLessonVersions.map((entry) => `
+      <version
+        id="${entry.id}"
+        rowVersion="${entry.rowVersion}"
+      />
+    `).join('')}</versions>`
 
     const scheduleSyncResult = await tx
       .request()
@@ -1361,6 +1405,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       .input('template_safe', sql.Bit, templateApplyMode === 'template-safe')
       .input('should_delete_missing', sql.Bit, shouldDeleteMissing)
       .input('lessons_xml', sql.NVarChar(sql.MAX), lessonsXml)
+      .input('expected_versions_xml', sql.NVarChar(sql.MAX), expectedLessonVersionsXml)
       .query(`
         SET NOCOUNT ON;
         SET XACT_ABORT ON;
@@ -1368,6 +1413,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         DECLARE @Incoming TABLE (
           row_number INT NOT NULL PRIMARY KEY,
           existing_id INT NULL,
+          expected_row_version BINARY(8) NULL,
           startDt DATETIME2(0) NULL,
           endDt DATETIME2(0) NULL,
           prepod_id INT NULL,
@@ -1388,6 +1434,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         INSERT INTO @Incoming (
           row_number,
           existing_id,
+          expected_row_version,
           startDt,
           endDt,
           prepod_id,
@@ -1404,6 +1451,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         SELECT
           CONVERT(INT, payload.node.value('(@rowNumber)[1]', 'NVARCHAR(20)')),
           CONVERT(INT, NULLIF(payload.node.value('(@existingId)[1]', 'NVARCHAR(20)'), N'')),
+          CONVERT(BINARY(8), NULLIF(payload.node.value('(@expectedRowVersion)[1]', 'NVARCHAR(16)'), N''), 2),
           CONVERT(DATETIME2(0), payload.node.value('(@startDt)[1]', 'NVARCHAR(30)'), 126),
           CONVERT(DATETIME2(0), payload.node.value('(@endDt)[1]', 'NVARCHAR(30)'), 126),
           CONVERT(INT, NULLIF(payload.node.value('(@prepodId)[1]', 'NVARCHAR(20)'), N'')),
@@ -1417,6 +1465,20 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           payload.node.query('teachers'),
           payload.node.query('audiences')
         FROM @lessons_document.nodes('/lessons/lesson') AS payload(node);
+
+        DECLARE @ExpectedVersions TABLE (
+          schedule_id INT NOT NULL PRIMARY KEY,
+          expected_row_version BINARY(8) NOT NULL
+        );
+
+        DECLARE @expected_versions_document XML;
+        SET @expected_versions_document = CONVERT(XML, @expected_versions_xml);
+
+        INSERT INTO @ExpectedVersions (schedule_id, expected_row_version)
+        SELECT
+          CONVERT(INT, payload.node.value('(@id)[1]', 'NVARCHAR(20)')),
+          CONVERT(BINARY(8), payload.node.value('(@rowVersion)[1]', 'NVARCHAR(16)'), 2)
+        FROM @expected_versions_document.nodes('/versions/version') AS payload(node);
 
         IF EXISTS (
           SELECT 1
@@ -1438,6 +1500,56 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         BEGIN
           RAISERROR(N'В списке занятий найден повторяющийся ID', 16, 1);
           RETURN;
+        END;
+
+        IF EXISTS (
+          SELECT 1
+          FROM @Incoming
+          WHERE existing_id IS NOT NULL
+            AND expected_row_version IS NULL
+        )
+        BEGIN
+          THROW 51020, N'ROW_VERSION_REQUIRED:Schedule', 1;
+        END;
+
+        IF EXISTS (
+          SELECT 1
+          FROM @ExpectedVersions AS expected
+          LEFT JOIN ${MSU_SCHED}.Schedule AS current_row WITH (UPDLOCK, HOLDLOCK)
+            ON current_row.id = expected.schedule_id
+           AND current_row.series_id = @series_id
+          WHERE current_row.id IS NULL
+             OR current_row.row_version <> expected.expected_row_version
+        )
+        BEGIN
+          THROW 51021, N'ROW_VERSION_CONFLICT:Schedule', 1;
+        END;
+
+        IF EXISTS (
+          SELECT 1
+          FROM ${MSU_SCHED}.Schedule AS current_row WITH (UPDLOCK, HOLDLOCK)
+          WHERE current_row.series_id = @series_id
+            AND NOT EXISTS (
+              SELECT 1
+              FROM @ExpectedVersions AS expected
+              WHERE expected.schedule_id = current_row.id
+            )
+        )
+        BEGIN
+          THROW 51022, N'ROW_VERSION_CONFLICT:ScheduleCollection', 1;
+        END;
+
+        IF EXISTS (
+          SELECT 1
+          FROM @Incoming AS incoming
+          LEFT JOIN @ExpectedVersions AS expected
+            ON expected.schedule_id = incoming.existing_id
+           AND expected.expected_row_version = incoming.expected_row_version
+          WHERE incoming.existing_id IS NOT NULL
+            AND expected.schedule_id IS NULL
+        )
+        BEGIN
+          THROW 51023, N'ROW_VERSION_CONFLICT:ScheduleSnapshot', 1;
         END;
 
         DECLARE @Resolved TABLE (

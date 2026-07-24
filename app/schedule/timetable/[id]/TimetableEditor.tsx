@@ -44,6 +44,7 @@ export default function TimetableEditorClient(props: {
   const [message, setMessage] = useState<string>('')
   const [isDeleteAlertOpen, setIsDeleteAlertOpen] = useState(false)
   const [isHelpOpen, setIsHelpOpen] = useState(false)
+  const [expectedRowVersion, setExpectedRowVersion] = useState(props.timetable.rowVersion)
 
   const initialState = useMemo<TimetableFormState>(() => ({
     name: props.timetable.name,
@@ -68,6 +69,10 @@ export default function TimetableEditorClient(props: {
   const isDirty = useMemo(() => {
     return form.name !== initialState.name || form.description !== initialState.description || form.status !== initialState.status
   }, [form, initialState])
+
+  useEffect(() => {
+    setExpectedRowVersion(props.timetable.rowVersion)
+  }, [props.timetable.rowVersion])
 
   useEffect(() => {
     if (typeof window === 'undefined' || !isSeriesContextHydrated) return
@@ -124,7 +129,8 @@ export default function TimetableEditorClient(props: {
         semestr: initialState.semestr,
         startDate: initialState.startDate,
         endDate: initialState.endDate,
-        status: form.status
+        status: form.status,
+        expectedRowVersion
       })
 
       if (!res.success) {
@@ -132,6 +138,7 @@ export default function TimetableEditorClient(props: {
         return
       }
 
+      if (res.rowVersion) setExpectedRowVersion(res.rowVersion)
       setMessage(res.message)
       router.refresh()
     })
