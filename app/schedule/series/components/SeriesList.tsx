@@ -859,10 +859,6 @@ export default function SeriesList() {
           <div className="flex min-w-0 flex-col gap-1">
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-2">
               <h1 className="text-2xl font-bold leading-8 text-black">Рабочий план</h1>
-              <div className="flex flex-wrap items-center gap-2 text-sm">
-                <span className="text-xs uppercase tracking-wider text-[#64748b]">Расписание</span>
-                <span className="text-sm font-semibold text-[#020817]">{activeTimetable?.name ?? timetableTitle}</span>
-              </div>
             </div>
             <p className="text-sm font-medium text-[#64748b]">
               Плановые нагрузки учбного плана

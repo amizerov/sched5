@@ -302,8 +302,6 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
         <div>
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-2xl font-bold text-[#020817]">Рабочий план</h1>
-            <span className="text-xs uppercase tracking-wider text-[#64748b]">Расписание</span>
-            <span className="text-sm font-semibold text-[#020817]">{data.timetableName} ID: {data.timetableId}</span>
           </div>
           <p className="mt-1 text-sm font-medium text-[#64748b]">
             Плановые нагрузки учебного плана{data.facultyName ? ` · ${data.facultyName} ID: ${data.facultyId}` : ''}

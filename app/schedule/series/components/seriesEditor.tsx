@@ -2086,10 +2086,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
               <h1 className="text-2xl font-bold leading-8 text-black">
                 {isEditMode ? 'Редактор серии' : 'Создание серии занятий'}
               </h1>
-              <div className="flex flex-wrap items-center gap-2 text-sm">
-                <span className="text-xs uppercase tracking-wider text-[#64748b]">Расписание</span>
-                <span className="text-sm font-semibold text-[#020817]">{timetableName ?? '—'}</span>
-              </div>
             </div>
           </div>
           <Link
