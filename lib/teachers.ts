@@ -90,8 +90,10 @@ export interface TeacherSubjectSuggestion {
   subjectId: number
   subjectNfirm: number
   subjectName: string
+  matchType: 'EXACT_NAME' | 'ALL_EXACT_TOKENS' | 'PARTIAL_EXACT_TOKENS' | 'WORD_PREFIX'
   similarityPercent: number
-  matchingTokenCount: number
+  exactTokenCount: number
+  prefixTokenCount: number
   teacherCount: number
   lastYear: number | null
 }
@@ -112,8 +114,10 @@ interface TeacherSubjectSuggestionRow {
   subject_id: number
   subject_nfirm: number
   subject_name: string
+  match_type: TeacherSubjectSuggestion['matchType']
   similarity_percent: number
-  matching_token_count: number
+  exact_token_count: number
+  prefix_token_count: number
   teacher_count: number
   last_year: number | null
 }
@@ -170,8 +174,10 @@ async function findSimilarTeacherSubjects(
     subjectId: Number(row.subject_id),
     subjectNfirm: Number(row.subject_nfirm),
     subjectName: String(row.subject_name ?? '').trim(),
+    matchType: row.match_type,
     similarityPercent: Number(row.similarity_percent) || 0,
-    matchingTokenCount: Number(row.matching_token_count) || 0,
+    exactTokenCount: Number(row.exact_token_count) || 0,
+    prefixTokenCount: Number(row.prefix_token_count) || 0,
     teacherCount: Number(row.teacher_count) || 0,
     lastYear: Number(row.last_year) > 0 ? Number(row.last_year) : null,
   }))
