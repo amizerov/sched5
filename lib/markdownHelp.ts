@@ -100,10 +100,25 @@ function renderList(lines: string[], startIndex: number, baseIndent: number): {
 
     while (index < lines.length) {
       const nested = listMatch(lines[index])
-      if (!nested || nested.indent <= baseIndent) break
-      const renderedNested = renderList(lines, index, nested.indent)
-      content += renderedNested.html
-      index = renderedNested.nextIndex
+      if (nested) {
+        if (nested.indent <= baseIndent) break
+        const renderedNested = renderList(lines, index, nested.indent)
+        content += renderedNested.html
+        index = renderedNested.nextIndex
+        continue
+      }
+
+      const continuation = lines[index]
+      if (!continuation.trim()) break
+
+      const continuationIndent = continuation
+        .match(/^(\s*)/)?.[1]
+        .replaceAll('\t', '  ')
+        .length ?? 0
+      if (continuationIndent <= baseIndent) break
+
+      content += ` ${renderInline(continuation.trim())}`
+      index += 1
     }
 
     items.push(`<li>${content}</li>`)
