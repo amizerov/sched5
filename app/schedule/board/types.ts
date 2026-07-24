@@ -1,3 +1,5 @@
+import type { ScheduleBoardUnassignedItem } from '@/lib/schedule-board-unassigned'
+
 export type ScheduleBoardPeriod = {
   academicYear: string
   semester: 1 | 2
@@ -45,6 +47,9 @@ export type ScheduleBoardData = {
   timeSlots: ScheduleBoardTimeSlot[]
   audiences: ScheduleBoardAudience[]
   events: ScheduleBoardEvent[]
+  unassignedItems: ScheduleBoardUnassignedItem[]
+  unassignedContextAvailable: boolean
+  unassignedError: string | null
 }
 
 export type ScheduleBoardFilters = {
@@ -53,4 +58,9 @@ export type ScheduleBoardFilters = {
   academicYear?: string | null
   semester?: 1 | 2 | null
   week?: number | null
+  educPlanId?: number | null
+  academicYearStart?: number | null
+  course?: number | null
+  timetableName?: string | null
+  facultyName?: string | null
 }

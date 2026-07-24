@@ -5,6 +5,11 @@ import path from 'path'
 import sql from 'mssql'
 
 import { getMsuSchedDbPool } from '@/lib/db'
+import { loadPlanFlows } from '@/lib/load-plan-flows'
+import {
+  buildScheduleBoardUnassignedItems,
+  type ScheduleBoardUnassignedItem
+} from '@/lib/schedule-board-unassigned'
 import type {
   ScheduleBoardAudience,
   ScheduleBoardData,
@@ -68,6 +73,51 @@ function isoDateValue(value: unknown): string | null {
   return Number.isNaN(date.getTime()) ? null : date.toISOString().slice(0, 10)
 }
 
+type UnassignedLoadResult = {
+  items: ScheduleBoardUnassignedItem[]
+  contextAvailable: boolean
+  error: string | null
+}
+
+async function loadUnassignedItems(
+  filters: ScheduleBoardFilters,
+  facultyId: number,
+  timetableId: number,
+  semester: 1 | 2 | null
+): Promise<UnassignedLoadResult> {
+  const educPlanId = positiveInteger(filters.educPlanId)
+  const academicYearStart = positiveInteger(filters.academicYearStart)
+  const course = positiveInteger(filters.course)
+  if (!educPlanId || !academicYearStart || !course || !semester) {
+    return { items: [], contextAvailable: false, error: null }
+  }
+
+  try {
+    const flows = await loadPlanFlows({
+      timetableId,
+      timetableName: String(filters.timetableName ?? '').trim() || `Расписание #${timetableId}`,
+      facultyId,
+      facultyName: String(filters.facultyName ?? '').trim() || null,
+      educPlanId,
+      academicYearStart,
+      kurs: course,
+      semestr: semester
+    })
+    return {
+      items: buildScheduleBoardUnassignedItems(flows.clusters.flatMap((cluster) => cluster.loads)),
+      contextAvailable: true,
+      error: null
+    }
+  } catch (error) {
+    console.error('[loadScheduleBoard] Failed to load unassigned plan loads', error)
+    return {
+      items: [],
+      contextAvailable: true,
+      error: error instanceof Error ? error.message : 'Неизвестная ошибка'
+    }
+  }
+}
+
 export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<ScheduleBoardData> {
   const facultyId = positiveInteger(filters.facultyId)
   if (!facultyId) throw new Error('Для загрузки шахматки необходимо выбрать факультет')
@@ -87,7 +137,10 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
     .input('semester', sql.Int, semester)
     .input('week', sql.Int, week)
 
-  const query = await request.query(await getFetchScheduleBoardSql())
+  const [query, unassigned] = await Promise.all([
+    request.query(await getFetchScheduleBoardSql()),
+    loadUnassignedItems(filters, facultyId, timetableId, semester)
+  ])
   const recordsets: Array<Array<Record<string, unknown>>> = Array.isArray(query.recordsets)
     ? query.recordsets as Array<Array<Record<string, unknown>>>
     : []
@@ -168,6 +221,7 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
       week,
       audiences: audiences.length,
       events: events.length,
+      unassignedItems: unassigned.items.length,
       totalMs: Number((performance.now() - startedAt).toFixed(1))
     })
   }
@@ -178,6 +232,9 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
     periods,
     timeSlots,
     audiences,
-    events
+    events,
+    unassignedItems: unassigned.items,
+    unassignedContextAvailable: unassigned.contextAvailable,
+    unassignedError: unassigned.error
   }
 }

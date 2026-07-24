@@ -11,9 +11,12 @@ type Props = {
   semester: 1 | 2
   week: number | null
   loading: boolean
+  unassignedCount: number
+  unassignedVisible: boolean
   onAcademicYearChange: (value: string) => void
   onSemesterChange: (value: 1 | 2) => void
   onWeekChange: (value: number | null) => void
+  onToggleUnassigned: () => void
 }
 
 export default function ScheduleBoardToolbar({
@@ -24,9 +27,12 @@ export default function ScheduleBoardToolbar({
   semester,
   week,
   loading,
+  unassignedCount,
+  unassignedVisible,
   onAcademicYearChange,
   onSemesterChange,
-  onWeekChange
+  onWeekChange,
+  onToggleUnassigned
 }: Props) {
   const years = Array.from(new Set(periods.map((period) => period.academicYear)))
   const semesters = Array.from(new Set(
@@ -95,7 +101,22 @@ export default function ScheduleBoardToolbar({
         </select>
       </label>
 
-      <div className="ml-auto">
+      <div className="ml-auto flex items-center gap-2">
+        {!presentation ? (
+          <button
+            type="button"
+            aria-pressed={unassignedVisible}
+            onClick={onToggleUnassigned}
+            className={`inline-flex h-9 items-center gap-2 rounded-md border px-3 text-sm font-semibold transition-colors ${
+              unassignedVisible
+                ? 'border-[#5793bd] bg-[#eaf4fb] text-[#245f8a]'
+                : 'border-[#cbd5e1] bg-white text-[#334155] hover:bg-[#f8fafc]'
+            }`}
+          >
+            Нераспределённые
+            <span className="rounded-full bg-white/80 px-1.5 py-0.5 text-xs">{unassignedCount}</span>
+          </button>
+        ) : null}
         <FullscreenButton presentation={presentation} />
       </div>
     </div>

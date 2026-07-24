@@ -175,9 +175,9 @@ export default function HomeClient({ faculties, user }: HomeClientProps) {
         open={isHelpOpen}
         onClose={() => setIsHelpOpen(false)}
         title="Справка: развитие АИС «Расписание»"
-        summary="Сопоставление с 1С АСР, недостающие функции, модель правил, алгоритм и проект шахматки"
+        summary="Целевые возможности, текущее состояние, прогресс, модель правил, алгоритм и проект шахматки"
         slug="home-roadmap"
-        frameTitle="Проект развития sched5 по материалам 1С АСР"
+        frameTitle="Целевая архитектура и roadmap АИС «Расписание»"
         standaloneHref="/help/roadmap"
       />
     </>

@@ -9,6 +9,7 @@ import { loadScheduleBoard } from '../actions'
 import type { ScheduleBoardData } from '../types'
 import ScheduleBoardGrid from './ScheduleBoardGrid'
 import ScheduleBoardToolbar from './ScheduleBoardToolbar'
+import ScheduleBoardUnassignedPanel from './ScheduleBoardUnassignedPanel'
 
 const EMPTY_DATA: ScheduleBoardData = {
   selectedAcademicYear: null,
@@ -16,7 +17,10 @@ const EMPTY_DATA: ScheduleBoardData = {
   periods: [],
   timeSlots: [],
   audiences: [],
-  events: []
+  events: [],
+  unassignedItems: [],
+  unassignedContextAvailable: false,
+  unassignedError: null
 }
 
 export default function ScheduleBoard({ presentation }: { presentation: boolean }) {
@@ -28,6 +32,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
   const [week, setWeek] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [unassignedVisible, setUnassignedVisible] = useState(!presentation)
 
   const refresh = useCallback(async (
     selectedFaculty: SelectedFaculty,
@@ -42,7 +47,12 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
         timetableId,
         academicYear: next.academicYear,
         semester: next.semester,
-        week: next.week
+        week: next.week,
+        educPlanId: seriesContext.educPlanId,
+        academicYearStart: seriesContext.academicYearStart,
+        course: seriesContext.kurs,
+        timetableName: seriesContext.timetableName,
+        facultyName: selectedFaculty.name
       })
       setData(result)
       setAcademicYear(result.selectedAcademicYear ?? next.academicYear ?? '')
@@ -55,7 +65,12 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [
+    seriesContext.academicYearStart,
+    seriesContext.educPlanId,
+    seriesContext.kurs,
+    seriesContext.timetableName
+  ])
 
   useEffect(() => {
     if (!isSeriesContextHydrated) return
@@ -64,7 +79,11 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
       const selectedFaculty = loadFacultyFromSession()
       setFaculty(selectedFaculty)
       if (selectedFaculty && seriesContext.timetableId) {
-        void refresh(selectedFaculty, seriesContext.timetableId, { academicYear: null, semester: null, week: null })
+        void refresh(selectedFaculty, seriesContext.timetableId, {
+          academicYear: seriesContext.academicYearStart ? `${seriesContext.academicYearStart}-${seriesContext.academicYearStart + 1}` : null,
+          semester: seriesContext.semestr,
+          week: null
+        })
       }
       else {
         setData(EMPTY_DATA)
@@ -79,7 +98,13 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
       window.removeEventListener(FACULTY_CHANGED_EVENT, loadFaculty)
       window.removeEventListener('storage', loadFaculty)
     }
-  }, [isSeriesContextHydrated, refresh, seriesContext.timetableId])
+  }, [
+    isSeriesContextHydrated,
+    refresh,
+    seriesContext.academicYearStart,
+    seriesContext.semestr,
+    seriesContext.timetableId
+  ])
 
   const changeAcademicYear = (nextYear: string) => {
     if (!faculty || !seriesContext.timetableId) return
@@ -116,18 +141,32 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
         semester={semester}
         week={week}
         loading={loading}
+        unassignedCount={data.unassignedItems.length}
+        unassignedVisible={unassignedVisible}
         onAcademicYearChange={changeAcademicYear}
         onSemesterChange={changeSemester}
         onWeekChange={changeWeek}
+        onToggleUnassigned={() => setUnassignedVisible((visible) => !visible)}
       />
 
-      {!faculty ? (
-        <div className="flex min-h-0 flex-1 items-center justify-center p-8 text-center text-[#64748b]">Выберите факультет в шапке приложения.</div>
-      ) : !seriesContext.timetableId ? (
-        <div className="flex min-h-0 flex-1 items-center justify-center p-8 text-center text-[#64748b]">Выберите расписание в разделе «Расписания».</div>
-      ) : (
-        <ScheduleBoardGrid audiences={data.audiences} events={data.events} timeSlots={data.timeSlots} presentation={presentation} />
-      )}
+      <div className="flex min-h-0 flex-1">
+        {!presentation && unassignedVisible && faculty && seriesContext.timetableId ? (
+          <ScheduleBoardUnassignedPanel
+            items={data.unassignedItems}
+            contextAvailable={data.unassignedContextAvailable}
+            error={data.unassignedError}
+            timetableId={seriesContext.timetableId}
+          />
+        ) : null}
+
+        {!faculty ? (
+          <div className="flex min-h-0 flex-1 items-center justify-center p-8 text-center text-[#64748b]">Выберите факультет в шапке приложения.</div>
+        ) : !seriesContext.timetableId ? (
+          <div className="flex min-h-0 flex-1 items-center justify-center p-8 text-center text-[#64748b]">Выберите расписание в разделе «Расписания».</div>
+        ) : (
+          <ScheduleBoardGrid audiences={data.audiences} events={data.events} timeSlots={data.timeSlots} presentation={presentation} />
+        )}
+      </div>
 
       {loading ? (
         <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center bg-white/55 backdrop-blur-[1px]">
