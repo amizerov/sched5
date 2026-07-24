@@ -1,15 +1,20 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import AppShell from '@/components/AppShell'
+import Alert from '@/components/Alert'
+import { OperationMessageCloud } from '@/components/InfoCloud'
 import FacultyPicker from '@/components/modals/FacultyPicker'
 import { Faculty } from '@/app/groups/actions'
+import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import { loadFacultyFromSession, saveFacultyToSession, type SelectedFaculty } from '@/lib/facultySession'
 import {
   listTimetablesByFaculty,
+  setWorkingTimetable,
   type Semestr,
+  type TimetableStatus,
   type TimetableRow
 } from './actions'
 import TimetableHelpDialog from './components/TimetableHelpDialog'
@@ -24,14 +29,26 @@ function semestrLabel(s: Semestr): string {
 function uniqueSorted(values: string[]): string[] {
   return Array.from(new Set(values.filter(Boolean))).sort((a, b) => b.localeCompare(a, 'ru'))
 }
+
+function statusLabel(status: TimetableStatus): string {
+  if (status === 'active') return 'Действующее'
+  if (status === 'archived') return 'Архив'
+  return 'Черновик'
+}
+
 export default function TimetableListPage() {
   const router = useRouter()
+  const { setState: setSeriesContext } = useSeriesContext()
   const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
   const [isFacultyModalOpen, setIsFacultyModalOpen] = useState(false)
   const [isHelpOpen, setIsHelpOpen] = useState(false)
   const [isLoadingFaculty, setIsLoadingFaculty] = useState(true)
   const [rows, setRows] = useState<TimetableRow[]>([])
   const [isLoadingList, setIsLoadingList] = useState(false)
+  const [listError, setListError] = useState('')
+  const [workingCandidate, setWorkingCandidate] = useState<TimetableRow | null>(null)
+  const [operationMessage, setOperationMessage] = useState('')
+  const [isSwitching, startSwitching] = useTransition()
 
   const [yearFilter, setYearFilter] = useState<string>('')
   const [semesterFilter, setSemesterFilter] = useState<'' | Semestr>('')
@@ -51,13 +68,20 @@ export default function TimetableListPage() {
   const refresh = () => {
     if (!selectedFaculty) return
     setIsLoadingList(true)
+    setListError('')
     listTimetablesByFaculty(selectedFaculty.id)
-      .then((data) => {
-        setRows(data || [])
+      .then((result) => {
+        if (!result.success) {
+          setRows([])
+          setListError(result.message)
+          return
+        }
+        setRows(result.rows)
       })
       .catch((e) => {
         console.error('Failed to load timetables', e)
         setRows([])
+        setListError(e instanceof Error ? e.message : 'Не удалось загрузить расписания')
       })
       .finally(() => setIsLoadingList(false))
   }
@@ -83,9 +107,15 @@ export default function TimetableListPage() {
       return true
     })
   }, [rows, yearFilter, semesterFilter])
+  const workingTimetable = useMemo(() => rows.find((row) => row.isWorking) ?? null, [rows])
+  const activeTimetables = useMemo(() => rows.filter((row) => row.status === 'active'), [rows])
 
-  const openTimetable = (id: number) => {
-    router.push(`/schedule/timetable/${id}`)
+  const openTimetable = (timetable: TimetableRow) => {
+    if (!timetable.isWorking) {
+      if (timetable.status !== 'archived') setWorkingCandidate(timetable)
+      return
+    }
+    router.push(`/schedule/timetable/${timetable.id}`)
   }
 
   const handleFacultySelect = (faculty: Faculty) => {
@@ -95,6 +125,58 @@ export default function TimetableListPage() {
     setSemesterFilter('')
     setRows([])
     setIsFacultyModalOpen(false)
+  }
+
+  const confirmWorkingTimetable = () => {
+    if (!selectedFaculty || !workingCandidate) return
+    const selected = workingCandidate
+
+    startSwitching(async () => {
+      const result = await setWorkingTimetable({
+        nFirm: selectedFaculty.id,
+        timetableId: selected.id
+      })
+      setOperationMessage(result.message)
+      if (!result.success) return
+
+      setRows((current) => current.map((row) => ({
+        ...row,
+        isWorking: row.id === selected.id,
+        workingSelectedAt: row.id === selected.id ? new Date().toISOString() : null
+      })))
+      setSeriesContext({
+        source: 'subplan',
+        planFlow: null,
+        faculty: selectedFaculty,
+        academicYearStart: Number.parseInt(selected.academicYear.slice(0, 4), 10) || null,
+        semestr: selected.semestr,
+        kurs: null,
+        formEducId: null,
+        formEducName: null,
+        typeBusinessId: null,
+        typeBusinessName: null,
+        educPlanId: null,
+        educPlanName: null,
+        subPlanId: null,
+        subPlanName: null,
+        subPlanNumber: null,
+        studentCount: null,
+        subjectId: null,
+        subjectName: null,
+        lessonTypeId: null,
+        lessonTypeName: null,
+        compTermId: null,
+        hoursPerWeek: null,
+        weeksCount: null,
+        totalHours: null,
+        defaultPrepodId: null,
+        defaultPrepodName: null,
+        defaultPrepodLoadKey: null,
+        timetableId: selected.id,
+        timetableName: selected.name
+      })
+      setWorkingCandidate(null)
+    })
   }
 
   if (isLoadingFaculty) {
@@ -140,6 +222,47 @@ export default function TimetableListPage() {
           </button>
           <span className="text-sm leading-5 text-[#64748b]">NFirm: {selectedFaculty.id}</span>
         </div>
+
+        <section className="mb-6 grid gap-4 lg:grid-cols-2">
+          <div className="rounded-lg border border-[#b9d5e8] bg-[#f4f9fc] px-5 py-4 shadow-sm">
+            <div className="text-xs font-semibold uppercase tracking-[0.08em] text-[#2f78a8]">Рабочее расписание</div>
+            {workingTimetable ? (
+              <>
+                <div className="mt-1 text-base font-bold text-[#0b2b50]">{workingTimetable.name}</div>
+                <div className="mt-1 text-sm text-[#475569]">
+                  {workingTimetable.academicYear} · {semestrLabel(workingTimetable.semestr)} · ID {workingTimetable.id}
+                </div>
+                <p className="mt-2 text-xs leading-5 text-[#64748b]">Его открывают шахматка, редактор нагрузок и создание серий.</p>
+              </>
+            ) : (
+              <>
+                <div className="mt-1 font-semibold text-[#0b2b50]">Не назначено</div>
+                <p className="mt-2 text-sm text-[#64748b]">Назначьте одно из расписаний ниже, чтобы продолжить планирование.</p>
+              </>
+            )}
+          </div>
+
+          <div className="rounded-lg border border-[#e2e8f0] bg-white px-5 py-4 shadow-sm">
+            <div className="text-xs font-semibold uppercase tracking-[0.08em] text-[#64748b]">Действующее расписание</div>
+            {activeTimetables.length ? (
+              <>
+                <div className="mt-1 text-base font-bold text-[#0b2b50]">{activeTimetables[0].name}</div>
+                <div className="mt-1 text-sm text-[#475569]">
+                  {activeTimetables[0].academicYear} · {semestrLabel(activeTimetables[0].semestr)} · ID {activeTimetables[0].id}
+                </div>
+                <p className="mt-2 text-xs leading-5 text-[#64748b]">
+                  По нему уже идут занятия. Смена рабочего расписания не меняет действующее.
+                  {activeTimetables.length > 1 ? ` Найдено действующих расписаний: ${activeTimetables.length}.` : ''}
+                </p>
+              </>
+            ) : (
+              <>
+                <div className="mt-1 font-semibold text-[#0b2b50]">Не назначено</div>
+                <p className="mt-2 text-sm text-[#64748b]">Публикация рабочего расписания будет отдельным действием.</p>
+              </>
+            )}
+          </div>
+        </section>
 
         <section className="mb-6 rounded-lg border border-[#e2e8f0] bg-white px-5 py-3 shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
           <div className="flex flex-col gap-3 md:flex-row md:items-center">
@@ -193,6 +316,11 @@ export default function TimetableListPage() {
               <div className="mx-auto mb-3 h-10 w-10 animate-spin rounded-full border-2 border-[#dbeafe] border-b-[#3b7fb3]"></div>
               <p className="text-sm text-[#64748b]">Загрузка расписаний...</p>
             </div>
+          ) : listError ? (
+            <div className="px-6 py-12 text-center">
+              <h3 className="text-xl font-semibold text-[#b42318]">Расписания не загружены</h3>
+              <p className="mx-auto mt-2 max-w-[760px] text-sm leading-6 text-[#7f1d1d]">{listError}</p>
+            </div>
           ) : filteredRows.length === 0 ? (
             <div className="px-6 py-12 text-center">
               <h3 className="text-xl font-semibold text-black">Нет расписаний</h3>
@@ -206,6 +334,7 @@ export default function TimetableListPage() {
                     <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-[#64748b]">Название расписания</th>
                     <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-[#64748b]">Год / семестр</th>
                     <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-[#64748b]">Статус</th>
+                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-[#64748b]">Рабочий контекст</th>
                     <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-[#64748b]">Создано</th>
                   </tr>
                 </thead>
@@ -213,8 +342,13 @@ export default function TimetableListPage() {
                   {filteredRows.map((t) => (
                     <tr
                       key={t.id}
-                      className="cursor-pointer transition-colors hover:bg-[#f8fafc]"
-                      onClick={() => openTimetable(t.id)}
+                      className={`${t.status === 'archived' ? 'cursor-default opacity-75' : 'cursor-pointer'} transition-colors hover:bg-[#f8fafc]`}
+                      title={t.isWorking
+                        ? 'Открыть рабочее расписание'
+                        : t.status === 'archived'
+                          ? 'Архивное расписание недоступно для редактирования'
+                          : 'Сначала назначьте расписание рабочим'}
+                      onClick={() => openTimetable(t)}
                     >
                       <td className="px-6 py-4">
                         <div className="text-sm font-semibold text-[#020817]">{t.name}</div>
@@ -226,8 +360,27 @@ export default function TimetableListPage() {
                       </td>
                       <td className="px-6 py-4 text-sm">
                         <span className="inline-flex rounded-full bg-[#f1f5f9] px-2 py-1 text-xs font-semibold text-[#334155]">
-                          {t.status}
+                          {statusLabel(t.status)}
                         </span>
+                      </td>
+                      <td className="px-6 py-4 text-sm">
+                        {t.isWorking ? (
+                          <span className="inline-flex rounded-full bg-[#dceef8] px-2.5 py-1 text-xs font-bold text-[#245f8a]">
+                            Сейчас в работе
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={t.status === 'archived' || isSwitching}
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              setWorkingCandidate(t)
+                            }}
+                            className="inline-flex h-9 items-center rounded-md border border-[#7aa9c9] bg-white px-3 text-xs font-semibold text-[#245f8a] transition-colors hover:bg-[#eef7fc] disabled:cursor-not-allowed disabled:border-[#d7e0e9] disabled:text-[#94a3b8]"
+                          >
+                            Сделать рабочим
+                          </button>
+                        )}
                       </td>
                       <td className="px-6 py-4 text-sm text-[#64748b]">
                         {t.createdAt ? new Date(t.createdAt).toLocaleDateString('ru-RU') : '-'}
@@ -247,6 +400,23 @@ export default function TimetableListPage() {
         selectedFacName={selectedFaculty.name}
       />
       {isHelpOpen ? <TimetableHelpDialog open onClose={() => setIsHelpOpen(false)} /> : null}
+      <Alert
+        isOpen={Boolean(workingCandidate)}
+        title="Сменить рабочее расписание?"
+        message={workingCandidate
+          ? `Шахматка и все редакторы переключатся на «${workingCandidate.name}» (${workingCandidate.academicYear}, ${semestrLabel(workingCandidate.semestr)}). Действующее расписание и его занятия не изменятся.`
+          : ''}
+        confirmText="Сделать рабочим"
+        type="info"
+        isPending={isSwitching}
+        onConfirm={confirmWorkingTimetable}
+        onCancel={() => setWorkingCandidate(null)}
+      />
+      <OperationMessageCloud
+        isVisible={Boolean(operationMessage)}
+        message={operationMessage}
+        onClose={() => setOperationMessage('')}
+      />
     </>
   )
 }

@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import type { ReactNode } from 'react'
 import { useEffect, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import HelpIconButton from '@/components/HelpIconButton'
@@ -17,6 +18,7 @@ import { openPageHelp } from '@/lib/pageHelp'
 
 type AppHeaderProps = {
   contentWidthClassName?: string
+  customContent?: ReactNode
 }
 
 function initialsFromName(value: string): string {
@@ -154,7 +156,10 @@ function ScheduleHeaderSteps({
   )
 }
 
-export default function AppHeader({ contentWidthClassName = 'max-w-[1120px]' }: AppHeaderProps) {
+export default function AppHeader({
+  contentWidthClassName = 'max-w-[1120px]',
+  customContent
+}: AppHeaderProps) {
   const pathname = usePathname()
   const [profile, setProfile] = useState<CachedHeaderProfile | null>(null)
   const [seriesTimetableId, setSeriesTimetableId] = useState<number | null>(null)
@@ -230,12 +235,14 @@ export default function AppHeader({ contentWidthClassName = 'max-w-[1120px]' }: 
     <>
       <header className="app-shell-header">
         <div className={`mx-auto flex h-[72px] w-full ${contentWidthClassName} items-center justify-between gap-4 px-4`}>
-          <ScheduleHeaderSteps
-            pathname={pathname}
-            seriesTimetableId={seriesTimetableId}
-            selectedFaculty={selectedFaculty}
-            onOpenFacultyPicker={() => setIsFacultyModalOpen(true)}
-          />
+          {customContent ?? (
+            <ScheduleHeaderSteps
+              pathname={pathname}
+              seriesTimetableId={seriesTimetableId}
+              selectedFaculty={selectedFaculty}
+              onOpenFacultyPicker={() => setIsFacultyModalOpen(true)}
+            />
+          )}
 
           <div className="flex shrink-0 items-center gap-3">
             {shouldShowPageHelp(pathname) ? (

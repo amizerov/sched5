@@ -8,6 +8,8 @@ import path from 'path'
 const MSU_SCHED = 'msu_sched.dbo'
 let fetchActiveEducPlansSql: string | null = null
 let getTermDatesSql: string | null = null
+let setWorkingTimetableSql: string | null = null
+const APP_QUERY_MARKER = '-- APP_QUERY_START'
 
 async function getFetchActiveEducPlansSql(): Promise<string> {
   if (process.env.NODE_ENV !== 'production') {
@@ -33,6 +35,21 @@ async function getTermDatesSqlText(): Promise<string> {
   return getTermDatesSql
 }
 
+async function getSetWorkingTimetableSql(): Promise<string> {
+  const load = async () => {
+    const source = await readFile(path.join(process.cwd(), 'sql', 'set_working_timetable.sql'), 'utf8')
+    const markerIndex = source.indexOf(APP_QUERY_MARKER)
+    if (markerIndex < 0) {
+      throw new Error(`В sql/set_working_timetable.sql отсутствует маркер ${APP_QUERY_MARKER}`)
+    }
+    return source.slice(markerIndex + APP_QUERY_MARKER.length)
+  }
+
+  if (process.env.NODE_ENV !== 'production') return load()
+  if (!setWorkingTimetableSql) setWorkingTimetableSql = await load()
+  return setWorkingTimetableSql
+}
+
 export type TimetableStatus = 'draft' | 'active' | 'archived'
 export type Semestr = 1 | 2
 
@@ -54,9 +71,15 @@ export interface TimetableRow {
   startDate: string
   endDate: string
   status: TimetableStatus
+  isWorking: boolean
+  workingSelectedAt: string | null
   createdAt: string
   updatedAt: string
 }
+
+export type TimetableListResult =
+  | { success: true; rows: TimetableRow[] }
+  | { success: false; rows: []; message: string }
 
 export interface TimetableDetails extends TimetableRow {
   description: string | null
@@ -244,12 +267,16 @@ async function resolveMsuFacultetIdByNFirm(nFirm: number): Promise<number | null
   return Number.isFinite(id) && id > 0 ? id : null
 }
 
-export async function listTimetablesByFaculty(nFirm: number): Promise<TimetableRow[]> {
+export async function listTimetablesByFaculty(nFirm: number): Promise<TimetableListResult> {
   try {
-    if (!Number.isFinite(nFirm) || nFirm <= 0) return []
+    if (!Number.isFinite(nFirm) || nFirm <= 0) {
+      return { success: false, rows: [], message: 'Некорректный факультет' }
+    }
 
     const facultetId = await resolveMsuFacultetIdByNFirm(nFirm)
-    if (!facultetId) return []
+    if (!facultetId) {
+      return { success: false, rows: [], message: `Факультет NFirm=${nFirm} не найден` }
+    }
 
     const pool = await getDbPool()
     const res = await pool
@@ -266,6 +293,8 @@ export async function listTimetablesByFaculty(nFirm: number): Promise<TimetableR
           t.start_date,
           t.end_date,
           t.status,
+          t.is_working,
+          t.working_selected_at,
           t.created_at,
           t.updated_at
         FROM ${MSU_SCHED}.Timetable t
@@ -274,7 +303,7 @@ export async function listTimetablesByFaculty(nFirm: number): Promise<TimetableR
         `
       )
 
-    return (res.recordset || []).map((r: any) => ({
+    const rows = (res.recordset || []).map((r: any) => ({
       id: Number(r.id),
       name: String(r.name ?? ''),
       facultetId: Number(r.facultet_id),
@@ -283,12 +312,57 @@ export async function listTimetablesByFaculty(nFirm: number): Promise<TimetableR
       startDate: toIsoDate(r.start_date),
       endDate: toIsoDate(r.end_date),
       status: String(r.status ?? 'draft') as TimetableStatus,
+      isWorking: Boolean(r.is_working),
+      workingSelectedAt: toIsoDateTimeOrNull(r.working_selected_at),
       createdAt: toIsoDateTime(r.created_at),
       updatedAt: toIsoDateTime(r.updated_at)
     }))
+    return { success: true, rows }
   } catch (error) {
     console.error('listTimetablesByFaculty DB error:', error)
-    return []
+    const rawMessage = error instanceof Error ? error.message : 'Неизвестная ошибка базы данных'
+    const migrationMissing = /invalid column name\s+'?(is_working|working_selected_at)'?/i.test(rawMessage)
+    return {
+      success: false,
+      rows: [],
+      message: migrationMissing
+        ? 'Не установлена миграция рабочего расписания. Выполните sql/update_timetable_working_context.sql в базе msu_sched.'
+        : `Не удалось загрузить расписания: ${rawMessage}`
+    }
+  }
+}
+
+export async function setWorkingTimetable(input: {
+  nFirm: number
+  timetableId: number
+}): Promise<{ success: boolean; message: string }> {
+  try {
+    const nFirm = parseId(input.nFirm)
+    const timetableId = parseId(input.timetableId)
+    if (!Number.isFinite(nFirm) || nFirm <= 0) {
+      return { success: false, message: 'Некорректный факультет' }
+    }
+    if (!Number.isFinite(timetableId) || timetableId <= 0) {
+      return { success: false, message: 'Некорректное расписание' }
+    }
+
+    const pool = await getDbPool()
+    await pool
+      .request()
+      .input('faculty_nfirm', sql.Int, nFirm)
+      .input('timetable_id', sql.Int, timetableId)
+      .query(await getSetWorkingTimetableSql())
+
+    return {
+      success: true,
+      message: 'Рабочее расписание изменено. Шахматка и редакторы будут открывать его.'
+    }
+  } catch (error) {
+    console.error('setWorkingTimetable DB error:', error)
+    return {
+      success: false,
+      message: error instanceof Error ? error.message : 'Не удалось изменить рабочее расписание'
+    }
   }
 }
 
@@ -328,11 +402,46 @@ export async function createTimetable(input: CreateTimetableInput): Promise<{ su
       .input('status', sql.NVarChar(20), 'draft')
       .query(
         `
+        DECLARE @make_working BIT =
+          CASE
+            WHEN EXISTS (
+              SELECT 1
+              FROM ${MSU_SCHED}.Timetable WITH (UPDLOCK, HOLDLOCK)
+              WHERE facultet_id = @facultet_id
+                AND is_working = 1
+            ) THEN 0
+            ELSE 1
+          END;
+
         INSERT INTO ${MSU_SCHED}.Timetable
-          (name, description, facultet_id, academic_year, period_type, period_name, start_date, end_date, status)
+          (
+            name,
+            description,
+            facultet_id,
+            academic_year,
+            period_type,
+            period_name,
+            start_date,
+            end_date,
+            status,
+            is_working,
+            working_selected_at
+          )
         OUTPUT INSERTED.id AS id
         VALUES
-          (@name, @description, @facultet_id, @academic_year, @period_type, @period_name, @start_date, @end_date, @status)
+          (
+            @name,
+            @description,
+            @facultet_id,
+            @academic_year,
+            @period_type,
+            @period_name,
+            @start_date,
+            @end_date,
+            @status,
+            @make_working,
+            CASE WHEN @make_working = 1 THEN SYSUTCDATETIME() ELSE NULL END
+          )
         `
       )
 
@@ -372,6 +481,8 @@ export async function getTimetableById(id: number): Promise<TimetableDetails | n
           t.start_date,
           t.end_date,
           t.status,
+          t.is_working,
+          t.working_selected_at,
           t.created_at,
           t.updated_at
         FROM ${MSU_SCHED}.Timetable t
@@ -397,6 +508,8 @@ export async function getTimetableById(id: number): Promise<TimetableDetails | n
       startDate: toIsoDate(r.start_date),
       endDate: toIsoDate(r.end_date),
       status: String(r.status ?? 'draft') as TimetableStatus,
+      isWorking: Boolean(r.is_working),
+      workingSelectedAt: toIsoDateTimeOrNull(r.working_selected_at),
       createdAt: toIsoDateTime(r.created_at),
       updatedAt: toIsoDateTime(r.updated_at)
     }
@@ -452,6 +565,17 @@ export async function updateTimetable(
       .input('status', sql.NVarChar(20), status)
       .query(
         `
+        IF @status = N'archived'
+           AND EXISTS (
+             SELECT 1
+             FROM ${MSU_SCHED}.Timetable
+             WHERE id = @id
+               AND is_working = 1
+           )
+        BEGIN
+          THROW 51002, N'Рабочее расписание нельзя отправить в архив. Сначала назначьте рабочим другое расписание.', 1;
+        END;
+
         UPDATE ${MSU_SCHED}.Timetable
         SET
           name = @name,
@@ -628,6 +752,16 @@ export async function archiveTimetable(id: number): Promise<{ success: boolean; 
       .input('id', sql.Int, id)
       .query(
         `
+        IF EXISTS (
+          SELECT 1
+          FROM ${MSU_SCHED}.Timetable
+          WHERE id = @id
+            AND is_working = 1
+        )
+        BEGIN
+          THROW 51002, N'Рабочее расписание нельзя отправить в архив. Сначала назначьте рабочим другое расписание.', 1;
+        END;
+
         UPDATE ${MSU_SCHED}.Timetable
         SET status = 'archived', updated_at = GETDATE()
         WHERE id = @id
@@ -651,6 +785,16 @@ export async function deleteTimetable(id: number): Promise<{ success: boolean; m
       .input('id', sql.Int, id)
       .query(
         `
+        IF EXISTS (
+          SELECT 1
+          FROM ${MSU_SCHED}.Timetable
+          WHERE id = @id
+            AND is_working = 1
+        )
+        BEGIN
+          THROW 51003, N'Рабочее расписание нельзя удалить. Сначала назначьте рабочим другое расписание.', 1;
+        END;
+
         DELETE FROM ${MSU_SCHED}.Timetable
         WHERE id = @id
         `

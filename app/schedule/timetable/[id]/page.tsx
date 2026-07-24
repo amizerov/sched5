@@ -1,5 +1,4 @@
-import Link from 'next/link'
-import { notFound } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
 import TimetableEditorClient from './TimetableEditor'
 import { getTimetableById } from '../actions'
 import AppShell from '@/components/AppShell'
@@ -16,6 +15,7 @@ export default async function TimetableEditorPage({ params }: { params: Promise<
 
 	const timetable = await getTimetableById(idNum)
 	if (!timetable) notFound()
+	if (!timetable.isWorking) redirect('/schedule/timetable')
 
 	return (
 		<AppShell mainClassName="px-4 pb-8">

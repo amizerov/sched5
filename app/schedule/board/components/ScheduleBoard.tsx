@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { ErrorCloud } from '@/components/InfoCloud'
 import { useSeriesContext } from '@/app/schedule/SeriesContext'
+import { listTimetablesByFaculty, type TimetableRow } from '@/app/schedule/timetable/actions'
 import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
 import { loadScheduleBoard } from '../actions'
 import type { ScheduleBoardData } from '../types'
@@ -24,11 +25,14 @@ const EMPTY_DATA: ScheduleBoardData = {
 }
 
 export default function ScheduleBoard({ presentation }: { presentation: boolean }) {
-  const { state: seriesContext, isHydrated: isSeriesContextHydrated } = useSeriesContext()
+  const {
+    state: seriesContext,
+    isHydrated: isSeriesContextHydrated,
+    setState: setSeriesContext
+  } = useSeriesContext()
   const [faculty, setFaculty] = useState<SelectedFaculty | null>(null)
+  const [workingTimetable, setWorkingTimetable] = useState<TimetableRow | null>(null)
   const [data, setData] = useState<ScheduleBoardData>(EMPTY_DATA)
-  const [academicYear, setAcademicYear] = useState('')
-  const [semester, setSemester] = useState<1 | 2>(1)
   const [week, setWeek] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -36,28 +40,27 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
 
   const refresh = useCallback(async (
     selectedFaculty: SelectedFaculty,
-    timetableId: number,
-    next: { academicYear?: string | null; semester?: 1 | 2 | null; week?: number | null }
+    timetable: TimetableRow,
+    nextWeek: number | null
   ) => {
     setLoading(true)
     setError(null)
     try {
+      const contextMatchesTimetable = seriesContext.timetableId === timetable.id
       const result = await loadScheduleBoard({
         facultyId: selectedFaculty.id,
-        timetableId,
-        academicYear: next.academicYear,
-        semester: next.semester,
-        week: next.week,
-        educPlanId: seriesContext.educPlanId,
-        academicYearStart: seriesContext.academicYearStart,
-        course: seriesContext.kurs,
-        timetableName: seriesContext.timetableName,
+        timetableId: timetable.id,
+        academicYear: timetable.academicYear,
+        semester: timetable.semestr,
+        week: nextWeek,
+        educPlanId: contextMatchesTimetable ? seriesContext.educPlanId : null,
+        academicYearStart: contextMatchesTimetable ? seriesContext.academicYearStart : null,
+        course: contextMatchesTimetable ? seriesContext.kurs : null,
+        timetableName: timetable.name,
         facultyName: selectedFaculty.name
       })
       setData(result)
-      setAcademicYear(result.selectedAcademicYear ?? next.academicYear ?? '')
-      setSemester(result.selectedSemester ?? next.semester ?? 1)
-      setWeek(next.week ?? null)
+      setWeek(nextWeek)
     } catch (loadError) {
       console.error('Failed to load schedule board', loadError)
       setData(EMPTY_DATA)
@@ -69,61 +72,109 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
     seriesContext.academicYearStart,
     seriesContext.educPlanId,
     seriesContext.kurs,
-    seriesContext.timetableName
+    seriesContext.timetableId
   ])
 
   useEffect(() => {
     if (!isSeriesContextHydrated) return
 
-    const loadFaculty = () => {
+    let cancelled = false
+
+    const loadFaculty = async () => {
       const selectedFaculty = loadFacultyFromSession()
+      if (cancelled) return
       setFaculty(selectedFaculty)
-      if (selectedFaculty && seriesContext.timetableId) {
-        void refresh(selectedFaculty, seriesContext.timetableId, {
-          academicYear: seriesContext.academicYearStart ? `${seriesContext.academicYearStart}-${seriesContext.academicYearStart + 1}` : null,
-          semester: seriesContext.semestr,
-          week: null
-        })
+      setWorkingTimetable(null)
+      setData(EMPTY_DATA)
+
+      if (selectedFaculty) {
+        setLoading(true)
+        const timetableResult = await listTimetablesByFaculty(selectedFaculty.id)
+        if (cancelled) return
+        if (!timetableResult.success) {
+          setError(timetableResult.message)
+          setLoading(false)
+          return
+        }
+        const selectedWorkingTimetable = timetableResult.rows.find((timetable) => timetable.isWorking) ?? null
+        setWorkingTimetable(selectedWorkingTimetable)
+        if (selectedWorkingTimetable) {
+          const academicYearStart = Number.parseInt(selectedWorkingTimetable.academicYear.slice(0, 4), 10) || null
+          const contextChanged =
+            seriesContext.timetableId !== selectedWorkingTimetable.id
+            || seriesContext.timetableName !== selectedWorkingTimetable.name
+            || seriesContext.academicYearStart !== academicYearStart
+            || seriesContext.semestr !== selectedWorkingTimetable.semestr
+
+          if (contextChanged) {
+            const timetableChanged = seriesContext.timetableId !== selectedWorkingTimetable.id
+            setSeriesContext({
+              ...(timetableChanged ? {
+                source: 'subplan' as const,
+                planFlow: null,
+                kurs: null,
+                formEducId: null,
+                formEducName: null,
+                typeBusinessId: null,
+                typeBusinessName: null,
+                educPlanId: null,
+                educPlanName: null,
+                subPlanId: null,
+                subPlanName: null,
+                subPlanNumber: null,
+                studentCount: null,
+                subjectId: null,
+                subjectName: null,
+                lessonTypeId: null,
+                lessonTypeName: null,
+                compTermId: null,
+                hoursPerWeek: null,
+                weeksCount: null,
+                totalHours: null,
+                defaultPrepodId: null,
+                defaultPrepodName: null,
+                defaultPrepodLoadKey: null
+              } : {}),
+              faculty: selectedFaculty,
+              academicYearStart,
+              semestr: selectedWorkingTimetable.semestr,
+              timetableId: selectedWorkingTimetable.id,
+              timetableName: selectedWorkingTimetable.name
+            })
+          }
+          await refresh(selectedFaculty, selectedWorkingTimetable, null)
+        } else {
+          setLoading(false)
+        }
       }
       else {
-        setData(EMPTY_DATA)
         setLoading(false)
       }
     }
 
-    loadFaculty()
-    window.addEventListener(FACULTY_CHANGED_EVENT, loadFaculty)
-    window.addEventListener('storage', loadFaculty)
+    void loadFaculty()
+    const handleContextChange = () => void loadFaculty()
+    window.addEventListener(FACULTY_CHANGED_EVENT, handleContextChange)
+    window.addEventListener('storage', handleContextChange)
     return () => {
-      window.removeEventListener(FACULTY_CHANGED_EVENT, loadFaculty)
-      window.removeEventListener('storage', loadFaculty)
+      cancelled = true
+      window.removeEventListener(FACULTY_CHANGED_EVENT, handleContextChange)
+      window.removeEventListener('storage', handleContextChange)
     }
   }, [
     isSeriesContextHydrated,
     refresh,
     seriesContext.academicYearStart,
     seriesContext.semestr,
-    seriesContext.timetableId
+    seriesContext.timetableId,
+    seriesContext.timetableName,
+    setSeriesContext
   ])
 
-  const changeAcademicYear = (nextYear: string) => {
-    if (!faculty || !seriesContext.timetableId) return
-    const matchingSemester = data.periods.find((period) => period.academicYear === nextYear)?.semester ?? 1
-    setAcademicYear(nextYear)
-    setSemester(matchingSemester)
-    void refresh(faculty, seriesContext.timetableId, { academicYear: nextYear, semester: matchingSemester, week })
-  }
-
-  const changeSemester = (nextSemester: 1 | 2) => {
-    if (!faculty || !seriesContext.timetableId) return
-    setSemester(nextSemester)
-    void refresh(faculty, seriesContext.timetableId, { academicYear, semester: nextSemester, week })
-  }
-
   const changeWeek = (nextWeek: number | null) => {
-    if (!faculty || !seriesContext.timetableId) return
+    if (!faculty || !workingTimetable) return
     setWeek(nextWeek)
-    void refresh(faculty, seriesContext.timetableId, { academicYear, semester, week: nextWeek })
+    void refresh(faculty, workingTimetable, nextWeek)
   }
 
   return (
@@ -135,34 +186,34 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
       />
       <ScheduleBoardToolbar
         presentation={presentation}
-        facultyName={faculty?.name ?? ''}
-        periods={data.periods}
-        academicYear={academicYear}
-        semester={semester}
+        timetableName={workingTimetable?.name ?? ''}
         week={week}
         loading={loading}
         unassignedCount={data.unassignedItems.length}
         unassignedVisible={unassignedVisible}
-        onAcademicYearChange={changeAcademicYear}
-        onSemesterChange={changeSemester}
         onWeekChange={changeWeek}
         onToggleUnassigned={() => setUnassignedVisible((visible) => !visible)}
       />
 
       <div className="flex min-h-0 flex-1">
-        {!presentation && unassignedVisible && faculty && seriesContext.timetableId ? (
+        {!presentation && unassignedVisible && faculty && workingTimetable ? (
           <ScheduleBoardUnassignedPanel
             items={data.unassignedItems}
             contextAvailable={data.unassignedContextAvailable}
             error={data.unassignedError}
-            timetableId={seriesContext.timetableId}
+            timetableId={workingTimetable.id}
           />
         ) : null}
 
         {!faculty ? (
           <div className="flex min-h-0 flex-1 items-center justify-center p-8 text-center text-[#64748b]">Выберите факультет в шапке приложения.</div>
-        ) : !seriesContext.timetableId ? (
-          <div className="flex min-h-0 flex-1 items-center justify-center p-8 text-center text-[#64748b]">Выберите расписание в разделе «Расписания».</div>
+        ) : !workingTimetable ? (
+          <div className="flex min-h-0 flex-1 items-center justify-center p-8 text-center text-[#64748b]">
+            <div>
+              <div className="font-semibold text-[#334155]">Рабочее расписание не назначено</div>
+              <div className="mt-1">Назначьте его в разделе «Расписания». Год и семестр шахматка возьмёт из самого расписания.</div>
+            </div>
+          </div>
         ) : (
           <ScheduleBoardGrid audiences={data.audiences} events={data.events} timeSlots={data.timeSlots} presentation={presentation} />
         )}

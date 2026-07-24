@@ -28,6 +28,7 @@ export default async function PlanFlowsPage({
 
   const timetable = await getTimetableById(timetableId)
   if (!timetable || !timetable.nFirm) notFound()
+  if (!timetable.isWorking) redirect('/schedule/timetable')
 
   return (
     <AppShell mainClassName="pb-8">

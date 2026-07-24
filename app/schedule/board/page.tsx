@@ -1,5 +1,6 @@
 import AppShell from '@/components/AppShell'
 import ScheduleBoard from './components/ScheduleBoard'
+import ScheduleBoardHeader from './components/ScheduleBoardHeader'
 
 type Props = {
   searchParams: Promise<Record<string, string | string[] | undefined>>
@@ -20,6 +21,7 @@ export default async function ScheduleBoardPage({ searchParams }: Props) {
   return (
     <AppShell
       width="wide"
+      headerContent={<ScheduleBoardHeader />}
       pageClassName="h-[100dvh] min-h-0 overflow-hidden"
       mainClassName="h-full min-h-0 max-w-none p-0"
       showFooter={false}

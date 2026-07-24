@@ -8,6 +8,7 @@ type AppShellWidth = 'default' | 'wide'
 
 type AppShellProps = {
   children: ReactNode
+  headerContent?: ReactNode
   width?: AppShellWidth
   pageClassName?: string
   mainClassName?: string
@@ -21,6 +22,7 @@ const SHELL_WIDTH_CLASSNAME: Record<AppShellWidth, string> = {
 
 export default function AppShell({
   children,
+  headerContent,
   width = 'default',
   pageClassName,
   mainClassName = 'px-4 pb-8 pt-6',
@@ -32,7 +34,7 @@ export default function AppShell({
     <div className={`app-page app-layout${pageClassName ? ` ${pageClassName}` : ''}`}>
       <AppSidebar />
       <div className="app-layout-body">
-        <AppHeader contentWidthClassName={contentWidthClassName} />
+        <AppHeader contentWidthClassName={contentWidthClassName} customContent={headerContent} />
         <main className="app-main-shell">
           <div className={`app-main mx-auto w-full flex-1 ${contentWidthClassName} ${mainClassName}`}>
             {children}
