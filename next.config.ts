@@ -1,12 +1,6 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // Экспериментальные функции Next.js 16
-  experimental: {
-    // Включаем оптимизации производительности
-    optimizePackageImports: ['react', 'react-dom'],
-  },
-  
   // Конфигурация Turbopack (заменяет experimental.turbo)
   turbopack: {
     rules: {

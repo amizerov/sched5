@@ -36,6 +36,12 @@ import {
 } from '@/lib/plan-load-editor-assignments'
 import SeriesEditorHelpDialog from './SeriesEditorHelpDialog'
 import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
+import {
+  applyTemplateSavePolicy,
+  getManualOverrideMask,
+  MANUAL_OVERRIDE_MASK,
+  type TemplateApplyMode
+} from '@/lib/manual-overrides'
 
 // Типы данных на основе структуры БД
 interface ScheduleFormData {
@@ -94,16 +100,6 @@ const SKIP_WEEKS_OPTIONS: Array<{ value: number; label: string }> = [
   { value: 4, label: 'Пропуск 4 недель' }
 ]
 
-type TemplateApplyMode = 'template-safe' | 'template-overwrite' | 'manual-list'
-
-const MANUAL_OVERRIDE_MASK = {
-  TIME: 1,
-  TEACHERS: 2,
-  GROUPS: 4,
-  ROOM: 8,
-  DETAILS: 16
-} as const
-
 function getLessonClassTypeId(lessonType: string): number | null {
   switch (String(lessonType ?? '').trim()) {
     case 'Лекция':
@@ -133,52 +129,6 @@ const EMPTY_HOURS_DATA: SubjectHoursData = {
 
 function hasAnySubjectHours(hoursData?: SubjectHoursData | null): boolean {
   return Boolean(hoursData && [hoursData.lect, hoursData.sem, hoursData.lab, hoursData.pract].some((value) => Number(value) > 0))
-}
-
-function normalizeLessonArray(values: string[] | null | undefined): string[] {
-  return (values ?? []).map((value) => String(value ?? '').trim()).filter(Boolean)
-}
-
-function sameStringArray(left: string[] | null | undefined, right: string[] | null | undefined): boolean {
-  const a = normalizeLessonArray(left)
-  const b = normalizeLessonArray(right)
-  return a.length === b.length && a.every((value, index) => value === b[index])
-}
-
-function sameNumberArray(left: number[] | null | undefined, right: number[] | null | undefined): boolean {
-  const a = [...(left ?? [])].map(Number).filter(Number.isFinite).sort((x, y) => x - y)
-  const b = [...(right ?? [])].map(Number).filter(Number.isFinite).sort((x, y) => x - y)
-  return a.length === b.length && a.every((value, index) => value === b[index])
-}
-
-function getManualOverrideMask(previous: LessonRecord | null | undefined, next: Omit<LessonRecord, 'id'>): number {
-  if (!previous) {
-    return Object.values(MANUAL_OVERRIDE_MASK).reduce((sum, value) => sum | value, 0)
-  }
-
-  let mask = 0
-  if (previous.date !== next.date || previous.startTime !== next.startTime || previous.endTime !== next.endTime) {
-    mask |= MANUAL_OVERRIDE_MASK.TIME
-  }
-  if (!sameStringArray(previous.prepods, next.prepods)) {
-    mask |= MANUAL_OVERRIDE_MASK.TEACHERS
-  }
-  if (!sameStringArray(previous.groups, next.groups) || !sameNumberArray(previous.audienceIds, next.audienceIds)) {
-    mask |= MANUAL_OVERRIDE_MASK.GROUPS
-  }
-  if ((previous.roomId ?? null) !== (next.roomId ?? null) || previous.auditoriya !== next.auditoriya) {
-    mask |= MANUAL_OVERRIDE_MASK.ROOM
-  }
-  if (
-    previous.subject !== next.subject
-    || previous.lessonType !== next.lessonType
-    || String(previous.comment ?? '') !== String(next.comment ?? '')
-    || Number(previous.lockMask ?? 0) !== Number(next.lockMask ?? 0)
-  ) {
-    mask |= MANUAL_OVERRIDE_MASK.DETAILS
-  }
-
-  return mask || MANUAL_OVERRIDE_MASK.DETAILS
 }
 
 function formatLocalDate(date: Date): string {
@@ -1502,25 +1452,17 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     return records.map((record) => {
       const templateAuditoriya = resolveTemplateAuditoriyaForRecord(record)
       const templateRoomId = resolveTemplateRoomIdForRecord(record)
-      const preserveManual = mode !== 'template-overwrite' && Boolean(record.isManualOverride)
-
-      return {
-        ...record,
+      return applyTemplateSavePolicy(record, {
         subject: formData.subject,
         lessonType: formData.lessonType,
-        prepods: preserveManual ? [...(record.prepods ?? [])] : [...formData.prepods],
-        groups: preserveManual ? [...(record.groups ?? [])] : [...formData.groups],
-        audienceIds: preserveManual
-          ? [...(record.audienceIds ?? [])]
-          : formData.audiences.map((audience) => audience.id),
-        auditoriya: preserveManual ? record.auditoriya : templateAuditoriya,
-        roomId: preserveManual ? (record.roomId ?? null) : (templateRoomId ?? null),
-        comment: preserveManual ? (record.comment ?? null) : null,
-        lockMask: preserveManual ? (record.lockMask ?? 0) : 0,
-        isManualOverride: preserveManual,
-        manualOverrideMask: preserveManual ? (record.manualOverrideMask ?? 0) : 0,
-        manualOverrideAt: preserveManual ? (record.manualOverrideAt ?? null) : null
-      }
+        prepods: [...formData.prepods],
+        groups: [...formData.groups],
+        audienceIds: formData.audiences.map((audience) => audience.id),
+        auditoriya: templateAuditoriya,
+        roomId: templateRoomId ?? null,
+        comment: null,
+        lockMask: 0
+      }, mode)
     })
   }
 
@@ -1978,15 +1920,19 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
   const updateLessonRecord = (id: string, record: Omit<LessonRecord, 'id'>) => {
     const previousRecord = lessonRecords.find((item) => item.id === id)
-    const nextManualMask = (previousRecord?.manualOverrideMask ?? 0) | getManualOverrideMask(previousRecord, record)
+    const changedMask = getManualOverrideMask(previousRecord, record)
+    const nextManualMask = (previousRecord?.manualOverrideMask ?? 0) | changedMask
+    const isManualOverride = Boolean(previousRecord?.isManualOverride) || nextManualMask > 0
     const nextRecords = lessonRecords.map(item =>
       item.id === id
         ? {
             ...record,
             id,
-            isManualOverride: true,
+            isManualOverride,
             manualOverrideMask: nextManualMask,
-            manualOverrideAt: new Date().toISOString()
+            manualOverrideAt: isManualOverride
+              ? (changedMask > 0 ? new Date().toISOString() : (previousRecord?.manualOverrideAt ?? null))
+              : null
           }
         : item
     )
