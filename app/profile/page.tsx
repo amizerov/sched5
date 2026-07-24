@@ -12,6 +12,7 @@ import {
 import AppShell from '@/components/AppShell'
 import { ensureUserProfile } from '@/lib/auth/profile'
 import { getSessionFromCookies } from '@/lib/auth/session'
+import { getCurrentActorRoleSummary } from '@/lib/auth/authorization'
 import { saveProfileAction } from './actions'
 import LogoutForm from './LogoutForm'
 import ProfileAvatar from './ProfileAvatar'
@@ -29,15 +30,17 @@ export default async function ProfilePage() {
     redirect('/login?next=/profile')
   }
 
-  const displayName = session.unionName && session.unionName !== 'admin'
-    ? session.unionName
-    : session.login
-  const userProfile = await ensureUserProfile(session.login)
+  const displayName = session.displayName || session.unionName || session.login
+  const [userProfile, roleSummary] = await Promise.all([
+    ensureUserProfile(session.login),
+    getCurrentActorRoleSummary()
+  ])
   const profileDisplayName = userProfile.fio || displayName
-  const roleLabel = session.login === 'admin' ? 'Администратор' : 'Пользователь системы'
-  const headerRoleLabel = session.login === 'admin' ? 'Администратор' : 'Личный кабинет'
-  const facultyLabel = typeof session.nfirm === 'number' && session.nfirm > 0
-    ? `NFirm: ${session.nfirm}`
+  const roleLabel = roleSummary.primaryRoleLabel
+  const headerRoleLabel = roleSummary.primaryRoleLabel
+  const facultyId = session.facultyId ?? session.nfirm
+  const facultyLabel = typeof facultyId === 'number' && facultyId > 0
+    ? `Факультет ID: ${facultyId}`
     : 'Не привязан'
 
   return (
@@ -62,7 +65,7 @@ export default async function ProfilePage() {
           </div>
 
           <div className="mt-6 rounded-lg border border-[#edf0f4] bg-[#fffaf0] px-4 py-3 text-sm leading-6 text-[#667a96]">
-            Профиль формируется из защищённой сессии. Для изменения прав доступа используйте административные таблицы пользователей.
+            Профиль и учётные данные хранятся в AppUser. Роли и области доступа назначаются отдельно и не изменяются этой формой.
           </div>
 
           <LogoutForm />
@@ -117,7 +120,7 @@ export default async function ProfilePage() {
                     <Building2 aria-hidden="true" size={17} strokeWidth={1.8} />
                     Подразделение
                   </div>
-                  <div className="break-words text-sm font-bold leading-6 text-[#0b2b50]">{session.unionName || 'Не указано'}</div>
+                  <div className="break-words text-sm font-bold leading-6 text-[#0b2b50]">Локальная учётная запись</div>
                 </div>
                 <div className="rounded-lg border border-[#edf0f4] bg-white px-5 py-4 shadow-sm">
                   <div className="mb-2 flex items-center gap-2 text-sm font-semibold leading-5 text-[#667a96]">

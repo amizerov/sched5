@@ -1,90 +1,63 @@
-import { getDbPool, sql } from '@/lib/db'
+import { getMsuSchedDbPool, sql } from '@/lib/db'
+import { hashPassword, verifyPassword } from '@/lib/auth/password'
 
 export type AuthUser = {
   login: string
-  unionName?: string
-  nfirm?: number
+  displayName?: string
+  facultyId?: number
   userId: string
 }
 
 export async function setUserPassword(login: string, newPassword: string): Promise<boolean> {
-  const pool = await getDbPool()
-
-  const request1 = pool.request()
-  request1.input('login', sql.NVarChar(255), login)
-  request1.input('password', sql.NVarChar(255), newPassword)
-
-  const result1 = await request1.query(`
-    UPDATE dbo.Firm_Manager
-    SET Password = @password
-    WHERE User_Login = @login
-  `)
-
-  const request2 = pool.request()
-  request2.input('login', sql.NVarChar(255), login)
-  request2.input('password', sql.NVarChar(255), newPassword)
-
-  const result2 = await request2.query(`
-    UPDATE dbo.Firm_Insp
-    SET Password = @password
-    WHERE User_Login = @login
-  `)
-
-  const rows = (result1.rowsAffected?.[0] ?? 0) + (result2.rowsAffected?.[0] ?? 0)
-  return rows > 0
-}
-
-/**
- * Verifies credentials against existing DB tables.
- *
- * NOTE: Current DB schema appears to store passwords in plaintext (nvarchar(15)).
- * This function matches that behavior. Consider migrating to hashed passwords later.
- */
-export async function verifyCredentials(login: string, password: string): Promise<AuthUser | null> {
-  // Built-in admin for quick local testing and development.
-  if (login === 'admin' && password === '123') {
-    return {
-      login: 'admin',
-      unionName: 'admin',
-      nfirm: 0,
-      userId: 'dev:admin',
-    }
-  }
-
-  const pool = await getDbPool()
-
+  const pool = await getMsuSchedDbPool()
   const request = pool.request()
   request.input('login', sql.NVarChar(255), login)
-  request.input('password', sql.NVarChar(255), password)
+  request.input('passwordHash', sql.NVarChar(255), await hashPassword(newPassword))
+
+  const result = await request.query(`
+    UPDATE dbo.AppUser
+    SET password_hash = @passwordHash,
+        updated_at = SYSUTCDATETIME()
+    WHERE login = @login
+      AND is_active = 1
+  `)
+
+  return (result.rowsAffected?.[0] ?? 0) > 0
+}
+
+export async function verifyCredentials(login: string, password: string): Promise<AuthUser | null> {
+  const pool = await getMsuSchedDbPool()
+  const request = pool.request()
+  request.input('login', sql.NVarChar(255), login)
 
   const result = await request.query<{
-    User_Login: string
-    Union_Name: string | null
-    Nfirm: number | null
+    id: number
+    login: string
+    password_hash: string | null
+    display_name: string | null
+    fio: string | null
+    faculty_id: number | null
   }>(`
-    SELECT TOP 1 User_Login, Union_Name, Nfirm
-    FROM (
-      SELECT User_Login, Union_Name, Nfirm
-      FROM dbo.Firm_Manager
-      WHERE User_Login = @login AND Password = @password
-
-      UNION ALL
-
-      SELECT User_Login, Union_Name, Nfirm
-      FROM dbo.Firm_Insp
-      WHERE User_Login = @login AND Password = @password AND Dostup = 1
-    ) t
+    SELECT TOP (1)
+      id,
+      login,
+      password_hash,
+      display_name,
+      fio,
+      faculty_id
+    FROM dbo.AppUser
+    WHERE login = @login
+      AND is_active = 1
   `)
 
   const row = result.recordset?.[0]
-  if (!row?.User_Login) return null
-
-  const userId = [row.Union_Name ?? 'user', row.Nfirm ?? '0', row.User_Login].join(':')
+  if (!row?.login || !row.password_hash) return null
+  if (!(await verifyPassword(password, row.password_hash))) return null
 
   return {
-    login: row.User_Login,
-    unionName: row.Union_Name ?? undefined,
-    nfirm: row.Nfirm ?? undefined,
-    userId,
+    login: row.login,
+    displayName: row.fio || row.display_name || row.login,
+    facultyId: row.faculty_id == null ? undefined : Number(row.faculty_id),
+    userId: `local:${row.id}`
   }
 }

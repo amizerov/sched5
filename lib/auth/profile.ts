@@ -44,15 +44,16 @@ export async function getUserProfileByLogin(login: string): Promise<UserProfile 
 
   const queryStartedAt = performance.now()
   const result = await request.query<{
-    username: string
+    login: string
     fio: string | null
     phone: string | null
     email: string | null
     avatar: Buffer | null
   }>(`
-    SELECT TOP 1 username, fio, phone, email, avatar
-    FROM dbo.Users
-    WHERE username = @username
+    SELECT TOP 1 login, fio, phone, email, avatar
+    FROM dbo.AppUser
+    WHERE login = @username
+      AND is_active = 1
   `)
   if (process.env.NODE_ENV === 'development') {
     console.log(`[getUserProfileByLogin] SQL query: ${(performance.now() - queryStartedAt).toFixed(1)} ms`)
@@ -63,7 +64,7 @@ export async function getUserProfileByLogin(login: string): Promise<UserProfile 
   if (!row) return null
 
   return {
-    username: row.username,
+    username: row.login,
     fio: row.fio ?? '',
     phone: row.phone ?? '',
     email: row.email ?? '',
@@ -74,30 +75,7 @@ export async function getUserProfileByLogin(login: string): Promise<UserProfile 
 export async function ensureUserProfile(login: string): Promise<UserProfile> {
   const existing = await getUserProfileByLogin(login)
   if (existing) return existing
-
-  const pool = await getMsuSchedDbPool()
-  const request = pool.request()
-  const nowSeconds = Math.floor(Date.now() / 1000)
-  request.input('username', sql.NVarChar(255), login)
-  request.input('passwordHash', sql.NVarChar(255), '')
-  request.input('email', sql.NVarChar(255), '')
-  request.input('authKey', sql.NVarChar(32), '')
-  request.input('status', sql.TinyInt, 10)
-  request.input('createdAt', sql.Int, nowSeconds)
-  request.input('updatedAt', sql.Int, nowSeconds)
-
-  await request.query(`
-    INSERT INTO dbo.Users (username, password_hash, email, auth_key, status, created_at, updated_at)
-    VALUES (@username, @passwordHash, @email, @authKey, @status, @createdAt, @updatedAt)
-  `)
-
-  return {
-    username: login,
-    fio: '',
-    phone: '',
-    email: '',
-    avatarSrc: null
-  }
+  throw new Error(`Активный пользователь AppUser с логином "${login}" не найден.`)
 }
 
 export async function updateUserProfile(login: string, data: { fio: string; phone: string; email: string }) {
@@ -109,15 +87,16 @@ export async function updateUserProfile(login: string, data: { fio: string; phon
   request.input('fio', sql.NVarChar(32), data.fio)
   request.input('phone', sql.NVarChar(32), data.phone)
   request.input('email', sql.NVarChar(255), data.email)
-  request.input('updatedAt', sql.Int, Math.floor(Date.now() / 1000))
 
   await request.query(`
-    UPDATE dbo.Users
+    UPDATE dbo.AppUser
     SET fio = @fio,
+        display_name = COALESCE(NULLIF(@fio, N''), display_name, login),
         phone = @phone,
         email = @email,
-        updated_at = @updatedAt
-    WHERE username = @username
+        updated_at = SYSUTCDATETIME()
+    WHERE login = @username
+      AND is_active = 1
   `)
 }
 
@@ -128,12 +107,12 @@ export async function updateUserAvatar(login: string, avatar: Buffer) {
   const request = pool.request()
   request.input('username', sql.NVarChar(255), login)
   request.input('avatar', sql.VarBinary(sql.MAX), avatar)
-  request.input('updatedAt', sql.Int, Math.floor(Date.now() / 1000))
 
   await request.query(`
-    UPDATE dbo.Users
+    UPDATE dbo.AppUser
     SET avatar = @avatar,
-        updated_at = @updatedAt
-    WHERE username = @username
+        updated_at = SYSUTCDATETIME()
+    WHERE login = @username
+      AND is_active = 1
   `)
 }

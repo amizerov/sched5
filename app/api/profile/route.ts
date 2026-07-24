@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 
 import { getUserProfileByLogin } from '@/lib/auth/profile'
 import { getSessionFromCookies } from '@/lib/auth/session'
+import { getCurrentActorRoleSummary } from '@/lib/auth/authorization'
 
 export async function GET() {
   const startedAt = performance.now()
@@ -16,17 +17,20 @@ export async function GET() {
     }
 
     const profileStartedAt = performance.now()
-    const profile = await getUserProfileByLogin(session.login)
+    const [profile, roleSummary] = await Promise.all([
+      getUserProfileByLogin(session.login),
+      getCurrentActorRoleSummary()
+    ])
     if (process.env.NODE_ENV === 'development') {
       console.log(`[api/profile] profile DB: ${(performance.now() - profileStartedAt).toFixed(1)} ms`)
     }
-    const displayName = profile?.fio || session.unionName || session.login
+    const displayName = profile?.fio || session.displayName || session.unionName || session.login
 
     return NextResponse.json({
       authenticated: true,
       login: session.login,
       displayName,
-      roleLabel: session.login === 'admin' ? 'Администратор' : 'Личный кабинет',
+      roleLabel: roleSummary.primaryRoleLabel,
       avatarSrc: profile?.avatarSrc ?? null
     })
   } finally {

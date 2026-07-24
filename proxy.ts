@@ -22,15 +22,13 @@ export async function proxy(req: NextRequest) {
 
   const authenticated = Boolean(session?.userId)
 
-  // Admin area protection (optimistic check from cookie only).
+  // Прокси подтверждает только наличие подписанной сессии.
+  // Роль администратора проверяется серверным layout/action через authorize().
   if (pathname.startsWith('/admin')) {
     if (!authenticated) {
       const url = new URL('/login', req.nextUrl)
       url.searchParams.set('next', pathname)
       return NextResponse.redirect(url)
-    }
-    if (session?.login !== 'admin') {
-      return NextResponse.redirect(new URL('/schedule', req.nextUrl))
     }
   }
 

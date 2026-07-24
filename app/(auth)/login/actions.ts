@@ -48,8 +48,8 @@ export async function loginAction(_prevState: LoginState | null, formData: FormD
     {
       userId: user.userId,
       login: user.login,
-      unionName: user.unionName,
-      nfirm: user.nfirm,
+      displayName: user.displayName,
+      facultyId: user.facultyId,
     },
     maxAgeSeconds
   )

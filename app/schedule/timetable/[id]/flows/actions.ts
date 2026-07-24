@@ -10,6 +10,7 @@ import { getTimetableById } from '../../actions'
 import { syncSeriesAudiencesFromPlanLoads } from '@/lib/audiences'
 import { validatePlanLoadAudienceAssignments, validatePlanLoadsForScheduling } from '@/lib/plan-load-validation'
 import type { CreateCommonSeriesInput, PlanFlowsPageData } from '@/lib/plan-flow-types'
+import { authorize } from '@/lib/auth/authorization'
 
 const createCommonSeriesSql = readFileSync(
   path.join(process.cwd(), 'sql', 'create_common_series.sql'),
@@ -94,6 +95,18 @@ export async function createCommonSeriesAction(input: CreateCommonSeriesInput): 
   }
   if (planLoads.length < 2) {
     return { success: false, message: 'Для общей серии выберите минимум две нагрузки.' }
+  }
+
+  try {
+    await authorize({
+      permission: 'schedule.edit',
+      resource: { type: 'timetable', id: timetableId }
+    })
+  } catch (error) {
+    return {
+      success: false,
+      message: error instanceof Error ? error.message : 'Недостаточно прав для создания общей серии.'
+    }
   }
 
   const normalizedLoads = planLoads.map((load) => ({

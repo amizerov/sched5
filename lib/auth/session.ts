@@ -6,6 +6,9 @@ export const SESSION_COOKIE_NAME = 'session'
 export type SessionPayload = {
   userId: string
   login: string
+  displayName?: string
+  facultyId?: number
+  /** Поля старых сессий; удалить после истечения переходного периода. */
   unionName?: string
   nfirm?: number
 }

@@ -1,6 +1,7 @@
 'use server'
 
 import { signPasswordResetToken } from '@/lib/auth/reset'
+import { authorize } from '@/lib/auth/authorization'
 
 export type AdminResetState =
   | { ok: true; url: string; message: string }
@@ -20,6 +21,8 @@ export async function generateResetLinkAction(
   _prevState: AdminResetState | null,
   formData: FormData
 ): Promise<AdminResetState> {
+  await authorize({ permission: 'users.manage' })
+
   const login = safeLogin(formData.get('login'))
 
   if (!login) {

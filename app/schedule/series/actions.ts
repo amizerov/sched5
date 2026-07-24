@@ -13,6 +13,7 @@ import { validatePlanLoadsForScheduling } from '@/lib/plan-load-validation'
 import { syncSeriesAudiencesFromPlanLoads } from '@/lib/audiences'
 import { loadPlanFlows } from '@/lib/load-plan-flows'
 import sql from 'mssql'
+import { authorize } from '@/lib/auth/authorization'
 
 const MSU_SCHED = 'msu_sched.dbo'
 let fetchCoverageSeriesListSql: string | null = null
@@ -787,6 +788,11 @@ export async function savePlanLoadPrepod(input: SavePlanLoadPrepodInput): Promis
       return { success: false, message: 'Некорректные параметры назначения преподавателя' }
     }
 
+    await authorize({
+      permission: 'schedule.edit',
+      resource: { type: 'timetable', id: timetableId }
+    })
+
     const pool = await getMsuSchedDbPool()
     await pool
       .request()
@@ -994,6 +1000,11 @@ export async function attachPlanLoadToExistingSeries(
   if (!Number.isFinite(seriesId) || seriesId <= 0) return { success: false, message: 'Серия не выбрана' }
 
   try {
+    await authorize({
+      permission: 'schedule.edit',
+      resource: { type: 'series', id: seriesId }
+    })
+
     const existingLinks = await getSeriesPlanLoadLinks({
       timetableId: input.timetableId,
       educPlanId: input.educPlanId,

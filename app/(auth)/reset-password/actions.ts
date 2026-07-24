@@ -33,7 +33,8 @@ export async function resetPasswordAction(
   if (!token) errors.token = ['Некорректная ссылка']
 
   if (!password) errors.password = ['Введите новый пароль']
-  if (password && password.length > 15) errors.password = ['Пароль должен быть не длиннее 15 символов']
+  if (password && password.length < 8) errors.password = ['Пароль должен содержать не менее 8 символов']
+  if (password && password.length > 128) errors.password = ['Пароль должен быть не длиннее 128 символов']
 
   if (!confirmPassword) errors.confirmPassword = ['Повторите пароль']
   if (password && confirmPassword && password !== confirmPassword) {

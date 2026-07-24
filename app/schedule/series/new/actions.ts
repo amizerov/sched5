@@ -13,6 +13,7 @@ import sql from 'mssql';
 import path from 'path';
 import { classifyPlanLoadResolution, getPlanLoadCreationError } from '@/lib/plan-load-resolution'
 import { checkPlacement } from '@/lib/schedule-placement-db'
+import { authorize } from '@/lib/auth/authorization'
 
 let getTermDatesSql: string | null = null
 let checkCompTermVariableDisciplineSql: string | null = null
@@ -1071,6 +1072,15 @@ export async function saveSeriesToDatabase(
   template?: SeriesTemplateData
 ): Promise<{ success: boolean; message: string; seriesId?: number }> {
   try {
+    const timetableId = Number(seriesData.timetableId)
+    if (!Number.isInteger(timetableId) || timetableId <= 0) {
+      return { success: false, message: 'Не выбрано рабочее расписание для создаваемой серии.' }
+    }
+    await authorize({
+      permission: 'schedule.edit',
+      resource: { type: 'timetable', id: timetableId }
+    })
+
     const componentValidationError = seriesData.planLoads?.length
       ? null
       : await validateSeriesComponentForCreation(seriesData)

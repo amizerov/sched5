@@ -1,22 +1,9 @@
--- Создание/обновление пользователя admin с паролем 123
-USE [NewStud];
-GO
+/*
+  Создание первого администратора выполняет единая миграция
+  sql/update_authorization_roles.sql.
 
--- Проверяем существование пользователя в Firm_Manager
-IF EXISTS (SELECT 1 FROM dbo.Firm_Manager WHERE User_Login = 'admin')
-BEGIN
-    -- Обновляем пароль
-    UPDATE dbo.Firm_Manager
-    SET Password = '123'
-    WHERE User_Login = 'admin';
-    PRINT 'Пароль для admin в Firm_Manager обновлен на 123';
-END
-ELSE
-BEGIN
-    -- Создаем нового пользователя
-    INSERT INTO dbo.Firm_Manager (User_Login, Password, Union_Name, Nfirm)
-    VALUES ('admin', '123', 'admin', 0);
-    PRINT 'Пользователь admin создан в Firm_Manager с паролем 123';
-END
-
-GO
+  Она переносит профиль admin из msu_sched.dbo.Users в dbo.AppUser,
+  задаёт начальный пароль 123 только при отсутствии пароля и назначает
+  роль system_admin. Пароль хранится только как PBKDF2-SHA512 хеш.
+*/
+THROW 51210, N'Выполните sql/update_authorization_roles.sql в базе msu_sched.', 1;

@@ -4,6 +4,7 @@ import { getDbPool } from '@/lib/db'
 import { readFile } from 'fs/promises'
 import sql from 'mssql'
 import path from 'path'
+import { authorize } from '@/lib/auth/authorization'
 
 const MSU_SCHED = 'msu_sched.dbo'
 let fetchActiveEducPlansSql: string | null = null
@@ -346,6 +347,11 @@ export async function setWorkingTimetable(input: {
       return { success: false, message: 'Некорректное расписание' }
     }
 
+    await authorize({
+      permission: 'schedule.set_working',
+      resource: { type: 'timetable', id: timetableId }
+    })
+
     const pool = await getDbPool()
     await pool
       .request()
@@ -376,6 +382,11 @@ export async function createTimetable(input: CreateTimetableInput): Promise<{ su
     if (!facultetId) {
       return { success: false, message: `Факультет с NFirm=${input.nFirm} не найден в msu_sched.dbo.Facultet` }
     }
+
+    await authorize({
+      permission: 'schedule.edit',
+      resource: { type: 'faculty', id: facultetId }
+    })
 
     const name = (input.name || '').trim()
     const academicYear = (input.academicYear || '').trim()
@@ -527,6 +538,11 @@ export async function updateTimetable(
   try {
     const idNum = parseId(id)
     if (!Number.isFinite(idNum) || idNum <= 0) return { success: false, message: 'Некорректный ID расписания' }
+
+    await authorize({
+      permission: 'schedule.edit',
+      resource: { type: 'timetable', id: idNum }
+    })
 
     const name = (input.name || '').trim()
     const academicYear = (input.academicYear || '').trim()
@@ -746,6 +762,11 @@ export async function archiveTimetable(id: number): Promise<{ success: boolean; 
   try {
     if (!Number.isFinite(id) || id <= 0) return { success: false, message: 'Некорректный ID расписания' }
 
+    await authorize({
+      permission: 'schedule.edit',
+      resource: { type: 'timetable', id }
+    })
+
     const pool = await getDbPool()
     await pool
       .request()
@@ -778,6 +799,11 @@ export async function archiveTimetable(id: number): Promise<{ success: boolean; 
 export async function deleteTimetable(id: number): Promise<{ success: boolean; message: string }> {
   try {
     if (!Number.isFinite(id) || id <= 0) return { success: false, message: 'Некорректный ID расписания' }
+
+    await authorize({
+      permission: 'schedule.edit',
+      resource: { type: 'timetable', id }
+    })
 
     const pool = await getDbPool()
     await pool

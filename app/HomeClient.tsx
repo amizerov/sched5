@@ -17,6 +17,7 @@ type HomeClientProps = {
     login: string
     nfirm: number
     unionName: string | null
+    canSelectAnyFaculty: boolean
   }
 }
 
@@ -58,12 +59,12 @@ export default function HomeClient({ faculties, user }: HomeClientProps) {
   const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
   const [isFacultyModalOpen, setIsFacultyModalOpen] = useState(false)
   const [isHelpOpen, setIsHelpOpen] = useState(false)
-  const isAdmin = user.login === 'admin' || !user.nfirm
+  const canSelectAnyFaculty = user.canSelectAnyFaculty
 
   const assignedFaculty = useMemo(() => {
-    if (isAdmin || !user.nfirm) return null
+    if (canSelectAnyFaculty || !user.nfirm) return null
     return faculties.find((faculty) => Number(faculty.Nfirm) === Number(user.nfirm)) ?? null
-  }, [faculties, isAdmin, user.nfirm])
+  }, [faculties, canSelectAnyFaculty, user.nfirm])
 
   useEffect(() => {
     if (assignedFaculty) {
@@ -111,13 +112,13 @@ export default function HomeClient({ faculties, user }: HomeClientProps) {
               <div>
                 <h3 id="faculty-context-title" className="text-lg font-bold leading-6 text-[#0b2b50]">Факультет</h3>
                 <p className="text-sm leading-5 text-[#667a96]">
-                  {isAdmin ? 'Администратор может выбрать рабочий контекст' : 'Закреплен за учетной записью'}
+                  {canSelectAnyFaculty ? 'Роль позволяет выбрать рабочий контекст' : 'Закреплен за учетной записью'}
                 </p>
               </div>
             </div>
 
             <label className="mb-2 block text-sm font-semibold text-[#020817]">Текущий факультет</label>
-            {isAdmin ? (
+            {canSelectAnyFaculty ? (
               <button
                 type="button"
                 onClick={() => setIsFacultyModalOpen(true)}
@@ -132,8 +133,8 @@ export default function HomeClient({ faculties, user }: HomeClientProps) {
             )}
 
             <p className="mt-3 text-xs leading-5 text-[#667a96]">
-              {isAdmin
-                ? 'Выбор факультета доступен администратору. Оператор работает с закрепленным факультетом без права выбора.'
+              {canSelectAnyFaculty
+                ? 'Выбор факультета доступен роли с университетской областью редактирования.'
                 : 'Оператор работает только с закрепленным факультетом без права выбора другого.'}
             </p>
           </section>

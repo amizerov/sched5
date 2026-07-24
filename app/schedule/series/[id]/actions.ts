@@ -14,6 +14,7 @@ import { buildPlacementCheck, type PlacementCheck } from '@/lib/schedule-placeme
 import type { LessonRecord } from '../components/LessonsTable'
 import { ensureTeacherRefs, enrichTemplateSlotsWithResolvedRooms, syncSeriesTemplate, type SeriesTemplateSlot, type SeriesWeekParity } from '../new/actions'
 import sql from 'mssql'
+import { authorize } from '@/lib/auth/authorization'
 
 type Semestr = 1 | 2
 
@@ -1060,6 +1061,18 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
     return { success: false, message: 'Некорректный ID серии' }
   }
 
+  try {
+    await authorize({
+      permission: 'schedule.edit',
+      resource: { type: 'series', id: idNum }
+    })
+  } catch (error) {
+    return {
+      success: false,
+      message: error instanceof Error ? error.message : 'Недостаточно прав для изменения серии.'
+    }
+  }
+
   const pool = await getDbPool()
   const tx = pool.transaction()
   await tx.begin()
@@ -1646,6 +1659,18 @@ export async function deleteSeries(seriesId: string): Promise<{ success: boolean
   const idNum = parseId(seriesId)
   if (!Number.isFinite(idNum)) {
     return { success: false, message: 'Некорректный ID серии' }
+  }
+
+  try {
+    await authorize({
+      permission: 'schedule.edit',
+      resource: { type: 'series', id: idNum }
+    })
+  } catch (error) {
+    return {
+      success: false,
+      message: error instanceof Error ? error.message : 'Недостаточно прав для удаления серии.'
+    }
   }
 
   const pool = await getDbPool()

@@ -17,6 +17,7 @@
   <div class="help-sidebar__title">Редактор серии</div>
   <nav>
     <a href="#context">Контекст</a>
+    <a href="#access">Доступ и роли</a>
     <a href="#controls">Поля и управление</a>
     <a href="#weeks">Недели</a>
     <a href="#generation">Генерация занятий</a>
@@ -32,10 +33,6 @@
   <h1>Создание и редактирование серии занятий</h1>
   <p class="lead">Экран внутри назначенного рабочего расписания превращает выбранную плановую нагрузку в <strong>шаблон серии</strong> и набор конкретных занятий. Серия хранит общие параметры и недельные слоты, а каждая запись <code>Schedule</code> является самостоятельным занятием. Это различие важно: после создания преподаватель, аудитория, состав и время отдельного занятия могут быть изменены вручную.</p>
 
-  <nav aria-label="Оглавление"><strong>Разделы:</strong><br>
-    <a href="#context">Контекст</a><a href="#controls">Поля экрана</a><a href="#weeks">Недели и часы</a><a href="#generation">Генерация занятий</a><a href="#audiences">Составы</a><a href="#save">Сохранение</a><a href="#manual">Ручные изменения</a><a href="#sql">SQL</a><a href="#diagram">Диаграмма</a><a href="#files">Файлы и маршруты</a>
-  </nav>
-
   <section id="context" class="card"><h2>1. Откуда берётся контекст страницы</h2>
     <p>При переходе из «Плановых нагрузок» объект <code>SeriesContext</code> уже содержит расписание, факультет, учебный план, курс, семестр и одну либо несколько совместимых нагрузок. Контекст сохраняется в <code>sessionStorage</code> под ключом <code>sched5.seriesContext.v1</code>, поэтому переживает переход между страницами в текущей вкладке.</p>
     <div class="grid">
@@ -47,7 +44,17 @@
     <p class="warning">Если год, семестр или курс отсутствуют в контексте, показываются резервные селекторы. Это аварийный режим прямого открытия страницы; обычный рабочий маршрут начинается со строки плановой нагрузки.</p>
   </section>
 
-  <section id="controls" class="card"><h2>2. Что означает каждый блок интерфейса</h2>
+  <section id="access" class="card"><h2>2. Доступ и роли</h2>
+    <p>Создание серии требует <code>schedule.edit</code> для рабочего <code>Timetable</code>. Сохранение и удаление существующей серии проверяет то же разрешение для ресурса <code>Series</code>; сервер сам проходит связь <code>Series → Timetable → Facultet</code> и не доверяет факультету из формы.</p>
+    <div class="grid">
+      <div class="box"><strong>Permission</strong><br>Код операции назначается роли через <code>RolePermission</code>.</div>
+      <div class="box"><strong>Scope</strong><br>Допустим университет, нужный факультет или конкретное расписание.</div>
+      <div class="box"><strong>Lifecycle</strong><br>Архивный контейнер доступен для чтения, но не для изменения серий и занятий.</div>
+    </div>
+    <p class="warning">Проверка выполняется до открытия транзакции изменения. При отсутствии миграции доступ закрывается без legacy-fallback.</p>
+  </section>
+
+  <section id="controls" class="card"><h2>3. Что означает каждый блок интерфейса</h2>
     <table><tr><th>Элемент</th><th>Логика</th><th>Что сохраняется</th></tr>
       <tr><td>Шапка контекста</td><td>Показывает год, семестр, курс, уровень, форму, план, предмет, тип и норматив.</td><td>Связи Series с Timetable, EducPlan и плановой нагрузкой.</td></tr>
       <tr><td>Преподаватели</td><td>Можно выбрать несколько. Первый является главным, остальные дополнительными.</td><td><code>Series.prepod_id</code> и все преподаватели в <code>x_Prepod_Series</code>.</td></tr>
@@ -58,7 +65,7 @@
     </table>
   </section>
 
-  <section id="weeks" class="card"><h2>3. Как считаются недели и часы</h2>
+  <section id="weeks" class="card"><h2>4. Как считаются недели и часы</h2>
     <h3>Норматив нагрузки</h3><div class="formula">plannedSemesterHours = totalHours, если оно пришло из нагрузки<br>иначе plannedSemesterHours = hoursPerWeek × weeksCount</div>
     <p>На примере экрана: <code>2 ч/нед × 18 недель = 36 ч</code>.</p>
     <h3>Какие недели входят в слот</h3><div class="formula">week включается, если:<br>week ≥ startWeek<br>и (week − startWeek) mod (skipWeeks + 1) = 0<br>и week ≤ endWeek</div>
@@ -67,30 +74,30 @@
     <p>Одна стандартная пара считается как два академических часа. Поэтому еженедельная пара на 18 недель даёт 36 часов. Индикатор считает шаблонные часы, а не продолжительность уже сохранённых занятий через <code>DATEDIFF</code>.</p>
   </section>
 
-  <section id="generation" class="card"><h2>4. Как из сетки получаются конкретные даты</h2>
+  <section id="generation" class="card"><h2>5. Как из сетки получаются конкретные даты</h2>
     <ol><li>Дата начала семестра читается из <code>Graph</code> и <code>Num_Week</code>.</li><li>От этой даты ищется первый понедельник.</li><li>Для каждой включённой недели вычисляется <code>firstMonday + (week−1)×7 + dayOfWeek</code>.</li><li>Время берётся из выбранной схемы звонков.</li><li>Для каждой даты создаётся отдельная запись <code>Schedule</code>.</li></ol>
     <div class="formula">lessonDate = firstMonday + 7 × (weekNumber − 1) + dayOfWeek<br>startDt = lessonDate + slot.startTime<br>endDt = lessonDate + slot.endTime</div>
     <p>В коде дни имеют номера 0–5: понедельник — 0, суббота — 5. Если график плана не вернул даты, резервная точка старта — 1 сентября для осени или 1 февраля для весны, после чего также выбирается первый понедельник.</p>
   </section>
 
-  <section id="audiences" class="card"><h2>5. Преподаватели, составы и плановые нагрузки</h2>
+  <section id="audiences" class="card"><h2>6. Преподаватели, составы и плановые нагрузки</h2>
     <h3>Преподаватели</h3><p>Выбранные внешние преподаватели приводятся к справочнику <code>msu_sched.dbo.Prepod</code>. Первый ID записывается в <code>Series.prepod_id</code>; полный список — в <code>x_Prepod_Series</code>. При создании занятия главный преподаватель попадает в <code>Schedule.prepod_id</code>, а полный список — в <code>x_Schedule_Prepod</code>.</p>
     <h3>Составы</h3><p>При создании из плановой нагрузки сервер сначала разрешает и проверяет соответствие <code>audienceId</code> каждой нагрузке. Затем сохраняет отдельную строку <code>x_Series_PlanLoad</code> для каждого подплана/компоненты и синхронизирует объединённый набор составов в <code>x_Series_Audience</code>.</p>
     <p class="ok">Для общей серии нельзя сводить несколько подпланов к одному случайному составу. <code>x_Series_PlanLoad</code> хранит точную проекцию «нагрузка → состав», а <code>x_Series_Audience</code> — каноническое объединение составов всей серии.</p>
   </section>
 
-  <section id="save" class="card"><h2>6. Порядок сохранения новой серии</h2>
+  <section id="save" class="card"><h2>7. Порядок сохранения новой серии</h2>
     <div class="flow"><div class="node"><strong>1. Проверка</strong>Предмет, тип, часы, преподаватели, нагрузки и составы.</div><div class="arrow">→</div><div class="node"><strong>2. Транзакция</strong>Открывается одна SQL-транзакция.</div><div class="arrow">→</div><div class="node"><strong>3. Series</strong>Создаётся шаблон и связи преподавателей.</div><div class="arrow">→</div><div class="node"><strong>4. Контекст</strong>Обновляются timetable, plan, subplan, курс, форма и год.</div><div class="arrow">→</div><div class="node"><strong>5. Слоты и составы</strong>SeriesSlot, x_Series_PlanLoad, x_Series_Audience.</div><div class="arrow">→</div><div class="node"><strong>6. Занятия</strong>Schedule и x_Schedule_Prepod.</div></div>
     <p>Любая ошибка приводит к <code>ROLLBACK</code>; частично созданной серии оставаться не должно. После успеха выполняется <code>COMMIT</code> и переход на список занятий новой серии.</p>
   </section>
 
-  <section id="manual" class="card"><h2>7. Шаблон и ручные изменения занятий</h2>
+  <section id="manual" class="card"><h2>8. Шаблон и ручные изменения занятий</h2>
     <p><code>Series</code> и <code>SeriesSlot</code> — источник умолчаний и генератор. <code>Schedule</code> — фактическое занятие, которое после генерации может отличаться от шаблона.</p>
     <table><tr><th>Поле маски</th><th>Значение</th><th>Защищаемая часть занятия</th></tr><tr><td>TIME</td><td>1</td><td>Дата, время и пара</td></tr><tr><td>TEACHERS</td><td>2</td><td>Главный и дополнительные преподаватели</td></tr><tr><td>GROUPS</td><td>4</td><td>Составы/группы занятия</td></tr><tr><td>ROOM</td><td>8</td><td>Аудитория и roomId</td></tr><tr><td>DETAILS</td><td>16</td><td>Индивидуальные параметры и комментарии</td></tr></table>
     <p>При повторном сохранении существующей серии:</p><ul><li><strong>без ручных изменений</strong> — шаблон обновляет занятия и добавляет недостающие;</li><li><strong>безопасный режим</strong> — ручные занятия сохраняют преподавателей, составы, аудиторию, комментарии и индивидуальные параметры;</li><li><strong>полная перезапись</strong> — только после явного подтверждения занятия заменяются шаблоном, признаки ручного изменения сбрасываются.</li></ul>
   </section>
 
-  <section id="sql" class="card"><h2>8. SQL-запросы для проверки в SSMS</h2>
+  <section id="sql" class="card"><h2>9. SQL-запросы для проверки в SSMS</h2>
     <p>Все параметры объявлены в начале каждого блока. Замените тестовые ID своими значениями. Запрос создания по умолчанию завершается <code>ROLLBACK</code>, чтобы проверка не оставляла данные.</p>
 
     <h3>Даты семестра из учебного графика</h3><pre>DECLARE @PlanID int = 866;
@@ -215,7 +222,7 @@ WHERE scheduleRow.series_id = @series_id
 GROUP BY scheduleRow.series_id;</pre>
   </section>
 
-  <section id="diagram" class="card"><h2>9. Диаграмма таблиц и связей</h2>
+  <section id="diagram" class="card"><h2>10. Диаграмма таблиц и связей</h2>
     <div class="schema"><div class="node"><strong>Timetable</strong>id, факультет, период</div><div class="arrow">1 → N</div><div class="node"><strong>Series</strong>шаблон, предмет, главный преподаватель</div><div class="arrow">1 → N</div><div class="node"><strong>SeriesSlot</strong>день, пара, недели, аудитория</div></div>
     <div class="schema"><div class="node"><strong>Series</strong></div><div class="arrow">1 → N</div><div class="node"><strong>Schedule</strong>конкретная дата/время, room, manual override</div><div class="arrow">N ↔ N</div><div class="node"><strong>x_Schedule_Prepod</strong></div><div class="arrow">N → 1</div><div class="node"><strong>Prepod</strong></div></div>
     <div class="schema"><div class="node"><strong>Comp_Term</strong>норматив нагрузки</div><div class="arrow">логическая ссылка</div><div class="node"><strong>x_Series_PlanLoad</strong>точная нагрузка и audience_id</div><div class="arrow">N → 1</div><div class="node"><strong>Series</strong></div></div>
@@ -223,7 +230,7 @@ GROUP BY scheduleRow.series_id;</pre>
     <div class="schema"><div class="node"><strong>Series</strong></div><div class="arrow">N ↔ N</div><div class="node"><strong>x_Prepod_Series</strong></div><div class="arrow">N → 1</div><div class="node"><strong>Prepod</strong></div></div>
   </section>
 
-  <section id="files" class="card"><h2>10. Маршруты и исходные файлы</h2><table><tr><th>Назначение</th><th>Маршрут или файл</th></tr><tr><td>Создание серии</td><td><code>/schedule/series/new</code></td></tr><tr><td>Редактирование серии</td><td><code>/schedule/series/[id]</code></td></tr><tr><td>Исходный экран плановых нагрузок</td><td><code>/schedule/timetable/[id]/flows</code></td></tr><tr><td>Клиентская логика, сетка и формулы</td><td><code>app/schedule/series/components/seriesEditor.tsx</code></td></tr><tr><td>Создание Series, SeriesSlot и Schedule</td><td><code>app/schedule/series/new/actions.ts</code></td></tr><tr><td>Безопасное редактирование серии</td><td><code>app/schedule/series/[id]/actions.ts</code></td></tr><tr><td>Расчёт дат семестра</td><td><code>sql/get_term_dates_from_graph.sql</code></td></tr><tr><td>Процедура создания шаблона</td><td><code>sql/create_SaveSeriesTemplate.sql</code></td></tr><tr><td>Связь с нагрузкой</td><td><code>sql/upsert_series_plan_load_link.sql</code></td></tr><tr><td>Модель слотов серии</td><td><code>sql/create_series_template_tables.sql</code></td></tr><tr><td>Флаги ручных изменений</td><td><code>sql/update_schedule_manual_overrides.sql</code></td></tr></table>
+  <section id="files" class="card"><h2>11. Маршруты и исходные файлы</h2><table><tr><th>Назначение</th><th>Маршрут или файл</th></tr><tr><td>Создание серии</td><td><code>/schedule/series/new</code></td></tr><tr><td>Редактирование серии</td><td><code>/schedule/series/[id]</code></td></tr><tr><td>Исходный экран плановых нагрузок</td><td><code>/schedule/timetable/[id]/flows</code></td></tr><tr><td>Клиентская логика, сетка и формулы</td><td><code>app/schedule/series/components/seriesEditor.tsx</code></td></tr><tr><td>Создание Series, SeriesSlot и Schedule</td><td><code>app/schedule/series/new/actions.ts</code></td></tr><tr><td>Безопасное редактирование серии</td><td><code>app/schedule/series/[id]/actions.ts</code></td></tr><tr><td>Расчёт дат семестра</td><td><code>sql/get_term_dates_from_graph.sql</code></td></tr><tr><td>Процедура создания шаблона</td><td><code>sql/create_SaveSeriesTemplate.sql</code></td></tr><tr><td>Связь с нагрузкой</td><td><code>sql/upsert_series_plan_load_link.sql</code></td></tr><tr><td>Модель слотов серии</td><td><code>sql/create_series_template_tables.sql</code></td></tr><tr><td>Флаги ручных изменений</td><td><code>sql/update_schedule_manual_overrides.sql</code></td></tr><tr><td>Роли и области доступа</td><td><code>sql/update_authorization_roles.sql</code>, <code>sql/check_authorization.sql</code></td></tr></table>
     <p class="small">Документ описывает фактическую реализацию экрана на момент сборки. При изменении формул, таблиц или порядка транзакции справку следует обновлять вместе с кодом.</p>
   </section>
 </main></div></body></html>

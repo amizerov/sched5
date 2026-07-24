@@ -5,6 +5,7 @@
   <div class="help-sidebar__title">Редактор расписания</div>
   <nav>
     <a href="#logic">Логика</a>
+    <a href="#access">Доступ и роли</a>
     <a href="#links">Ссылки</a>
     <a href="#sql">SQL</a>
     <a href="#diagram">Диаграмма</a>
@@ -13,8 +14,8 @@
 </aside>
 <main class="help-content">
 <h1>Параметры рабочего расписания и учебные планы</h1><p class="lead">Экран редактирует свойства назначенного <strong>рабочего</strong> <code>Timetable</code> и формирует контекст учебного плана, курса и семестра для перехода к плановым нагрузкам и сериям. Год и семестр жёстко берутся из рабочего расписания; выбрать на этой странице другой контейнер нельзя.</p>
-<nav><strong>Разделы:</strong><br><a href="#logic">Логика</a><a href="#links">Ссылки</a><a href="#sql">SQL</a><a href="#diagram">Диаграмма</a><a href="#rules">Правила сохранения</a></nav>
 <section id="logic" class="card"><h2>Логика экрана</h2><div class="grid"><div class="box"><b>Рабочий контекст</b><br>Маршрут открывается только для строки с <code>is_working=1</code>. Попытка открыть другое расписание возвращает пользователя к реестру расписаний.</div><div class="box"><b>Параметры</b><br>Редактируются название, описание и статус. Год, семестр и даты показаны только для чтения. Рабочее расписание нельзя архивировать или удалить, пока рабочим не назначено другое.</div><div class="box"><b>Курс</b><br>Диапазон 1–6. <code>NumTerm=(курс−1)×2+семестр</code>. Выбор запоминается для расписания.</div><div class="box"><b>Планы</b><br>Загружаются активные планы с контингентом для NFirm, года и NumTerm.</div><div class="box"><b>Подпланы</b><br>Раскрываются по стрелке; показывают студентов, предметы и покрытие нагрузок сериями.</div></div></section>
+<section id="access" class="card"><h2>Доступ и роли</h2><p>Сервер получает пользователя только из подписанной сессии и перед сохранением требует <code>schedule.edit</code> для конкретного <code>Timetable</code>. Право действует, если область роли — весь университет, факультет этого расписания либо само расписание.</p><p class="warning">Статус является второй независимой защитой: архивное расписание нельзя изменить даже с ролью редактора. Доступ администратора больше не определяется логином <code>admin</code>.</p><p>Проверяемый SQL находится в <code>sql/check_authorization.sql</code>, схема ролей — в <code>sql/update_authorization_roles.sql</code>.</p></section>
 <section id="links" class="card"><h2>Ссылки и переходы</h2><table><tr><th>Элемент</th><th>Маршрут</th><th>Контекст</th></tr><tr><td>Назад</td><td><a href="/schedule/timetable" target="_top">/schedule/timetable</a></td><td>Список расписаний</td></tr><tr><td>Строка плана</td><td><code>/schedule/timetable/[id]/flows</code></td><td>В SeriesContext записываются расписание, план, курс и семестр</td></tr><tr><td>Строка подплана</td><td><a href="/schedule/series" target="_top">/schedule/series</a></td><td>Дополнительно передаётся подплан и контингент</td></tr></table><p>Компоненты: <code>TimetableEditor.tsx</code>, <code>components/details.tsx</code>, <code>components/educplans.tsx</code>.</p></section>
 <section id="sql" class="card"><h2>SQL-запросы</h2><h3>Загрузка расписания</h3><pre>DECLARE @id int = 2203;
 
