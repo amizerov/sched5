@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { CircleHelp } from 'lucide-react'
 import {
   getTeachers1,
   getTeachers2,
@@ -17,6 +18,8 @@ import {
   ResizeHandles,
   useWindowChrome
 } from './windowChrome';
+import { ModalNotice, useModalNotice } from './ModalNotice'
+import HelpDocumentDialog from './HelpDocumentDialog'
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 type SortCol = 'name' | 'years' | 'last'
@@ -55,6 +58,18 @@ interface SectionState {
   resolution?: TeacherSearchResolution | null
   suggestions?: TeacherSubjectSuggestion[]
   error?: string | null
+}
+
+function getActivityMatchNotice(resolution?: TeacherSearchResolution | null): string | null {
+  if (resolution?.activityMatch === 'compatible') {
+    return 'Для точного типа занятия история не найдена. Показаны преподаватели, которые вели этот предмет как практическое занятие.'
+  }
+
+  if (resolution?.activityMatch === 'subject_any') {
+    return 'Для точного и совместимого типа занятия история не найдена. Показаны преподаватели, которые вели этот предмет с другими видами занятий.'
+  }
+
+  return null
 }
 
 function SortIcon({ active, dir }: { active: boolean; dir: SortDir }) {
@@ -249,16 +264,6 @@ function SearchDiagnostics({ state }: { state: SectionState }) {
   if (!state.loaded || state.loading) return null
 
   const notices: string[] = []
-  if (state.resolution?.activityMatch === 'compatible') {
-    notices.push(
-      'Для точного типа занятия история не найдена. Показаны преподаватели, которые вели этот предмет как практическое занятие.',
-    )
-  } else if (state.resolution?.activityMatch === 'subject_any') {
-    notices.push(
-      'Для точного и совместимого типа занятия история не найдена. Показаны преподаватели, которые вели этот предмет с другими видами занятий.',
-    )
-  }
-
   if (
     state.resolution?.subjectMatchMethod
     && state.resolution.subjectMatchMethod !== 'subject_new_id'
@@ -330,10 +335,20 @@ export default function PrepodPicker({
   const [customInput, setCustomInput] = useState('')
   const [sortCol, setSortCol] = useState<SortCol>('name')
   const [sortDir, setSortDir] = useState<SortDir>('asc')
+  const [helpOpen, setHelpOpen] = useState(false)
+  const {
+    notice,
+    showNotice,
+    dismissNotice,
+  } = useModalNotice()
 
   const [s1, setS1] = useState<SectionState>({ teachers: [], loading: false, loaded: false, open: true })
   const [s2, setS2] = useState<SectionState>({ teachers: [], loading: false, loaded: false, open: false })
   const [s3, setS3] = useState<SectionState>({ teachers: [], loading: false, loaded: false, open: false })
+
+  useEffect(() => {
+    if (!isOpen) setHelpOpen(false)
+  }, [isOpen])
 
   const handleSort = (c: SortCol) => {
     if (sortCol === c) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))
@@ -374,11 +389,26 @@ export default function PrepodPicker({
 
   // Escape
   useEffect(() => {
-    if (!isOpen) return
+    if (!isOpen || helpOpen) return
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [isOpen, onClose])
+  }, [helpOpen, isOpen, onClose])
+
+  const activityMatchNotice = getActivityMatchNotice(s1.resolution)
+
+  useEffect(() => {
+    if (!isOpen || !activityMatchNotice) {
+      dismissNotice()
+      return
+    }
+
+    showNotice({
+      message: activityMatchNotice,
+      variant: 'warning',
+      autoHideMs: 10_000,
+    })
+  }, [isOpen, activityMatchNotice, dismissNotice, showNotice])
 
   const handleToggle = (section: 2 | 3) => {
     if (section === 2) {
@@ -442,6 +472,7 @@ export default function PrepodPicker({
   const showExtra = s1Empty
 
   return (
+    <>
     <div className="fixed inset-0 z-50">
       <div className="absolute inset-0" onClick={onClose} />
       <div
@@ -456,14 +487,30 @@ export default function PrepodPicker({
           <h3 className="truncate text-base font-semibold text-[#111827]">
             {subjectName ? `Преподаватели по ${subjectName}` : 'Выберите преподавателя'}
           </h3>
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex h-7 w-7 cursor-pointer items-center justify-center text-xl font-bold text-[#475569] hover:bg-[#ece7cf] hover:text-[#111827]"
-          >
-            ×
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onMouseDown={(event) => event.stopPropagation()}
+              onClick={() => setHelpOpen(true)}
+              aria-label="Открыть справку по поиску преподавателей"
+              title="Как подбираются преподаватели"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded text-[#2f6f9f] hover:bg-[#e9f3fa] hover:text-[#0b2b50] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]"
+            >
+              <CircleHelp className="h-[18px] w-[18px]" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onMouseDown={(event) => event.stopPropagation()}
+              onClick={onClose}
+              aria-label="Закрыть выбор преподавателей"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center text-xl font-bold text-[#475569] hover:bg-[#ece7cf] hover:text-[#111827]"
+            >
+              ×
+            </button>
+          </div>
         </div>
+
+        <ModalNotice notice={notice} onDismiss={dismissNotice} />
 
         {/* Поиск */}
         <div className="shrink-0 border-b border-[#d6dbe2] bg-[#fffdf2] px-3 py-2">
@@ -546,6 +593,15 @@ export default function PrepodPicker({
         <ResizeHandles onResizeMouseDown={handleResizeMouseDown} />
       </div>
     </div>
+    <HelpDocumentDialog
+      open={helpOpen}
+      onClose={() => setHelpOpen(false)}
+      title="Как подбираются преподаватели"
+      summary="Порядок поиска, исторические данные, резервные режимы и фактические SQL-запросы"
+      slug="teacher-picker"
+      frameTitle="Справка по поиску преподавателей"
+    />
+    </>
   )
 }
 

@@ -7,7 +7,15 @@ const HELP_FILES: Record<string, string> = {
   'timetable-list': 'timetable-list-help.html',
   'timetable-editor': 'timetable-editor-help.html',
   'plan-flows': 'plan-flows-help.html',
-  'series-editor': 'series-editor-help.html'
+  'series-editor': 'series-editor-help.html',
+  'teacher-picker': 'teacher-picker-help.html'
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
 }
 
 export async function GET(_request: Request, context: { params: Promise<{ slug: string }> }) {
@@ -35,7 +43,18 @@ export async function GET(_request: Request, context: { params: Promise<{ slug: 
   if (!fileName) return new NextResponse('Help document not found', { status: 404 })
 
   try {
-    const html = await readFile(path.join(process.cwd(), 'docs', fileName), 'utf8')
+    let html = await readFile(path.join(process.cwd(), 'docs', fileName), 'utf8')
+
+    if (slug === 'teacher-picker') {
+      const [teacherQuery, similarSubjectsQuery] = await Promise.all([
+        readFile(path.join(process.cwd(), 'sql', 'fetch_teachers_for_discipline.sql'), 'utf8'),
+        readFile(path.join(process.cwd(), 'sql', 'find_similar_teacher_subjects.sql'), 'utf8')
+      ])
+      html = html
+        .replace('<!-- FETCH_TEACHERS_SQL -->', escapeHtml(teacherQuery))
+        .replace('<!-- SIMILAR_SUBJECTS_SQL -->', escapeHtml(similarSubjectsQuery))
+    }
+
     return new NextResponse(html, {
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
