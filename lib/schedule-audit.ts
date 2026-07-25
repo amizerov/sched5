@@ -28,6 +28,17 @@ export type ScheduleAuditEvent = {
   correlationId: string
 }
 
+export type ScheduleAuditCursor = {
+  occurredAt: string
+  id: string
+}
+
+export type ScheduleAuditPage = {
+  events: ScheduleAuditEvent[]
+  hasMore: boolean
+  nextCursor: ScheduleAuditCursor | null
+}
+
 const queryCache = new Map<string, string>()
 
 async function loadAppQuery(fileName: string): Promise<string> {
@@ -119,19 +130,28 @@ export async function listScheduleAuditEvents(
     timetableId: number
     entityType?: ScheduleAuditEntityType | null
     entityId?: number | null
+    operation?: 'CREATE' | 'UPDATE' | 'DELETE' | null
+    cursor?: ScheduleAuditCursor | null
     limit?: number
   }
-): Promise<ScheduleAuditEvent[]> {
-  const limit = Math.min(200, Math.max(1, Math.trunc(input.limit ?? 100)))
+): Promise<ScheduleAuditPage> {
+  const limit = Math.min(50, Math.max(1, Math.trunc(input.limit ?? 30)))
   const result = await executor
     .request()
     .input('timetable_id', sql.Int, input.timetableId)
     .input('entity_type', sql.NVarChar(30), input.entityType ?? null)
     .input('entity_id', sql.Int, input.entityId ?? null)
-    .input('event_limit', sql.Int, limit)
+    .input('operation_filter', sql.NVarChar(30), input.operation ?? null)
+    .input(
+      'cursor_occurred_at',
+      sql.DateTime2(3),
+      input.cursor?.occurredAt ? new Date(input.cursor.occurredAt) : null
+    )
+    .input('cursor_id', sql.BigInt, input.cursor?.id ?? null)
+    .input('event_limit', sql.Int, limit + 1)
     .query(await loadAppQuery('list_schedule_audit_events.sql'))
 
-  return (result.recordset ?? []).map((row: any) => ({
+  const mapped = (result.recordset ?? []).map((row: any) => ({
     id: String(row.id),
     occurredAt: new Date(row.occurred_at).toISOString(),
     actorUserId: Number(row.actor_user_id),
@@ -146,4 +166,14 @@ export async function listScheduleAuditEvents(
     afterJson: row.after_json == null ? null : String(row.after_json),
     correlationId: String(row.correlation_id)
   }))
+  const hasMore = mapped.length > limit
+  const events = hasMore ? mapped.slice(0, limit) : mapped
+  const last = events.at(-1)
+  return {
+    events,
+    hasMore,
+    nextCursor: hasMore && last
+      ? { occurredAt: last.occurredAt, id: last.id }
+      : null
+  }
 }

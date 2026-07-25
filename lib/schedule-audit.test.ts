@@ -58,3 +58,22 @@ test('timetable mutations append audit and history requires audit.view', () => {
   assert.match(seriesDialog, /entityType="Series"/)
   assert.match(seriesDialog, /entityId=\{Number\(editSeriesId\)\}/)
 })
+
+test('audit journal is responsive, paginated and does not expose raw json to ordinary users', () => {
+  const dialogSource = read('components/ScheduleAuditDialog.tsx')
+  const actionSource = read('app/schedule/audit/actions.ts')
+  const listSql = read('sql/list_schedule_audit_events.sql')
+
+  assert.match(
+    dialogSource,
+    /grid-rows-\[minmax\(190px,38%\)_minmax\(0,1fr\)\]\s+min-\[900px\]:grid-cols-\[330px_minmax\(0,1fr\)\]/
+  )
+  assert.match(dialogSource, /className="flex flex-wrap items-start gap-3"/)
+  assert.match(dialogSource, /width:\s*'min\(1180px, calc\(100vw - 32px\)\)'/)
+  assert.match(dialogSource, /height:\s*'min\(820px, calc\(100vh - 32px\)\)'/)
+  assert.match(dialogSource, /Показать ещё/)
+  assert.match(actionSource, /beforeJson:\s*canViewTechnicalData\s*\?\s*event\.beforeJson\s*:\s*null/)
+  assert.match(actionSource, /afterJson:\s*canViewTechnicalData\s*\?\s*event\.afterJson\s*:\s*null/)
+  assert.match(listSql, /SELECT TOP \(@event_limit\)/i)
+  assert.match(listSql, /event_row\.occurred_at < @cursor_occurred_at/i)
+})

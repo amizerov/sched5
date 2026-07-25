@@ -19,7 +19,7 @@
 <section id="logic" class="card"><h2>Логика экрана</h2><div class="grid"><div class="box"><b>Рабочий контекст</b><br>Маршрут открывается только для строки с <code>is_working=1</code>. Попытка открыть другое расписание возвращает пользователя к реестру расписаний.</div><div class="box"><b>Параметры</b><br>Редактируются название, описание и статус. Год, семестр и даты показаны только для чтения. Рабочее расписание нельзя архивировать или удалить, пока рабочим не назначено другое.</div><div class="box"><b>Курс</b><br>Диапазон 1–6. <code>NumTerm=(курс−1)×2+семестр</code>. Выбор запоминается для расписания.</div><div class="box"><b>Планы</b><br>Загружаются активные планы с контингентом для NFirm, года и NumTerm.</div><div class="box"><b>Подпланы</b><br>Раскрываются по стрелке; показывают студентов, предметы и покрытие нагрузок сериями.</div></div></section>
 <section id="access" class="card"><h2>Доступ и роли</h2><p>Сервер получает пользователя только из подписанной сессии и перед сохранением требует <code>schedule.edit</code> для конкретного <code>Timetable</code>. Право действует, если область роли — весь университет, факультет этого расписания либо само расписание.</p><p class="warning">Статус является второй независимой защитой: архивное расписание нельзя изменить даже с ролью редактора. Доступ администратора больше не определяется логином <code>admin</code>.</p><p>Проверяемый SQL находится в <code>sql/check_authorization.sql</code>, схема ролей — в <code>sql/update_authorization_roles.sql</code>.</p></section>
 <section id="concurrency" class="card"><h2>Совместное редактирование</h2><p>При загрузке редактор получает <code>Timetable.row_version</code>. Сохранение отправляет эту ожидаемую версию обратно и выполняет условный <code>UPDATE</code>. Если другой пользователь уже сохранил ту же запись, версия отличается и устаревшая вкладка не перезаписывает новые данные.</p><div class="grid"><div class="box"><b>Загрузить актуальные</b><br>Полностью перезагружает страницу и показывает уже сохранённую другим пользователем версию. Несохранённые локальные значения будут потеряны.</div><div class="box"><b>Остаться на странице</b><br>Закрывает предупреждение и сохраняет введённые значения только в браузере, чтобы их можно было проверить или скопировать. Повторное сохранение устаревшей версии по-прежнему будет отклонено.</div></div><p class="warning">Пользователь видит предметное сообщение «Данные уже изменены», а не технический текст SQL. Система не объединяет изменения автоматически и не предлагает опасной перезаписи чужих данных.</p></section>
-<section id="audit" class="card"><h2>История изменений</h2><p>Небольшая приглушённая ссылка <strong>«История изменений»</strong> находится справа в строке заголовка, непосредственно под ссылкой «Назад». Она открывает сводный append-only журнал всего выбранного расписания: в него входят действия над самим <code>Timetable</code>, а также создание, изменение и удаление всех относящихся к нему серий и фактических занятий. Отбор выполняется по <code>timetable_id</code> без ограничения одним <code>entity_type</code>. В редакторе отдельной серии журнал, напротив, фильтруется по типу <code>Series</code> и ID этой серии.</p><p>Для каждого действия журнал показывает изменённый объект, автора, его роль, точное время и причину операции. Если существуют оба снимка, основной экран выводит только предметно изменённые поля в колонках «Было» и «Стало». Вложенные занятия сопоставляются по ID, преподаватели — по <code>prepod_id</code>, составы — по <code>audience_id</code>; изменение порядка элементов не считается изменением данных. Служебные <code>row_version</code> и <code>updated_at</code> скрыты из краткого сравнения. Исходные JSON-снимки доступны в сворачиваемом техническом разделе.</p><div class="grid"><div class="box"><b>Атомарность</b><br>Изменение расписания и запись журнала выполняются в одной транзакции. Если журнал не записался, изменение также не фиксируется.</div><div class="box"><b>Неизменяемость</b><br>Триггер базы запрещает <code>UPDATE</code> и <code>DELETE</code> строк журнала. Исправление выполняется новым предметным действием, а не переписыванием истории.</div><div class="box"><b>Доступ</b><br>Просмотр требует разрешение <code>audit.view</code> в области выбранного расписания.</div></div><p class="warning">Перед первым использованием выполните <code>sql/update_schedule_audit.sql</code> в базе <code>msu_sched</code>. Скрипт идемпотентен.</p></section>
+<section id="audit" class="card"><h2>История изменений</h2><p>Небольшая приглушённая ссылка <strong>«История изменений»</strong> находится справа в строке заголовка, непосредственно под ссылкой «Назад». Она открывает сводный append-only журнал всего выбранного расписания: в него входят действия над самим <code>Timetable</code>, а также создание, изменение и удаление всех относящихся к нему серий и фактических занятий. Отбор выполняется по <code>timetable_id</code> без ограничения одним <code>entity_type</code>. В редакторе отдельной серии журнал, напротив, фильтруется по типу <code>Series</code> и ID этой серии.</p><p>Слева расположены фильтры «Все / Создание / Изменение / Удаление», поиск по уже загруженным записям и постраничная кнопка «Загрузить ещё». Справа выбранное событие представлено как пользовательский отчёт: заголовок, дата, автор и роль, причина, итоговые счётчики, изменённые основные параметры, преподаватели, составы, слоты и занятия. Для больших серий сначала показываются 10 строк занятий; следующие строки раскрываются порциями.</p><p>Основной экран выводит только предметные изменения. Занятия сопоставляются по ID, преподаватели — по <code>prepod_id</code>, составы — по <code>audience_id</code>; изменение порядка элементов не считается изменением. Служебные <code>row_version</code>, даты технического обновления и маски ручных изменений скрыты. Исходные JSON-снимки не передаются обычному пользователю: отдельная кнопка <strong>«Технические данные»</strong> и отдельный диалог доступны только роли <code>system_admin</code>. Пользовательский отчёт выбранного события можно скачать как текстовый файл. Журнал помещается в окно не больше 1180×820, умеет разворачиваться на весь экран, а при ширине меньше 900 пикселей список событий располагается над деталями.</p><div class="grid"><div class="box"><b>Атомарность</b><br>Изменение расписания и запись журнала выполняются в одной транзакции. Если журнал не записался, изменение также не фиксируется.</div><div class="box"><b>Неизменяемость</b><br>Триггер базы запрещает <code>UPDATE</code> и <code>DELETE</code> строк журнала. Исправление выполняется новым предметным действием, а не переписыванием истории.</div><div class="box"><b>Доступ</b><br>Просмотр требует разрешение <code>audit.view</code> в области выбранного расписания. Технические снимки дополнительно ограничены ролью системного администратора.</div></div><p class="warning">Перед первым использованием выполните <code>sql/update_schedule_audit.sql</code> в базе <code>msu_sched</code>. Скрипт идемпотентен.</p></section>
 <section id="links" class="card"><h2>Ссылки и переходы</h2><table><tr><th>Элемент</th><th>Маршрут</th><th>Контекст</th></tr><tr><td>Назад</td><td><a href="/schedule/timetable" target="_top">/schedule/timetable</a></td><td>Список расписаний</td></tr><tr><td>Строка плана</td><td><code>/schedule/timetable/[id]/flows</code></td><td>В SeriesContext записываются расписание, план, курс и семестр</td></tr><tr><td>Строка подплана</td><td><a href="/schedule/series" target="_top">/schedule/series</a></td><td>Дополнительно передаётся подплан и контингент</td></tr></table><p>Компоненты: <code>TimetableEditor.tsx</code>, <code>components/details.tsx</code>, <code>components/educplans.tsx</code>.</p></section>
 <section id="sql" class="card"><h2>SQL-запросы</h2><h3>Загрузка расписания</h3><pre>DECLARE @id int = 2203;
 
@@ -38,7 +38,40 @@ SET name=@name, description=@description, status=@status,
     updated_at=GETDATE()
 OUTPUT INSERTED.row_version
 WHERE id=@id
-  AND row_version=@expected_row_version;</pre><h3>Основная логика выборки планов</h3><pre>DECLARE @Nfirm int = 5;
+  AND row_version=@expected_row_version;</pre><h3>Постраничная загрузка журнала</h3><pre>DECLARE @timetable_id int = 2204;
+DECLARE @entity_type nvarchar(30) = NULL;
+DECLARE @entity_id int = NULL;
+DECLARE @operation_filter nvarchar(30) = NULL; -- CREATE, UPDATE, DELETE или NULL
+DECLARE @cursor_occurred_at datetime2(3) = NULL;
+DECLARE @cursor_id bigint = NULL;
+DECLARE @event_limit int = 31; -- 30 строк интерфейса + признак следующей страницы
+
+SELECT TOP (@event_limit)
+  event_row.id, event_row.occurred_at, event_row.actor_login,
+  event_row.actor_role_code, event_row.entity_type, event_row.entity_id,
+  event_row.operation, event_row.reason,
+  event_row.before_json, event_row.after_json
+FROM msu_sched.dbo.ScheduleAuditEvent AS event_row
+WHERE event_row.timetable_id = @timetable_id
+  AND (@entity_type IS NULL OR event_row.entity_type = @entity_type)
+  AND (@entity_id IS NULL OR event_row.entity_id = @entity_id)
+  AND (
+    @operation_filter IS NULL
+    OR event_row.operation = @operation_filter
+    OR (
+      @operation_filter = N'UPDATE'
+      AND event_row.operation IN (N'ARCHIVE', N'SET_WORKING')
+    )
+  )
+  AND (
+    @cursor_occurred_at IS NULL
+    OR event_row.occurred_at &lt; @cursor_occurred_at
+    OR (
+      event_row.occurred_at = @cursor_occurred_at
+      AND event_row.id &lt; @cursor_id
+    )
+  )
+ORDER BY event_row.occurred_at DESC, event_row.id DESC;</pre><p>Приложение передаёт снимки <code>before_json</code>/<code>after_json</code в браузер только системному администратору. Для остальных ролей сервер строит безопасную предметную модель <code>AuditPresentation</code> и удаляет исходные JSON из ответа.</p><h3>Основная логика выборки планов</h3><pre>DECLARE @Nfirm int = 5;
 DECLARE @Year_Study int = 2025;
 DECLARE @Num_Term int = 5;
 DECLARE @Fk_Form_Educ int = 0; -- 0 = все формы
