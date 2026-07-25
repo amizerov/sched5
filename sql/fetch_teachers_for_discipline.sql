@@ -288,6 +288,60 @@ BEGIN
     VALUES (9), (11);
 END;
 
+/*
+История выбранной дисциплины материализуется один раз.
+
+Раньше SubjectActivity был обычным CTE над Teacher_Activity. В SQL Server CTE
+не является временной таблицей: каждое обращение из TeacherStats,
+LastSubjectFaculty и проверок scope=2/3 могло снова читать Teacher_Activity.
+На многомиллионной исторической таблице это приводило к ETIMEOUT.
+*/
+CREATE TABLE #SubjectActivityAll
+(
+    Fk_Teacher          int NOT NULL,
+    Provider_Dept_Num   int NOT NULL,
+    Target_Dept_Num     int NULL,
+    Rec_Number          int NOT NULL,
+    Start_Year          int NOT NULL,
+    Fk_Activity_Type    int NOT NULL
+);
+
+INSERT INTO #SubjectActivityAll
+(
+    Fk_Teacher,
+    Provider_Dept_Num,
+    Target_Dept_Num,
+    Rec_Number,
+    Start_Year,
+    Fk_Activity_Type
+)
+SELECT
+    activity.Fk_Teacher,
+    activity.Dept_Num,
+    activity.Target_Dept_Num,
+    activity.Rec_Number,
+    educ_year.Start_Year,
+    activity.Fk_Activity_Type
+FROM nagruzka.dbo.Teacher_Activity AS activity
+INNER JOIN #resolved_subject AS resolved_subject
+    ON resolved_subject.nagruzka_subject_id = activity.Fk_Subject_Id
+   AND resolved_subject.nagruzka_subject_nfirm = activity.NFirm
+INNER JOIN nagruzka.dbo.Educ_Year AS educ_year
+    ON educ_year.Prk_Educ_Year = activity.Fk_Educ_Year
+WHERE educ_year.Start_Year >= @min_year
+  AND activity.Plan_Fact = 2;
+
+CREATE CLUSTERED INDEX IX_SubjectActivityAll_Teacher
+    ON #SubjectActivityAll(Fk_Teacher, Start_Year DESC, Rec_Number DESC);
+
+CREATE NONCLUSTERED INDEX IX_SubjectActivityAll_Type
+    ON #SubjectActivityAll(Fk_Activity_Type, Fk_Teacher)
+    INCLUDE (Target_Dept_Num, Start_Year);
+
+CREATE NONCLUSTERED INDEX IX_SubjectActivityAll_TargetTeacher
+    ON #SubjectActivityAll(Target_Dept_Num, Fk_Teacher)
+    INCLUDE (Start_Year, Rec_Number, Provider_Dept_Num);
+
 IF @class_type_id IS NULL
 BEGIN
     SET @activity_match_level = 3;
@@ -296,16 +350,9 @@ END
 ELSE IF EXISTS
 (
     SELECT 1
-    FROM nagruzka.dbo.Teacher_Activity AS activity
-    INNER JOIN #resolved_subject AS resolved_subject
-        ON resolved_subject.nagruzka_subject_id = activity.Fk_Subject_Id
-       AND resolved_subject.nagruzka_subject_nfirm = activity.NFirm
-    INNER JOIN nagruzka.dbo.Educ_Year AS educ_year
-        ON educ_year.Prk_Educ_Year = activity.Fk_Educ_Year
+    FROM #SubjectActivityAll AS activity
     INNER JOIN @ExactActivityTypes AS exact_type
         ON exact_type.activity_type_id = activity.Fk_Activity_Type
-    WHERE educ_year.Start_Year >= @min_year
-      AND activity.Plan_Fact = 2
 )
 BEGIN
     SET @activity_match_level = 1;
@@ -314,16 +361,9 @@ END
 ELSE IF EXISTS
 (
     SELECT 1
-    FROM nagruzka.dbo.Teacher_Activity AS activity
-    INNER JOIN #resolved_subject AS resolved_subject
-        ON resolved_subject.nagruzka_subject_id = activity.Fk_Subject_Id
-       AND resolved_subject.nagruzka_subject_nfirm = activity.NFirm
-    INNER JOIN nagruzka.dbo.Educ_Year AS educ_year
-        ON educ_year.Prk_Educ_Year = activity.Fk_Educ_Year
+    FROM #SubjectActivityAll AS activity
     INNER JOIN @CompatibleActivityTypes AS compatible_type
         ON compatible_type.activity_type_id = activity.Fk_Activity_Type
-    WHERE educ_year.Start_Year >= @min_year
-      AND activity.Plan_Fact = 2
 )
 BEGIN
     SET @activity_match_level = 2;
@@ -335,51 +375,195 @@ BEGIN
     SET @activity_match_code = 'subject_any';
 END;
 
-;WITH
 /*
 Типы занятий msu_sched и виды учебной работы nagruzka имеют разные ID.
 Карта основана на справочнике nagruzka.dbo.Activity_Type. Для комбинированного
 типа "Зачёт/Экзамен" учитываются все формы зачёта и экзамена.
 */
-SubjectActivity AS
+CREATE TABLE #SubjectActivity
 (
-    SELECT
-        activity.Fk_Teacher,
-        activity.Dept_Num AS Provider_Dept_Num,
-        activity.Target_Dept_Num,
-        activity.Rec_Number,
-        educ_year.Start_Year
-    FROM nagruzka.dbo.Teacher_Activity AS activity
-    INNER JOIN #resolved_subject AS resolved_subject
-        ON resolved_subject.nagruzka_subject_id = activity.Fk_Subject_Id
-       AND resolved_subject.nagruzka_subject_nfirm = activity.NFirm
-    INNER JOIN nagruzka.dbo.Educ_Year AS educ_year
-        ON educ_year.Prk_Educ_Year = activity.Fk_Educ_Year
-    WHERE educ_year.Start_Year >= @min_year
-      /* Для ответа "кто вёл" нужна фактическая, а не плановая нагрузка. */
-      AND activity.Plan_Fact = 2
-      AND (
-            @activity_match_level = 3
-            OR (
-                @activity_match_level = 1
-                AND EXISTS
-                (
-                    SELECT 1
-                    FROM @ExactActivityTypes AS exact_type
-                    WHERE exact_type.activity_type_id = activity.Fk_Activity_Type
-                )
-            )
-            OR (
-                @activity_match_level = 2
-                AND EXISTS
-                (
-                    SELECT 1
-                    FROM @CompatibleActivityTypes AS compatible_type
-                    WHERE compatible_type.activity_type_id = activity.Fk_Activity_Type
-                )
-            )
-          )
-),
+    Fk_Teacher          int NOT NULL,
+    Provider_Dept_Num   int NOT NULL,
+    Target_Dept_Num     int NULL,
+    Rec_Number          int NOT NULL,
+    Start_Year          int NOT NULL
+);
+
+INSERT INTO #SubjectActivity
+(
+    Fk_Teacher,
+    Provider_Dept_Num,
+    Target_Dept_Num,
+    Rec_Number,
+    Start_Year
+)
+SELECT
+    activity.Fk_Teacher,
+    activity.Provider_Dept_Num,
+    activity.Target_Dept_Num,
+    activity.Rec_Number,
+    activity.Start_Year
+FROM #SubjectActivityAll AS activity
+WHERE @activity_match_level = 3
+   OR (
+        @activity_match_level = 1
+        AND EXISTS
+        (
+            SELECT 1
+            FROM @ExactActivityTypes AS exact_type
+            WHERE exact_type.activity_type_id = activity.Fk_Activity_Type
+        )
+      )
+   OR (
+        @activity_match_level = 2
+        AND EXISTS
+        (
+            SELECT 1
+            FROM @CompatibleActivityTypes AS compatible_type
+            WHERE compatible_type.activity_type_id = activity.Fk_Activity_Type
+        )
+      );
+
+CREATE CLUSTERED INDEX IX_SubjectActivity_Teacher
+    ON #SubjectActivity(Fk_Teacher, Start_Year DESC, Rec_Number DESC);
+
+CREATE NONCLUSTERED INDEX IX_SubjectActivity_TargetTeacher
+    ON #SubjectActivity(Target_Dept_Num, Fk_Teacher)
+    INCLUDE (Start_Year, Rec_Number, Provider_Dept_Num);
+
+/*
+Область списка определяется до статистики и кадровых соединений.
+Это не только уменьшает объём работы, но и не заставляет SQL Server строить
+один универсальный план для трёх существенно разных условий.
+*/
+CREATE TABLE #CandidateTeachers
+(
+    Fk_Teacher int NOT NULL PRIMARY KEY
+);
+
+IF @teacher_scope = 1
+BEGIN
+    INSERT INTO #CandidateTeachers (Fk_Teacher)
+    SELECT DISTINCT
+        activity.Fk_Teacher
+    FROM #SubjectActivity AS activity
+    WHERE EXISTS
+    (
+        SELECT 1
+        FROM nagruzka.dbo.Teacher_Position AS position
+        WHERE position.Fk_Teacher = activity.Fk_Teacher
+          AND ISNULL(position.Is_Current, 0) = 1
+          AND position.Dept_Num = @faculty_nfirm
+    );
+END
+ELSE IF @teacher_scope = 2
+BEGIN
+    INSERT INTO #CandidateTeachers (Fk_Teacher)
+    SELECT DISTINCT
+        activity.Fk_Teacher
+    FROM #SubjectActivity AS activity
+    WHERE activity.Target_Dept_Num = @faculty_nfirm
+      AND EXISTS
+      (
+          SELECT 1
+          FROM nagruzka.dbo.Teacher_Position AS position
+          WHERE position.Fk_Teacher = activity.Fk_Teacher
+            AND ISNULL(position.Is_Current, 0) = 1
+            AND position.Dept_Num <> @faculty_nfirm
+      );
+END
+ELSE
+BEGIN
+    INSERT INTO #CandidateTeachers (Fk_Teacher)
+    SELECT DISTINCT
+        activity.Fk_Teacher
+    FROM #SubjectActivity AS activity
+    WHERE NOT EXISTS
+    (
+        SELECT 1
+        FROM #SubjectActivity AS activity_on_faculty
+        WHERE activity_on_faculty.Fk_Teacher = activity.Fk_Teacher
+          AND activity_on_faculty.Target_Dept_Num = @faculty_nfirm
+    )
+      AND EXISTS
+      (
+          SELECT 1
+          FROM nagruzka.dbo.Teacher_Position AS position
+          WHERE position.Fk_Teacher = activity.Fk_Teacher
+            AND ISNULL(position.Is_Current, 0) = 1
+            AND position.Dept_Num <> @faculty_nfirm
+      );
+END;
+
+CREATE TABLE #CurrentPosition
+(
+    Fk_Teacher int NOT NULL PRIMARY KEY,
+    Dept_Num   int NOT NULL,
+    Post_Name  nvarchar(500) NULL
+);
+
+IF @teacher_scope = 1
+BEGIN
+    ;WITH RankedPosition AS
+    (
+        SELECT
+            position.Fk_Teacher,
+            position.Dept_Num,
+            LTRIM(RTRIM(post.Name_Post)) AS Post_Name,
+            ROW_NUMBER() OVER
+            (
+                PARTITION BY position.Fk_Teacher
+                ORDER BY
+                    ISNULL(position.Date_Post, CONVERT(datetime, '19000101', 112)) DESC,
+                    position.Fk_Post DESC,
+                    position.Dept_Num DESC,
+                    position.Rec_No DESC
+            ) AS row_number
+        FROM nagruzka.dbo.Teacher_Position AS position
+        INNER JOIN #CandidateTeachers AS candidate_teacher
+            ON candidate_teacher.Fk_Teacher = position.Fk_Teacher
+        INNER JOIN nagruzka.dbo.Post AS post
+            ON post.Prk_Post = position.Fk_Post
+        WHERE ISNULL(position.Is_Current, 0) = 1
+          AND position.Dept_Num = @faculty_nfirm
+    )
+    INSERT INTO #CurrentPosition (Fk_Teacher, Dept_Num, Post_Name)
+    SELECT Fk_Teacher, Dept_Num, Post_Name
+    FROM RankedPosition
+    WHERE row_number = 1;
+END
+ELSE
+BEGIN
+    ;WITH RankedPosition AS
+    (
+        SELECT
+            position.Fk_Teacher,
+            position.Dept_Num,
+            LTRIM(RTRIM(post.Name_Post)) AS Post_Name,
+            ROW_NUMBER() OVER
+            (
+                PARTITION BY position.Fk_Teacher
+                ORDER BY
+                    ISNULL(position.Date_Post, CONVERT(datetime, '19000101', 112)) DESC,
+                    position.Fk_Post DESC,
+                    position.Dept_Num DESC,
+                    position.Rec_No DESC
+            ) AS row_number
+        FROM nagruzka.dbo.Teacher_Position AS position
+        INNER JOIN #CandidateTeachers AS candidate_teacher
+            ON candidate_teacher.Fk_Teacher = position.Fk_Teacher
+        INNER JOIN nagruzka.dbo.Post AS post
+            ON post.Prk_Post = position.Fk_Post
+        WHERE ISNULL(position.Is_Current, 0) = 1
+          AND position.Dept_Num <> @faculty_nfirm
+    )
+    INSERT INTO #CurrentPosition (Fk_Teacher, Dept_Num, Post_Name)
+    SELECT Fk_Teacher, Dept_Num, Post_Name
+    FROM RankedPosition
+    WHERE row_number = 1;
+END;
+
+;WITH
 TeacherStats AS
 (
     SELECT
@@ -389,42 +573,10 @@ TeacherStats AS
         CONCAT(MIN(activity.Start_Year), N'/', MIN(activity.Start_Year) + 1) AS First_Academic_Year,
         CONCAT(MAX(activity.Start_Year), N'/', MAX(activity.Start_Year) + 1) AS Last_Academic_Year,
         COUNT(DISTINCT activity.Start_Year) AS Count_Years
-    FROM SubjectActivity AS activity
+    FROM #SubjectActivity AS activity
+    INNER JOIN #CandidateTeachers AS candidate_teacher
+        ON candidate_teacher.Fk_Teacher = activity.Fk_Teacher
     GROUP BY activity.Fk_Teacher
-),
-CurrentPositionCandidates AS
-(
-    SELECT
-        position.Fk_Teacher,
-        position.Dept_Num,
-        LTRIM(RTRIM(post.Name_Post)) AS Post_Name,
-        ROW_NUMBER() OVER
-        (
-            PARTITION BY position.Fk_Teacher
-            ORDER BY
-                ISNULL(position.Date_Post, CONVERT(datetime, '19000101', 112)) DESC,
-                position.Fk_Post DESC,
-                position.Dept_Num DESC,
-                position.Rec_No DESC
-        ) AS row_number
-    FROM nagruzka.dbo.Teacher_Position AS position
-    INNER JOIN nagruzka.dbo.Post AS post
-        ON post.Prk_Post = position.Fk_Post
-    WHERE ISNULL(position.Is_Current, 0) = 1
-      AND (
-            (@teacher_scope = 1 AND position.Dept_Num = @faculty_nfirm)
-            OR
-            (@teacher_scope IN (2, 3) AND position.Dept_Num <> @faculty_nfirm)
-          )
-),
-CurrentPosition AS
-(
-    SELECT
-        candidate.Fk_Teacher,
-        candidate.Dept_Num,
-        candidate.Post_Name
-    FROM CurrentPositionCandidates AS candidate
-    WHERE candidate.row_number = 1
 ),
 CurrentFaculty AS
 (
@@ -435,7 +587,7 @@ CurrentFaculty AS
             LTRIM(RTRIM(firm.Firm_Name)),
             LTRIM(RTRIM(department.Dept_Name))
         ) AS Current_Faculty_Name
-    FROM CurrentPosition AS position
+    FROM #CurrentPosition AS position
     LEFT JOIN nagruzka.dbo.Department AS department
         ON department.Dept_Num = position.Dept_Num
     LEFT JOIN NewStud.dbo.Firm AS firm
@@ -454,7 +606,9 @@ LastSubjectFacultyCandidates AS
                 activity.Start_Year DESC,
                 activity.Rec_Number DESC
         ) AS row_number
-    FROM SubjectActivity AS activity
+    FROM #SubjectActivity AS activity
+    INNER JOIN #CandidateTeachers AS candidate_teacher
+        ON candidate_teacher.Fk_Teacher = activity.Fk_Teacher
 ),
 LastSubjectFaculty AS
 (
@@ -493,35 +647,15 @@ SELECT
     @activity_match_level AS Activity_Match_Level,
     @activity_match_code AS Activity_Match_Code
 FROM TeacherStats AS stats
+INNER JOIN #CurrentPosition AS position
+    ON position.Fk_Teacher = stats.Fk_Teacher
 INNER JOIN nagruzka.dbo.Teacher AS teacher
     ON teacher.Prk_Teacher = stats.Fk_Teacher
-INNER JOIN CurrentPosition AS position
-    ON position.Fk_Teacher = stats.Fk_Teacher
+   AND teacher.Dept_Num = position.Dept_Num
 LEFT JOIN CurrentFaculty AS faculty
     ON faculty.Fk_Teacher = stats.Fk_Teacher
 LEFT JOIN LastSubjectFaculty AS last_faculty
     ON last_faculty.Fk_Teacher = stats.Fk_Teacher
-WHERE @teacher_scope = 1
-   OR (
-        @teacher_scope = 2
-        AND EXISTS
-        (
-            SELECT 1
-            FROM SubjectActivity AS activity_on_faculty
-            WHERE activity_on_faculty.Fk_Teacher = stats.Fk_Teacher
-              AND activity_on_faculty.Target_Dept_Num = @faculty_nfirm
-        )
-      )
-   OR (
-        @teacher_scope = 3
-        AND NOT EXISTS
-        (
-            SELECT 1
-            FROM SubjectActivity AS activity_on_faculty
-            WHERE activity_on_faculty.Fk_Teacher = stats.Fk_Teacher
-              AND activity_on_faculty.Target_Dept_Num = @faculty_nfirm
-        )
-      )
 ORDER BY
     stats.Last_Year DESC,
     stats.Count_Years DESC,
