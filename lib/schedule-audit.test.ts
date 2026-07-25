@@ -37,6 +37,8 @@ test('series create, update and delete append audit inside their transaction', (
 test('timetable mutations append audit and history requires audit.view', () => {
   const mutationSource = read('app/schedule/timetable/actions.ts')
   const historySource = read('app/schedule/audit/actions.ts')
+  const timetableEditorSource = read('app/schedule/timetable/[id]/TimetableEditor.tsx')
+  const seriesEditorSource = read('app/schedule/series/components/seriesEditor.tsx')
 
   assert.match(mutationSource, /operation:\s*'CREATE'/)
   assert.match(mutationSource, /operation:\s*status === 'archived' \? 'ARCHIVE' : 'UPDATE'/)
@@ -44,4 +46,15 @@ test('timetable mutations append audit and history requires audit.view', () => {
   assert.match(mutationSource, /operation:\s*'DELETE'/)
   assert.match(mutationSource, /operation:\s*'SET_WORKING'/)
   assert.match(historySource, /permission:\s*'audit\.view'/)
+
+  const timetableDialog = timetableEditorSource.match(/<ScheduleAuditDialog[\s\S]*?\/>/)?.[0]
+  assert.ok(timetableDialog)
+  assert.match(timetableDialog, /timetableId=\{props\.timetable\.id\}/)
+  assert.doesNotMatch(timetableDialog, /entityType=/)
+  assert.doesNotMatch(timetableDialog, /entityId=/)
+
+  const seriesDialog = seriesEditorSource.match(/<ScheduleAuditDialog[\s\S]*?\/>/)?.[0]
+  assert.ok(seriesDialog)
+  assert.match(seriesDialog, /entityType="Series"/)
+  assert.match(seriesDialog, /entityId=\{Number\(editSeriesId\)\}/)
 })

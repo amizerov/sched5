@@ -223,8 +223,6 @@ export default function TimetableEditorClient(props: {
         open={isAuditOpen}
         onClose={() => setIsAuditOpen(false)}
         timetableId={props.timetable.id}
-        entityType="Timetable"
-        entityId={props.timetable.id}
         title="История расписания"
       />
     </section>
