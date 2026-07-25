@@ -171,15 +171,6 @@ export default function TimetableEditorClient(props: {
 
   return (
     <section className="mx-auto w-full max-w-[1120px] py-6">
-      <div className="mb-3 flex justify-end">
-        <button
-          type="button"
-          onClick={() => setIsAuditOpen(true)}
-          className="inline-flex h-9 items-center rounded-md border border-[#9db8ce] bg-white px-4 text-sm font-semibold text-[#2f6f9f] shadow-sm hover:bg-[#eef7fd] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]"
-        >
-          История изменений
-        </button>
-      </div>
       <TimetableDetailsForm
         timetable={props.timetable}
         form={form}
@@ -190,6 +181,7 @@ export default function TimetableEditorClient(props: {
         isDirty={isDirty}
         onSave={save}
         onDelete={remove}
+        onOpenHistory={() => setIsAuditOpen(true)}
       />
 
       <div className="mt-5 rounded-xl border border-[#dbe3ec] bg-white p-5 shadow-sm">

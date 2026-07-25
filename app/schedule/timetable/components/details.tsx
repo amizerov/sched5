@@ -70,6 +70,7 @@ export function TimetableDetailsForm(props: {
 	isDirty: boolean
 	onSave: () => void
 	onDelete: () => void
+	onOpenHistory: () => void
 }) {
 	const [isDescriptionOpen, setIsDescriptionOpen] = useState(false)
 	const [descriptionDraft, setDescriptionDraft] = useState('')
@@ -109,6 +110,13 @@ export function TimetableDetailsForm(props: {
 					>
 						← Назад
 					</Link>
+					<button
+						type="button"
+						onClick={props.onOpenHistory}
+						className="text-[11px] font-normal text-[#a0aec0] transition-colors hover:text-[#64748b] focus:outline-none focus:underline"
+					>
+						История изменений
+					</button>
 				</div>
 			</div>
 
