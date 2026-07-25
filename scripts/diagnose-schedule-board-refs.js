@@ -5,7 +5,8 @@ const sql = require('mssql')
 
 loadEnvConfig(process.cwd())
 
-const seriesId = Number(process.argv[2] || 1186)
+const seriesArg = String(process.argv[2] || '1186').trim()
+let seriesId = Number(seriesArg)
 const conflictingScheduleId = Number(process.argv[3] || 0)
 
 async function main() {
@@ -23,6 +24,40 @@ async function main() {
   }).connect()
 
   try {
+    if (!Number.isSafeInteger(seriesId) || seriesId <= 0) {
+      const seriesResult = await pool.request()
+        .input('series_name', sql.NVarChar(300), `%${seriesArg}%`)
+        .query(`
+          SELECT
+            series.id,
+            series.[Name],
+            series.timetable_id,
+            timetable.[Name] AS timetable_name,
+            timetable.is_working,
+            COUNT(schedule.id) AS lesson_count
+          FROM dbo.Series AS series
+          INNER JOIN dbo.Timetable AS timetable
+            ON timetable.id = series.timetable_id
+          LEFT JOIN dbo.Schedule AS schedule
+            ON schedule.series_id = series.id
+          WHERE series.[Name] LIKE @series_name
+          GROUP BY
+            series.id,
+            series.[Name],
+            series.timetable_id,
+            timetable.[Name],
+            timetable.is_working
+          ORDER BY timetable.is_working DESC, series.id DESC;
+        `)
+      console.log(`Series matching "${seriesArg}":`)
+      console.table(seriesResult.recordset)
+      const workingMatch = seriesResult.recordset.find((row) => Boolean(row.is_working))
+      if (!workingMatch) {
+        throw new Error(`Рабочая серия по строке "${seriesArg}" не найдена.`)
+      }
+      seriesId = Number(workingMatch.id)
+    }
+
     const contextResult = await pool.request()
       .input('series_id', sql.Int, seriesId)
       .query(`
@@ -39,19 +74,51 @@ async function main() {
 
         SELECT
           schedule.id,
+          schedule.prepod_id,
+          schedule.room_id,
+          schedule.room_name,
           schedule.startDt,
           schedule.endDt,
           schedule.paraNum,
+          schedule.lock_mask,
+          schedule.is_manual_override,
+          schedule.manual_override_mask,
           CONVERT(varchar(16), CONVERT(varbinary(8), schedule.row_version), 2) AS row_version,
           DATALENGTH(schedule.row_version) AS version_bytes
         FROM dbo.Schedule AS schedule
         WHERE schedule.series_id = @series_id
         ORDER BY schedule.startDt, schedule.id;
+
+        SELECT DISTINCT
+          schedule.id AS schedule_id,
+          COALESCE(schedule_teacher.prepod_id, schedule.prepod_id) AS prepod_id
+        FROM dbo.Schedule AS schedule
+        LEFT JOIN dbo.x_Schedule_Prepod AS schedule_teacher
+          ON schedule_teacher.schedule_id = schedule.id
+        WHERE schedule.series_id = @series_id
+          AND COALESCE(schedule_teacher.prepod_id, schedule.prepod_id) IS NOT NULL
+        ORDER BY schedule.id, prepod_id;
+
+        SELECT DISTINCT
+          schedule.id AS schedule_id,
+          COALESCE(schedule_audience.audience_id, series_audience.audience_id) AS audience_id
+        FROM dbo.Schedule AS schedule
+        LEFT JOIN dbo.x_Schedule_Audience AS schedule_audience
+          ON schedule_audience.schedule_id = schedule.id
+        LEFT JOIN dbo.x_Series_Audience AS series_audience
+          ON series_audience.series_id = schedule.series_id
+        WHERE schedule.series_id = @series_id
+          AND COALESCE(schedule_audience.audience_id, series_audience.audience_id) IS NOT NULL
+        ORDER BY schedule.id, audience_id;
       `)
 
     const context = contextResult.recordsets[0][0]
     console.log('Series context:', context || null)
     console.table(contextResult.recordsets[1])
+    console.log('Teachers by lesson:')
+    console.table(contextResult.recordsets[2])
+    console.log('Audiences by lesson:')
+    console.table(contextResult.recordsets[3])
 
     if (Number.isSafeInteger(conflictingScheduleId) && conflictingScheduleId > 0) {
       const conflictResult = await pool.request()

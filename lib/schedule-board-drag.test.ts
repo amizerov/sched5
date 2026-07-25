@@ -16,11 +16,17 @@ test('schedule board fetch returns row versions for safe drag-and-drop', () => {
 
 test('drag-and-drop uses the same placement validator as series editing', () => {
   const actions = readFileSync('app/schedule/board/actions.ts', 'utf8')
+  const previewSql = readFileSync('sql/preview_schedule_board_move.sql', 'utf8')
 
+  assert.match(actions, /export async function previewScheduleBoardMove/)
+  assert.match(actions, /getPreviewScheduleBoardMoveSql/)
   assert.match(actions, /export async function moveScheduleBoardEvent/)
   assert.match(actions, /checkPlacement\(/)
   assert.match(actions, /appendScheduleAuditEvent\(/)
   assert.match(actions, /throwRowVersionConflict\('Schedule'\)/)
+  assert.match(previewSql, /DECLARE @refs_xml/i)
+  assert.match(previewSql, /-- APP_QUERY_BEGIN/)
+  assert.match(previewSql, /schedule\.row_version\s*=\s*expected\.expected_row_version/i)
 })
 
 test('schedule board grid exposes draggable cards and drop targets', () => {
@@ -28,6 +34,18 @@ test('schedule board grid exposes draggable cards and drop targets', () => {
 
   assert.match(grid, /draggable/)
   assert.match(grid, /onDragOver/)
+  assert.match(grid, /onDragEnter/)
   assert.match(grid, /onDrop/)
+  assert.match(grid, /onPreviewMove/)
   assert.match(grid, /onMoveEvent/)
+})
+
+test('drop target explains checking, allowed and blocked placement before drop', () => {
+  const grid = readFileSync('app/schedule/board/components/ScheduleBoardGrid.tsx', 'utf8')
+
+  assert.match(grid, /status:\s*'checking'\s*\|\s*'allowed'\s*\|\s*'blocked'/)
+  assert.match(grid, /Проверка ограничений…/)
+  assert.match(grid, /bg-\[#eaf8ef\]/)
+  assert.match(grid, /bg-\[#fff1f2\]/)
+  assert.match(grid, /dropPreview\.status !== 'allowed'/)
 })

@@ -1,7 +1,14 @@
 'use client'
 
 import Link from 'next/link'
-import { type DragEvent, type MouseEvent, useMemo, useRef, useState } from 'react'
+import {
+  type DragEvent,
+  type MouseEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 
 import {
   buildScheduleBoardColumns,
@@ -42,6 +49,20 @@ const EMPTY_TITLES: Record<ScheduleBoardView, { title: string; description: stri
 
 function cellKey(dayOfWeek: number, pairNumber: number, columnKey: string): string {
   return `${dayOfWeek}:${pairNumber}:${columnKey}`
+}
+
+type ScheduleBoardDropTarget = {
+  dayOfWeek: number
+  pairNumber: number
+  startTime: string
+  endTime: string
+  column: ScheduleBoardColumn
+}
+
+type DropPreview = {
+  key: string
+  status: 'checking' | 'allowed' | 'blocked'
+  message: string
 }
 
 function compactNames(values: string[]): string {
@@ -146,6 +167,7 @@ export default function ScheduleBoardGrid({
   timeSlots,
   view,
   presentation,
+  onPreviewMove,
   onMoveEvent
 }: {
   audiences: ScheduleBoardAudience[]
@@ -153,19 +175,21 @@ export default function ScheduleBoardGrid({
   timeSlots: ScheduleBoardTimeSlot[]
   view: ScheduleBoardView
   presentation: boolean
+  onPreviewMove?: (
+    event: ScheduleBoardEvent,
+    target: ScheduleBoardDropTarget
+  ) => Promise<{ allowed: boolean; message: string }>
   onMoveEvent?: (
     event: ScheduleBoardEvent,
-    target: {
-      dayOfWeek: number
-      pairNumber: number
-      startTime: string
-      endTime: string
-      column: ScheduleBoardColumn
-    }
+    target: ScheduleBoardDropTarget
   ) => Promise<void> | void
 }) {
   const [dragged, setDragged] = useState<{ event: ScheduleBoardEvent; key: string } | null>(null)
   const [activeDropKey, setActiveDropKey] = useState<string | null>(null)
+  const [dropPreview, setDropPreview] = useState<DropPreview | null>(null)
+  const previewCacheRef = useRef(new Map<string, { allowed: boolean; message: string }>())
+  const previewTimerRef = useRef<number | null>(null)
+  const previewRequestRef = useRef(0)
   const slots = timeSlots.length ? timeSlots : FALLBACK_TIMES
   const columns = useMemo(
     () => buildScheduleBoardColumns(view, audiences, events),
@@ -184,10 +208,93 @@ export default function ScheduleBoardGrid({
     return index
   }, [events, view])
 
-  const canDrop = (event: ScheduleBoardEvent, column: ScheduleBoardColumn) => {
-    if (presentation) return false
-    if (view === 'rooms') return !column.missing
-    return eventColumnKeys(event, view).includes(column.key)
+  useEffect(() => () => {
+    if (previewTimerRef.current != null) {
+      window.clearTimeout(previewTimerRef.current)
+    }
+    previewRequestRef.current += 1
+  }, [])
+
+  const structuralDropIssue = (event: ScheduleBoardEvent, column: ScheduleBoardColumn): string | null => {
+    if (presentation) return 'В режиме просмотра перенос отключён.'
+    if (view === 'rooms') {
+      return column.missing ? 'Выберите колонку конкретной аудитории.' : null
+    }
+    if (eventColumnKeys(event, view).includes(column.key)) return null
+    return view === 'teachers'
+      ? 'В этом разрезе перенос не меняет преподавателя. Перенесите карточку внутри колонки текущего преподавателя.'
+      : 'В этом разрезе перенос не меняет состав слушателей. Перенесите карточку внутри колонки текущего состава.'
+  }
+
+  const clearPreview = () => {
+    if (previewTimerRef.current != null) {
+      window.clearTimeout(previewTimerRef.current)
+      previewTimerRef.current = null
+    }
+    previewRequestRef.current += 1
+    setActiveDropKey(null)
+    setDropPreview(null)
+  }
+
+  const startPreview = (
+    event: ScheduleBoardEvent,
+    column: ScheduleBoardColumn,
+    key: string,
+    target: ScheduleBoardDropTarget
+  ) => {
+    // Drag events bubble from cards and from the preview layer. Do not restart
+    // the same delayed server check on every nested dragenter: otherwise the
+    // 250 ms timer can be postponed indefinitely and the cell never turns green.
+    if (activeDropKey === key && dropPreview?.key === key) return
+
+    setActiveDropKey(key)
+    const structuralIssue = structuralDropIssue(event, column)
+    if (structuralIssue) {
+      setDropPreview({ key, status: 'blocked', message: structuralIssue })
+      return
+    }
+
+    const versionsKey = event.scheduleRefs.map((ref) => `${ref.id}:${ref.rowVersion}`).join(',')
+    const cacheKey = `${view}:${event.seriesId}:${versionsKey}:${key}`
+    const cached = previewCacheRef.current.get(cacheKey)
+    if (cached) {
+      setDropPreview({
+        key,
+        status: cached.allowed ? 'allowed' : 'blocked',
+        message: cached.message
+      })
+      return
+    }
+
+    if (previewTimerRef.current != null) {
+      window.clearTimeout(previewTimerRef.current)
+    }
+    const requestId = previewRequestRef.current + 1
+    previewRequestRef.current = requestId
+    setDropPreview({ key, status: 'checking', message: 'Проверка ограничений…' })
+    previewTimerRef.current = window.setTimeout(() => {
+      previewTimerRef.current = null
+      void (async () => {
+        let result: { allowed: boolean; message: string }
+        try {
+          result = onPreviewMove
+            ? await onPreviewMove(event, target)
+            : { allowed: true, message: 'Можно перенести: конфликтов не найдено.' }
+        } catch (error) {
+          result = {
+            allowed: false,
+            message: error instanceof Error ? error.message : 'Не удалось проверить целевую ячейку.'
+          }
+        }
+        if (previewRequestRef.current !== requestId) return
+        previewCacheRef.current.set(cacheKey, result)
+        setDropPreview({
+          key,
+          status: result.allowed ? 'allowed' : 'blocked',
+          message: result.message
+        })
+      })()
+    }, 250)
   }
 
   const handleDragOver = (
@@ -196,9 +303,14 @@ export default function ScheduleBoardGrid({
     column: ScheduleBoardColumn,
     key: string
   ) => {
-    if (!event || !canDrop(event, column)) return
+    if (!event) return
     dragEvent.preventDefault()
-    dragEvent.dataTransfer.dropEffect = 'move'
+    dragEvent.dataTransfer.dropEffect =
+      structuralDropIssue(event, column) == null
+      && dropPreview?.key === key
+      && dropPreview.status === 'allowed'
+        ? 'move'
+        : 'none'
     setActiveDropKey(key)
   }
 
@@ -237,27 +349,60 @@ export default function ScheduleBoardGrid({
                 const cellEvents = eventsByCell.get(cellKey(dayOfWeek, slot.pairNumber, column.key)) ?? []
                 const conflict = !column.missing && cellEvents.length > 1
                 const key = cellKey(dayOfWeek, slot.pairNumber, column.key)
-                const isActiveDrop = activeDropKey === key && dragged && canDrop(dragged.event, column)
+                const target: ScheduleBoardDropTarget = {
+                  dayOfWeek,
+                  pairNumber: slot.pairNumber,
+                  startTime: slot.startTime,
+                  endTime: slot.endTime,
+                  column
+                }
+                const cellPreview = activeDropKey === key && dropPreview?.key === key
+                  ? dropPreview
+                  : null
                 return (
                   <td
                     key={column.key}
-                    onDragOver={(dragEvent) => handleDragOver(dragEvent, dragged?.event ?? null, column, key)}
-                    onDragLeave={() => setActiveDropKey((current) => current === key ? null : current)}
-                    onDrop={(dropEvent) => {
-                      if (!dragged || !canDrop(dragged.event, column)) return
-                      dropEvent.preventDefault()
-                      setActiveDropKey(null)
-                      void onMoveEvent?.(dragged.event, {
-                        dayOfWeek,
-                        pairNumber: slot.pairNumber,
-                        startTime: slot.startTime,
-                        endTime: slot.endTime,
-                        column
-                      })
+                    onDragEnter={(dragEvent) => {
+                      if (!dragged) return
+                      dragEvent.preventDefault()
+                      startPreview(dragged.event, column, key, target)
                     }}
-                    className={`h-[116px] w-[240px] min-w-[240px] border-b border-r border-[#d8e1e9] p-1.5 align-top transition-colors ${isActiveDrop ? 'bg-[#e6f2fb] ring-2 ring-inset ring-[#3b82b6]' : conflict ? 'bg-[#fff0f0]' : 'bg-white/80'}`}
+                    onDragOver={(dragEvent) => handleDragOver(dragEvent, dragged?.event ?? null, column, key)}
+                    onDrop={(dropEvent) => {
+                      if (!dragged) return
+                      dropEvent.preventDefault()
+                      if (dropPreview?.key !== key || dropPreview.status !== 'allowed') return
+                      clearPreview()
+                      void onMoveEvent?.(dragged.event, target)
+                    }}
+                    className={`relative h-[116px] w-[240px] min-w-[240px] border-b border-r border-[#d8e1e9] p-1.5 align-top transition-colors ${
+                      cellPreview?.status === 'allowed'
+                        ? 'bg-[#eaf8ef] ring-2 ring-inset ring-[#2f855a]'
+                        : cellPreview?.status === 'blocked'
+                          ? 'bg-[#fff1f2] ring-2 ring-inset ring-[#dc2626]'
+                          : cellPreview?.status === 'checking'
+                            ? 'bg-[#fff8df] ring-2 ring-inset ring-[#d69e2e]'
+                            : conflict
+                              ? 'bg-[#fff0f0]'
+                              : 'bg-white/80'
+                    }`}
                   >
-                    <div className="flex flex-col gap-1.5">
+                    {cellPreview ? (
+                      <div
+                        role="status"
+                        title={cellPreview.message}
+                        className={`pointer-events-none absolute inset-x-1.5 top-1.5 z-20 line-clamp-3 rounded-md border px-2 py-1.5 text-[11px] font-semibold leading-4 shadow-sm ${
+                          cellPreview.status === 'allowed'
+                            ? 'border-[#86c89a] bg-[#f0fff4] text-[#166534]'
+                            : cellPreview.status === 'blocked'
+                              ? 'border-[#f0a4a4] bg-[#fff7f7] text-[#b42318]'
+                              : 'border-[#e7c76a] bg-[#fffdf0] text-[#8a5a00]'
+                        }`}
+                      >
+                        {cellPreview.message}
+                      </div>
+                    ) : null}
+                    <div className={`flex flex-col gap-1.5 ${cellPreview ? 'opacity-35' : ''}`}>
                       {cellEvents.map((event) => (
                         <ScheduleBoardEventCard
                           key={`${event.scheduleId}-${event.seriesId}-${column.key}-${event.dayOfWeek}-${event.pairNumber}`}
@@ -266,10 +411,14 @@ export default function ScheduleBoardGrid({
                           presentation={presentation}
                           view={view}
                           dragKey={`${event.scheduleId}:${column.key}`}
-                          onDragStart={(nextEvent, dragKey) => setDragged({ event: nextEvent, key: dragKey })}
+                          onDragStart={(nextEvent, dragKey) => {
+                            previewCacheRef.current.clear()
+                            clearPreview()
+                            setDragged({ event: nextEvent, key: dragKey })
+                          }}
                           onDragEnd={() => {
                             setDragged(null)
-                            setActiveDropKey(null)
+                            clearPreview()
                           }}
                         />
                       ))}

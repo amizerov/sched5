@@ -37,6 +37,8 @@ import type {
 
 let fetchScheduleBoardSql: Promise<string> | null = null
 const fetchScheduleBoardSqlPath = path.join(process.cwd(), 'sql', 'fetch_schedule_board.sql')
+let previewScheduleBoardMoveSql: Promise<string> | null = null
+const previewScheduleBoardMoveSqlPath = path.join(process.cwd(), 'sql', 'preview_schedule_board_move.sql')
 
 function getFetchScheduleBoardSql(): Promise<string> {
   // Turbopack сохраняет состояние server-модуля между hot reload. В development
@@ -49,6 +51,18 @@ function getFetchScheduleBoardSql(): Promise<string> {
     fetchScheduleBoardSql = readFile(fetchScheduleBoardSqlPath, 'utf8')
   }
   return fetchScheduleBoardSql
+}
+
+async function getPreviewScheduleBoardMoveSql(): Promise<string> {
+  const sqlFile = process.env.NODE_ENV === 'development'
+    ? await readFile(previewScheduleBoardMoveSqlPath, 'utf8')
+    : await (previewScheduleBoardMoveSql ??= readFile(previewScheduleBoardMoveSqlPath, 'utf8'))
+  const queryMarker = '-- APP_QUERY_BEGIN'
+  const markerIndex = sqlFile.indexOf(queryMarker)
+  if (markerIndex < 0) {
+    throw new Error(`В ${path.basename(previewScheduleBoardMoveSqlPath)} отсутствует маркер ${queryMarker}`)
+  }
+  return sqlFile.slice(markerIndex + queryMarker.length).trim()
 }
 
 function classTypeLabel(classTypeId: number | null): string {
@@ -426,6 +440,142 @@ function rowVersionConflictResponse() {
   }
 }
 
+function normalizedMoveScheduleRefs(input: BoardMoveInput): ScheduleBoardScheduleRef[] {
+  return (input.scheduleRefs ?? [])
+    .map((ref) => ({
+      id: positiveInteger(ref.id),
+      rowVersion: rowVersionToHex(ref.rowVersion),
+      lessonDate: String(ref.lessonDate ?? '').trim()
+    }))
+    .filter((ref): ref is ScheduleBoardScheduleRef => Boolean(
+      ref.id
+      && ref.rowVersion
+      && /^\d{4}-\d{2}-\d{2}$/.test(ref.lessonDate)
+    ))
+}
+
+function previewMessage(messages: string[]): string {
+  const unique = Array.from(new Set(messages.map((message) => message.trim()).filter(Boolean)))
+  if (!unique.length) return 'Можно перенести: конфликтов не найдено.'
+  const visible = unique.slice(0, 3)
+  return unique.length > visible.length
+    ? `${visible.join(' ')} Ещё конфликтов: ${unique.length - visible.length}.`
+    : visible.join(' ')
+}
+
+export async function previewScheduleBoardMove(input: BoardMoveInput): Promise<{
+  allowed: boolean
+  message: string
+}> {
+  const facultyId = positiveInteger(input.facultyId)
+  const timetableId = positiveInteger(input.timetableId)
+  const seriesId = positiveInteger(input.seriesId)
+  const targetDayOfWeek = parseDayOfWeek(input.target?.dayOfWeek)
+  const targetPairNumber = positiveInteger(input.target?.pairNumber)
+  const targetStartTime = timeText(input.target?.startTime)
+  const targetEndTime = timeText(input.target?.endTime)
+  const scheduleRefs = normalizedMoveScheduleRefs(input)
+
+  if (!facultyId || !timetableId || !seriesId || targetDayOfWeek == null || !targetPairNumber || !targetStartTime || !targetEndTime) {
+    return { allowed: false, message: 'Не удалось определить занятие или целевую ячейку.' }
+  }
+  if (!scheduleRefs.length) {
+    return { allowed: false, message: 'Обновите шахматку: в карточке нет актуальных версий занятий.' }
+  }
+
+  try {
+    await authorize({
+      permission: 'schedule.edit',
+      resource: { type: 'timetable', id: timetableId }
+    })
+
+    const targetRoomId = input.view === 'rooms'
+      ? positiveInteger(input.target.roomId)
+      : null
+    const targetRoomName = input.view === 'rooms'
+      ? String(input.target.roomName ?? '').trim() || null
+      : null
+    if (input.view === 'rooms' && !targetRoomId && !targetRoomName) {
+      return { allowed: false, message: 'Выберите конкретную аудиторию.' }
+    }
+
+    const pool = await getMsuSchedDbPool()
+    const currentResult = await pool.request()
+      .input('series_id', sql.Int, seriesId)
+      .input('timetable_id', sql.Int, timetableId)
+      .input('faculty_id', sql.Int, facultyId)
+      .input('refs_xml', sql.NVarChar(sql.MAX), idsXml(scheduleRefs))
+      .query<CurrentScheduleRow>(await getPreviewScheduleBoardMoveSql())
+
+    const rows = currentResult.recordsets[0] as unknown as CurrentScheduleRow[]
+    if (rows.length !== scheduleRefs.length) {
+      return { allowed: false, message: 'Занятия уже изменились. Обновите шахматку перед переносом.' }
+    }
+    if (rows.some((row) => Number(row.lock_mask) > 0)) {
+      return { allowed: false, message: 'Размещение закреплено. Сначала снимите закрепление в редакторе занятия.' }
+    }
+
+    const teachersByScheduleId = new Map<number, number[]>()
+    for (const row of currentResult.recordsets[1] as unknown as Array<{ schedule_id: number; prepod_id: number | null }>) {
+      const scheduleId = Number(row.schedule_id)
+      const teacherId = positiveInteger(row.prepod_id)
+      if (!teacherId) continue
+      teachersByScheduleId.set(scheduleId, uniquePositiveIds([...(teachersByScheduleId.get(scheduleId) ?? []), teacherId]))
+    }
+
+    const audiencesByScheduleId = new Map<number, number[]>()
+    for (const row of currentResult.recordsets[2] as unknown as Array<{ schedule_id: number; audience_id: number | null }>) {
+      const scheduleId = Number(row.schedule_id)
+      const audienceId = positiveInteger(row.audience_id)
+      if (!audienceId) continue
+      audiencesByScheduleId.set(scheduleId, uniquePositiveIds([...(audiencesByScheduleId.get(scheduleId) ?? []), audienceId]))
+    }
+
+    const checks = await Promise.all(rows.map((row) => {
+      const sourceDate = row.startDt instanceof Date ? row.startDt : new Date(row.startDt)
+      const targetDate = shiftedDate(sourceDate, targetDayOfWeek)
+      const startDt = withTime(targetDate, targetStartTime)
+      const endDt = withTime(targetDate, targetEndTime)
+      const nextRoomId = input.view === 'rooms'
+        ? targetRoomId
+        : (row.room_id == null ? null : Number(row.room_id))
+      const nextRoomName = input.view === 'rooms'
+        ? targetRoomName
+        : (row.room_name == null ? null : String(row.room_name))
+
+      return checkPlacement({
+        scheduleId: Number(row.id),
+        seriesId,
+        timetableId,
+        startDt,
+        endDt,
+        roomId: nextRoomId,
+        roomName: nextRoomName,
+        teacherIds: teachersByScheduleId.get(Number(row.id)) ?? uniquePositiveIds([row.prepod_id]),
+        audienceIds: audiencesByScheduleId.get(Number(row.id)) ?? [],
+        facultyId
+      }, pool)
+    }))
+
+    const hardMessages = checks.flatMap((check) =>
+      check.violations
+        .filter((violation) => violation.severity === 'hard')
+        .map((violation) => violation.message)
+    )
+
+    return {
+      allowed: hardMessages.length === 0,
+      message: previewMessage(hardMessages)
+    }
+  } catch (error) {
+    console.error('previewScheduleBoardMove error:', error)
+    return {
+      allowed: false,
+      message: error instanceof Error ? error.message : 'Не удалось проверить целевую ячейку.'
+    }
+  }
+}
+
 export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
   success: boolean
   message: string
@@ -438,17 +588,7 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
   const targetPairNumber = positiveInteger(input.target?.pairNumber)
   const targetStartTime = timeText(input.target?.startTime)
   const targetEndTime = timeText(input.target?.endTime)
-  const scheduleRefs = (input.scheduleRefs ?? [])
-    .map((ref) => ({
-      id: positiveInteger(ref.id),
-      rowVersion: rowVersionToHex(ref.rowVersion),
-      lessonDate: String(ref.lessonDate ?? '').trim()
-    }))
-    .filter((ref): ref is ScheduleBoardScheduleRef => Boolean(
-      ref.id
-      && ref.rowVersion
-      && /^\d{4}-\d{2}-\d{2}$/.test(ref.lessonDate)
-    ))
+  const scheduleRefs = normalizedMoveScheduleRefs(input)
 
   if (!facultyId || !timetableId || !seriesId || targetDayOfWeek == null || !targetPairNumber || !targetStartTime || !targetEndTime) {
     return { success: false, message: 'Не удалось определить занятие или целевую ячейку шахматки.' }

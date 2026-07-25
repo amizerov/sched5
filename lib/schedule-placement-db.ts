@@ -66,7 +66,8 @@ async function getRoomCapacity(
 ): Promise<number | null> {
   const suppliedCapacity = positivePlacementCount(fallback)
   const labelCapacity = parseRoomCapacity(roomName)
-  if (roomId == null) return suppliedCapacity ?? labelCapacity
+  const knownCapacity = suppliedCapacity ?? labelCapacity
+  if (knownCapacity != null || roomId == null) return knownCapacity
 
   try {
     const rooms = await getRoomOptions(facultyId == null ? undefined : facultyId)

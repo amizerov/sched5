@@ -7,7 +7,11 @@ import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import { listTimetablesByFaculty, type TimetableRow } from '@/app/schedule/timetable/actions'
 import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
 import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
-import { loadScheduleBoard, moveScheduleBoardEvent } from '../actions'
+import {
+  loadScheduleBoard,
+  moveScheduleBoardEvent,
+  previewScheduleBoardMove
+} from '../actions'
 import type { ScheduleBoardData, ScheduleBoardView } from '../types'
 import ScheduleBoardGrid from './ScheduleBoardGrid'
 import ScheduleBoardHelpDialog from './ScheduleBoardHelpDialog'
@@ -245,6 +249,53 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
     }
   }
 
+  const handlePreviewMove = async (
+    event: ScheduleBoardData['events'][number],
+    target: {
+      dayOfWeek: number
+      pairNumber: number
+      startTime: string
+      endTime: string
+      column: { roomId?: number | null; roomName?: string | null }
+    }
+  ) => {
+    if (!faculty || !workingTimetable) {
+      return { allowed: false, message: 'Рабочее расписание не выбрано.' }
+    }
+
+    const sameTime =
+      event.dayOfWeek === target.dayOfWeek
+      && event.pairNumber === target.pairNumber
+      && event.startTime === target.startTime
+      && event.endTime === target.endTime
+    const nextRoomId = view === 'rooms' ? (target.column.roomId ?? null) : event.roomId
+    const nextRoomName = view === 'rooms' ? (target.column.roomName ?? null) : event.roomName
+    const sameRoom =
+      view !== 'rooms'
+      || ((event.roomId ?? null) === nextRoomId
+        && String(event.roomName ?? '').trim() === String(nextRoomName ?? '').trim())
+
+    if (sameTime && sameRoom) {
+      return { allowed: false, message: 'Занятие уже находится в этой ячейке.' }
+    }
+
+    return previewScheduleBoardMove({
+      facultyId: faculty.id,
+      timetableId: workingTimetable.id,
+      view,
+      seriesId: event.seriesId,
+      scheduleRefs: event.scheduleRefs,
+      target: {
+        dayOfWeek: target.dayOfWeek,
+        pairNumber: target.pairNumber,
+        startTime: target.startTime,
+        endTime: target.endTime,
+        roomId: nextRoomId,
+        roomName: nextRoomName
+      }
+    })
+  }
+
   return (
     <section className={`relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#eef3f7] ${presentation ? 'text-[15px]' : ''}`}>
       <ErrorCloud
@@ -291,6 +342,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
             timeSlots={data.timeSlots}
             view={view}
             presentation={presentation}
+            onPreviewMove={handlePreviewMove}
             onMoveEvent={handleMoveEvent}
           />
         )}
