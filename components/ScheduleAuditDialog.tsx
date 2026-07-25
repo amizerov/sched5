@@ -707,17 +707,18 @@ export default function ScheduleAuditDialog(props: {
                         <RelationList changes={presentation.audiences} />
                       </Section>
                     ) : null}
-                    {presentation.templateSlots.length ? (
-                      <Section title="Слоты шаблона" icon={CalendarDays}>
-                        <div className="space-y-3 p-4">
-                          {presentation.templateSlots.map((slot) => (
-                            <p key={`${slot.kind}:${slot.id}`} className="text-sm leading-5 text-[#334155]">{slot.text}</p>
-                          ))}
-                        </div>
-                      </Section>
-                    ) : null}
                   </div>
                 </div>
+
+                {presentation.templateSlots.length ? (
+                  <Section title="Слоты шаблона" icon={CalendarDays}>
+                    <div className="grid gap-x-6 gap-y-2 p-4 lg:grid-cols-2">
+                      {presentation.templateSlots.map((slot) => (
+                        <p key={`${slot.kind}:${slot.id}`} className="text-sm leading-5 text-[#334155]">{slot.text}</p>
+                      ))}
+                    </div>
+                  </Section>
+                ) : null}
 
                 {presentation.lessons.length ? (
                   <LessonTable
