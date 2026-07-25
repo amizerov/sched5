@@ -12,6 +12,10 @@ import {
   rowVersionToHex,
   throwRowVersionConflict
 } from '@/lib/row-version'
+import {
+  appendScheduleAuditEvent,
+  getTimetableAuditSnapshot
+} from '@/lib/schedule-audit'
 
 const MSU_SCHED = 'msu_sched.dbo'
 let fetchActiveEducPlansSql: string | null = null
@@ -358,17 +362,37 @@ export async function setWorkingTimetable(input: {
       return { success: false, message: 'Некорректное расписание' }
     }
 
-    await authorize({
+    const actor = await authorize({
       permission: 'schedule.set_working',
       resource: { type: 'timetable', id: timetableId }
     })
 
     const pool = await getDbPool()
-    await pool
-      .request()
-      .input('faculty_nfirm', sql.Int, nFirm)
-      .input('timetable_id', sql.Int, timetableId)
-      .query(await getSetWorkingTimetableSql())
+    const tx = pool.transaction()
+    await tx.begin()
+    try {
+      const beforeJson = await getTimetableAuditSnapshot(tx, timetableId)
+      await tx
+        .request()
+        .input('faculty_nfirm', sql.Int, nFirm)
+        .input('timetable_id', sql.Int, timetableId)
+        .query(await getSetWorkingTimetableSql())
+      const afterJson = await getTimetableAuditSnapshot(tx, timetableId)
+      await appendScheduleAuditEvent(tx, {
+        actor,
+        timetableId,
+        entityType: 'Timetable',
+        entityId: timetableId,
+        operation: 'SET_WORKING',
+        reason: 'Назначение рабочего расписания факультета',
+        beforeJson,
+        afterJson
+      })
+      await tx.commit()
+    } catch (error) {
+      await tx.rollback()
+      throw error
+    }
 
     return {
       success: true,
@@ -394,7 +418,7 @@ export async function createTimetable(input: CreateTimetableInput): Promise<{ su
       return { success: false, message: `Факультет с NFirm=${input.nFirm} не найден в msu_sched.dbo.Facultet` }
     }
 
-    await authorize({
+    const actor = await authorize({
       permission: 'schedule.edit',
       resource: { type: 'faculty', id: facultetId }
     })
@@ -411,7 +435,10 @@ export async function createTimetable(input: CreateTimetableInput): Promise<{ su
     if (!startDate || !endDate) return { success: false, message: 'Даты начала и окончания обязательны' }
 
     const pool = await getDbPool()
-    const res = await pool
+    const tx = pool.transaction()
+    await tx.begin()
+    try {
+    const res = await tx
       .request()
       .input('name', sql.NVarChar(255), name)
       .input('description', sql.NText, input.description ?? null)
@@ -469,10 +496,26 @@ export async function createTimetable(input: CreateTimetableInput): Promise<{ su
 
     const id = Number(res.recordset?.[0]?.id)
     if (!Number.isFinite(id)) {
-      return { success: false, message: 'Не удалось получить ID созданного расписания' }
+      throw new Error('Не удалось получить ID созданного расписания')
     }
 
+    const afterJson = await getTimetableAuditSnapshot(tx, id)
+    await appendScheduleAuditEvent(tx, {
+      actor,
+      timetableId: id,
+      entityType: 'Timetable',
+      entityId: id,
+      operation: 'CREATE',
+      reason: 'Создание расписания',
+      beforeJson: null,
+      afterJson
+    })
+    await tx.commit()
     return { success: true, message: `Расписание создано (ID: ${id})`, id }
+    } catch (error) {
+      await tx.rollback()
+      throw error
+    }
   } catch (error) {
     console.error('createTimetable DB error:', error)
     return { success: false, message: error instanceof Error ? error.message : 'Ошибка создания расписания' }
@@ -558,7 +601,7 @@ export async function updateTimetable(
     const idNum = parseId(id)
     if (!Number.isFinite(idNum) || idNum <= 0) return { success: false, message: 'Некорректный ID расписания' }
 
-    await authorize({
+    const actor = await authorize({
       permission: 'schedule.edit',
       resource: { type: 'timetable', id: idNum }
     })
@@ -587,7 +630,11 @@ export async function updateTimetable(
     }
 
     const pool = await getDbPool()
-    const updateResult = await pool
+    const tx = pool.transaction()
+    await tx.begin()
+    try {
+    const beforeJson = await getTimetableAuditSnapshot(tx, idNum)
+    const updateResult = await tx
       .request()
       .input('id', sql.Int, idNum)
       .input('name', sql.NVarChar(255), name)
@@ -636,7 +683,23 @@ export async function updateTimetable(
       throwRowVersionConflict('Timetable')
     }
 
+    const afterJson = await getTimetableAuditSnapshot(tx, idNum)
+    await appendScheduleAuditEvent(tx, {
+      actor,
+      timetableId: idNum,
+      entityType: 'Timetable',
+      entityId: idNum,
+      operation: status === 'archived' ? 'ARCHIVE' : 'UPDATE',
+      reason: status === 'archived' ? 'Перевод расписания в архив' : 'Редактирование параметров расписания',
+      beforeJson,
+      afterJson
+    })
+    await tx.commit()
     return { success: true, message: 'Расписание сохранено', rowVersion: nextRowVersion }
+    } catch (error) {
+      await tx.rollback()
+      throw error
+    }
   } catch (error) {
     console.error('updateTimetable DB error:', error)
     const rowVersionFailure = parseRowVersionFailure(error)
@@ -799,13 +862,17 @@ export async function archiveTimetable(id: number): Promise<{ success: boolean; 
   try {
     if (!Number.isFinite(id) || id <= 0) return { success: false, message: 'Некорректный ID расписания' }
 
-    await authorize({
+    const actor = await authorize({
       permission: 'schedule.edit',
       resource: { type: 'timetable', id }
     })
 
     const pool = await getDbPool()
-    await pool
+    const tx = pool.transaction()
+    await tx.begin()
+    try {
+    const beforeJson = await getTimetableAuditSnapshot(tx, id)
+    await tx
       .request()
       .input('id', sql.Int, id)
       .query(
@@ -826,7 +893,23 @@ export async function archiveTimetable(id: number): Promise<{ success: boolean; 
         `
       )
 
+    const afterJson = await getTimetableAuditSnapshot(tx, id)
+    await appendScheduleAuditEvent(tx, {
+      actor,
+      timetableId: id,
+      entityType: 'Timetable',
+      entityId: id,
+      operation: 'ARCHIVE',
+      reason: 'Перевод расписания в архив',
+      beforeJson,
+      afterJson
+    })
+    await tx.commit()
     return { success: true, message: 'Расписание отправлено в архив' }
+    } catch (error) {
+      await tx.rollback()
+      throw error
+    }
   } catch (error) {
     console.error('archiveTimetable DB error:', error)
     return { success: false, message: error instanceof Error ? error.message : 'Ошибка архивирования' }
@@ -837,13 +920,17 @@ export async function deleteTimetable(id: number): Promise<{ success: boolean; m
   try {
     if (!Number.isFinite(id) || id <= 0) return { success: false, message: 'Некорректный ID расписания' }
 
-    await authorize({
+    const actor = await authorize({
       permission: 'schedule.edit',
       resource: { type: 'timetable', id }
     })
 
     const pool = await getDbPool()
-    await pool
+    const tx = pool.transaction()
+    await tx.begin()
+    try {
+    const beforeJson = await getTimetableAuditSnapshot(tx, id)
+    await tx
       .request()
       .input('id', sql.Int, id)
       .query(
@@ -863,7 +950,22 @@ export async function deleteTimetable(id: number): Promise<{ success: boolean; m
         `
       )
 
+    await appendScheduleAuditEvent(tx, {
+      actor,
+      timetableId: id,
+      entityType: 'Timetable',
+      entityId: id,
+      operation: 'DELETE',
+      reason: 'Удаление расписания',
+      beforeJson,
+      afterJson: null
+    })
+    await tx.commit()
     return { success: true, message: 'Расписание удалено' }
+    } catch (error) {
+      await tx.rollback()
+      throw error
+    }
   } catch (error) {
     console.error('deleteTimetable DB error:', error)
     return { success: false, message: error instanceof Error ? error.message : 'Ошибка удаления' }

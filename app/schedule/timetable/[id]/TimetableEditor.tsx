@@ -9,6 +9,7 @@ import { EducPlansTable } from '../components/educplans'
 import TimetableEditorHelpDialog from '../components/TimetableEditorHelpDialog'
 import Alert from '@/components/Alert'
 import ConcurrencyConflictDialog from '@/components/ConcurrencyConflictDialog'
+import ScheduleAuditDialog from '@/components/ScheduleAuditDialog'
 import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
 import {
   getCurrentAcademicYearStart,
@@ -45,6 +46,7 @@ export default function TimetableEditorClient(props: {
   const [message, setMessage] = useState<string>('')
   const [isDeleteAlertOpen, setIsDeleteAlertOpen] = useState(false)
   const [isHelpOpen, setIsHelpOpen] = useState(false)
+  const [isAuditOpen, setIsAuditOpen] = useState(false)
   const [expectedRowVersion, setExpectedRowVersion] = useState(props.timetable.rowVersion)
   const [conflictEntity, setConflictEntity] = useState<string | null>(null)
 
@@ -169,6 +171,15 @@ export default function TimetableEditorClient(props: {
 
   return (
     <section className="mx-auto w-full max-w-[1120px] py-6">
+      <div className="mb-3 flex justify-end">
+        <button
+          type="button"
+          onClick={() => setIsAuditOpen(true)}
+          className="inline-flex h-9 items-center rounded-md border border-[#9db8ce] bg-white px-4 text-sm font-semibold text-[#2f6f9f] shadow-sm hover:bg-[#eef7fd] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]"
+        >
+          История изменений
+        </button>
+      </div>
       <TimetableDetailsForm
         timetable={props.timetable}
         form={form}
@@ -216,6 +227,14 @@ export default function TimetableEditorClient(props: {
         onStay={() => setConflictEntity(null)}
       />
       {isHelpOpen ? <TimetableEditorHelpDialog open onClose={() => setIsHelpOpen(false)} /> : null}
+      <ScheduleAuditDialog
+        open={isAuditOpen}
+        onClose={() => setIsAuditOpen(false)}
+        timetableId={props.timetable.id}
+        entityType="Timetable"
+        entityId={props.timetable.id}
+        title="История расписания"
+      />
     </section>
   )
 }

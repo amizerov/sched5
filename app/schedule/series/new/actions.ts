@@ -14,6 +14,7 @@ import path from 'path';
 import { classifyPlanLoadResolution, getPlanLoadCreationError } from '@/lib/plan-load-resolution'
 import { checkPlacement } from '@/lib/schedule-placement-db'
 import { authorize } from '@/lib/auth/authorization'
+import { appendScheduleAuditEvent, getSeriesAuditSnapshot } from '@/lib/schedule-audit'
 
 let getTermDatesSql: string | null = null
 let checkCompTermVariableDisciplineSql: string | null = null
@@ -1076,7 +1077,7 @@ export async function saveSeriesToDatabase(
     if (!Number.isInteger(timetableId) || timetableId <= 0) {
       return { success: false, message: 'Не выбрано рабочее расписание для создаваемой серии.' }
     }
-    await authorize({
+    const actor = await authorize({
       permission: 'schedule.edit',
       resource: { type: 'timetable', id: timetableId }
     })
@@ -1433,6 +1434,18 @@ export async function saveSeriesToDatabase(
       }
 
       // Подтверждаем транзакцию
+      const afterJson = await getSeriesAuditSnapshot(transaction, seriesId)
+      await appendScheduleAuditEvent(transaction, {
+        actor,
+        timetableId,
+        entityType: 'Series',
+        entityId: seriesId,
+        operation: 'CREATE',
+        reason: 'Создание серии и фактических занятий',
+        beforeJson: null,
+        afterJson
+      })
+
       await transaction.commit();
 
       return {

@@ -23,6 +23,7 @@ import {
 } from '@/components/modals/windowChrome'
 import Alert from '@/components/Alert'
 import ConcurrencyConflictDialog from '@/components/ConcurrencyConflictDialog'
+import ScheduleAuditDialog from '@/components/ScheduleAuditDialog'
 import { ValidationErrorCloud, OperationMessageCloud } from '@/components/InfoCloud'
 import LessonsTable, { LessonRecord } from './LessonsTable'
 import ScheduleGrid, { ScheduleSlot, TimeSlot } from './ScheduleGrid'
@@ -502,6 +503,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   const [isEditSeriesLoaded, setIsEditSeriesLoaded] = useState(false)
   const [isDeleteSeriesAlertOpen, setIsDeleteSeriesAlertOpen] = useState(false)
   const [isHelpOpen, setIsHelpOpen] = useState(false)
+  const [isAuditOpen, setIsAuditOpen] = useState(false)
   const [seriesRowVersion, setSeriesRowVersion] = useState<string | null>(null)
   const [expectedLessonVersions, setExpectedLessonVersions] = useState<Array<{ id: string; rowVersion: string }>>([])
   const [conflictEntity, setConflictEntity] = useState<string | null>(null)
@@ -2388,6 +2390,13 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                   <>
                     <button
                       type="button"
+                      onClick={() => setIsAuditOpen(true)}
+                      className={`${secondaryButtonClassName} min-w-[104px]`}
+                    >
+                      История
+                    </button>
+                    <button
+                      type="button"
                       onClick={goToLessonsList}
                       className={`${secondaryButtonClassName} min-w-[148px]`}
                     >
@@ -2444,6 +2453,16 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       </AppShell>
 
       {isHelpOpen ? <SeriesEditorHelpDialog open onClose={() => setIsHelpOpen(false)} /> : null}
+      {isEditMode && editSeriesId && Number(seriesCtx.timetableId) > 0 ? (
+        <ScheduleAuditDialog
+          open={isAuditOpen}
+          onClose={() => setIsAuditOpen(false)}
+          timetableId={Number(seriesCtx.timetableId)}
+          entityType="Series"
+          entityId={Number(editSeriesId)}
+          title="История серии и занятий"
+        />
+      ) : null}
 
       {templateSaveDialog.isOpen ? (
         <div className="fixed inset-0 z-50 bg-black/55">

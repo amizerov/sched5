@@ -1,0 +1,149 @@
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
+import sql from 'mssql'
+import type { AuthorizedActor } from '@/lib/auth/authorization'
+
+const APP_QUERY_MARKER = '-- APP_QUERY_START'
+
+type SqlExecutor = {
+  request(): sql.Request
+}
+
+export type ScheduleAuditEntityType = 'Timetable' | 'Series'
+export type ScheduleAuditOperation = 'CREATE' | 'UPDATE' | 'DELETE' | 'ARCHIVE' | 'SET_WORKING'
+
+export type ScheduleAuditEvent = {
+  id: string
+  occurredAt: string
+  actorUserId: number
+  actorLogin: string
+  actorRoleCode: string | null
+  timetableId: number | null
+  entityType: ScheduleAuditEntityType
+  entityId: number | null
+  operation: ScheduleAuditOperation
+  reason: string
+  beforeJson: string | null
+  afterJson: string | null
+  correlationId: string
+}
+
+const queryCache = new Map<string, string>()
+
+async function loadAppQuery(fileName: string): Promise<string> {
+  const load = async () => {
+    const source = await readFile(path.join(process.cwd(), 'sql', fileName), 'utf8')
+    const markerIndex = source.indexOf(APP_QUERY_MARKER)
+    if (markerIndex < 0) {
+      throw new Error(`В sql/${fileName} отсутствует маркер ${APP_QUERY_MARKER}`)
+    }
+    return source.slice(markerIndex + APP_QUERY_MARKER.length)
+  }
+
+  if (process.env.NODE_ENV !== 'production') return load()
+  const cached = queryCache.get(fileName)
+  if (cached) return cached
+  const query = await load()
+  queryCache.set(fileName, query)
+  return query
+}
+
+async function readSnapshot(
+  executor: SqlExecutor,
+  fileName: 'get_timetable_audit_snapshot.sql' | 'get_series_audit_snapshot.sql',
+  entityId: number
+): Promise<string | null> {
+  const result = await executor
+    .request()
+    .input('entity_id', sql.Int, entityId)
+    .query<{ snapshot_json: string | null }>(await loadAppQuery(fileName))
+
+  const snapshot = result.recordset?.[0]?.snapshot_json
+  return snapshot == null || snapshot === '' ? null : String(snapshot)
+}
+
+export function getTimetableAuditSnapshot(executor: SqlExecutor, timetableId: number) {
+  return readSnapshot(executor, 'get_timetable_audit_snapshot.sql', timetableId)
+}
+
+export function getSeriesAuditSnapshot(executor: SqlExecutor, seriesId: number) {
+  return readSnapshot(executor, 'get_series_audit_snapshot.sql', seriesId)
+}
+
+export async function appendScheduleAuditEvent(
+  executor: SqlExecutor,
+  input: {
+    actor: AuthorizedActor
+    timetableId: number | null
+    entityType: ScheduleAuditEntityType
+    entityId: number | null
+    operation: ScheduleAuditOperation
+    reason: string
+    beforeJson: string | null
+    afterJson: string | null
+    correlationId?: string
+  }
+): Promise<{ id: string; occurredAt: string }> {
+  if (!input.beforeJson && !input.afterJson) {
+    throw new Error('Запись аудита должна содержать снимок before или after.')
+  }
+
+  const correlationId = input.correlationId ?? crypto.randomUUID()
+  const result = await executor
+    .request()
+    .input('actor_user_id', sql.Int, input.actor.appUserId)
+    .input('actor_login', sql.NVarChar(255), input.actor.login)
+    .input('actor_session_subject', sql.NVarChar(255), input.actor.sessionUserId)
+    .input('actor_role_code', sql.NVarChar(80), input.actor.roleCode || null)
+    .input('timetable_id', sql.Int, input.timetableId)
+    .input('entity_type', sql.NVarChar(30), input.entityType)
+    .input('entity_id', sql.Int, input.entityId)
+    .input('operation', sql.NVarChar(30), input.operation)
+    .input('reason', sql.NVarChar(500), input.reason.trim())
+    .input('before_json', sql.NVarChar(sql.MAX), input.beforeJson)
+    .input('after_json', sql.NVarChar(sql.MAX), input.afterJson)
+    .input('correlation_id', sql.UniqueIdentifier, correlationId)
+    .query<{ id: string | number; occurred_at: Date }>(await loadAppQuery('insert_schedule_audit_event.sql'))
+
+  const row = result.recordset?.[0]
+  if (!row) throw new Error('SQL Server не вернул созданную запись журнала.')
+  return {
+    id: String(row.id),
+    occurredAt: new Date(row.occurred_at).toISOString()
+  }
+}
+
+export async function listScheduleAuditEvents(
+  executor: SqlExecutor,
+  input: {
+    timetableId: number
+    entityType?: ScheduleAuditEntityType | null
+    entityId?: number | null
+    limit?: number
+  }
+): Promise<ScheduleAuditEvent[]> {
+  const limit = Math.min(200, Math.max(1, Math.trunc(input.limit ?? 100)))
+  const result = await executor
+    .request()
+    .input('timetable_id', sql.Int, input.timetableId)
+    .input('entity_type', sql.NVarChar(30), input.entityType ?? null)
+    .input('entity_id', sql.Int, input.entityId ?? null)
+    .input('event_limit', sql.Int, limit)
+    .query(await loadAppQuery('list_schedule_audit_events.sql'))
+
+  return (result.recordset ?? []).map((row: any) => ({
+    id: String(row.id),
+    occurredAt: new Date(row.occurred_at).toISOString(),
+    actorUserId: Number(row.actor_user_id),
+    actorLogin: String(row.actor_login),
+    actorRoleCode: row.actor_role_code == null ? null : String(row.actor_role_code),
+    timetableId: row.timetable_id == null ? null : Number(row.timetable_id),
+    entityType: String(row.entity_type) as ScheduleAuditEntityType,
+    entityId: row.entity_id == null ? null : Number(row.entity_id),
+    operation: String(row.operation) as ScheduleAuditOperation,
+    reason: String(row.reason),
+    beforeJson: row.before_json == null ? null : String(row.before_json),
+    afterJson: row.after_json == null ? null : String(row.after_json),
+    correlationId: String(row.correlation_id)
+  }))
+}

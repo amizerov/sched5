@@ -22,6 +22,7 @@ import {
   rowVersionToHex,
   throwRowVersionConflict
 } from '@/lib/row-version'
+import { appendScheduleAuditEvent, getSeriesAuditSnapshot } from '@/lib/schedule-audit'
 
 type Semestr = 1 | 2
 
@@ -1074,8 +1075,9 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
     return { success: false, message: 'Некорректный ID серии' }
   }
 
+  let actor: Awaited<ReturnType<typeof authorize>>
   try {
-    await authorize({
+    actor = await authorize({
       permission: 'schedule.edit',
       resource: { type: 'series', id: idNum }
     })
@@ -1091,6 +1093,13 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
   await tx.begin()
 
   try {
+    const beforeJson = await getSeriesAuditSnapshot(tx, idNum)
+    if (!beforeJson) {
+      throw new Error(`Серия ID ${idNum} не найдена.`)
+    }
+    const beforeSnapshot = JSON.parse(beforeJson) as { timetable_id?: number | null }
+    const auditTimetableId = Number(beforeSnapshot.timetable_id)
+
     const expectedSeriesRowVersion = requireExpectedRowVersion(data.series.rowVersion, 'Series')
     const expectedLessonVersions = (data.expectedLessonVersions ?? []).map((entry) => ({
       id: Number(entry.id),
@@ -1760,6 +1769,24 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       }
     }
 
+    const afterJson = await getSeriesAuditSnapshot(tx, idNum)
+    await appendScheduleAuditEvent(tx, {
+      actor,
+      timetableId: Number.isSafeInteger(auditTimetableId) && auditTimetableId > 0
+        ? auditTimetableId
+        : null,
+      entityType: 'Series',
+      entityId: idNum,
+      operation: 'UPDATE',
+      reason: data.templateApplyMode === 'template-overwrite'
+        ? 'Полная перезапись занятий шаблоном'
+        : data.templateApplyMode === 'template-safe'
+          ? 'Сохранение шаблона с сохранением ручных изменений'
+          : 'Редактирование серии и фактических занятий',
+      beforeJson,
+      afterJson
+    })
+
     await tx.commit()
     return { success: true, message: 'Серия сохранена' }
   } catch (error) {
@@ -1784,8 +1811,9 @@ export async function deleteSeries(seriesId: string): Promise<{ success: boolean
     return { success: false, message: 'Некорректный ID серии' }
   }
 
+  let actor: Awaited<ReturnType<typeof authorize>>
   try {
-    await authorize({
+    actor = await authorize({
       permission: 'schedule.edit',
       resource: { type: 'series', id: idNum }
     })
@@ -1801,6 +1829,12 @@ export async function deleteSeries(seriesId: string): Promise<{ success: boolean
   await tx.begin()
 
   try {
+    const beforeJson = await getSeriesAuditSnapshot(tx, idNum)
+    if (!beforeJson) {
+      throw new Error(`Серия ID ${idNum} не найдена.`)
+    }
+    const beforeSnapshot = JSON.parse(beforeJson) as { timetable_id?: number | null }
+
     const scheduleIdsRes = await tx
       .request()
       .input('series_id', sql.Int, idNum)
@@ -1875,6 +1909,17 @@ export async function deleteSeries(seriesId: string): Promise<{ success: boolean
       DELETE FROM ${MSU_SCHED}.Series
       WHERE id = @id;
     `)
+
+    await appendScheduleAuditEvent(tx, {
+      actor,
+      timetableId: beforeSnapshot.timetable_id == null ? null : Number(beforeSnapshot.timetable_id),
+      entityType: 'Series',
+      entityId: idNum,
+      operation: 'DELETE',
+      reason: 'Удаление серии и её фактических занятий',
+      beforeJson,
+      afterJson: null
+    })
 
     await tx.commit()
     return { success: true, message: 'Серия удалена' }
