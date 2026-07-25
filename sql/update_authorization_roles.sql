@@ -287,7 +287,7 @@ WHERE NOT EXISTS
 */
 IF OBJECT_ID(N'dbo.Users', N'U') IS NULL
 BEGIN
-  THROW 51200, N'Не найдена исходная таблица msu_sched.dbo.Users.', 1;
+  ;THROW 51200, N'Не найдена исходная таблица msu_sched.dbo.Users.', 1;
 END;
 
 DECLARE @bootstrap_login_for_import nvarchar(255) =
@@ -374,7 +374,7 @@ BEGIN
     WHERE login = LTRIM(RTRIM(@bootstrap_login_effective))
   )
   BEGIN
-    THROW 51201, N'Bootstrap-логин отсутствует в dbo.Users и не был перенесён в AppUser.', 1;
+    ;THROW 51201, N'Bootstrap-логин отсутствует в dbo.Users и не был перенесён в AppUser.', 1;
   END;
 
   IF NOT EXISTS
@@ -385,7 +385,7 @@ BEGIN
       AND NULLIF(password_hash, N'') IS NOT NULL
   )
   BEGIN
-    THROW 51202, N'Bootstrap-пользователь перенесён без пароля.', 1;
+    ;THROW 51202, N'Bootstrap-пользователь перенесён без пароля.', 1;
   END;
 
   INSERT INTO dbo.UserRoleScope(user_id, role_id, scope_type, scope_id)
