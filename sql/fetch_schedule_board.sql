@@ -176,7 +176,7 @@ SELECT
         CONCAT(
             schedule_id,
             N'|',
-            CONVERT(VARCHAR(16), row_version, 2),
+            CONVERT(VARCHAR(16), CONVERT(VARBINARY(8), row_version), 2),
             N'|',
             CONVERT(CHAR(10), lesson_date, 23)
         ),

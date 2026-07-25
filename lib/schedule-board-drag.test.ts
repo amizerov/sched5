@@ -7,6 +7,11 @@ test('schedule board fetch returns row versions for safe drag-and-drop', () => {
 
   assert.match(sql, /sc\.row_version/i)
   assert.match(sql, /schedule_refs/i)
+  assert.match(
+    sql,
+    /CONVERT\(VARCHAR\(16\),\s*CONVERT\(VARBINARY\(8\),\s*row_version\),\s*2\)/i,
+    'SQL Server timestamp/rowversion must first be converted to varbinary before hexadecimal serialization'
+  )
 })
 
 test('drag-and-drop uses the same placement validator as series editing', () => {

@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 
 export type NotificationType = 'success' | 'error' | 'info'
 
@@ -11,6 +12,16 @@ interface InfoCloudProps {
   onClose: () => void
   autoClose?: boolean
   autoCloseDelay?: number
+}
+
+function NotificationPortal({ children }: { children: ReactNode }) {
+  const [target, setTarget] = useState<HTMLElement | null>(null)
+
+  useEffect(() => {
+    setTarget(document.body)
+  }, [])
+
+  return target ? createPortal(children, target) : null
 }
 
 const getNotificationStyles = (type: NotificationType) => {
@@ -67,6 +78,7 @@ export default function InfoCloud({
   if (!isVisible || !message) return null
 
   return (
+    <NotificationPortal>
     <div className="pointer-events-none fixed right-4 top-4 z-[10000] w-[min(420px,calc(100vw-2rem))]">
       <div
         role={type === 'error' ? 'alert' : 'status'}
@@ -91,6 +103,7 @@ export default function InfoCloud({
         <div className={`absolute -bottom-2 right-7 h-4 w-4 rotate-45 border-b-2 border-r-2 ${styles.tail}`} aria-hidden="true" />
       </div>
     </div>
+    </NotificationPortal>
   )
 }
 
@@ -107,6 +120,7 @@ export function ErrorCloud({ isVisible, message, onClose, title = 'Ошибка'
   if (!isVisible || !message) return null
 
   return (
+    <NotificationPortal>
     <div className="pointer-events-none fixed right-4 top-4 z-[10000] w-[min(440px,calc(100vw-2rem))]">
       <div
         role="alert"
@@ -133,6 +147,7 @@ export function ErrorCloud({ isVisible, message, onClose, title = 'Ошибка'
         <div className="absolute -bottom-2 right-7 h-4 w-4 rotate-45 border-b-2 border-r-2 border-red-200 bg-red-50" aria-hidden="true" />
       </div>
     </div>
+    </NotificationPortal>
   )
 }
 
