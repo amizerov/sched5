@@ -12,7 +12,11 @@ import {
   moveScheduleBoardEvent,
   previewScheduleBoardMove
 } from '../actions'
-import type { ScheduleBoardData, ScheduleBoardView } from '../types'
+import type {
+  ScheduleBoardData,
+  ScheduleBoardMovePreview,
+  ScheduleBoardView
+} from '../types'
 import ScheduleBoardGrid from './ScheduleBoardGrid'
 import ScheduleBoardHelpDialog from './ScheduleBoardHelpDialog'
 import ScheduleBoardToolbar from './ScheduleBoardToolbar'
@@ -260,7 +264,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
     }
   ) => {
     if (!faculty || !workingTimetable) {
-      return { allowed: false, message: 'Рабочее расписание не выбрано.' }
+      return { allowed: false, message: 'Рабочее расписание не выбрано.', alternatives: [] }
     }
 
     const sameTime =
@@ -276,7 +280,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
         && String(event.roomName ?? '').trim() === String(nextRoomName ?? '').trim())
 
     if (sameTime && sameRoom) {
-      return { allowed: false, message: 'Занятие уже находится в этой ячейке.' }
+      return { allowed: false, message: 'Занятие уже находится в этой ячейке.', alternatives: [] }
     }
 
     return previewScheduleBoardMove({
@@ -285,6 +289,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
       view,
       seriesId: event.seriesId,
       scheduleRefs: event.scheduleRefs,
+      alternativeSlots: data.timeSlots,
       target: {
         dayOfWeek: target.dayOfWeek,
         pairNumber: target.pairNumber,
@@ -293,7 +298,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
         roomId: nextRoomId,
         roomName: nextRoomName
       }
-    })
+    }) satisfies Promise<ScheduleBoardMovePreview>
   }
 
   return (

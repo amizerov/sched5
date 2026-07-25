@@ -16,7 +16,20 @@ import {
   buildScheduleBoardUnassignedItems,
   type ScheduleBoardUnassignedItem
 } from '@/lib/schedule-board-unassigned'
+import {
+  formatBoardTimeAlternative,
+  nearestBoardTimeTargets,
+  normalizeBoardAlternativeSlots,
+  rankBoardRoomCandidates,
+  type BoardAlternativeTarget
+} from '@/lib/schedule-board-alternatives'
 import { checkPlacement } from '@/lib/schedule-placement-db'
+import type {
+  PlacementCheck,
+  PlacementRuleCode,
+  PlacementViolation
+} from '@/lib/schedule-placement'
+import { getRoomOptions, type RoomOption } from '@/lib/rooms'
 import {
   parseRowVersionFailure,
   requireExpectedRowVersion,
@@ -29,6 +42,8 @@ import type {
   ScheduleBoardData,
   ScheduleBoardEvent,
   ScheduleBoardFilters,
+  ScheduleBoardMoveAlternative,
+  ScheduleBoardMovePreview,
   ScheduleBoardScheduleRef,
   ScheduleBoardPeriod,
   ScheduleBoardTimeSlot,
@@ -372,6 +387,7 @@ type BoardMoveInput = {
   view: ScheduleBoardView
   seriesId: number
   scheduleRefs: ScheduleBoardScheduleRef[]
+  alternativeSlots?: ScheduleBoardTimeSlot[]
   target: {
     dayOfWeek: number
     pairNumber: number
@@ -463,10 +479,233 @@ function previewMessage(messages: string[]): string {
     : visible.join(' ')
 }
 
-export async function previewScheduleBoardMove(input: BoardMoveInput): Promise<{
-  allowed: boolean
-  message: string
-}> {
+type BoardPlacementRoom = {
+  id: number | null
+  name: string | null
+  capacity?: number | null
+}
+
+type BoardPlacementResult = {
+  checks: PlacementCheck[]
+  hardViolations: PlacementViolation[]
+}
+
+async function checkBoardRowsPlacement({
+  pool,
+  rows,
+  seriesId,
+  timetableId,
+  facultyId,
+  target,
+  teachersByScheduleId,
+  audiencesByScheduleId,
+  targetRoom,
+  overrideRoom
+}: {
+  pool: sql.ConnectionPool
+  rows: CurrentScheduleRow[]
+  seriesId: number
+  timetableId: number
+  facultyId: number
+  target: BoardAlternativeTarget
+  teachersByScheduleId: Map<number, number[]>
+  audiencesByScheduleId: Map<number, number[]>
+  targetRoom?: BoardPlacementRoom | null
+  overrideRoom: boolean
+}): Promise<BoardPlacementResult> {
+  const checks = await Promise.all(rows.map((row) => {
+    const sourceDate = row.startDt instanceof Date ? row.startDt : new Date(row.startDt)
+    const targetDate = shiftedDate(sourceDate, target.dayOfWeek)
+    const startDt = withTime(targetDate, target.startTime)
+    const endDt = withTime(targetDate, target.endTime)
+    const nextRoomId = overrideRoom
+      ? (targetRoom?.id ?? null)
+      : (row.room_id == null ? null : Number(row.room_id))
+    const nextRoomName = overrideRoom
+      ? (targetRoom?.name ?? null)
+      : (row.room_name == null ? null : String(row.room_name))
+
+    return checkPlacement({
+      scheduleId: Number(row.id),
+      seriesId,
+      timetableId,
+      startDt,
+      endDt,
+      roomId: nextRoomId,
+      roomName: nextRoomName,
+      teacherIds: teachersByScheduleId.get(Number(row.id)) ?? uniquePositiveIds([row.prepod_id]),
+      audienceIds: audiencesByScheduleId.get(Number(row.id)) ?? [],
+      facultyId,
+      roomCapacityFallback: targetRoom?.capacity ?? null
+    }, pool)
+  }))
+
+  return {
+    checks,
+    hardViolations: checks.flatMap((check) =>
+      check.violations.filter((violation) => violation.severity === 'hard')
+    )
+  }
+}
+
+function sourceBoardTarget(rows: CurrentScheduleRow[]): Pick<BoardAlternativeTarget, 'dayOfWeek' | 'pairNumber'> | null {
+  const row = rows[0]
+  if (!row) return null
+  const sourceDate = row.startDt instanceof Date ? row.startDt : new Date(row.startDt)
+  const pairNumber = positiveInteger(row.paraNum)
+  if (Number.isNaN(sourceDate.getTime()) || !pairNumber) return null
+  return {
+    dayOfWeek: (sourceDate.getDay() + 6) % 7,
+    pairNumber
+  }
+}
+
+async function findTimeAlternatives({
+  pool,
+  rows,
+  seriesId,
+  timetableId,
+  facultyId,
+  requestedTarget,
+  slots,
+  teachersByScheduleId,
+  audiencesByScheduleId,
+  targetRoom,
+  overrideRoom
+}: {
+  pool: sql.ConnectionPool
+  rows: CurrentScheduleRow[]
+  seriesId: number
+  timetableId: number
+  facultyId: number
+  requestedTarget: BoardAlternativeTarget
+  slots: ScheduleBoardTimeSlot[] | undefined
+  teachersByScheduleId: Map<number, number[]>
+  audiencesByScheduleId: Map<number, number[]>
+  targetRoom?: BoardPlacementRoom | null
+  overrideRoom: boolean
+}): Promise<ScheduleBoardMoveAlternative[]> {
+  const alternatives: ScheduleBoardMoveAlternative[] = []
+  const candidates = nearestBoardTimeTargets({
+    slots: normalizeBoardAlternativeSlots(slots),
+    requested: requestedTarget,
+    source: sourceBoardTarget(rows),
+    limit: 6
+  })
+  const startedAt = performance.now()
+
+  for (const candidate of candidates) {
+    if (alternatives.length >= 2 || performance.now() - startedAt > 4500) break
+    const result = await checkBoardRowsPlacement({
+      pool,
+      rows,
+      seriesId,
+      timetableId,
+      facultyId,
+      target: candidate,
+      teachersByScheduleId,
+      audiencesByScheduleId,
+      targetRoom,
+      overrideRoom
+    })
+    if (!result.hardViolations.length) {
+      alternatives.push({
+        kind: 'time',
+        label: formatBoardTimeAlternative(candidate),
+        dayOfWeek: candidate.dayOfWeek,
+        pairNumber: candidate.pairNumber,
+        startTime: candidate.startTime,
+        endTime: candidate.endTime
+      })
+    }
+  }
+
+  return alternatives
+}
+
+function roomBuilding(room: RoomOption | undefined): string | null {
+  return String(room?.buildingShort ?? room?.buildingName ?? '').trim() || null
+}
+
+async function findRoomAlternatives({
+  pool,
+  rows,
+  seriesId,
+  timetableId,
+  facultyId,
+  requestedTarget,
+  teachersByScheduleId,
+  audiencesByScheduleId,
+  attemptedRoom,
+  attemptedChecks
+}: {
+  pool: sql.ConnectionPool
+  rows: CurrentScheduleRow[]
+  seriesId: number
+  timetableId: number
+  facultyId: number
+  requestedTarget: BoardAlternativeTarget
+  teachersByScheduleId: Map<number, number[]>
+  audiencesByScheduleId: Map<number, number[]>
+  attemptedRoom: BoardPlacementRoom
+  attemptedChecks: PlacementCheck[]
+}): Promise<ScheduleBoardMoveAlternative[]> {
+  try {
+    const rooms = await getRoomOptions(facultyId)
+    const selectedRoom = rooms.find((room) => Number(room.id) === attemptedRoom.id)
+    const listenerCount = attemptedChecks.reduce<number | null>((maximum, check) => {
+      const count = positiveInteger(check.listenerCount)
+      return count == null ? maximum : Math.max(maximum ?? 0, count)
+    }, null)
+    const candidates = rankBoardRoomCandidates({
+      rooms,
+      excludedRoomId: attemptedRoom.id,
+      listenerCount,
+      preferredBuilding: roomBuilding(selectedRoom),
+      limit: 5
+    })
+    const alternatives: ScheduleBoardMoveAlternative[] = []
+    const startedAt = performance.now()
+
+    for (const candidate of candidates) {
+      if (alternatives.length >= 2 || performance.now() - startedAt > 4500) break
+      const roomId = positiveInteger(candidate.id)
+      const roomName = String(candidate.value ?? candidate.label ?? '').trim()
+      if (!roomId || !roomName) continue
+      const result = await checkBoardRowsPlacement({
+        pool,
+        rows,
+        seriesId,
+        timetableId,
+        facultyId,
+        target: requestedTarget,
+        teachersByScheduleId,
+        audiencesByScheduleId,
+        targetRoom: {
+          id: roomId,
+          name: roomName,
+          capacity: positiveInteger(candidate.capacity)
+        },
+        overrideRoom: true
+      })
+      if (!result.hardViolations.length) {
+        alternatives.push({
+          kind: 'room',
+          label: roomName,
+          roomId,
+          roomName
+        })
+      }
+    }
+
+    return alternatives
+  } catch (error) {
+    console.warn('[previewScheduleBoardMove] Room alternatives are unavailable', error)
+    return []
+  }
+}
+
+export async function previewScheduleBoardMove(input: BoardMoveInput): Promise<ScheduleBoardMovePreview> {
   const facultyId = positiveInteger(input.facultyId)
   const timetableId = positiveInteger(input.timetableId)
   const seriesId = positiveInteger(input.seriesId)
@@ -477,10 +716,10 @@ export async function previewScheduleBoardMove(input: BoardMoveInput): Promise<{
   const scheduleRefs = normalizedMoveScheduleRefs(input)
 
   if (!facultyId || !timetableId || !seriesId || targetDayOfWeek == null || !targetPairNumber || !targetStartTime || !targetEndTime) {
-    return { allowed: false, message: 'Не удалось определить занятие или целевую ячейку.' }
+    return { allowed: false, message: 'Не удалось определить занятие или целевую ячейку.', alternatives: [] }
   }
   if (!scheduleRefs.length) {
-    return { allowed: false, message: 'Обновите шахматку: в карточке нет актуальных версий занятий.' }
+    return { allowed: false, message: 'Обновите шахматку: в карточке нет актуальных версий занятий.', alternatives: [] }
   }
 
   try {
@@ -496,7 +735,7 @@ export async function previewScheduleBoardMove(input: BoardMoveInput): Promise<{
       ? String(input.target.roomName ?? '').trim() || null
       : null
     if (input.view === 'rooms' && !targetRoomId && !targetRoomName) {
-      return { allowed: false, message: 'Выберите конкретную аудиторию.' }
+      return { allowed: false, message: 'Выберите конкретную аудиторию.', alternatives: [] }
     }
 
     const pool = await getMsuSchedDbPool()
@@ -509,10 +748,10 @@ export async function previewScheduleBoardMove(input: BoardMoveInput): Promise<{
 
     const rows = currentResult.recordsets[0] as unknown as CurrentScheduleRow[]
     if (rows.length !== scheduleRefs.length) {
-      return { allowed: false, message: 'Занятия уже изменились. Обновите шахматку перед переносом.' }
+      return { allowed: false, message: 'Занятия уже изменились. Обновите шахматку перед переносом.', alternatives: [] }
     }
     if (rows.some((row) => Number(row.lock_mask) > 0)) {
-      return { allowed: false, message: 'Размещение закреплено. Сначала снимите закрепление в редакторе занятия.' }
+      return { allowed: false, message: 'Размещение закреплено. Сначала снимите закрепление в редакторе занятия.', alternatives: [] }
     }
 
     const teachersByScheduleId = new Map<number, number[]>()
@@ -531,47 +770,88 @@ export async function previewScheduleBoardMove(input: BoardMoveInput): Promise<{
       audiencesByScheduleId.set(scheduleId, uniquePositiveIds([...(audiencesByScheduleId.get(scheduleId) ?? []), audienceId]))
     }
 
-    const checks = await Promise.all(rows.map((row) => {
-      const sourceDate = row.startDt instanceof Date ? row.startDt : new Date(row.startDt)
-      const targetDate = shiftedDate(sourceDate, targetDayOfWeek)
-      const startDt = withTime(targetDate, targetStartTime)
-      const endDt = withTime(targetDate, targetEndTime)
-      const nextRoomId = input.view === 'rooms'
+    const requestedTarget: BoardAlternativeTarget = {
+      dayOfWeek: targetDayOfWeek,
+      pairNumber: targetPairNumber,
+      startTime: targetStartTime,
+      endTime: targetEndTime
+    }
+    const attemptedRoom: BoardPlacementRoom = {
+      id: input.view === 'rooms'
         ? targetRoomId
-        : (row.room_id == null ? null : Number(row.room_id))
-      const nextRoomName = input.view === 'rooms'
+        : (rows[0]?.room_id == null ? null : Number(rows[0].room_id)),
+      name: input.view === 'rooms'
         ? targetRoomName
-        : (row.room_name == null ? null : String(row.room_name))
-
-      return checkPlacement({
-        scheduleId: Number(row.id),
-        seriesId,
-        timetableId,
-        startDt,
-        endDt,
-        roomId: nextRoomId,
-        roomName: nextRoomName,
-        teacherIds: teachersByScheduleId.get(Number(row.id)) ?? uniquePositiveIds([row.prepod_id]),
-        audienceIds: audiencesByScheduleId.get(Number(row.id)) ?? [],
-        facultyId
-      }, pool)
-    }))
-
-    const hardMessages = checks.flatMap((check) =>
-      check.violations
-        .filter((violation) => violation.severity === 'hard')
-        .map((violation) => violation.message)
+        : (rows[0]?.room_name == null ? null : String(rows[0].room_name))
+    }
+    const attempted = await checkBoardRowsPlacement({
+      pool,
+      rows,
+      seriesId,
+      timetableId,
+      facultyId,
+      target: requestedTarget,
+      teachersByScheduleId,
+      audiencesByScheduleId,
+      targetRoom: attemptedRoom,
+      overrideRoom: input.view === 'rooms'
+    })
+    const hardMessages = attempted.hardViolations.map((violation) => violation.message)
+    const hardRuleCodes = new Set<PlacementRuleCode>(
+      attempted.hardViolations.map((violation) => violation.ruleCode)
     )
+    const alternatives: ScheduleBoardMoveAlternative[] = []
+
+    if (hardMessages.length) {
+      const onlyCapacityConflict = Array.from(hardRuleCodes).every(
+        (ruleCode) => ruleCode === 'ROOM_CAPACITY'
+      )
+      if (!onlyCapacityConflict) {
+        alternatives.push(...await findTimeAlternatives({
+          pool,
+          rows,
+          seriesId,
+          timetableId,
+          facultyId,
+          requestedTarget,
+          slots: input.alternativeSlots,
+          teachersByScheduleId,
+          audiencesByScheduleId,
+          targetRoom: attemptedRoom,
+          overrideRoom: input.view === 'rooms'
+        }))
+      }
+
+      const canBeSolvedByRoom = Array.from(hardRuleCodes).every(
+        (ruleCode) => ruleCode === 'ROOM_OVERLAP' || ruleCode === 'ROOM_CAPACITY'
+      )
+      if (canBeSolvedByRoom && attemptedRoom.id) {
+        alternatives.push(...await findRoomAlternatives({
+          pool,
+          rows,
+          seriesId,
+          timetableId,
+          facultyId,
+          requestedTarget,
+          teachersByScheduleId,
+          audiencesByScheduleId,
+          attemptedRoom,
+          attemptedChecks: attempted.checks
+        }))
+      }
+    }
 
     return {
       allowed: hardMessages.length === 0,
-      message: previewMessage(hardMessages)
+      message: previewMessage(hardMessages),
+      alternatives
     }
   } catch (error) {
     console.error('previewScheduleBoardMove error:', error)
     return {
       allowed: false,
-      message: error instanceof Error ? error.message : 'Не удалось проверить целевую ячейку.'
+      message: error instanceof Error ? error.message : 'Не удалось проверить целевую ячейку.',
+      alternatives: []
     }
   }
 }

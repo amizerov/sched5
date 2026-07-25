@@ -2129,14 +2129,25 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
               </h1>
             </div>
           </div>
-          <Link
-            href={activePlanFlow && seriesCtx.planFlow
-              ? seriesCtx.planFlow.originHref
-              : '/schedule/series'}
-            className="inline-flex items-center rounded-md text-sm font-semibold text-[#475569] transition-colors hover:text-[#020817] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
-          >
-            ← Назад
-          </Link>
+          <div className="flex flex-col items-end gap-1">
+            <Link
+              href={activePlanFlow && seriesCtx.planFlow
+                ? seriesCtx.planFlow.originHref
+                : '/schedule/series'}
+              className="inline-flex items-center rounded-md text-sm font-semibold text-[#475569] transition-colors hover:text-[#020817] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
+            >
+              ← Назад
+            </Link>
+            {isEditMode ? (
+              <button
+                type="button"
+                onClick={() => setIsAuditOpen(true)}
+                className="text-[11px] font-normal text-[#a0aec0] transition-colors hover:text-[#64748b] focus:outline-none focus:underline"
+              >
+                История изменений
+              </button>
+            ) : null}
+          </div>
         </div>
 
         <div className={`${cardClassName} mb-3 w-full px-3 py-2`}>
@@ -2388,13 +2399,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
               <div className="flex shrink-0 gap-2">
                 {isEditMode ? (
                   <>
-                    <button
-                      type="button"
-                      onClick={() => setIsAuditOpen(true)}
-                      className={`${secondaryButtonClassName} min-w-[104px]`}
-                    >
-                      История
-                    </button>
                     <button
                       type="button"
                       onClick={goToLessonsList}

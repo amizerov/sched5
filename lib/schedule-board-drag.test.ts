@@ -48,6 +48,8 @@ test('drop target explains checking, allowed and blocked placement before drop',
   assert.match(grid, /bg-\[#eaf8ef\]/)
   assert.match(grid, /bg-\[#fff1f2\]/)
   assert.match(grid, /dropPreview\.status !== 'allowed'/)
+  assert.match(grid, /Допустимые варианты:/)
+  assert.match(grid, /alternative\.kind === 'time'/)
 })
 
 test('drop preview is stable and dropping into the source cell is a no-op', () => {
@@ -59,4 +61,15 @@ test('drop preview is stable and dropping into the source cell is a no-op', () =
   assert.match(grid, /event\.dayOfWeek === target\.dayOfWeek/)
   assert.match(grid, /event\.pairNumber === target\.pairNumber/)
   assert.match(grid, /Занятие уже находится в этой ячейке/)
+})
+
+test('blocked drag preview searches reason-aware time and room alternatives', () => {
+  const actions = readFileSync('app/schedule/board/actions.ts', 'utf8')
+
+  assert.match(actions, /findTimeAlternatives/)
+  assert.match(actions, /findRoomAlternatives/)
+  assert.match(actions, /ROOM_CAPACITY/)
+  assert.match(actions, /ROOM_OVERLAP/)
+  assert.match(actions, /alternativeSlots/)
+  assert.match(actions, /rankBoardRoomCandidates/)
 })

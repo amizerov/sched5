@@ -30,6 +30,23 @@ export type ScheduleBoardScheduleRef = {
 
 export type ScheduleBoardView = 'audiences' | 'rooms' | 'teachers'
 
+export type ScheduleBoardMoveAlternative = {
+  kind: 'time' | 'room'
+  label: string
+  dayOfWeek?: number
+  pairNumber?: number
+  startTime?: string
+  endTime?: string
+  roomId?: number
+  roomName?: string
+}
+
+export type ScheduleBoardMovePreview = {
+  allowed: boolean
+  message: string
+  alternatives: ScheduleBoardMoveAlternative[]
+}
+
 export type ScheduleBoardEvent = {
   scheduleId: number
   scheduleRefs: ScheduleBoardScheduleRef[]

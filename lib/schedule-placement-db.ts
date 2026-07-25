@@ -142,7 +142,7 @@ export async function checkPlacement(
     input.roomCapacityFallback
   )
 
-  return buildPlacementCheck({
+  const placementCheck = buildPlacementCheck({
     startDt: input.startDt,
     endDt: input.endDt,
     roomId,
@@ -153,4 +153,10 @@ export async function checkPlacement(
     roomCapacity,
     conflicts
   })
+
+  return {
+    ...placementCheck,
+    listenerCount,
+    roomCapacity
+  }
 }

@@ -694,13 +694,6 @@ export default function ScheduleAuditDialog(props: {
                       </Section>
                     ) : null}
 
-                    {presentation.lessons.length ? (
-                      <LessonTable
-                        presentation={presentation}
-                        visibleCount={visibleLessonCount}
-                        onShowMore={() => setVisibleLessonCount((current) => current + LESSON_PAGE_SIZE)}
-                      />
-                    ) : null}
                   </div>
 
                   <div className="space-y-4">
@@ -725,6 +718,14 @@ export default function ScheduleAuditDialog(props: {
                     ) : null}
                   </div>
                 </div>
+
+                {presentation.lessons.length ? (
+                  <LessonTable
+                    presentation={presentation}
+                    visibleCount={visibleLessonCount}
+                    onShowMore={() => setVisibleLessonCount((current) => current + LESSON_PAGE_SIZE)}
+                  />
+                ) : null}
 
                 {!presentation.objectCard.length
                   && !presentation.mainFields.length

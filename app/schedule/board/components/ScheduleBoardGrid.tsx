@@ -18,6 +18,8 @@ import {
 import type {
   ScheduleBoardAudience,
   ScheduleBoardEvent,
+  ScheduleBoardMoveAlternative,
+  ScheduleBoardMovePreview,
   ScheduleBoardTimeSlot,
   ScheduleBoardView
 } from '../types'
@@ -63,6 +65,16 @@ type DropPreview = {
   key: string
   status: 'checking' | 'allowed' | 'blocked'
   message: string
+  alternatives: ScheduleBoardMoveAlternative[]
+}
+
+function visiblePreviewAlternatives(
+  alternatives: ScheduleBoardMoveAlternative[]
+): ScheduleBoardMoveAlternative[] {
+  const firstTime = alternatives.find((alternative) => alternative.kind === 'time')
+  const firstRoom = alternatives.find((alternative) => alternative.kind === 'room')
+  if (firstRoom) return [firstTime, firstRoom].filter(Boolean) as ScheduleBoardMoveAlternative[]
+  return alternatives.slice(0, 2)
 }
 
 function compactNames(values: string[]): string {
@@ -178,7 +190,7 @@ export default function ScheduleBoardGrid({
   onPreviewMove?: (
     event: ScheduleBoardEvent,
     target: ScheduleBoardDropTarget
-  ) => Promise<{ allowed: boolean; message: string }>
+  ) => Promise<ScheduleBoardMovePreview>
   onMoveEvent?: (
     event: ScheduleBoardEvent,
     target: ScheduleBoardDropTarget
@@ -187,7 +199,7 @@ export default function ScheduleBoardGrid({
   const [dragged, setDragged] = useState<{ event: ScheduleBoardEvent; key: string } | null>(null)
   const [activeDropKey, setActiveDropKey] = useState<string | null>(null)
   const [dropPreview, setDropPreview] = useState<DropPreview | null>(null)
-  const previewCacheRef = useRef(new Map<string, { allowed: boolean; message: string }>())
+  const previewCacheRef = useRef(new Map<string, ScheduleBoardMovePreview>())
   const previewTimerRef = useRef<number | null>(null)
   const previewRequestRef = useRef(0)
   const slots = timeSlots.length ? timeSlots : FALLBACK_TIMES
@@ -262,7 +274,7 @@ export default function ScheduleBoardGrid({
     setActiveDropKey(key)
     const structuralIssue = structuralDropIssue(event, column, target)
     if (structuralIssue) {
-      setDropPreview({ key, status: 'blocked', message: structuralIssue })
+      setDropPreview({ key, status: 'blocked', message: structuralIssue, alternatives: [] })
       return
     }
 
@@ -273,7 +285,8 @@ export default function ScheduleBoardGrid({
       setDropPreview({
         key,
         status: cached.allowed ? 'allowed' : 'blocked',
-        message: cached.message
+        message: cached.message,
+        alternatives: cached.alternatives
       })
       return
     }
@@ -283,19 +296,20 @@ export default function ScheduleBoardGrid({
     }
     const requestId = previewRequestRef.current + 1
     previewRequestRef.current = requestId
-    setDropPreview({ key, status: 'checking', message: 'Проверка ограничений…' })
+    setDropPreview({ key, status: 'checking', message: 'Проверка ограничений…', alternatives: [] })
     previewTimerRef.current = window.setTimeout(() => {
       previewTimerRef.current = null
       void (async () => {
-        let result: { allowed: boolean; message: string }
+        let result: ScheduleBoardMovePreview
         try {
           result = onPreviewMove
             ? await onPreviewMove(event, target)
-            : { allowed: true, message: 'Можно перенести: конфликтов не найдено.' }
+            : { allowed: true, message: 'Можно перенести: конфликтов не найдено.', alternatives: [] }
         } catch (error) {
           result = {
             allowed: false,
-            message: error instanceof Error ? error.message : 'Не удалось проверить целевую ячейку.'
+            message: error instanceof Error ? error.message : 'Не удалось проверить целевую ячейку.',
+            alternatives: []
           }
         }
         if (previewRequestRef.current !== requestId) return
@@ -303,7 +317,8 @@ export default function ScheduleBoardGrid({
         setDropPreview({
           key,
           status: result.allowed ? 'allowed' : 'blocked',
-          message: result.message
+          message: result.message,
+          alternatives: result.alternatives
         })
       })()
     }, 250)
@@ -372,6 +387,9 @@ export default function ScheduleBoardGrid({
                 const cellPreview = activeDropKey === key && dropPreview?.key === key
                   ? dropPreview
                   : null
+                const previewAlternatives = cellPreview
+                  ? visiblePreviewAlternatives(cellPreview.alternatives)
+                  : []
                 return (
                   <td
                     key={column.key}
@@ -409,8 +427,13 @@ export default function ScheduleBoardGrid({
                     {cellPreview ? (
                       <div
                         role="status"
-                        title={cellPreview.message}
-                        className={`pointer-events-none absolute inset-x-1.5 top-1.5 z-20 line-clamp-3 rounded-md border px-2 py-1.5 text-[11px] font-semibold leading-4 shadow-sm ${
+                        title={[
+                          cellPreview.message,
+                          ...cellPreview.alternatives.map((alternative) => (
+                            `${alternative.kind === 'time' ? 'Время' : 'Аудитория'}: ${alternative.label}`
+                          ))
+                        ].join('\n')}
+                        className={`pointer-events-none absolute inset-x-1.5 top-1.5 z-20 max-h-[108px] overflow-hidden rounded-md border px-2 py-1.5 text-[11px] font-semibold leading-4 shadow-sm ${
                           cellPreview.status === 'allowed'
                             ? 'border-[#86c89a] bg-[#f0fff4] text-[#166534]'
                             : cellPreview.status === 'blocked'
@@ -418,7 +441,25 @@ export default function ScheduleBoardGrid({
                               : 'border-[#e7c76a] bg-[#fffdf0] text-[#8a5a00]'
                         }`}
                       >
-                        {cellPreview.message}
+                        <div className={previewAlternatives.length ? 'line-clamp-2' : 'line-clamp-3'}>
+                          {cellPreview.message}
+                        </div>
+                        {previewAlternatives.length ? (
+                          <div className="mt-1 border-t border-current/15 pt-1 font-medium text-[#0b2b50]">
+                            <div className="font-semibold text-[#475569]">Допустимые варианты:</div>
+                            {previewAlternatives.map((alternative) => (
+                              <div
+                                key={`${alternative.kind}:${alternative.label}`}
+                                className="truncate"
+                              >
+                                <span className={alternative.kind === 'time' ? 'text-[#166534]' : 'text-[#2563a5]'}>
+                                  {alternative.kind === 'time' ? 'Время' : 'Аудитория'}:
+                                </span>{' '}
+                                {alternative.label}
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
                       </div>
                     ) : null}
                     <div className={`flex flex-col gap-1.5 ${cellPreview ? 'opacity-35' : ''}`}>

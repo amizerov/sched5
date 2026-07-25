@@ -21,6 +21,8 @@ export interface PlacementViolation {
 export interface PlacementCheck {
   allowed: boolean
   violations: PlacementViolation[]
+  listenerCount?: number | null
+  roomCapacity?: number | null
 }
 
 export interface PlacementConflictRow {
