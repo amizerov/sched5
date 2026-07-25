@@ -6,6 +6,10 @@ import { buildScheduleBoardColumns, eventColumnKeys } from './schedule-board-vie
 
 const event: ScheduleBoardEvent = {
   scheduleId: 10,
+  scheduleRefs: [
+    { id: 10, rowVersion: '000000000000000A', lessonDate: '2025-09-03' },
+    { id: 11, rowVersion: '000000000000000B', lessonDate: '2025-09-10' }
+  ],
   seriesId: 20,
   subjectName: 'Физиология растений',
   lessonType: 'Лекция',
@@ -50,7 +54,9 @@ test('room projection uses the canonical room id and exposes capacity', () => {
     key: 'room:30',
     name: 'Ауд. М-1 (230 мест)',
     subtitle: '230 мест',
-    missing: false
+    missing: false,
+    roomId: 30,
+    roomName: 'Ауд. М-1 (230 мест)'
   }])
 })
 

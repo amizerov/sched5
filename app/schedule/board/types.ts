@@ -22,10 +22,17 @@ export type ScheduleBoardTeacher = {
   name: string
 }
 
+export type ScheduleBoardScheduleRef = {
+  id: number
+  rowVersion: string
+  lessonDate: string
+}
+
 export type ScheduleBoardView = 'audiences' | 'rooms' | 'teachers'
 
 export type ScheduleBoardEvent = {
   scheduleId: number
+  scheduleRefs: ScheduleBoardScheduleRef[]
   seriesId: number
   subjectName: string
   lessonType: string

@@ -7,7 +7,7 @@ import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import { listTimetablesByFaculty, type TimetableRow } from '@/app/schedule/timetable/actions'
 import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
 import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
-import { loadScheduleBoard } from '../actions'
+import { loadScheduleBoard, moveScheduleBoardEvent } from '../actions'
 import type { ScheduleBoardData, ScheduleBoardView } from '../types'
 import ScheduleBoardGrid from './ScheduleBoardGrid'
 import ScheduleBoardHelpDialog from './ScheduleBoardHelpDialog'
@@ -38,6 +38,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
   const [week, setWeek] = useState<number | null>(null)
   const [view, setView] = useState<ScheduleBoardView>('audiences')
   const [loading, setLoading] = useState(true)
+  const [moving, setMoving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [isHelpOpen, setIsHelpOpen] = useState(false)
   const [unassignedVisible, setUnassignedVisible] = useState(!presentation)
@@ -187,6 +188,63 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
     void refresh(faculty, workingTimetable, nextWeek)
   }
 
+  const handleMoveEvent = async (
+    event: ScheduleBoardData['events'][number],
+    target: {
+      dayOfWeek: number
+      pairNumber: number
+      startTime: string
+      endTime: string
+      column: { roomId?: number | null; roomName?: string | null }
+    }
+  ) => {
+    if (!faculty || !workingTimetable || moving) return
+
+    const sameTime =
+      event.dayOfWeek === target.dayOfWeek
+      && event.pairNumber === target.pairNumber
+      && event.startTime === target.startTime
+      && event.endTime === target.endTime
+    const nextRoomId = view === 'rooms' ? (target.column.roomId ?? null) : event.roomId
+    const nextRoomName = view === 'rooms' ? (target.column.roomName ?? null) : event.roomName
+    const sameRoom =
+      view !== 'rooms'
+      || ((event.roomId ?? null) === nextRoomId
+        && String(event.roomName ?? '').trim() === String(nextRoomName ?? '').trim())
+
+    if (sameTime && sameRoom) return
+
+    setMoving(true)
+    setError(null)
+    try {
+      const result = await moveScheduleBoardEvent({
+        facultyId: faculty.id,
+        timetableId: workingTimetable.id,
+        view,
+        seriesId: event.seriesId,
+        scheduleRefs: event.scheduleRefs,
+        target: {
+          dayOfWeek: target.dayOfWeek,
+          pairNumber: target.pairNumber,
+          startTime: target.startTime,
+          endTime: target.endTime,
+          roomId: nextRoomId,
+          roomName: nextRoomName
+        }
+      })
+      if (!result.success) {
+        setError(result.message)
+        return
+      }
+      await refresh(faculty, workingTimetable, week)
+    } catch (moveError) {
+      console.error('Failed to move schedule board event', moveError)
+      setError(moveError instanceof Error ? moveError.message : 'Не удалось перенести занятие в шахматке')
+    } finally {
+      setMoving(false)
+    }
+  }
+
   return (
     <section className={`relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#eef3f7] ${presentation ? 'text-[15px]' : ''}`}>
       <ErrorCloud
@@ -233,13 +291,16 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
             timeSlots={data.timeSlots}
             view={view}
             presentation={presentation}
+            onMoveEvent={handleMoveEvent}
           />
         )}
       </div>
 
-      {loading ? (
+      {loading || moving ? (
         <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center bg-white/55 backdrop-blur-[1px]">
-          <div className="rounded-lg border border-[#d7e0e9] bg-white px-5 py-3 text-sm font-medium text-[#334155] shadow-lg">Загрузка шахматки…</div>
+          <div className="rounded-lg border border-[#d7e0e9] bg-white px-5 py-3 text-sm font-medium text-[#334155] shadow-lg">
+            {moving ? 'Перенос занятия…' : 'Загрузка шахматки…'}
+          </div>
         </div>
       ) : null}
       <ScheduleBoardHelpDialog open={isHelpOpen} onClose={() => setIsHelpOpen(false)} />

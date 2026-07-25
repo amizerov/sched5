@@ -4,19 +4,35 @@ import { readFile } from 'fs/promises'
 import path from 'path'
 import sql from 'mssql'
 
+import { authorize } from '@/lib/auth/authorization'
 import { getMsuSchedDbPool } from '@/lib/db'
 import { loadPlanFlows } from '@/lib/load-plan-flows'
+import { MANUAL_OVERRIDE_MASK } from '@/lib/manual-overrides'
+import {
+  appendScheduleAuditEvent,
+  getSeriesAuditSnapshot
+} from '@/lib/schedule-audit'
 import {
   buildScheduleBoardUnassignedItems,
   type ScheduleBoardUnassignedItem
 } from '@/lib/schedule-board-unassigned'
+import { checkPlacement } from '@/lib/schedule-placement-db'
+import {
+  parseRowVersionFailure,
+  requireExpectedRowVersion,
+  ROW_VERSION_CONFLICT,
+  rowVersionToHex,
+  throwRowVersionConflict
+} from '@/lib/row-version'
 import type {
   ScheduleBoardAudience,
   ScheduleBoardData,
   ScheduleBoardEvent,
   ScheduleBoardFilters,
+  ScheduleBoardScheduleRef,
   ScheduleBoardPeriod,
-  ScheduleBoardTimeSlot
+  ScheduleBoardTimeSlot,
+  ScheduleBoardView
 } from './types'
 
 let fetchScheduleBoardSql: Promise<string> | null = null
@@ -71,6 +87,24 @@ function isoDateValue(value: unknown): string | null {
   }
   const date = value instanceof Date ? value : new Date(String(value))
   return Number.isNaN(date.getTime()) ? null : date.toISOString().slice(0, 10)
+}
+
+function parseScheduleRefs(value: unknown): ScheduleBoardScheduleRef[] {
+  return Array.from(new Map(
+    String(value ?? '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .flatMap((item) => {
+        const [rawId, rawRowVersion, rawDate] = item.split('|')
+        const id = positiveInteger(rawId)
+        const rowVersion = rowVersionToHex(rawRowVersion)
+        const lessonDate = String(rawDate ?? '').trim()
+        return id && rowVersion && /^\d{4}-\d{2}-\d{2}$/.test(lessonDate)
+          ? [[id, { id, rowVersion, lessonDate }]]
+          : []
+      })
+  ).values())
 }
 
 type UnassignedLoadResult = {
@@ -170,6 +204,7 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
     event: ScheduleBoardEvent
     audienceIds: Set<number>
     teacherIds: Set<number>
+    scheduleRefsById: Map<number, ScheduleBoardScheduleRef>
   }>()
 
   for (const row of eventRows as any[]) {
@@ -197,6 +232,7 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
     const startWeek = positiveInteger(row.start_week)
     const endWeek = positiveInteger(row.end_week)
     const skipWeeks = Math.max(0, Number(row.skip_weeks) || 0)
+    const scheduleRefs = parseScheduleRefs(row.schedule_refs)
     const eventKey = [
       seriesId,
       dayOfWeek,
@@ -225,6 +261,10 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
         existing.event.lockMask,
         Math.max(0, Number(row.lock_mask) || 0)
       )
+      for (const ref of scheduleRefs) {
+        existing.scheduleRefsById.set(ref.id, ref)
+      }
+      existing.event.scheduleRefs = Array.from(existing.scheduleRefsById.values())
       if (!existing.audienceIds.has(audienceId)) {
         existing.audienceIds.add(audienceId)
         existing.event.audiences.push(audience)
@@ -240,6 +280,7 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
     eventMap.set(eventKey, {
       event: {
         scheduleId,
+        scheduleRefs,
         seriesId,
         subjectName: subjectFromSeriesName(String(row.series_name ?? '').trim(), lessonType),
         lessonType,
@@ -264,13 +305,17 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
         lockMask: Math.max(0, Number(row.lock_mask) || 0)
       },
       audienceIds: new Set([audienceId]),
-      teacherIds: new Set(teacherId ? [teacherId] : [])
+      teacherIds: new Set(teacherId ? [teacherId] : []),
+      scheduleRefsById: new Map(scheduleRefs.map((ref) => [ref.id, ref]))
     })
   }
 
-  const events = Array.from(eventMap.values()).map(({ event }) => {
+  const events = Array.from(eventMap.values()).map(({ event, scheduleRefsById }) => {
     event.audiences.sort((left, right) => left.name.localeCompare(right.name, 'ru', { numeric: true }))
     event.teachers.sort((left, right) => left.name.localeCompare(right.name, 'ru'))
+    event.scheduleRefs = Array.from(scheduleRefsById.values()).sort((left, right) =>
+      left.lessonDate.localeCompare(right.lessonDate) || left.id - right.id
+    )
     event.audienceId = event.audiences[0]?.id ?? event.audienceId
     event.teacherName = event.teachers.map((teacher) => teacher.name).join(', ') || null
     return event
@@ -304,5 +349,344 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
     unassignedItems: unassigned.items,
     unassignedContextAvailable: unassigned.contextAvailable,
     unassignedError: unassigned.error
+  }
+}
+
+type BoardMoveInput = {
+  facultyId: number
+  timetableId: number
+  view: ScheduleBoardView
+  seriesId: number
+  scheduleRefs: ScheduleBoardScheduleRef[]
+  target: {
+    dayOfWeek: number
+    pairNumber: number
+    startTime: string
+    endTime: string
+    roomId?: number | null
+    roomName?: string | null
+  }
+}
+
+type CurrentScheduleRow = {
+  id: number
+  row_version: Buffer
+  series_id: number
+  timetable_id: number
+  classType_id: number | null
+  prepod_id: number | null
+  room_id: number | null
+  room_name: string | null
+  paraNum: number | null
+  startDt: Date
+  endDt: Date
+  lock_mask: number | null
+  manual_override_mask: number | null
+}
+
+function parseDayOfWeek(value: unknown): number | null {
+  const parsed = Number(value)
+  return Number.isInteger(parsed) && parsed >= 0 && parsed <= 5 ? parsed : null
+}
+
+function timeText(value: unknown): string | null {
+  const text = String(value ?? '').trim()
+  return /^\d{2}:\d{2}$/.test(text) ? text : null
+}
+
+function withTime(date: Date, time: string): Date {
+  const [hours, minutes] = time.split(':').map(Number)
+  const next = new Date(date)
+  next.setHours(hours, minutes, 0, 0)
+  return next
+}
+
+function shiftedDate(source: Date, targetDayOfWeek: number): Date {
+  const currentDayOfWeek = (source.getDay() + 6) % 7
+  const next = new Date(source)
+  next.setDate(next.getDate() + targetDayOfWeek - currentDayOfWeek)
+  return next
+}
+
+function idsXml(refs: ScheduleBoardScheduleRef[]): string {
+  return `<items>${refs.map((ref) => `<item id="${ref.id}" rowVersion="${ref.rowVersion}" />`).join('')}</items>`
+}
+
+function uniquePositiveIds(values: Array<number | null | undefined>): number[] {
+  return Array.from(new Set(values
+    .map((value) => Number(value))
+    .filter((value) => Number.isSafeInteger(value) && value > 0)))
+}
+
+function rowVersionConflictResponse() {
+  return {
+    success: false,
+    code: ROW_VERSION_CONFLICT,
+    message: 'Занятие уже изменили в другой вкладке или другим пользователем. Обновите шахматку и повторите перенос.'
+  }
+}
+
+export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
+  success: boolean
+  message: string
+  code?: string
+}> {
+  const facultyId = positiveInteger(input.facultyId)
+  const timetableId = positiveInteger(input.timetableId)
+  const seriesId = positiveInteger(input.seriesId)
+  const targetDayOfWeek = parseDayOfWeek(input.target?.dayOfWeek)
+  const targetPairNumber = positiveInteger(input.target?.pairNumber)
+  const targetStartTime = timeText(input.target?.startTime)
+  const targetEndTime = timeText(input.target?.endTime)
+  const scheduleRefs = (input.scheduleRefs ?? [])
+    .map((ref) => ({
+      id: positiveInteger(ref.id),
+      rowVersion: rowVersionToHex(ref.rowVersion),
+      lessonDate: String(ref.lessonDate ?? '').trim()
+    }))
+    .filter((ref): ref is ScheduleBoardScheduleRef => Boolean(
+      ref.id
+      && ref.rowVersion
+      && /^\d{4}-\d{2}-\d{2}$/.test(ref.lessonDate)
+    ))
+
+  if (!facultyId || !timetableId || !seriesId || targetDayOfWeek == null || !targetPairNumber || !targetStartTime || !targetEndTime) {
+    return { success: false, message: 'Не удалось определить занятие или целевую ячейку шахматки.' }
+  }
+  if (!scheduleRefs.length) {
+    return { success: false, message: 'В карточке нет версий занятий для безопасного переноса. Обновите шахматку.' }
+  }
+  for (const ref of scheduleRefs) {
+    try {
+      requireExpectedRowVersion(ref.rowVersion, 'Schedule')
+    } catch {
+      return { success: false, message: 'В карточке нет корректной версии занятия. Обновите шахматку.' }
+    }
+  }
+
+  let actor: Awaited<ReturnType<typeof authorize>>
+  try {
+    actor = await authorize({
+      permission: 'schedule.edit',
+      resource: { type: 'timetable', id: timetableId }
+    })
+  } catch (error) {
+    return {
+      success: false,
+      message: error instanceof Error ? error.message : 'Недостаточно прав для изменения шахматки.'
+    }
+  }
+
+  const pool = await getMsuSchedDbPool()
+  const tx = pool.transaction()
+  await tx.begin()
+
+  try {
+    const beforeJson = await getSeriesAuditSnapshot(tx, seriesId)
+    if (!beforeJson) throw new Error(`Серия ID ${seriesId} не найдена.`)
+
+    const refsXml = idsXml(scheduleRefs)
+    const currentResult = await tx.request()
+      .input('series_id', sql.Int, seriesId)
+      .input('timetable_id', sql.Int, timetableId)
+      .input('faculty_id', sql.Int, facultyId)
+      .input('refs_xml', sql.NVarChar(sql.MAX), refsXml)
+      .query<CurrentScheduleRow>(`
+        SET NOCOUNT ON;
+
+        DECLARE @Expected TABLE (
+          schedule_id INT NOT NULL PRIMARY KEY,
+          expected_row_version BINARY(8) NOT NULL
+        );
+
+        DECLARE @document XML = CONVERT(XML, @refs_xml);
+
+        INSERT INTO @Expected (schedule_id, expected_row_version)
+        SELECT
+          CONVERT(INT, item.node.value('(@id)[1]', 'NVARCHAR(20)')),
+          CONVERT(BINARY(8), item.node.value('(@rowVersion)[1]', 'NVARCHAR(16)'), 2)
+        FROM @document.nodes('/items/item') AS item(node);
+
+        SELECT
+          schedule.id,
+          schedule.row_version,
+          schedule.series_id,
+          series.timetable_id,
+          schedule.classType_id,
+          schedule.prepod_id,
+          schedule.room_id,
+          COALESCE(NULLIF(LTRIM(RTRIM(schedule.room_name)), N''), NULLIF(LTRIM(RTRIM(room.[Number])), N'')) AS room_name,
+          schedule.paraNum,
+          schedule.startDt,
+          schedule.endDt,
+          schedule.lock_mask,
+          schedule.manual_override_mask
+        FROM @Expected AS expected
+        INNER JOIN dbo.Schedule AS schedule WITH (UPDLOCK, HOLDLOCK)
+          ON schedule.id = expected.schedule_id
+         AND schedule.row_version = expected.expected_row_version
+        INNER JOIN dbo.Series AS series WITH (UPDLOCK, HOLDLOCK)
+          ON series.id = schedule.series_id
+         AND series.id = @series_id
+         AND series.timetable_id = @timetable_id
+        INNER JOIN dbo.Timetable AS timetable WITH (UPDLOCK, HOLDLOCK)
+          ON timetable.id = series.timetable_id
+         AND timetable.is_working = 1
+        INNER JOIN dbo.Facultet AS faculty
+          ON faculty.id = timetable.facultet_id
+         AND faculty.NFirm = @faculty_id
+        LEFT JOIN dbo.Room AS room
+          ON room.id = schedule.room_id
+        ORDER BY schedule.startDt, schedule.id;
+
+        SELECT
+          schedule.id AS schedule_id,
+          COALESCE(link.prepod_id, schedule.prepod_id) AS prepod_id
+        FROM dbo.Schedule AS schedule
+        INNER JOIN @Expected AS expected
+          ON expected.schedule_id = schedule.id
+        LEFT JOIN dbo.x_Schedule_Prepod AS link
+          ON link.schedule_id = schedule.id
+        WHERE schedule.series_id = @series_id
+          AND COALESCE(link.prepod_id, schedule.prepod_id) IS NOT NULL;
+
+        SELECT
+          link.schedule_id,
+          link.audience_id
+        FROM dbo.x_Schedule_Audience AS link
+        INNER JOIN @Expected AS expected
+          ON expected.schedule_id = link.schedule_id;
+      `)
+
+    const rows = currentResult.recordsets[0] as unknown as CurrentScheduleRow[]
+    if (rows.length !== scheduleRefs.length) {
+      throwRowVersionConflict('Schedule')
+    }
+
+    if (rows.some((row) => Number(row.lock_mask) > 0)) {
+      throw new Error('Размещение закреплено. Снимите закрепление в редакторе занятия перед переносом.')
+    }
+
+    const teachersByScheduleId = new Map<number, number[]>()
+    for (const row of currentResult.recordsets[1] as unknown as Array<{ schedule_id: number; prepod_id: number | null }>) {
+      const scheduleId = Number(row.schedule_id)
+      const teacherId = positiveInteger(row.prepod_id)
+      if (!teacherId) continue
+      teachersByScheduleId.set(scheduleId, uniquePositiveIds([...(teachersByScheduleId.get(scheduleId) ?? []), teacherId]))
+    }
+
+    const audiencesByScheduleId = new Map<number, number[]>()
+    for (const row of currentResult.recordsets[2] as unknown as Array<{ schedule_id: number; audience_id: number | null }>) {
+      const scheduleId = Number(row.schedule_id)
+      const audienceId = positiveInteger(row.audience_id)
+      if (!audienceId) continue
+      audiencesByScheduleId.set(scheduleId, uniquePositiveIds([...(audiencesByScheduleId.get(scheduleId) ?? []), audienceId]))
+    }
+
+    const targetRoomId = input.view === 'rooms'
+      ? positiveInteger(input.target.roomId)
+      : null
+    const targetRoomName = input.view === 'rooms'
+      ? String(input.target.roomName ?? '').trim() || null
+      : null
+
+    if (input.view === 'rooms' && !targetRoomId && !targetRoomName) {
+      throw new Error('Нельзя перенести занятие в колонку без аудитории. Выберите конкретную аудиторию.')
+    }
+
+    for (const row of rows) {
+      const sourceDate = row.startDt instanceof Date ? row.startDt : new Date(row.startDt)
+      const targetDate = shiftedDate(sourceDate, targetDayOfWeek)
+      const startDt = withTime(targetDate, targetStartTime)
+      const endDt = withTime(targetDate, targetEndTime)
+      const nextRoomId = input.view === 'rooms' ? targetRoomId : (row.room_id == null ? null : Number(row.room_id))
+      const nextRoomName = input.view === 'rooms' ? targetRoomName : (row.room_name == null ? null : String(row.room_name))
+      const teacherIds = teachersByScheduleId.get(Number(row.id)) ?? uniquePositiveIds([row.prepod_id])
+      const audienceIds = audiencesByScheduleId.get(Number(row.id)) ?? []
+
+      const placementCheck = await checkPlacement({
+        scheduleId: Number(row.id),
+        seriesId,
+        timetableId,
+        startDt,
+        endDt,
+        roomId: nextRoomId,
+        roomName: nextRoomName,
+        teacherIds,
+        audienceIds,
+        facultyId
+      }, tx)
+
+      if (!placementCheck.allowed) {
+        throw new Error(placementCheck.violations
+          .filter((violation) => violation.severity === 'hard')
+          .map((violation) => violation.message)
+          .join('\n'))
+      }
+
+      const currentRowVersion = requireExpectedRowVersion(rowVersionToHex(row.row_version), 'Schedule')
+      const roomChanged = input.view === 'rooms'
+        && ((row.room_id == null ? null : Number(row.room_id)) !== nextRoomId
+          || String(row.room_name ?? '').trim() !== String(nextRoomName ?? '').trim())
+      const manualMask = MANUAL_OVERRIDE_MASK.TIME | (roomChanged ? MANUAL_OVERRIDE_MASK.ROOM : 0)
+      const updateResult = await tx.request()
+        .input('schedule_id', sql.Int, Number(row.id))
+        .input('expected_row_version', sql.VarBinary(8), currentRowVersion)
+        .input('start_dt', sql.DateTime2, startDt)
+        .input('end_dt', sql.DateTime2, endDt)
+        .input('para_num', sql.Int, targetPairNumber)
+        .input('room_id', sql.Int, nextRoomId)
+        .input('room_name', sql.NVarChar(200), nextRoomName)
+        .input('manual_mask', sql.Int, manualMask)
+        .query(`
+          UPDATE dbo.Schedule
+          SET startDt = @start_dt,
+              endDt = @end_dt,
+              paraNum = @para_num,
+              room_id = @room_id,
+              room_name = @room_name,
+              is_manual_override = 1,
+              manual_override_mask = ISNULL(manual_override_mask, 0) | @manual_mask,
+              manual_override_at = SYSDATETIME(),
+              updated_at = SYSUTCDATETIME()
+          OUTPUT INSERTED.row_version AS row_version
+          WHERE id = @schedule_id
+            AND row_version = @expected_row_version;
+        `)
+      if (!rowVersionToHex(updateResult.recordset?.[0]?.row_version)) {
+        throwRowVersionConflict('Schedule')
+      }
+    }
+
+    const afterJson = await getSeriesAuditSnapshot(tx, seriesId)
+    await appendScheduleAuditEvent(tx, {
+      actor,
+      timetableId,
+      entityType: 'Series',
+      entityId: seriesId,
+      operation: 'UPDATE',
+      reason: input.view === 'rooms'
+        ? 'Перенос занятия в шахматке с изменением аудитории'
+        : 'Перенос занятия в шахматке',
+      beforeJson,
+      afterJson
+    })
+
+    await tx.commit()
+    return {
+      success: true,
+      message: `Перенесено занятий: ${rows.length}.`
+    }
+  } catch (error) {
+    await tx.rollback()
+    console.error('moveScheduleBoardEvent error:', error)
+    const rowVersionFailure = parseRowVersionFailure(error)
+    if (rowVersionFailure?.code === ROW_VERSION_CONFLICT) {
+      return rowVersionConflictResponse()
+    }
+    return {
+      success: false,
+      message: error instanceof Error ? error.message : 'Не удалось перенести занятие в шахматке.'
+    }
   }
 }

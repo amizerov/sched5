@@ -9,6 +9,10 @@ export type ScheduleBoardColumn = {
   name: string
   subtitle: string | null
   missing: boolean
+  roomId?: number | null
+  roomName?: string | null
+  audienceId?: number | null
+  teacherId?: number | null
 }
 
 const MISSING_ROOM_KEY = 'room:missing'
@@ -45,7 +49,8 @@ export function buildScheduleBoardColumns(
       key: `audience:${audience.id}`,
       name: audience.name,
       subtitle: `${audience.studentCount} студентов`,
-      missing: false
+      missing: false,
+      audienceId: audience.id
     }))
   }
 
@@ -57,7 +62,9 @@ export function buildScheduleBoardColumns(
         key,
         name: event.roomName?.trim() || 'Аудитория не указана',
         subtitle: roomCapacityLabel(event.roomName),
-        missing: key === MISSING_ROOM_KEY
+        missing: key === MISSING_ROOM_KEY,
+        roomId: event.roomId,
+        roomName: event.roomName
       })
       continue
     }
@@ -67,7 +74,8 @@ export function buildScheduleBoardColumns(
         key: MISSING_TEACHER_KEY,
         name: 'Преподаватель не указан',
         subtitle: null,
-        missing: true
+        missing: true,
+        teacherId: null
       })
       continue
     }
@@ -78,7 +86,8 @@ export function buildScheduleBoardColumns(
         key,
         name: teacher.name,
         subtitle: 'преподаватель',
-        missing: false
+        missing: false,
+        teacherId: teacher.id
       })
     }
   }

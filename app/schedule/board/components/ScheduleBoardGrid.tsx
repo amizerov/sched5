@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useMemo } from 'react'
+import { type DragEvent, type MouseEvent, useMemo, useRef, useState } from 'react'
 
 import {
   buildScheduleBoardColumns,
@@ -58,17 +58,24 @@ function ScheduleBoardEventCard({
   event,
   conflict,
   presentation,
-  view
+  view,
+  dragKey,
+  onDragStart,
+  onDragEnd
 }: {
   event: ScheduleBoardEvent
   conflict: boolean
   presentation: boolean
   view: ScheduleBoardView
+  dragKey: string
+  onDragStart?: (event: ScheduleBoardEvent, dragKey: string) => void
+  onDragEnd?: () => void
 }) {
+  const suppressClickAfterDragRef = useRef(false)
   const audienceNames = event.audiences.map((audience) => audience.name)
   const teacherNames = event.teachers.map((teacher) => teacher.name)
   const content = (
-    <div className={`rounded-md border bg-white px-2.5 py-2 shadow-sm transition-colors ${conflict ? 'border-[#e99696] bg-[#fff6f6]' : 'border-[#c9d8e6] hover:border-[#5793bd] hover:bg-[#f7fbff]'}`}>
+    <div className={`rounded-md border bg-white px-2.5 py-2 shadow-sm transition-colors ${!presentation ? 'cursor-grab active:cursor-grabbing' : ''} ${conflict ? 'border-[#e99696] bg-[#fff6f6]' : 'border-[#c9d8e6] hover:border-[#5793bd] hover:bg-[#f7fbff]'}`}>
       <div className="line-clamp-2 text-sm font-semibold leading-4 text-[#0b2b50]">{event.subjectName || 'Без названия'}</div>
       <div className="mt-1 text-xs font-medium text-[#3b7fb3]">{event.lessonType}</div>
       {view !== 'audiences' ? (
@@ -91,7 +98,35 @@ function ScheduleBoardEventCard({
   )
 
   if (presentation) return content
-  return <Link href={`/schedule/series/${event.seriesId}`} className="block focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82b6]">{content}</Link>
+  return (
+    <Link
+      href={`/schedule/series/${event.seriesId}`}
+      draggable
+      onDragStart={(dragEvent) => {
+        suppressClickAfterDragRef.current = true
+        dragEvent.dataTransfer.effectAllowed = 'move'
+        dragEvent.dataTransfer.setData('text/plain', String(event.scheduleId))
+        onDragStart?.(event, dragKey)
+      }}
+      onDragEnd={() => {
+        onDragEnd?.()
+        window.setTimeout(() => {
+          suppressClickAfterDragRef.current = false
+        }, 0)
+      }}
+      onClick={(clickEvent: MouseEvent<HTMLAnchorElement>) => {
+        if (suppressClickAfterDragRef.current) {
+          clickEvent.preventDefault()
+          suppressClickAfterDragRef.current = false
+          return
+        }
+        clickEvent.currentTarget.blur()
+      }}
+      className="block focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82b6]"
+    >
+      {content}
+    </Link>
+  )
 }
 
 function ColumnHeader({ column }: { column: ScheduleBoardColumn }) {
@@ -110,14 +145,27 @@ export default function ScheduleBoardGrid({
   events,
   timeSlots,
   view,
-  presentation
+  presentation,
+  onMoveEvent
 }: {
   audiences: ScheduleBoardAudience[]
   events: ScheduleBoardEvent[]
   timeSlots: ScheduleBoardTimeSlot[]
   view: ScheduleBoardView
   presentation: boolean
+  onMoveEvent?: (
+    event: ScheduleBoardEvent,
+    target: {
+      dayOfWeek: number
+      pairNumber: number
+      startTime: string
+      endTime: string
+      column: ScheduleBoardColumn
+    }
+  ) => Promise<void> | void
 }) {
+  const [dragged, setDragged] = useState<{ event: ScheduleBoardEvent; key: string } | null>(null)
+  const [activeDropKey, setActiveDropKey] = useState<string | null>(null)
   const slots = timeSlots.length ? timeSlots : FALLBACK_TIMES
   const columns = useMemo(
     () => buildScheduleBoardColumns(view, audiences, events),
@@ -135,6 +183,24 @@ export default function ScheduleBoardGrid({
     }
     return index
   }, [events, view])
+
+  const canDrop = (event: ScheduleBoardEvent, column: ScheduleBoardColumn) => {
+    if (presentation) return false
+    if (view === 'rooms') return !column.missing
+    return eventColumnKeys(event, view).includes(column.key)
+  }
+
+  const handleDragOver = (
+    dragEvent: DragEvent<HTMLTableCellElement>,
+    event: ScheduleBoardEvent | null,
+    column: ScheduleBoardColumn,
+    key: string
+  ) => {
+    if (!event || !canDrop(event, column)) return
+    dragEvent.preventDefault()
+    dragEvent.dataTransfer.dropEffect = 'move'
+    setActiveDropKey(key)
+  }
 
   if (!columns.length) {
     const empty = EMPTY_TITLES[view]
@@ -170,8 +236,27 @@ export default function ScheduleBoardGrid({
               {columns.map((column) => {
                 const cellEvents = eventsByCell.get(cellKey(dayOfWeek, slot.pairNumber, column.key)) ?? []
                 const conflict = !column.missing && cellEvents.length > 1
+                const key = cellKey(dayOfWeek, slot.pairNumber, column.key)
+                const isActiveDrop = activeDropKey === key && dragged && canDrop(dragged.event, column)
                 return (
-                  <td key={column.key} className={`h-[116px] w-[240px] min-w-[240px] border-b border-r border-[#d8e1e9] p-1.5 align-top ${conflict ? 'bg-[#fff0f0]' : 'bg-white/80'}`}>
+                  <td
+                    key={column.key}
+                    onDragOver={(dragEvent) => handleDragOver(dragEvent, dragged?.event ?? null, column, key)}
+                    onDragLeave={() => setActiveDropKey((current) => current === key ? null : current)}
+                    onDrop={(dropEvent) => {
+                      if (!dragged || !canDrop(dragged.event, column)) return
+                      dropEvent.preventDefault()
+                      setActiveDropKey(null)
+                      void onMoveEvent?.(dragged.event, {
+                        dayOfWeek,
+                        pairNumber: slot.pairNumber,
+                        startTime: slot.startTime,
+                        endTime: slot.endTime,
+                        column
+                      })
+                    }}
+                    className={`h-[116px] w-[240px] min-w-[240px] border-b border-r border-[#d8e1e9] p-1.5 align-top transition-colors ${isActiveDrop ? 'bg-[#e6f2fb] ring-2 ring-inset ring-[#3b82b6]' : conflict ? 'bg-[#fff0f0]' : 'bg-white/80'}`}
+                  >
                     <div className="flex flex-col gap-1.5">
                       {cellEvents.map((event) => (
                         <ScheduleBoardEventCard
@@ -180,6 +265,12 @@ export default function ScheduleBoardGrid({
                           conflict={conflict}
                           presentation={presentation}
                           view={view}
+                          dragKey={`${event.scheduleId}:${column.key}`}
+                          onDragStart={(nextEvent, dragKey) => setDragged({ event: nextEvent, key: dragKey })}
+                          onDragEnd={() => {
+                            setDragged(null)
+                            setActiveDropKey(null)
+                          }}
                         />
                       ))}
                     </div>

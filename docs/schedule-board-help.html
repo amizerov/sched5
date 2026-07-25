@@ -9,6 +9,7 @@
   <nav>
     <a href="#context">Рабочий контекст</a>
     <a href="#views">Разрезы</a>
+    <a href="#drag">Перенос карточек</a>
     <a href="#conflicts">Конфликты</a>
     <a href="#controls">Управление</a>
     <a href="#sql">SQL</a>
@@ -17,8 +18,7 @@
 </aside>
 <main class="help-content">
 <h1>Шахматка фактического расписания</h1>
-<p class="lead">Шахматка показывает сохранённые занятия <code>Schedule</code> только назначенного рабочего расписания факультета. Год и семестр являются свойствами этого расписания и не переключаются внутри шахматки. Одни и те же фактические занятия можно рассматривать в трёх разрезах: по составам слушателей, аудиториям и преподавателям.</p>
-<nav><strong>Разделы:</strong><br><a href="#context">Рабочий контекст</a><a href="#views">Разрезы</a><a href="#conflicts">Конфликты</a><a href="#controls">Управление</a><a href="#sql">SQL</a><a href="#technical">Технический поток</a></nav>
+<p class="lead">Шахматка показывает сохранённые занятия <code>Schedule</code> только назначенного рабочего расписания факультета. Год и семестр являются свойствами этого расписания и не переключаются внутри шахматки. Одни и те же фактические занятия можно рассматривать в трёх разрезах: по составам слушателей, аудиториям и преподавателям. Карточки можно переносить мышкой; перед сохранением сервер проверяет конфликты тем же валидатором размещения, который используется в редакторе серии.</p>
 
 <section id="context" class="card"><h2>Рабочий контекст</h2><div class="grid">
   <div class="box"><b>Расписание</b><br>Сервер выбирает только переданный <code>Timetable</code> выбранного факультета с <code>is_working=1</code>.</div>
@@ -33,13 +33,20 @@
   <tr><td><strong>По преподавателям</strong></td><td>Все преподаватели из <code>x_Schedule_Prepod</code>; главный <code>Schedule.prepod_id</code> используется, если связей нет.</td><td>Дисциплина, тип, составы и аудитория.</td></tr>
 </table><p class="ok">Одно занятие может одновременно появляться в нескольких колонках: например, у двух составов или у двух преподавателей. Это разные проекции одной записи, а не дубли занятий в базе.</p></section>
 
+<section id="drag" class="card"><h2>Перенос карточек</h2><div class="grid">
+  <div class="box"><b>По составам</b><br>Карточку можно перетащить на другую пару или день внутри той же колонки состава. Состав слушателей при таком переносе не меняется.</div>
+  <div class="box"><b>По преподавателям</b><br>Перенос разрешён внутри колонки того же преподавателя. Список преподавателей не меняется; меняются дата, пара и время фактических занятий.</div>
+  <div class="box"><b>По аудиториям</b><br>Карточку можно перенести в другую аудиторию и/или на другую пару. В этом разрезе перенос меняет также <code>room_id</code>/<code>room_name</code>.</div>
+  <div class="box"><b>Безопасность</b><br>В карточку передаются <code>Schedule.id</code>, <code>row_version</code> и дата каждого фактического занятия. Если запись уже изменили в другой вкладке, перенос не сохранится и появится понятный конфликт.</div>
+</div><p class="warning">Перетаскивание не обходит ограничения. Перед записью вызывается <code>checkPlacement</code>: проверяются преподаватели, составы слушателей, аудитория, вместимость и пересечения только внутри рабочего расписания. Закреплённые занятия с <code>lock_mask &gt; 0</code> переносить нельзя — сначала снимите закрепление в редакторе занятия.</p><p>Успешный перенос помечает изменённые занятия как ручные: выставляется <code>is_manual_override=1</code>, обновляется <code>manual_override_mask</code> по времени и, если нужно, по аудитории. В журнал расписания добавляется append-only событие с автором, причиной и снимками данных до/после.</p></section>
+
 <section id="conflicts" class="card"><h2>Как подсвечиваются конфликты</h2><p>Если в одной ячейке одного реального ресурса находится больше одного занятия, ячейка и карточки получают красную подсветку:</p><ul><li>в разрезе составов — одновременные занятия одного состава;</li><li>в разрезе аудиторий — одновременное использование одной аудитории;</li><li>в разрезе преподавателей — одновременные занятия одного преподавателя.</li></ul><p class="warning">Колонки «Аудитория не указана» и «Преподаватель не указан» не считаются единым ресурсом и поэтому сами по себе не создают конфликт. Подсветка шахматки является быстрым индикатором; сохранение и редактирование используют полный серверный валидатор.</p></section>
 
 <section id="controls" class="card"><h2>Управление</h2><table><tr><th>Элемент</th><th>Действие</th></tr>
   <tr><td>Неделя</td><td>Показывает регулярную сводку или конкретную календарную неделю.</td></tr>
   <tr><td>Вид</td><td>Перестраивает только представление на клиенте; повторного SQL-запроса и изменения базы нет.</td></tr>
   <tr><td>Нераспределённые</td><td>Открывает панель непокрытых и частично покрытых плановых нагрузок текущего контекста.</td></tr>
-  <tr><td>Карточка занятия</td><td>Переходит в редактор серии, кроме режима полноэкранной презентации.</td></tr>
+  <tr><td>Карточка занятия</td><td>Клик открывает редактор серии. Перетаскивание переносит фактические занятия через серверную проверку размещения. В полноэкранной презентации карточки только отображаются.</td></tr>
   <tr><td>На весь экран</td><td>Открывает презентационный режим без боковой панели.</td></tr>
 </table></section>
 
@@ -55,13 +62,49 @@ INNER JOIN msu_sched.dbo.Facultet AS f ON f.id = t.facultet_id
 WHERE t.id = @timetable_id
   AND f.NFirm = @faculty_id
   AND t.is_working = 1;</pre>
-<p>Основная выборка связывает <code>Series → Schedule → x_Schedule_Audience → Audience</code>, подключает <code>Room</code>, а преподавателей получает из <code>x_Schedule_Prepod → Prepod</code> с резервом на главного преподавателя занятия.</p></section>
+<p>Основная выборка связывает <code>Series → Schedule → x_Schedule_Audience → Audience</code>, подключает <code>Room</code>, а преподавателей получает из <code>x_Schedule_Prepod → Prepod</code> с резервом на главного преподавателя занятия. Для безопасного переноса в результат добавляется агрегированное поле <code>schedule_refs</code>: список <code>Schedule.id</code>, <code>row_version</code> и даты занятия.</p>
+<pre>DECLARE @series_id int = 1193;
+DECLARE @timetable_id int = 2204;
+
+SELECT
+  sc.id,
+  CONVERT(varchar(16), sc.row_version, 2) AS row_version,
+  CONVERT(char(10), CAST(sc.startDt AS date), 23) AS lesson_date
+FROM msu_sched.dbo.Schedule AS sc
+INNER JOIN msu_sched.dbo.Series AS s ON s.id = sc.series_id
+WHERE s.id = @series_id
+  AND s.timetable_id = @timetable_id
+ORDER BY sc.startDt, sc.id;</pre>
+<p>Проверка целевой ячейки выполняется не отдельной логикой шахматки, а общей функцией <code>checkPlacement</code>, которая использует SQL проверки размещения. Само обновление одной фактической записи выполняется только при совпадении ожидаемой версии:</p>
+<pre>DECLARE @schedule_id int = 8908;
+DECLARE @expected_row_version varbinary(8) = 0x000000000000001D;
+DECLARE @start_dt datetime2 = '2025-12-03T14:15:00';
+DECLARE @end_dt datetime2 = '2025-12-03T15:45:00';
+DECLARE @para_num int = 4;
+DECLARE @room_id int = 590;
+DECLARE @room_name nvarchar(200) = N'Ауд. М-1, 6-п (230 мест)';
+DECLARE @manual_mask int = 9; -- TIME + ROOM
+
+UPDATE msu_sched.dbo.Schedule
+SET startDt = @start_dt,
+    endDt = @end_dt,
+    paraNum = @para_num,
+    room_id = @room_id,
+    room_name = @room_name,
+    is_manual_override = 1,
+    manual_override_mask = ISNULL(manual_override_mask, 0) | @manual_mask,
+    manual_override_at = SYSDATETIME(),
+    updated_at = SYSUTCDATETIME()
+OUTPUT INSERTED.row_version AS row_version
+WHERE id = @schedule_id
+  AND row_version = @expected_row_version;</pre></section>
 
 <section id="technical" class="card"><h2>Технический поток</h2><ol>
   <li><code>ScheduleBoard</code> получает факультет из сессии и рабочий <code>Timetable</code> из реестра.</li>
   <li><code>loadScheduleBoard</code> параллельно загружает фактические занятия и панель нераспределённых нагрузок.</li>
-  <li>Сервер объединяет повторения одного занятия и собирает массивы всех его составов и преподавателей.</li>
+  <li>Сервер объединяет повторения одного занятия, собирает массивы всех его составов и преподавателей, а также версии всех <code>Schedule</code> внутри карточки.</li>
   <li><code>buildScheduleBoardColumns</code> строит колонки выбранного разреза, а <code>eventColumnKeys</code> проецирует занятие во все относящиеся к нему колонки.</li>
   <li>Переключение разреза переиндексирует уже загруженные данные через <code>useMemo</code> и не обращается к базе повторно.</li>
+  <li>При drag-and-drop клиент передаёт целевую ячейку и ожидаемые <code>row_version</code>; сервер блокирует выбранные записи, вызывает <code>checkPlacement</code>, обновляет <code>Schedule</code>, пишет аудит и затем шахматка перечитывается.</li>
 </ol></section>
 </main></div></body></html>

@@ -117,6 +117,7 @@ ScheduleTeacherRows AS (
 FactRows AS (
     SELECT
         sc.id AS schedule_id,
+        sc.row_version,
         sc.series_id,
         s.[Name] AS series_name,
         sc.classType_id,
@@ -171,6 +172,16 @@ SELECT
     MIN(week_number) AS start_week,
     MAX(week_number) AS end_week,
     CAST(0 AS INT) AS skip_weeks,
+    STRING_AGG(
+        CONCAT(
+            schedule_id,
+            N'|',
+            CONVERT(VARCHAR(16), row_version, 2),
+            N'|',
+            CONVERT(CHAR(10), lesson_date, 23)
+        ),
+        N','
+    ) AS schedule_refs,
     audience_id,
     audience_name,
     student_count,
