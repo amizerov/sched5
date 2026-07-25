@@ -69,6 +69,7 @@ test('display-name resolver does not depend on JSON path syntax', () => {
 
   assert.doesNotMatch(source, /OPENJSON/i)
   assert.doesNotMatch(source, /\$'/)
+  assert.doesNotMatch(source, /TRY_CONVERT/i)
   assert.match(source, /@prepod_ids_xml/i)
   assert.match(source, /\.nodes\('\/ids\/id'\)/i)
 })

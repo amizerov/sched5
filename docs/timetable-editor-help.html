@@ -71,18 +71,30 @@ WHERE event_row.timetable_id = @timetable_id
       AND event_row.id &lt; @cursor_id
     )
   )
-ORDER BY event_row.occurred_at DESC, event_row.id DESC;</pre><p>После получения одной страницы сервер одним пакетным запросом <code>sql/resolve_audit_display_names.sql</code> разрешает уникальные <code>prepod_id</code>, <code>audience_id</code>, <code>subject_id</code>, <code>classType_id</code> и <code>room_id</code> в названия. Поэтому старые снимки, в которых были сохранены только ID, также отображаются понятными именами; строки журнала в базе при этом не изменяются. Приложение передаёт исходные <code>before_json</code>/<code>after_json</code> в браузер только системному администратору. Для остальных ролей сервер строит безопасную предметную модель <code>AuditPresentation</code> и удаляет исходные JSON из ответа.</p><h3>Пакетное разрешение имён старого снимка</h3><pre>DECLARE @prepod_ids_json nvarchar(max) = N'[15165]';
-DECLARE @audience_ids_json nvarchar(max) = N'[152]';
+ORDER BY event_row.occurred_at DESC, event_row.id DESC;</pre><p>После получения одной страницы сервер одним пакетным запросом <code>sql/resolve_audit_display_names.sql</code> разрешает уникальные <code>prepod_id</code>, <code>audience_id</code>, <code>subject_id</code>, <code>classType_id</code> и <code>room_id</code> в названия. Поэтому старые снимки, в которых были сохранены только ID, также отображаются понятными именами; строки журнала в базе при этом не изменяются. Приложение передаёт исходные <code>before_json</code>/<code>after_json</code> в браузер только системному администратору. Для остальных ролей сервер строит безопасную предметную модель <code>AuditPresentation</code> и удаляет исходные JSON из ответа.</p><h3>Пакетное разрешение имён старого снимка</h3><pre>DECLARE @prepod_ids_xml nvarchar(max) = N'&lt;ids&gt;&lt;id v="15165" /&gt;&lt;/ids&gt;';
+DECLARE @audience_ids_xml nvarchar(max) = N'&lt;ids&gt;&lt;id v="152" /&gt;&lt;/ids&gt;';
 
+;WITH RequestedPrepod AS (
+  SELECT DISTINCT CONVERT(int, item.node.value('(@v)[1]', 'nvarchar(20)')) AS id
+  FROM (
+    SELECT CONVERT(xml, ISNULL(@prepod_ids_xml, N'&lt;ids /&gt;')) AS document_xml
+  ) AS source
+  CROSS APPLY source.document_xml.nodes('/ids/id') AS item(node)
+),
+RequestedAudience AS (
+  SELECT DISTINCT CONVERT(int, item.node.value('(@v)[1]', 'nvarchar(20)')) AS id
+  FROM (
+    SELECT CONVERT(xml, ISNULL(@audience_ids_xml, N'&lt;ids /&gt;')) AS document_xml
+  ) AS source
+  CROSS APPLY source.document_xml.nodes('/ids/id') AS item(node)
+)
 SELECT N'prepod' AS entity_kind, prepod.id, prepod.[Name] AS display_name
 FROM msu_sched.dbo.Prepod AS prepod
-JOIN OPENJSON(@prepod_ids_json) WITH (id int '$') AS requested
-  ON requested.id = prepod.id
+JOIN RequestedPrepod AS requested ON requested.id = prepod.id
 UNION ALL
 SELECT N'audience', audience.id, audience.[Name]
 FROM msu_sched.dbo.Audience AS audience
-JOIN OPENJSON(@audience_ids_json) WITH (id int '$') AS requested
-  ON requested.id = audience.id;</pre><p>Полный запрос тем же способом разрешает дисциплины, типы занятий и аудитории; он находится в <code>sql/resolve_audit_display_names.sql</code>.</p><h3>Основная логика выборки планов</h3><pre>DECLARE @Nfirm int = 5;
+JOIN RequestedAudience AS requested ON requested.id = audience.id;</pre><p>Полный запрос тем же способом разрешает дисциплины, типы занятий и аудитории; он находится в <code>sql/resolve_audit_display_names.sql</code>. Входные наборы передаются как XML, чтобы не зависеть от JSON path syntax, <code>TRY_CONVERT</code> и compatibility level SQL Server.</p><h3>Основная логика выборки планов</h3><pre>DECLARE @Nfirm int = 5;
 DECLARE @Year_Study int = 2025;
 DECLARE @Num_Term int = 5;
 DECLARE @Fk_Form_Educ int = 0; -- 0 = все формы

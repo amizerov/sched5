@@ -286,7 +286,7 @@ WHERE event_row.timetable_id = @timetable_id
     )
   )
 ORDER BY event_row.occurred_at DESC, event_row.id DESC;</pre>
-    <p>Понятные имена для старых снимков проверяются отдельным пакетным запросом <code>sql/resolve_audit_display_names.sql</code>. В нём все входные наборы объявлены как JSON-параметры в начале файла; запрос одним проходом соединяет уникальные ID страницы со справочниками <code>Prepod</code>, <code>Audience</code>, <code>Subject</code>, <code>ClassType</code> и <code>Room</code>.</p>
+    <p>Понятные имена для старых снимков проверяются отдельным пакетным запросом <code>sql/resolve_audit_display_names.sql</code>. В нём все входные наборы объявлены как XML-параметры в начале файла; запрос одним проходом соединяет уникальные ID страницы со справочниками <code>Prepod</code>, <code>Audience</code>, <code>Subject</code>, <code>ClassType</code> и <code>Room</code>. XML используется намеренно: так журнал не зависит от JSON path syntax, <code>TRY_CONVERT</code> и compatibility level SQL Server.</p>
   </section>
 
   <section id="diagram" class="card"><h2>10. Диаграмма таблиц и связей</h2>
