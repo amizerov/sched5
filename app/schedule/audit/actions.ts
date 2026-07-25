@@ -12,6 +12,10 @@ import {
   buildAuditPresentation,
   type AuditPresentation
 } from '@/lib/audit-presentation'
+import {
+  enrichAuditEventDisplayNames,
+  resolveAuditDisplayNames
+} from '@/lib/audit-name-resolution'
 
 export type ScheduleAuditHistoryItem = {
   id: string
@@ -77,20 +81,24 @@ export async function loadScheduleAuditHistory(input: {
       cursor: input.cursor ?? null,
       limit: input.limit
     })
+    const displayNames = await resolveAuditDisplayNames(pool, page.events)
     const canViewTechnicalData = actor.roleCode === 'system_admin'
-    const events: ScheduleAuditHistoryItem[] = page.events.map((event) => ({
-      id: event.id,
-      occurredAt: event.occurredAt,
-      actorLogin: event.actorLogin,
-      actorRoleCode: event.actorRoleCode,
-      entityType: event.entityType,
-      entityId: event.entityId,
-      operation: event.operation,
-      reason: event.reason,
-      presentation: buildAuditPresentation(event),
-      beforeJson: canViewTechnicalData ? event.beforeJson : null,
-      afterJson: canViewTechnicalData ? event.afterJson : null
-    }))
+    const events: ScheduleAuditHistoryItem[] = page.events.map((event) => {
+      const presentationEvent = enrichAuditEventDisplayNames(event, displayNames)
+      return {
+        id: event.id,
+        occurredAt: event.occurredAt,
+        actorLogin: event.actorLogin,
+        actorRoleCode: event.actorRoleCode,
+        entityType: event.entityType,
+        entityId: event.entityId,
+        operation: event.operation,
+        reason: event.reason,
+        presentation: buildAuditPresentation(presentationEvent),
+        beforeJson: canViewTechnicalData ? event.beforeJson : null,
+        afterJson: canViewTechnicalData ? event.afterJson : null
+      }
+    })
     return {
       success: true,
       events,
