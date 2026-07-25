@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
   collectAuditDisplayIds,
@@ -61,4 +62,13 @@ test('old id-only snapshots are enriched for presentation without changing store
   assert.equal(presentation.teachers[0].text, 'Удалён преподаватель Иванов И. И.')
   assert.equal(presentation.teachers[1].text, 'Добавлен преподаватель Петров П. П.')
   assert.equal(presentation.audiences[0].text, 'Добавлен состав Биологи, 1 курс')
+})
+
+test('display-name resolver does not depend on JSON path syntax', () => {
+  const source = readFileSync('sql/resolve_audit_display_names.sql', 'utf8')
+
+  assert.doesNotMatch(source, /OPENJSON/i)
+  assert.doesNotMatch(source, /\$'/)
+  assert.match(source, /@prepod_ids_xml/i)
+  assert.match(source, /\.nodes\('\/ids\/id'\)/i)
 })

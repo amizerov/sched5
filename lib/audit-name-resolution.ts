@@ -127,6 +127,10 @@ async function loadQuery(): Promise<string> {
   return query
 }
 
+function idsToXml(values: Set<number>): string {
+  return `<ids>${[...values].map((id) => `<id v="${id}" />`).join('')}</ids>`
+}
+
 export async function resolveAuditDisplayNames(
   executor: { request(): sql.Request },
   events: ScheduleAuditEvent[]
@@ -138,11 +142,11 @@ export async function resolveAuditDisplayNames(
 
   const result = await executor
     .request()
-    .input('prepod_ids_json', sql.NVarChar(sql.MAX), JSON.stringify([...ids.prepod]))
-    .input('audience_ids_json', sql.NVarChar(sql.MAX), JSON.stringify([...ids.audience]))
-    .input('subject_ids_json', sql.NVarChar(sql.MAX), JSON.stringify([...ids.subject]))
-    .input('class_type_ids_json', sql.NVarChar(sql.MAX), JSON.stringify([...ids.class_type]))
-    .input('room_ids_json', sql.NVarChar(sql.MAX), JSON.stringify([...ids.room]))
+    .input('prepod_ids_xml', sql.NVarChar(sql.MAX), idsToXml(ids.prepod))
+    .input('audience_ids_xml', sql.NVarChar(sql.MAX), idsToXml(ids.audience))
+    .input('subject_ids_xml', sql.NVarChar(sql.MAX), idsToXml(ids.subject))
+    .input('class_type_ids_xml', sql.NVarChar(sql.MAX), idsToXml(ids.class_type))
+    .input('room_ids_xml', sql.NVarChar(sql.MAX), idsToXml(ids.room))
     .query<{ entity_kind: NameKind; id: number; display_name: string }>(await loadQuery())
 
   const names = emptyAuditDisplayNames()
