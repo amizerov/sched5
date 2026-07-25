@@ -2460,7 +2460,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
           timetableId={Number(seriesCtx.timetableId)}
           entityType="Series"
           entityId={Number(editSeriesId)}
-          title="История серии и занятий"
         />
       ) : null}
 
