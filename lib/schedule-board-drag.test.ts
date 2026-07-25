@@ -49,3 +49,14 @@ test('drop target explains checking, allowed and blocked placement before drop',
   assert.match(grid, /bg-\[#fff1f2\]/)
   assert.match(grid, /dropPreview\.status !== 'allowed'/)
 })
+
+test('drop preview is stable and dropping into the source cell is a no-op', () => {
+  const grid = readFileSync('app/schedule/board/components/ScheduleBoardGrid.tsx', 'utf8')
+
+  assert.match(grid, /activeDropKey === key && dropPreview\?\.key === key/)
+  assert.match(grid, /pointer-events-none absolute/)
+  assert.doesNotMatch(grid, /onDragLeave=/)
+  assert.match(grid, /event\.dayOfWeek === target\.dayOfWeek/)
+  assert.match(grid, /event\.pairNumber === target\.pairNumber/)
+  assert.match(grid, /Занятие уже находится в этой ячейке/)
+})

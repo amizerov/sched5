@@ -215,7 +215,19 @@ export default function ScheduleBoardGrid({
     previewRequestRef.current += 1
   }, [])
 
-  const structuralDropIssue = (event: ScheduleBoardEvent, column: ScheduleBoardColumn): string | null => {
+  const structuralDropIssue = (
+    event: ScheduleBoardEvent,
+    column: ScheduleBoardColumn,
+    target?: ScheduleBoardDropTarget
+  ): string | null => {
+    if (
+      target
+      && event.dayOfWeek === target.dayOfWeek
+      && event.pairNumber === target.pairNumber
+      && eventColumnKeys(event, view).includes(column.key)
+    ) {
+      return 'Занятие уже находится в этой ячейке. Сохранение не требуется.'
+    }
     if (presentation) return 'В режиме просмотра перенос отключён.'
     if (view === 'rooms') {
       return column.missing ? 'Выберите колонку конкретной аудитории.' : null
@@ -248,7 +260,7 @@ export default function ScheduleBoardGrid({
     if (activeDropKey === key && dropPreview?.key === key) return
 
     setActiveDropKey(key)
-    const structuralIssue = structuralDropIssue(event, column)
+    const structuralIssue = structuralDropIssue(event, column, target)
     if (structuralIssue) {
       setDropPreview({ key, status: 'blocked', message: structuralIssue })
       return
@@ -301,12 +313,13 @@ export default function ScheduleBoardGrid({
     dragEvent: DragEvent<HTMLTableCellElement>,
     event: ScheduleBoardEvent | null,
     column: ScheduleBoardColumn,
-    key: string
+    key: string,
+    target: ScheduleBoardDropTarget
   ) => {
     if (!event) return
     dragEvent.preventDefault()
     dragEvent.dataTransfer.dropEffect =
-      structuralDropIssue(event, column) == null
+      structuralDropIssue(event, column, target) == null
       && dropPreview?.key === key
       && dropPreview.status === 'allowed'
         ? 'move'
@@ -367,7 +380,13 @@ export default function ScheduleBoardGrid({
                       dragEvent.preventDefault()
                       startPreview(dragged.event, column, key, target)
                     }}
-                    onDragOver={(dragEvent) => handleDragOver(dragEvent, dragged?.event ?? null, column, key)}
+                    onDragOver={(dragEvent) => handleDragOver(
+                      dragEvent,
+                      dragged?.event ?? null,
+                      column,
+                      key,
+                      target
+                    )}
                     onDrop={(dropEvent) => {
                       if (!dragged) return
                       dropEvent.preventDefault()
