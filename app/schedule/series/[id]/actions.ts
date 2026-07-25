@@ -16,7 +16,9 @@ import { ensureTeacherRefs, enrichTemplateSlotsWithResolvedRooms, syncSeriesTemp
 import sql from 'mssql'
 import { authorize } from '@/lib/auth/authorization'
 import {
+  parseRowVersionFailure,
   requireExpectedRowVersion,
+  ROW_VERSION_CONFLICT,
   rowVersionToHex,
   throwRowVersionConflict
 } from '@/lib/row-version'
@@ -1763,6 +1765,15 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
   } catch (error) {
     await tx.rollback()
     console.error('saveSeriesEdits error:', error)
+    const rowVersionFailure = parseRowVersionFailure(error)
+    if (rowVersionFailure?.code === ROW_VERSION_CONFLICT) {
+      return {
+        success: false,
+        code: ROW_VERSION_CONFLICT,
+        conflictEntity: rowVersionFailure.entity,
+        message: 'Серия или её занятия были изменены после открытия страницы.'
+      }
+    }
     return { success: false, message: error instanceof Error ? error.message : 'Ошибка сохранения серии' }
   }
 }

@@ -22,6 +22,7 @@ import {
   useWindowChrome
 } from '@/components/modals/windowChrome'
 import Alert from '@/components/Alert'
+import ConcurrencyConflictDialog from '@/components/ConcurrencyConflictDialog'
 import { ValidationErrorCloud, OperationMessageCloud } from '@/components/InfoCloud'
 import LessonsTable, { LessonRecord } from './LessonsTable'
 import ScheduleGrid, { ScheduleSlot, TimeSlot } from './ScheduleGrid'
@@ -447,6 +448,8 @@ type SeriesEditorProps = {
   initialStep?: 'template' | 'list'
 }
 
+type SaveSeriesRecordsResult = 'saved' | 'conflict' | 'failed'
+
 type PlacementDraft = {
   day: number
   slot: number
@@ -457,6 +460,21 @@ type PlacementDraft = {
   roomId: number | null
   comment: string
 }
+
+function courseLabelFromContext(value: number | null | undefined): string | null {
+  const course = Number(value)
+  if (!Number.isInteger(course) || course < 1 || course > 6) return null
+  const labels: Record<number, string> = {
+    1: '1-ый',
+    2: '2-ой',
+    3: '3-ий',
+    4: '4-ый',
+    5: '5-ый',
+    6: '6-ой'
+  }
+  return labels[course]
+}
+
 const primaryButtonClassName = 'inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold leading-4 text-white shadow-sm transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-[#7fb0d4] disabled:opacity-70'
 const secondaryButtonClassName = 'inline-flex h-10 cursor-pointer items-center justify-center rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold leading-4 text-[#020817] shadow-sm transition-colors hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50'
 const dangerButtonClassName = 'inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-red-600 px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50'
@@ -466,7 +484,11 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   const router = useRouter()
   const editSeriesId = mode === 'edit' ? seriesId : null
   const isEditMode = Boolean(editSeriesId)
-  const { state: seriesCtx, setState: setSeriesCtx } = useSeriesContext()
+  const {
+    state: seriesCtx,
+    isHydrated: isSeriesContextHydrated,
+    setState: setSeriesCtx
+  } = useSeriesContext()
   const activePlanFlow = seriesCtx.source === 'plan-flow'
     && seriesCtx.planFlow != null
     && (!isEditMode || seriesCtx.planFlow.seriesId === Number(editSeriesId))
@@ -482,6 +504,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   const [isHelpOpen, setIsHelpOpen] = useState(false)
   const [seriesRowVersion, setSeriesRowVersion] = useState<string | null>(null)
   const [expectedLessonVersions, setExpectedLessonVersions] = useState<Array<{ id: string; rowVersion: string }>>([])
+  const [conflictEntity, setConflictEntity] = useState<string | null>(null)
 
   useEffect(() => {
     const openHelp = () => setIsHelpOpen(true)
@@ -615,6 +638,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
   // Однократно применяем параметры из глобального контекста серии (если они есть)
   useEffect(() => {
+    if (!isSeriesContextHydrated) return
     if (isContextApplied) return
 
     const patch: Partial<ScheduleFormData> = {}
@@ -630,18 +654,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       patch.semester = seriesCtx.semestr === 1 ? 'Осенний' : 'Весенний'
     }
 
-    if (seriesCtx.kurs != null) {
-      const k = Math.max(1, Math.min(6, Number(seriesCtx.kurs)))
-      const kursLabelMap: Record<number, string> = {
-        1: '1-ый',
-        2: '2-ой',
-        3: '3-ий',
-        4: '4-ый',
-        5: '5-ый',
-        6: '6-ой'
-      }
-      patch.course = kursLabelMap[k] ?? `${k}-ый`
-    }
+    const contextCourseLabel = courseLabelFromContext(seriesCtx.kurs)
+    if (contextCourseLabel) patch.course = contextCourseLabel
 
     if (seriesCtx.typeBusinessId != null) {
       const tb = Number(seriesCtx.typeBusinessId)
@@ -688,7 +702,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
     setFormData((prev) => ({ ...prev, ...patch }))
     setIsContextApplied(true)
-  }, [isContextApplied, isEditMode, seriesCtx])
+  }, [isContextApplied, isEditMode, isSeriesContextHydrated, seriesCtx])
 
   useEffect(() => {
     const typeBusinessId = Number(seriesCtx.typeBusinessId)
@@ -891,7 +905,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
             typeBusinessName: prev.typeBusinessName ?? null,
             formEducId: data.series.formEducId ?? prev.formEducId ?? null,
             formEducName: prev.formEducName ?? null,
-            kurs: data.series.kursNumber ?? prev.kurs ?? null,
             academicYearStart: data.series.academicYearStart ?? prev.academicYearStart ?? null,
             semestr: data.series.semestr ?? prev.semestr ?? null,
             subjectId: data.series.subjectId ?? prev.subjectId ?? null,
@@ -1603,7 +1616,16 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       successMessage?: string
       placementValidationLessonIds?: string[]
     } = {}
-  ): Promise<boolean> => {
+  ): Promise<SaveSeriesRecordsResult> => {
+    const contextCourseLabel = courseLabelFromContext(seriesCtx.kurs)
+    if (!contextCourseLabel) {
+      setValidationState({
+        isValid: false,
+        errors: ['В рабочем контексте не задан курс. Вернитесь в плановые нагрузки и заново откройте серию.']
+      })
+      return 'failed'
+    }
+
     const templateApplyMode = options.templateApplyMode ?? (options.applyTemplateFields ? 'template-safe' : 'manual-list')
     const recordsForSave = options.applyTemplateFields
       ? applyTemplateFieldsToRecords(recordsToSave, templateApplyMode)
@@ -1612,7 +1634,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
     if (recordsForSave.length === 0 && (!isEditMode || options.applyTemplateFields)) {
       setOperationMessage('Нет занятий для сохранения')
-      return false
+      return 'failed'
     }
 
     try {
@@ -1625,7 +1647,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
           isValid: false,
           errors: ['Перед сохранением выберите состав слушателей серии.']
         })
-        return false
+        return 'failed'
       }
 
       if (isEditMode && editSeriesId) {
@@ -1635,7 +1657,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
             rowVersion: seriesRowVersion,
             name: `${formData.subject} - ${formData.lessonType}`,
             subject: formData.subject,
-            course: formData.course,
+            course: contextCourseLabel,
             year: formData.year,
             semester: formData.semester,
             lessonType: formData.lessonType,
@@ -1646,7 +1668,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
             facultetId: formData.facultetId,
             typeBusinessId: formData.typeBusiness,
             formEducId: seriesCtx.formEducId ?? null,
-            kursNumber: Number.parseInt(formData.course.replace(/\D/g, ''), 10) || null,
+            kursNumber: Number(seriesCtx.kurs),
             academicYearStart: Number.parseInt(formData.year.split('-')[0], 10) || null,
             semestr: formData.semester === 'Осенний' ? 1 : formData.semester === 'Весенний' ? 2 : null,
             subjectId: formData.subjectId ?? null,
@@ -1671,12 +1693,18 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         })
 
         if (!result.success) {
+          if (result.code === 'ROW_VERSION_CONFLICT') {
+            setValidationState(null)
+            setOperationMessage('')
+            setConflictEntity(result.conflictEntity ?? 'Series')
+            return 'conflict'
+          }
           setValidationState({
             isValid: false,
             errors: result.message.split(/\r?\n/).map((message) => message.trim()).filter(Boolean)
           })
           setOperationMessage('Ошибка сохранения: ' + result.message)
-          return false
+          return 'failed'
         }
 
         setLessonRecords(recordsForSave)
@@ -1687,7 +1715,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
           setCurrentStep('list')
         }
         setOperationMessage(options.successMessage ?? result.message)
-        return true
+        return 'saved'
       }
 
       const result = await saveSeriesToDatabase(seriesData, recordsForSave, templatePayload)
@@ -1698,7 +1726,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
           errors: result.message.split(/\r?\n/).map((message) => message.trim()).filter(Boolean)
         })
         setOperationMessage('Ошибка сохранения: ' + result.message)
-        return false
+        return 'failed'
       }
 
       setOperationMessage(result.message)
@@ -1710,10 +1738,10 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       } else {
         router.push('/schedule/series')
       }
-      return true
+      return 'saved'
     } catch (error) {
       setOperationMessage('Ошибка при сохранении серии: ' + (error instanceof Error ? error.message : 'Неизвестная ошибка'))
-      return false
+      return 'failed'
     }
   }
 
@@ -1813,7 +1841,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         reloadAfterEdit: true,
         successMessage: `Серия сохранена. Создано ${records.length} занятий по шаблону.`
       })
-      if (saved) closeTemplateSaveDialog()
+      if (saved === 'saved') closeTemplateSaveDialog()
     })
   }
 
@@ -1848,7 +1876,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         placementValidationLessonIds
       })
 
-      if (!saved) {
+      if (saved === 'failed') {
         await reloadLessonsFromDatabase()
       }
     })
@@ -1999,7 +2027,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       componentId: formData.componentId ?? null,
       lessonType: formData.lessonType,
       hours: formData.hours,
-      course: formData.course,
+      course: courseLabelFromContext(seriesCtx.kurs) ?? '',
       year: formData.year,
       semester: formData.semester,
       weeks: formData.weeks,
@@ -2044,7 +2072,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       groups: [...formData.groups],
       groupIds: [...formData.groupIds],
       facultetId: formData.facultetId,
-      kursNumber: Number.parseInt(formData.course.replace(/\D/g, ''), 10) || null
+      kursNumber: courseLabelFromContext(seriesCtx.kurs) ? Number(seriesCtx.kurs) : null
     }
   }
 
@@ -2082,10 +2110,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     )
   }
 
-  const showFallbackSelectors =
-    seriesCtx.academicYearStart == null ||
-    seriesCtx.semestr == null ||
-    seriesCtx.kurs == null
   const selectedTemplateSlots = weekTemplate.flat().filter((slot) => slot.isSelected)
   const plannedWeeklyHours = Number(formData.hours) || 0
   const plannedSemesterHours = Number(formData.totalHours) || (plannedWeeklyHours > 0 ? plannedWeeklyHours * formData.weeks : 0)
@@ -2120,7 +2144,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                 <span className="font-medium">{formatAcademicYear(yearStudy)}</span>
               </span>
               <span><span className="font-semibold text-[#64748b]">Семестр:</span> <span className="font-medium">{formatSemestr(seriesCtx.semestr)}</span></span>
-              <span><span className="font-semibold text-[#64748b]">Курс:</span> <span className="font-medium">{formData.course}</span></span>
+              <span><span className="font-semibold text-[#64748b]">Курс:</span> <span className="font-medium">{courseLabelFromContext(seriesCtx.kurs) ?? '—'}</span></span>
               <span><span className="font-semibold text-[#64748b]">Уровень:</span> <span className="font-medium">{formatTypeBusiness()}</span></span>
               <span><span className="font-semibold text-[#64748b]">Форма:</span> <span className="font-medium">{formatFormEduc()}</span></span>
               <span className="ml-auto font-medium"><span className="font-semibold text-[#64748b]">Стадия:</span> Теоретическое обучение</span>
@@ -2168,48 +2192,6 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
               </span>
             </div>
         </div>
-
-        {/* Фолбэк: если контекст не заполнен — даём возможность выбрать параметры вручную */}
-        {showFallbackSelectors ? (
-          <div className={`${cardClassName} mb-3 p-3`}>
-            <div className="mb-2 text-sm text-[#64748b]">Контекст серии заполнен не полностью — можно указать параметры вручную.</div>
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={formData.year}
-                onChange={(e) => handleInputChange('year', e.target.value)}
-                className="cursor-pointer rounded-md border border-[#cbd5e1] px-2 py-1.5 text-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
-              >
-                <option value="2022-2023">2022-2023</option>
-                <option value="2023-2024">2023-2024</option>
-                <option value="2024-2025">2024-2025</option>
-                <option value="2025-2026">2025-2026</option>
-                <option value="2026-2027">2026-2027</option>
-              </select>
-
-              <select
-                value={formData.semester}
-                onChange={(e) => handleInputChange('semester', e.target.value)}
-                className="cursor-pointer rounded-md border border-[#cbd5e1] px-2 py-1.5 text-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
-              >
-                <option value="Осенний">Осенний семестр</option>
-                <option value="Весенний">Весенний семестр</option>
-              </select>
-
-              <select
-                value={formData.course}
-                onChange={(e) => handleInputChange('course', e.target.value)}
-                className="cursor-pointer rounded-md border border-[#cbd5e1] px-2 py-1.5 text-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
-              >
-                <option value="1-ый">1-ый курс</option>
-                <option value="2-ой">2-ой курс</option>
-                <option value="3-ий">3-ий курс</option>
-                <option value="4-ый">4-ый курс</option>
-                <option value="5-ый">5-ый курс</option>
-                <option value="6-ой">6-ой курс</option>
-              </select>
-            </div>
-          </div>
-        ) : null}
 
         {currentStep === 'template' ? (
           <>
@@ -2664,7 +2646,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
           selectSubject(subject, hours, subjectId, details);
         }}
         facultyId={formData.facultetId}
-        course={formData.course}
+        course={courseLabelFromContext(seriesCtx.kurs) ?? ''}
         studyYear={formData.year}
         semester={formData.semester}
         typeBusinessId={formData.typeBusiness}
@@ -2772,7 +2754,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         fixedGroups={formData.groups}
         fixedAudienceIds={formData.audiences.map((audience) => audience.id)}
         facultyId={formData.facultetId}
-        course={formData.course}
+        course={courseLabelFromContext(seriesCtx.kurs) ?? ''}
         studyYear={formData.year}
         semester={formData.semester}
         typeBusinessId={formData.typeBusiness}
@@ -2802,6 +2784,13 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         isPending={isDeletePending}
         onConfirm={confirmDeleteSeries}
         onCancel={() => setIsDeleteSeriesAlertOpen(false)}
+      />
+
+      <ConcurrencyConflictDialog
+        isOpen={conflictEntity !== null}
+        entity={conflictEntity}
+        onReload={() => window.location.reload()}
+        onStay={() => setConflictEntity(null)}
       />
 
       {/* Компоненты уведомлений */}

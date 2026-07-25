@@ -30,3 +30,23 @@ test('редактор серии защищает Series и полный сни
   assert.match(editor, /expectedLessonVersions/)
   assert.match(editor, /rowVersion: seriesRowVersion/)
 })
+
+test('конфликт версии возвращается структурированно и открывает общий диалог', () => {
+  const timetableActions = read('app/schedule/timetable/actions.ts')
+  const seriesActions = read('app/schedule/series/[id]/actions.ts')
+  const timetableEditor = read('app/schedule/timetable/[id]/TimetableEditor.tsx')
+  const seriesEditor = read('app/schedule/series/components/seriesEditor.tsx')
+  const conflictDialog = read('components/ConcurrencyConflictDialog.tsx')
+
+  assert.match(timetableActions, /parseRowVersionFailure\(error\)/)
+  assert.match(seriesActions, /parseRowVersionFailure\(error\)/)
+  assert.match(timetableActions, /code: ROW_VERSION_CONFLICT/)
+  assert.match(seriesActions, /code: ROW_VERSION_CONFLICT/)
+
+  assert.match(timetableEditor, /<ConcurrencyConflictDialog/)
+  assert.match(seriesEditor, /<ConcurrencyConflictDialog/)
+  assert.match(seriesEditor, /return 'conflict'/)
+  assert.match(seriesEditor, /saved === 'failed'/)
+  assert.match(conflictDialog, /Загрузить актуальные/)
+  assert.match(conflictDialog, /Остаться на странице/)
+})

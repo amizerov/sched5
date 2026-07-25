@@ -8,6 +8,7 @@ import { deleteTimetable, updateTimetable } from '../actions'
 import { EducPlansTable } from '../components/educplans'
 import TimetableEditorHelpDialog from '../components/TimetableEditorHelpDialog'
 import Alert from '@/components/Alert'
+import ConcurrencyConflictDialog from '@/components/ConcurrencyConflictDialog'
 import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
 import {
   getCurrentAcademicYearStart,
@@ -45,6 +46,7 @@ export default function TimetableEditorClient(props: {
   const [isDeleteAlertOpen, setIsDeleteAlertOpen] = useState(false)
   const [isHelpOpen, setIsHelpOpen] = useState(false)
   const [expectedRowVersion, setExpectedRowVersion] = useState(props.timetable.rowVersion)
+  const [conflictEntity, setConflictEntity] = useState<string | null>(null)
 
   const initialState = useMemo<TimetableFormState>(() => ({
     name: props.timetable.name,
@@ -134,6 +136,10 @@ export default function TimetableEditorClient(props: {
       })
 
       if (!res.success) {
+        if (res.code === 'ROW_VERSION_CONFLICT') {
+          setConflictEntity(res.conflictEntity ?? 'Timetable')
+          return
+        }
         setMessage(res.message || 'Ошибка сохранения')
         return
       }
@@ -202,6 +208,12 @@ export default function TimetableEditorClient(props: {
         isPending={isPending}
         onConfirm={confirmRemove}
         onCancel={() => setIsDeleteAlertOpen(false)}
+      />
+      <ConcurrencyConflictDialog
+        isOpen={conflictEntity != null}
+        entity={conflictEntity}
+        onReload={() => window.location.reload()}
+        onStay={() => setConflictEntity(null)}
       />
       {isHelpOpen ? <TimetableEditorHelpDialog open onClose={() => setIsHelpOpen(false)} /> : null}
     </section>

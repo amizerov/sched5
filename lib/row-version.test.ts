@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 // @ts-ignore Node's type-stripping test runner requires explicit TypeScript extensions.
 import {
+  parseRowVersionFailure,
   requireExpectedRowVersion,
   ROW_VERSION_REQUIRED,
   rowVersionToHex
@@ -32,4 +33,20 @@ test('requireExpectedRowVersion does not permit saving without a token', () => {
     () => requireExpectedRowVersion(null, 'Series'),
     new RegExp(`${ROW_VERSION_REQUIRED}:Series`)
   )
+})
+
+test('parseRowVersionFailure extracts a structured conflict from a database error', () => {
+  assert.deepEqual(
+    parseRowVersionFailure(
+      new Error('RequestError: ROW_VERSION_CONFLICT:ScheduleCollection')
+    ),
+    {
+      code: 'ROW_VERSION_CONFLICT',
+      entity: 'ScheduleCollection'
+    }
+  )
+})
+
+test('parseRowVersionFailure ignores unrelated errors', () => {
+  assert.equal(parseRowVersionFailure(new Error('Connection timeout')), null)
 })

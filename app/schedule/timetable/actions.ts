@@ -6,7 +6,9 @@ import sql from 'mssql'
 import path from 'path'
 import { authorize } from '@/lib/auth/authorization'
 import {
+  parseRowVersionFailure,
   requireExpectedRowVersion,
+  ROW_VERSION_CONFLICT,
   rowVersionToHex,
   throwRowVersionConflict
 } from '@/lib/row-version'
@@ -544,7 +546,13 @@ export async function getTimetableById(id: number): Promise<TimetableDetails | n
 export async function updateTimetable(
   id: number,
   input: UpdateTimetableInput
-): Promise<{ success: boolean; message: string; rowVersion?: string }>
+): Promise<{
+  success: boolean
+  message: string
+  rowVersion?: string
+  code?: typeof ROW_VERSION_CONFLICT
+  conflictEntity?: string
+}>
 {
   try {
     const idNum = parseId(id)
@@ -631,6 +639,15 @@ export async function updateTimetable(
     return { success: true, message: 'Расписание сохранено', rowVersion: nextRowVersion }
   } catch (error) {
     console.error('updateTimetable DB error:', error)
+    const rowVersionFailure = parseRowVersionFailure(error)
+    if (rowVersionFailure?.code === ROW_VERSION_CONFLICT) {
+      return {
+        success: false,
+        code: ROW_VERSION_CONFLICT,
+        conflictEntity: rowVersionFailure.entity,
+        message: 'Данные расписания были изменены после открытия страницы.'
+      }
+    }
     return { success: false, message: error instanceof Error ? error.message : 'Ошибка сохранения расписания' }
   }
 }
