@@ -71,6 +71,7 @@ interface ScheduleFormData {
   groupIds: Array<number | null>
   groupStudentCounts: Array<number | null> // Количество студентов в каждой группе
   auditoriya: string
+  auditoriyaRoomId: number | null
   prepods: string[]
   prepodIds: Array<number | null> // Храним ID по тем же индексам, что и имена преподавателей
   hoursData?: { // Информация о часах по всем типам
@@ -575,6 +576,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     groupIds: [],
     groupStudentCounts: [],
     auditoriya: '',
+    auditoriyaRoomId: null,
     prepods: [],
     prepodIds: [],
     hoursData: { ...EMPTY_HOURS_DATA }
@@ -823,6 +825,24 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         )
         const legacyWeekPattern = buildWeekPatternFromLegacyParity(data.series.weekParity)
 
+        const loadedTemplate = data.templateSlots?.length
+          ? buildWeekTemplateFromTemplateSlots(data.templateSlots)
+          : buildWeekTemplateFromLessons(loadedLessons, getTimeSlotsByScheduleId(nextBellScheduleId))
+        const loadedRooms = new Map<string, { name: string; roomId: number | null }>()
+        for (const slot of loadedTemplate.flat()) {
+          if (!slot.isSelected || !slot.auditoriya) continue
+          const roomId = Number.isFinite(Number(slot.roomId)) && Number(slot.roomId) > 0
+            ? Number(slot.roomId)
+            : null
+          loadedRooms.set(`${roomId ?? 'name'}:${slot.auditoriya}`, {
+            name: slot.auditoriya,
+            roomId
+          })
+        }
+        const loadedCommonRoom = loadedRooms.size === 1
+          ? Array.from(loadedRooms.values())[0]
+          : null
+
         setFormData((prev) => ({
           ...prev,
           educPlanId: data.series.educPlanId ?? prev.educPlanId ?? null,
@@ -850,6 +870,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
           ),
           prepods: data.series.prepods || prev.prepods,
           prepodIds: data.series.prepodIds || prev.prepodIds,
+          auditoriya: loadedCommonRoom?.name ?? '',
+          auditoriyaRoomId: loadedCommonRoom?.roomId ?? null,
           ...(data.series.audiences?.length
             ? deriveLegacyGroupsFromAudiences(data.series.audiences)
             : {
@@ -878,11 +900,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         setExpectedLessonVersions(loadedLessons.flatMap((lesson) => (
           lesson.rowVersion ? [{ id: lesson.id, rowVersion: lesson.rowVersion }] : []
         )))
-        setWeekTemplate(
-          data.templateSlots?.length
-            ? buildWeekTemplateFromTemplateSlots(data.templateSlots)
-            : buildWeekTemplateFromLessons(loadedLessons, getTimeSlotsByScheduleId(nextBellScheduleId))
-        )
+        setWeekTemplate(loadedTemplate)
         setCurrentStep(initialStep)
         setTimetableName(data.series.timetableName ?? seriesCtx.timetableName ?? null)
 
@@ -1117,8 +1135,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       startWeek: normalizeStartWeek(existingSlot?.startWeek ?? formData.startWeek, formData.weeks),
       endWeek: normalizeStartWeek(existingSlot?.endWeek ?? formData.weeks, formData.weeks),
       skipWeeks: normalizeSkipWeeks(existingSlot?.skipWeeks ?? formData.skipWeeks),
-      auditoriya: existingSlot?.auditoriya ?? '',
-      roomId: existingSlot?.roomId ?? null,
+      auditoriya: existingSlot?.auditoriya || formData.auditoriya,
+      roomId: existingSlot?.roomId ?? formData.auditoriyaRoomId,
       comment: existingSlot?.comment ?? ''
     })
     setIsPlacementModalOpen(true)
@@ -1175,12 +1193,28 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       toggleSlot(modalContext.day, modalContext.slot, auditorium.value, nextRoomId)
       setIsAuditoriumModalOpen(false)
       setModalContext(null)
+      return
     }
+
+    // Выбор из верхней строки задаёт аудиторию по умолчанию и заменяет
+    // аудиторию во всех уже отмеченных слотах шаблона.
+    setFormData((current) => ({
+      ...current,
+      auditoriya: auditorium.value,
+      auditoriyaRoomId: nextRoomId
+    }))
+    setWeekTemplate((current) => current.map((day) => day.map((slot) => (
+      slot.isSelected
+        ? { ...slot, auditoriya: auditorium.value, roomId: nextRoomId }
+        : slot
+    ))))
+    setIsAuditoriumModalOpen(false)
   };
 
   // Обработчик закрытия модального окна
   const handleAuditoriumModalClose = () => {
-    setIsAuditoriumModalOpen(false);
+    setIsAuditoriumModalOpen(false)
+    if (!isPlacementModalOpen) setModalContext(null)
   }
 
   const closePlacementModal = () => {
@@ -1361,6 +1395,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
           groupIds: [],
           groupStudentCounts: [],
           auditoriya: '',
+          auditoriyaRoomId: null,
         } : {})
       }
     })
@@ -1400,6 +1435,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       groupIds: [],
       groupStudentCounts: [],
       auditoriya: '',
+      auditoriyaRoomId: null,
     }))
     setLessonRecords([])
     setValidationState(null)
@@ -2113,6 +2149,19 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   }
 
   const selectedTemplateSlots = weekTemplate.flat().filter((slot) => slot.isSelected)
+  const selectedTemplateRooms = new Map<string, string>()
+  for (const slot of selectedTemplateSlots) {
+    if (!slot.auditoriya) continue
+    selectedTemplateRooms.set(
+      `${slot.roomId ?? 'name'}:${slot.auditoriya}`,
+      slot.auditoriya
+    )
+  }
+  const templateAuditoriumLabel = selectedTemplateRooms.size > 1
+    ? 'Разные аудитории'
+    : selectedTemplateRooms.size === 1
+      ? Array.from(selectedTemplateRooms.values())[0]
+      : formData.auditoriya
   const plannedWeeklyHours = Number(formData.hours) || 0
   const plannedSemesterHours = Number(formData.totalHours) || (plannedWeeklyHours > 0 ? plannedWeeklyHours * formData.weeks : 0)
   const placedHours = calcPlacedHours(selectedTemplateSlots, formData.weeks, formData.startWeek, formData.skipWeeks)
@@ -2208,9 +2257,9 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
         {currentStep === 'template' ? (
           <>
-        {/* Преподаватели и группы */}
+        {/* Преподаватели, составы и общая аудитория шаблона */}
         <div className={`${cardClassName} mb-3 p-3`}>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
             {/* Преподаватели */}
             <div>
               <div className="flex gap-1">
@@ -2243,14 +2292,15 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                   type="button"
                   onClick={() => !formData.subject || setIsPrepodPickerOpen(true)}
                   disabled={!formData.subject}
-                  className={`min-w-[88px] px-3 py-1.5 rounded-md text-sm ${
+                  className={`h-[38px] w-10 shrink-0 rounded-md text-lg font-semibold leading-none ${
                     !formData.subject
                       ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
                       : 'cursor-pointer bg-[#475569] text-white hover:bg-[#334155] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
                   }`}
-                  title={!formData.subject ? 'Сначала выберите предмет' : 'Выбрать из списка'}
+                  title={!formData.subject ? 'Сначала выберите предмет' : 'Выбрать преподавателей'}
+                  aria-label="Выбрать преподавателей"
                 >
-                  Выбрать
+                  ...
                 </button>
               </div>
             </div>
@@ -2302,14 +2352,52 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                   type="button"
                   onClick={() => !formData.facultetId || setIsAudiencePickerOpen(true)}
                   disabled={!formData.facultetId}
-                  className={`min-w-[88px] px-3 py-1.5 rounded-md text-sm ${
+                  className={`h-[38px] w-10 shrink-0 rounded-md text-lg font-semibold leading-none ${
                     !formData.facultetId
                       ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
                       : 'cursor-pointer bg-[#475569] text-white hover:bg-[#334155] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
                   }`}
                   title={!formData.facultetId ? 'Сначала выберите факультет' : 'Выбрать состав'}
+                  aria-label="Выбрать составы слушателей"
                 >
-                  Выбрать
+                  ...
+                </button>
+              </div>
+            </div>
+
+            {/* Общая аудитория шаблона */}
+            <div>
+              <div className="flex gap-1">
+                <div
+                  className="flex min-h-[38px] min-w-0 flex-1 items-center rounded-md border border-[#cbd5e1] bg-[#f8fafc] px-2 py-1.5"
+                  title={templateAuditoriumLabel || 'Аудитория шаблона не выбрана'}
+                >
+                  {templateAuditoriumLabel ? (
+                    <span className={`truncate text-sm ${
+                      selectedTemplateRooms.size > 1 ? 'text-[#b45309]' : 'text-[#334155]'
+                    }`}>
+                      {templateAuditoriumLabel}
+                    </span>
+                  ) : (
+                    <span className="text-sm text-gray-500">Выберите аудиторию</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalContext(null)
+                    setIsAuditoriumModalOpen(true)
+                  }}
+                  disabled={!formData.facultetId}
+                  className={`h-[38px] w-10 shrink-0 rounded-md text-lg font-semibold leading-none ${
+                    !formData.facultetId
+                      ? 'cursor-not-allowed bg-gray-200 text-gray-400'
+                      : 'cursor-pointer bg-[#475569] text-white hover:bg-[#334155] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
+                  }`}
+                  title={!formData.facultetId ? 'Сначала выберите факультет' : 'Выбрать общую аудиторию шаблона'}
+                  aria-label="Выбрать общую аудиторию шаблона"
+                >
+                  ...
                 </button>
               </div>
             </div>

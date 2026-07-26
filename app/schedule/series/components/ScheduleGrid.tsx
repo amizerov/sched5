@@ -76,9 +76,9 @@ export default function ScheduleGrid({
               return (
                 <div
                   key={`${dayIndex}-${slotIndex}`}
-                  className={`h-[47px] rounded border-2 p-1 transition-colors ${
+                  className={`h-[47px] rounded-md border p-1 transition-colors ${
                     slotData.isSelected
-                      ? 'border-[#475569] bg-[#475569] text-white'
+                      ? 'border-[#94a3b8] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
                       : 'border-[#e2e8f0] bg-white hover:border-[#cbd5e1] hover:bg-[#f8fafc]'
                   }`}
                 >
@@ -93,11 +93,16 @@ export default function ScheduleGrid({
                     <div className="relative h-full">
                       {/* Кнопка удаления поверх */}
                       <button
-                        onClick={() => onToggleSlot(dayIndex, slotIndex)}
-                        className="absolute right-0 top-0 z-10 flex h-4 w-4 -translate-y-1 translate-x-1 cursor-pointer items-center justify-center rounded-full bg-red-500 text-xs text-white hover:bg-red-600"
-                        style={{ fontSize: '8px', lineHeight: '1' }}
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          onToggleSlot(dayIndex, slotIndex)
+                        }}
+                        className="absolute right-0.5 top-0 z-10 flex h-4 w-4 cursor-pointer items-center justify-center rounded text-[14px] font-normal leading-none text-[#94a3b8] transition-colors hover:bg-[#f1f5f9] hover:text-[#475569] focus:outline-none focus:ring-1 focus:ring-[#94a3b8]"
+                        aria-label="Удалить размещение"
+                        title="Удалить размещение"
                       >
-                        ✕
+                        ×
                       </button>
                       
                       {/* Основная область с названием аудитории */}
@@ -106,7 +111,7 @@ export default function ScheduleGrid({
                           e.stopPropagation()
                           onOpenAuditoriumModal(dayIndex, slotIndex)
                         }}
-                        className="flex h-full w-full cursor-pointer items-center justify-center rounded border border-[#020817] bg-white px-1 text-[#020817] shadow-sm hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]"
+                        className="flex h-full w-full cursor-pointer items-center justify-center rounded-[3px] bg-transparent px-1 pr-4 text-[#020817] hover:bg-[#f8fafc] focus:outline-none focus:ring-1 focus:ring-[#3b82b6]"
                         title={formatSlotSummary(slotData)}
                       >
                         <span className="line-clamp-2 text-center text-[11px] font-semibold leading-3">
