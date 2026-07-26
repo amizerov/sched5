@@ -54,7 +54,21 @@ export async function getAudienceDetailAction(audienceId: number): Promise<Audie
 }
 
 export async function saveAudienceAction(input: AudienceUpsertInput): Promise<AudienceDetail> {
-  return saveAudience(input)
+  const educationLevelId = Number(input.educationLevelId)
+  const educationFormId = Number(input.educationFormId)
+
+  if (!Number.isFinite(educationLevelId) || educationLevelId <= 0) {
+    throw new Error('Укажите уровень образования состава')
+  }
+  if (!Number.isFinite(educationFormId) || educationFormId <= 0) {
+    throw new Error('Укажите форму обучения состава')
+  }
+
+  return saveAudience({
+    ...input,
+    educationLevelId,
+    educationFormId
+  })
 }
 
 export async function deleteAudienceAction(audienceId: number): Promise<void> {

@@ -12,9 +12,11 @@ import {
 } from '@/app/educplans/actions'
 import AppShell from '@/components/AppShell'
 import { ErrorCloud } from '@/components/InfoCloud'
+import HelpDocumentDialog from '@/components/modals/HelpDocumentDialog'
 import { getTimetablesByFaculty, type TimetableListItem } from '@/app/schedule/series/actions'
 import type { AudienceRegistryItem, AudienceType } from '@/lib/audienceTypes'
 import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
+import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
 import { listAudienceRegistryAction } from './actions'
 import TableGroups from './TableGroups'
 import AudienceEditorModal from './components/AudienceEditorModal'
@@ -101,11 +103,18 @@ export default function GroupsPage() {
   const [createOpen, setCreateOpen] = useState(false)
   const [editingAudienceId, setEditingAudienceId] = useState<number | null>(null)
   const [registryRevision, setRegistryRevision] = useState(0)
+  const [helpOpen, setHelpOpen] = useState(false)
 
   const retryRegistryLoad = () => {
     setRegistryError('')
     setRegistryRevision((revision) => revision + 1)
   }
+
+  useEffect(() => {
+    const openHelp = () => setHelpOpen(true)
+    window.addEventListener(OPEN_PAGE_HELP_EVENT, openHelp)
+    return () => window.removeEventListener(OPEN_PAGE_HELP_EVENT, openHelp)
+  }, [])
 
   const numTerm = (course - 1) * 2 + semester
   const yearEnter = academicYearStart - course + 1
@@ -535,8 +544,8 @@ export default function GroupsPage() {
           timetableId: typeof timetableId === 'number' ? timetableId : null,
           scopeType: typeof timetableId === 'number' ? 'timetable' : null,
           courseNo: course,
-          educationFormId: positiveNumber(formEducId),
-          educationLevelId: positiveNumber(educLevelId),
+          educationFormId: selectedPlan?.formId ?? positiveNumber(formEducId),
+          educationLevelId: selectedPlan?.educLevelId ?? positiveNumber(educLevelId),
           educPlanId: planId,
           subPlanId,
           numTerm,
@@ -545,6 +554,14 @@ export default function GroupsPage() {
         onClose={() => { setCreateOpen(false); setEditingAudienceId(null) }}
         onSaved={() => setRegistryRevision((revision) => revision + 1)}
         onDeleted={() => setRegistryRevision((revision) => revision + 1)}
+      />
+      <HelpDocumentDialog
+        open={helpOpen}
+        onClose={() => setHelpOpen(false)}
+        title="Справка: составы слушателей"
+        summary="Контекст, классификация, участники, ограничения и SQL экрана"
+        slug="groups"
+        frameTitle="Справка по составам слушателей"
       />
     </AppShell>
   )

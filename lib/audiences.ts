@@ -1224,8 +1224,8 @@ export async function listAudienceRegistry(args: {
         ${yearEnter === 'unbound' ? 'AND a.year_enter IS NULL' : yearEnter !== 'all' && yearEnter != null ? 'AND a.year_enter = @year_enter' : ''}
         ${timetableId === 'unbound' ? 'AND a.timetable_id IS NULL' : timetableId !== 'all' && timetableId != null ? 'AND a.timetable_id = @timetable_id' : ''}
         ${query ? 'AND LOWER(a.[Name]) LIKE @query' : ''}
-        ${educationLevelId ? 'AND (a.education_level_id IS NULL OR a.education_level_id = @education_level_id)' : ''}
-        ${educationFormId ? 'AND (a.education_form_id IS NULL OR a.education_form_id = @education_form_id)' : ''}
+        ${educationLevelId ? 'AND a.education_level_id = @education_level_id' : ''}
+        ${educationFormId ? 'AND a.education_form_id = @education_form_id' : ''}
         ${educPlanId ? `AND EXISTS (
           SELECT 1 FROM ${MSU_SCHED}.AudiencePlan planLink
           WHERE planLink.audience_id = a.id AND planLink.nfirm = @faculty_id AND planLink.plan_id = @educplan_id
@@ -1707,6 +1707,100 @@ async function replaceNormalizedAudienceRelations(
   `)
 }
 
+async function validateAudienceEducationContext(
+  executor: DbExecutor,
+  audienceId: number,
+  educationLevelId: number,
+  educationFormId: number
+): Promise<void> {
+  const result = await requestOf(executor)
+    .input('audience_id', sql.Int, audienceId)
+    .query(`
+      SELECT
+        planLink.plan_id,
+        plan.[Name_Plan] AS plan_name,
+        plan.Fk_Form_Educ AS education_form_id,
+        levels.min_level_id,
+        levels.max_level_id
+      FROM ${MSU_SCHED}.AudiencePlan AS planLink
+      INNER JOIN dbo.Educ_Plan AS plan
+        ON plan.NFirm = planLink.nfirm
+       AND plan.PrK_Plan = planLink.plan_id
+      OUTER APPLY
+      (
+        SELECT
+          MIN(
+            CASE
+              WHEN plan.FK_Type IN (1, 3) AND specialty.FK_Type_Spec = 1 THEN 1
+              WHEN plan.FK_Type IN (1, 3) AND specialty.FK_Type_Spec = 2 THEN 2
+              WHEN plan.FK_Type = 2 AND specialty.FK_Type_Spec = 2 THEN 3
+              ELSE NULL
+            END
+          ) AS min_level_id,
+          MAX(
+            CASE
+              WHEN plan.FK_Type IN (1, 3) AND specialty.FK_Type_Spec = 1 THEN 1
+              WHEN plan.FK_Type IN (1, 3) AND specialty.FK_Type_Spec = 2 THEN 2
+              WHEN plan.FK_Type = 2 AND specialty.FK_Type_Spec = 2 THEN 3
+              ELSE NULL
+            END
+          ) AS max_level_id
+        FROM dbo.Sub_Plan AS mainSubplan
+        INNER JOIN dbo.Sub_Plan_Spec AS subplanSpecialty
+          ON subplanSpecialty.NFirm = mainSubplan.NFirm
+         AND subplanSpecialty.FK_Sub_Plan = mainSubplan.PrK_Sub_Plan
+        INNER JOIN dbo.Spec AS specialty
+          ON specialty.PrK_Spec = subplanSpecialty.FK_Spec
+        WHERE mainSubplan.NFirm = plan.NFirm
+          AND mainSubplan.FK_Plan = plan.PrK_Plan
+          AND mainSubplan.Sub_Plan_Num = 0
+      ) AS levels
+      WHERE planLink.audience_id = @audience_id;
+
+      SELECT
+        child.id,
+        child.[Name] AS child_name,
+        child.education_level_id,
+        child.education_form_id
+      FROM ${MSU_SCHED}.AudiencePart AS part
+      INNER JOIN ${MSU_SCHED}.Audience AS child
+        ON child.id = part.child_audience_id
+      WHERE part.parent_audience_id = @audience_id;
+    `)
+
+  const planRows = result.recordsets?.[0] ?? []
+  for (const row of planRows as any[]) {
+    const formId = normalizeOptionalId(row.education_form_id)
+    const minLevelId = normalizeOptionalId(row.min_level_id)
+    const maxLevelId = normalizeOptionalId(row.max_level_id)
+    const planLabel = String(row.plan_name ?? `ID ${row.plan_id}`).trim()
+
+    if (formId && formId !== educationFormId) {
+      throw new Error(`Учебный план «${planLabel}» имеет другую форму обучения. Один состав не может смешивать формы обучения.`)
+    }
+    if (minLevelId && maxLevelId && minLevelId !== maxLevelId) {
+      throw new Error(`Для учебного плана «${planLabel}» нельзя однозначно определить один уровень образования.`)
+    }
+    if (minLevelId && minLevelId !== educationLevelId) {
+      throw new Error(`Учебный план «${planLabel}» имеет другой уровень образования. Один состав не может смешивать уровни образования.`)
+    }
+  }
+
+  const childRows = result.recordsets?.[1] ?? []
+  for (const row of childRows as any[]) {
+    const childLevelId = normalizeOptionalId(row.education_level_id)
+    const childFormId = normalizeOptionalId(row.education_form_id)
+    const childLabel = String(row.child_name ?? `ID ${row.id}`).trim()
+
+    if (childLevelId && childLevelId !== educationLevelId) {
+      throw new Error(`Дочерний состав «${childLabel}» имеет другой уровень образования.`)
+    }
+    if (childFormId && childFormId !== educationFormId) {
+      throw new Error(`Дочерний состав «${childLabel}» имеет другую форму обучения.`)
+    }
+  }
+}
+
 export async function getAudienceById(audienceId: number): Promise<AudienceDetail | null> {
   if (!(await hasAudienceTables())) return null
   const normalizedId = Number(audienceId)
@@ -1743,6 +1837,8 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
   const numTerm = normalizeOptionalId(input.numTerm)
   const yearEnter = normalizeOptionalId(input.yearEnter)
   const parentAudienceId = normalizeOptionalId(input.parentAudienceId)
+  const educationLevelId = normalizeOptionalId(input.educationLevelId)
+  const educationFormId = normalizeOptionalId(input.educationFormId)
 
   if (type === 'group' && normalizedBaseGroupId == null) {
     throw new Error('Для академической группы нужно выбрать базовую группу')
@@ -1812,8 +1908,8 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
         .input('audience_type', sql.NVarChar(20), type)
         .input('faculty_id', sql.Int, normalizedFacultyId)
         .input('course_no', sql.Int, Number.isFinite(Number(input.courseNo)) ? Number(input.courseNo) : null)
-        .input('education_form_id', sql.Int, Number.isFinite(Number(input.educationFormId)) ? Number(input.educationFormId) : null)
-        .input('education_level_id', sql.Int, Number.isFinite(Number(input.educationLevelId)) ? Number(input.educationLevelId) : null)
+        .input('education_form_id', sql.Int, educationFormId)
+        .input('education_level_id', sql.Int, educationLevelId)
         .input('expected_count', sql.Int, expectedCount)
         .input('scope_type', sql.NVarChar(30), scopeType)
         .input('timetable_id', sql.Int, timetableId)
@@ -1852,8 +1948,8 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
         .input('audience_type', sql.NVarChar(20), type)
         .input('faculty_id', sql.Int, normalizedFacultyId)
         .input('course_no', sql.Int, Number.isFinite(Number(input.courseNo)) ? Number(input.courseNo) : null)
-        .input('education_form_id', sql.Int, Number.isFinite(Number(input.educationFormId)) ? Number(input.educationFormId) : null)
-        .input('education_level_id', sql.Int, Number.isFinite(Number(input.educationLevelId)) ? Number(input.educationLevelId) : null)
+        .input('education_form_id', sql.Int, educationFormId)
+        .input('education_level_id', sql.Int, educationLevelId)
         .input('expected_count', sql.Int, expectedCount)
         .input('scope_type', sql.NVarChar(30), scopeType)
         .input('timetable_id', sql.Int, timetableId)
@@ -1910,6 +2006,14 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
     await replaceAudienceParts(transaction, persistedId, partAudienceIds)
     await replaceAudienceSources(transaction, persistedId, input, sourceSystem, externalId)
     await replaceNormalizedAudienceRelations(transaction, persistedId, input)
+    if (educationLevelId && educationFormId) {
+      await validateAudienceEducationContext(
+        transaction,
+        persistedId,
+        educationLevelId,
+        educationFormId
+      )
+    }
 
     await transaction.commit()
 
