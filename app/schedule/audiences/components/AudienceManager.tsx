@@ -531,12 +531,14 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     if (createContext?.facultyId && createContext.facultyId > 0) setFacultyId(createContext.facultyId)
     else if (Number.isFinite(saved) && saved > 0) setFacultyId(saved)
     if (isModal && initialAudienceId == null) {
-      setEditor({
-        ...emptyEditor,
-        type: createContext?.flowGroups?.length ? 'virtual' : 'group',
-        educationLevelId: positiveIdString(createContext?.educationLevelId),
-        educationFormId: positiveIdString(createContext?.educationFormId)
-      })
+      setEditor((current) => ({
+        ...current,
+        type: current.name || current.baseGroup || current.members.length || current.partIds.length
+          ? current.type
+          : createContext?.flowGroups?.length ? 'virtual' : 'group',
+        educationLevelId: current.educationLevelId || positiveIdString(createContext?.educationLevelId),
+        educationFormId: current.educationFormId || positiveIdString(createContext?.educationFormId)
+      }))
     }
   }, [
     createContext?.educationFormId,

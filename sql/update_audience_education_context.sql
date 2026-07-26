@@ -20,20 +20,20 @@ IF OBJECT_ID(N'tempdb..#AudienceEducationContext', N'U') IS NOT NULL
         planLink.audience_id,
         planLink.nfirm,
         planLink.plan_id,
-        plan.Fk_Form_Educ AS education_form_id,
+        educPlan.Fk_Form_Educ AS education_form_id,
         CASE
-            WHEN plan.FK_Type IN (1, 3) AND specialty.FK_Type_Spec = 1 THEN 1
-            WHEN plan.FK_Type IN (1, 3) AND specialty.FK_Type_Spec = 2 THEN 2
-            WHEN plan.FK_Type = 2 AND specialty.FK_Type_Spec = 2 THEN 3
+            WHEN educPlan.FK_Type IN (1, 3) AND specialty.FK_Type_Spec = 1 THEN 1
+            WHEN educPlan.FK_Type IN (1, 3) AND specialty.FK_Type_Spec = 2 THEN 2
+            WHEN educPlan.FK_Type = 2 AND specialty.FK_Type_Spec = 2 THEN 3
             ELSE NULL
         END AS education_level_id
     FROM dbo.AudiencePlan AS planLink
-    INNER JOIN NewStud.dbo.Educ_Plan AS plan
-      ON plan.NFirm = planLink.nfirm
-     AND plan.PrK_Plan = planLink.plan_id
+    INNER JOIN NewStud.dbo.Educ_Plan AS educPlan
+      ON educPlan.NFirm = planLink.nfirm
+     AND educPlan.PrK_Plan = planLink.plan_id
     INNER JOIN NewStud.dbo.Sub_Plan AS mainSubplan
-      ON mainSubplan.NFirm = plan.NFirm
-     AND mainSubplan.FK_Plan = plan.PrK_Plan
+      ON mainSubplan.NFirm = educPlan.NFirm
+     AND mainSubplan.FK_Plan = educPlan.PrK_Plan
      AND mainSubplan.Sub_Plan_Num = 0
     INNER JOIN NewStud.dbo.Sub_Plan_Spec AS subplanSpecialty
       ON subplanSpecialty.NFirm = mainSubplan.NFirm

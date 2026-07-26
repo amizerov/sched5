@@ -138,6 +138,7 @@ export default function GroupsPage() {
       .filter((value): value is number => value != null)
   ), [allPlans, selectedEducLevelId])
   const selectedPlan = useMemo(() => plans.find((plan) => plan.planId === planId) ?? null, [planId, plans])
+  const contextPlan = useMemo(() => allPlans.find((plan) => plan.planId === planId) ?? null, [allPlans, planId])
   const selectedTimetable = useMemo(
     () => typeof timetableId === 'number' ? timetables.find((item) => item.id === timetableId) ?? null : null,
     [timetableId, timetables]
@@ -544,8 +545,8 @@ export default function GroupsPage() {
           timetableId: typeof timetableId === 'number' ? timetableId : null,
           scopeType: typeof timetableId === 'number' ? 'timetable' : null,
           courseNo: course,
-          educationFormId: selectedPlan?.formId ?? positiveNumber(formEducId),
-          educationLevelId: selectedPlan?.educLevelId ?? positiveNumber(educLevelId),
+          educationFormId: contextPlan?.formId ?? positiveNumber(formEducId),
+          educationLevelId: contextPlan?.educLevelId ?? positiveNumber(educLevelId),
           educPlanId: planId,
           subPlanId,
           numTerm,

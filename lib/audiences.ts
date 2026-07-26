@@ -1718,30 +1718,30 @@ async function validateAudienceEducationContext(
     .query(`
       SELECT
         planLink.plan_id,
-        plan.[Name_Plan] AS plan_name,
-        plan.Fk_Form_Educ AS education_form_id,
+        educPlan.[Name_Plan] AS plan_name,
+        educPlan.Fk_Form_Educ AS education_form_id,
         levels.min_level_id,
         levels.max_level_id
       FROM ${MSU_SCHED}.AudiencePlan AS planLink
-      INNER JOIN dbo.Educ_Plan AS plan
-        ON plan.NFirm = planLink.nfirm
-       AND plan.PrK_Plan = planLink.plan_id
+      INNER JOIN dbo.Educ_Plan AS educPlan
+        ON educPlan.NFirm = planLink.nfirm
+       AND educPlan.PrK_Plan = planLink.plan_id
       OUTER APPLY
       (
         SELECT
           MIN(
             CASE
-              WHEN plan.FK_Type IN (1, 3) AND specialty.FK_Type_Spec = 1 THEN 1
-              WHEN plan.FK_Type IN (1, 3) AND specialty.FK_Type_Spec = 2 THEN 2
-              WHEN plan.FK_Type = 2 AND specialty.FK_Type_Spec = 2 THEN 3
+              WHEN educPlan.FK_Type IN (1, 3) AND specialty.FK_Type_Spec = 1 THEN 1
+              WHEN educPlan.FK_Type IN (1, 3) AND specialty.FK_Type_Spec = 2 THEN 2
+              WHEN educPlan.FK_Type = 2 AND specialty.FK_Type_Spec = 2 THEN 3
               ELSE NULL
             END
           ) AS min_level_id,
           MAX(
             CASE
-              WHEN plan.FK_Type IN (1, 3) AND specialty.FK_Type_Spec = 1 THEN 1
-              WHEN plan.FK_Type IN (1, 3) AND specialty.FK_Type_Spec = 2 THEN 2
-              WHEN plan.FK_Type = 2 AND specialty.FK_Type_Spec = 2 THEN 3
+              WHEN educPlan.FK_Type IN (1, 3) AND specialty.FK_Type_Spec = 1 THEN 1
+              WHEN educPlan.FK_Type IN (1, 3) AND specialty.FK_Type_Spec = 2 THEN 2
+              WHEN educPlan.FK_Type = 2 AND specialty.FK_Type_Spec = 2 THEN 3
               ELSE NULL
             END
           ) AS max_level_id
@@ -1751,8 +1751,8 @@ async function validateAudienceEducationContext(
          AND subplanSpecialty.FK_Sub_Plan = mainSubplan.PrK_Sub_Plan
         INNER JOIN dbo.Spec AS specialty
           ON specialty.PrK_Spec = subplanSpecialty.FK_Spec
-        WHERE mainSubplan.NFirm = plan.NFirm
-          AND mainSubplan.FK_Plan = plan.PrK_Plan
+        WHERE mainSubplan.NFirm = educPlan.NFirm
+          AND mainSubplan.FK_Plan = educPlan.PrK_Plan
           AND mainSubplan.Sub_Plan_Num = 0
       ) AS levels
       WHERE planLink.audience_id = @audience_id;
@@ -1768,7 +1768,8 @@ async function validateAudienceEducationContext(
       WHERE part.parent_audience_id = @audience_id;
     `)
 
-  const planRows = result.recordsets?.[0] ?? []
+  const recordsets = result.recordsets as sql.IRecordSet<any>[] | undefined
+  const planRows = recordsets?.[0] ?? []
   for (const row of planRows as any[]) {
     const formId = normalizeOptionalId(row.education_form_id)
     const minLevelId = normalizeOptionalId(row.min_level_id)
@@ -1786,7 +1787,7 @@ async function validateAudienceEducationContext(
     }
   }
 
-  const childRows = result.recordsets?.[1] ?? []
+  const childRows = recordsets?.[1] ?? []
   for (const row of childRows as any[]) {
     const childLevelId = normalizeOptionalId(row.education_level_id)
     const childFormId = normalizeOptionalId(row.education_form_id)
