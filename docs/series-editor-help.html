@@ -123,10 +123,17 @@
     <p>Любая ошибка, включая несовпадение <code>row_version</code>, приводит к <code>ROLLBACK</code>; частично созданной или обновлённой серии оставаться не должно. После успеха выполняется <code>COMMIT</code> и переход на список занятий новой серии.</p>
   </section>
 
-  <section id="manual" class="card"><h2>8. Шаблон и ручные изменения занятий</h2>
-    <p><code>Series</code> и <code>SeriesSlot</code> — источник умолчаний и генератор. <code>Schedule</code> — фактическое занятие, которое после генерации может отличаться от шаблона.</p>
-    <table><tr><th>Поле маски</th><th>Значение</th><th>Защищаемая часть занятия</th></tr><tr><td>TIME</td><td>1</td><td>Дата, время и пара</td></tr><tr><td>TEACHERS</td><td>2</td><td>Главный и дополнительные преподаватели</td></tr><tr><td>GROUPS</td><td>4</td><td>Составы/группы занятия</td></tr><tr><td>ROOM</td><td>8</td><td>Аудитория и roomId</td></tr><tr><td>DETAILS</td><td>16</td><td>Индивидуальные параметры и комментарии</td></tr></table>
-    <p>При повторном сохранении существующей серии:</p><ul><li><strong>без ручных изменений</strong> — шаблон обновляет занятия и добавляет недостающие;</li><li><strong>безопасный режим</strong> — ручные занятия сохраняют преподавателей, составы, аудиторию, комментарии и индивидуальные параметры;</li><li><strong>полная перезапись</strong> — только после явного подтверждения занятия заменяются шаблоном, признаки ручного изменения сбрасываются.</li></ul>
+  <section id="manual" class="card"><h2>8. Шаблон, появления и индивидуальные исключения</h2>
+    <p><code>SeriesSlot</code> — устойчивое регулярное положение серии, а <code>Schedule</code> — конкретное появление по календарной дате. Плановое появление связано со слотом парой <code>series_slot_id + occurrence_no</code>. Поэтому пакетный перенос слота меняет шаблон и все его обычные появления, но не превращает их в ручные исключения.</p>
+    <table><tr><th>Состояние появления</th><th>Как создаётся</th><th>Что делает сохранение шаблона</th></tr>
+      <tr><td>Обычное плановое</td><td>Создано из <code>SeriesSlot</code>, ручной маски нет.</td><td>Безопасно обновляется по шаблону.</td></tr>
+      <tr><td>Индивидуальное</td><td>Строка изменена в списке занятий; связь с исходным <code>SeriesSlot</code> сохраняется.</td><td>Не заменяется и для него не создаётся дубликат.</td></tr>
+      <tr><td>Отменённое</td><td>Плановая строка удалена пользователем; в базе остаётся <code>is_cancelled=1</code>.</td><td>Безопасный режим оставляет дату пустой, полная перезапись восстанавливает.</td></tr>
+      <tr><td>Дополнительное</td><td>Добавлено сверх шаблона и не имеет <code>series_slot_id</code>/<code>occurrence_no</code>.</td><td>Учитывается в серии, сохраняется безопасным режимом, удаляется полной перезаписью.</td></tr>
+    </table>
+    <table><tr><th>Поле маски</th><th>Значение</th><th>Защищаемая часть занятия</th></tr><tr><td>TIME</td><td>1</td><td>Дата, время и пара</td></tr><tr><td>TEACHERS</td><td>2</td><td>Главный и дополнительные преподаватели</td></tr><tr><td>GROUPS</td><td>4</td><td>Составы/группы занятия</td></tr><tr><td>ROOM</td><td>8</td><td>Аудитория и roomId</td></tr><tr><td>DETAILS</td><td>16</td><td>Индивидуальные параметры и комментарии</td></tr><tr><td>CANCELLED</td><td>32</td><td>Отмена планового появления без физического удаления</td></tr></table>
+    <p>Если исключений нет, кнопка «Сохранить» работает сразу. Если есть индивидуальные, отменённые или дополнительные занятия, редактор показывает их количество и предлагает:</p><ul><li><strong>сохранить и оставить индивидуальные правки</strong> — обновить шаблон, добавить только действительно недостающие появления, не трогать исключения и отмены;</li><li><strong>перезаписать всё по шаблону</strong> — после второго явного подтверждения привести фактические занятия к точному шаблону, восстановить отменённые, удалить дополнительные и сбросить ручные признаки;</li><li><strong>отмена</strong> — ничего не записывать.</li></ul>
+    <p class="warning">Перенос регулярной карточки в шахматке является пакетным изменением <code>SeriesSlot</code>, а не индивидуальной правкой. Индивидуальное исключение создаётся только при изменении конкретной строки в списке занятий.</p>
   </section>
 
   <section id="sql" class="card"><h2>9. SQL-запросы для проверки в SSMS</h2>
@@ -242,16 +249,37 @@ FROM msu_sched.dbo.Schedule AS scheduleRow
 WHERE scheduleRow.series_id = @series_id
 ORDER BY scheduleRow.startDt;</pre>
 
-    <h3>Фактические часы и признаки ручного изменения</h3><pre>DECLARE @series_id int = 1159;
+    <h3>Фактические часы и состояния появлений</h3><pre>DECLARE @series_id int = 1159;
 
 SELECT scheduleRow.series_id,
-       COUNT(*) AS lesson_count,
-       CAST(SUM(DATEDIFF(minute, scheduleRow.startDt, scheduleRow.endDt)) / 45.0 AS decimal(10,2)) AS actual_hours,
+       SUM(CASE WHEN ISNULL(scheduleRow.is_cancelled, 0) = 0 THEN 1 ELSE 0 END) AS active_lesson_count,
+       CAST(SUM(CASE WHEN ISNULL(scheduleRow.is_cancelled, 0) = 0
+                     THEN DATEDIFF(minute, scheduleRow.startDt, scheduleRow.endDt)
+                     ELSE 0 END) / 45.0 AS decimal(10,2)) AS actual_hours,
        SUM(CASE WHEN ISNULL(scheduleRow.is_manual_override, 0) = 1 THEN 1 ELSE 0 END) AS manual_lesson_count,
+       SUM(CASE WHEN ISNULL(scheduleRow.is_cancelled, 0) = 1 THEN 1 ELSE 0 END) AS cancelled_lesson_count,
+       SUM(CASE WHEN scheduleRow.series_slot_id IS NULL THEN 1 ELSE 0 END) AS additional_lesson_count,
        MAX(scheduleRow.manual_override_at) AS last_manual_override_at
 FROM msu_sched.dbo.Schedule AS scheduleRow
 WHERE scheduleRow.series_id = @series_id
 GROUP BY scheduleRow.series_id;</pre>
+
+    <h3>Связь плановых появлений с положениями серии</h3><pre>DECLARE @series_id int = 1159;
+
+SELECT scheduleRow.id AS schedule_id,
+       scheduleRow.series_slot_id,
+       scheduleRow.occurrence_no,
+       slotRow.day_of_week,
+       slotRow.slot_index,
+       scheduleRow.startDt,
+       scheduleRow.is_manual_override,
+       scheduleRow.manual_override_mask,
+       scheduleRow.is_cancelled
+FROM msu_sched.dbo.Schedule AS scheduleRow
+LEFT JOIN msu_sched.dbo.SeriesSlot AS slotRow
+  ON slotRow.id = scheduleRow.series_slot_id
+WHERE scheduleRow.series_id = @series_id
+ORDER BY scheduleRow.series_slot_id, scheduleRow.occurrence_no, scheduleRow.id;</pre>
 
     <h3>Постраничная история выбранной серии</h3><pre>DECLARE @timetable_id int = 2204;
 DECLARE @series_id int = 1193;
@@ -295,14 +323,14 @@ ORDER BY event_row.occurred_at DESC, event_row.id DESC;</pre>
 
   <section id="diagram" class="card"><h2>10. Диаграмма таблиц и связей</h2>
     <div class="schema"><div class="node"><strong>Timetable</strong>id, факультет, период, row_version</div><div class="arrow">1 → N</div><div class="node"><strong>Series</strong>шаблон, предмет, главный преподаватель, row_version</div><div class="arrow">1 → N</div><div class="node"><strong>SeriesSlot</strong>день, пара, недели, аудитория</div></div>
-    <div class="schema"><div class="node"><strong>Series</strong></div><div class="arrow">1 → N</div><div class="node"><strong>Schedule</strong>конкретная дата/время, room, manual override, row_version</div><div class="arrow">N ↔ N</div><div class="node"><strong>x_Schedule_Prepod</strong></div><div class="arrow">N → 1</div><div class="node"><strong>Prepod</strong></div></div>
+    <div class="schema"><div class="node"><strong>SeriesSlot</strong>устойчивое положение шаблона</div><div class="arrow">1 → N</div><div class="node"><strong>Schedule</strong>series_slot_id, occurrence_no, is_cancelled, manual override, row_version</div><div class="arrow">N ↔ N</div><div class="node"><strong>x_Schedule_Prepod</strong></div><div class="arrow">N → 1</div><div class="node"><strong>Prepod</strong></div></div>
     <div class="schema"><div class="node"><strong>Comp_Term</strong>норматив нагрузки</div><div class="arrow">логическая ссылка</div><div class="node"><strong>x_Series_PlanLoad</strong>точная нагрузка и audience_id</div><div class="arrow">N → 1</div><div class="node"><strong>Series</strong></div></div>
     <div class="schema"><div class="node"><strong>Series</strong></div><div class="arrow">N ↔ N</div><div class="node"><strong>x_Series_Audience</strong></div><div class="arrow">N → 1</div><div class="node"><strong>Audience</strong></div><div class="arrow">1 → N</div><div class="node"><strong>AudienceMember / AudiencePart</strong></div></div>
     <div class="schema"><div class="node"><strong>Series</strong></div><div class="arrow">N ↔ N</div><div class="node"><strong>x_Prepod_Series</strong></div><div class="arrow">N → 1</div><div class="node"><strong>Prepod</strong></div></div>
     <div class="schema"><div class="node"><strong>Timetable / Series / Schedule</strong>предметные изменения</div><div class="arrow">→ append-only</div><div class="node"><strong>ScheduleAuditEvent</strong>автор, время, операция, причина, before_json, after_json</div></div>
   </section>
 
-  <section id="files" class="card"><h2>11. Маршруты и исходные файлы</h2><table><tr><th>Назначение</th><th>Маршрут или файл</th></tr><tr><td>Создание серии</td><td><code>/schedule/series/new</code></td></tr><tr><td>Редактирование серии</td><td><code>/schedule/series/[id]</code></td></tr><tr><td>Исходный экран плановых нагрузок</td><td><code>/schedule/timetable/[id]/flows</code></td></tr><tr><td>Клиентская логика, сетка и формулы</td><td><code>app/schedule/series/components/seriesEditor.tsx</code></td></tr><tr><td>Создание Series, SeriesSlot и Schedule</td><td><code>app/schedule/series/new/actions.ts</code></td></tr><tr><td>Безопасное редактирование серии</td><td><code>app/schedule/series/[id]/actions.ts</code></td></tr><tr><td>Расчёт дат семестра</td><td><code>sql/get_term_dates_from_graph.sql</code></td></tr><tr><td>Процедура создания шаблона</td><td><code>sql/create_SaveSeriesTemplate.sql</code></td></tr><tr><td>Связь с нагрузкой</td><td><code>sql/upsert_series_plan_load_link.sql</code></td></tr><tr><td>Модель слотов серии</td><td><code>sql/create_series_template_tables.sql</code></td></tr><tr><td>Флаги ручных изменений</td><td><code>sql/update_schedule_manual_overrides.sql</code></td></tr><tr><td>Роли и области доступа</td><td><code>sql/update_authorization_roles.sql</code>, <code>sql/check_authorization.sql</code></td></tr></table>
+  <section id="files" class="card"><h2>11. Маршруты и исходные файлы</h2><table><tr><th>Назначение</th><th>Маршрут или файл</th></tr><tr><td>Создание серии</td><td><code>/schedule/series/new</code></td></tr><tr><td>Редактирование серии</td><td><code>/schedule/series/[id]</code></td></tr><tr><td>Исходный экран плановых нагрузок</td><td><code>/schedule/timetable/[id]/flows</code></td></tr><tr><td>Клиентская логика, сетка и формулы</td><td><code>app/schedule/series/components/seriesEditor.tsx</code></td></tr><tr><td>Создание Series, SeriesSlot и Schedule</td><td><code>app/schedule/series/new/actions.ts</code></td></tr><tr><td>Безопасное редактирование серии</td><td><code>app/schedule/series/[id]/actions.ts</code></td></tr><tr><td>Расчёт дат семестра</td><td><code>sql/get_term_dates_from_graph.sql</code></td></tr><tr><td>Процедура создания шаблона</td><td><code>sql/create_SaveSeriesTemplate.sql</code></td></tr><tr><td>Связь с нагрузкой</td><td><code>sql/upsert_series_plan_load_link.sql</code></td></tr><tr><td>Модель слотов серии</td><td><code>sql/create_series_template_tables.sql</code></td></tr><tr><td>Флаги ручных изменений</td><td><code>sql/update_schedule_manual_overrides.sql</code></td></tr><tr><td>Идентичность, дополнительные и отменённые появления</td><td><code>sql/update_schedule_occurrence_identity.sql</code></td></tr><tr><td>Роли и области доступа</td><td><code>sql/update_authorization_roles.sql</code>, <code>sql/check_authorization.sql</code></td></tr></table>
     <p class="small">Документ описывает фактическую реализацию экрана на момент сборки. Миграция версий строк: <code>sql/update_schedule_rowversion.sql</code>. При изменении формул, таблиц или порядка транзакции справку следует обновлять вместе с кодом.</p>
   </section>
 </main></div></body></html>

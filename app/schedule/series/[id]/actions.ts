@@ -1531,7 +1531,8 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           ON slotRow.series_id = @series_id
          AND slotRow.day_of_week = incoming.planned_day_of_week
          AND slotRow.slot_index = incoming.planned_slot_index
-        WHERE incoming.occurrence_no IS NOT NULL;
+        WHERE incoming.series_slot_id IS NULL
+          AND incoming.occurrence_no IS NOT NULL;
 
         DECLARE @ExpectedVersions TABLE (
           schedule_id INT NOT NULL PRIMARY KEY,

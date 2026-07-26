@@ -10,6 +10,8 @@ export const MANUAL_OVERRIDE_MASK = {
 export const ALL_MANUAL_OVERRIDE_BITS = Object.values(MANUAL_OVERRIDE_MASK)
   .reduce((mask, bit) => mask | bit, 0)
 
+export const ALL_INDIVIDUAL_CHANGE_BITS = ALL_MANUAL_OVERRIDE_BITS & ~MANUAL_OVERRIDE_MASK.CANCELLED
+
 export type TemplateApplyMode = 'template-safe' | 'template-overwrite' | 'manual-list'
 
 export interface ManualOverrideLesson {
@@ -62,7 +64,9 @@ export function getManualOverrideMask(
   previous: ManualOverrideLesson | null | undefined,
   next: ManualOverrideLesson
 ): number {
-  if (!previous) return ALL_MANUAL_OVERRIDE_BITS
+  // An additional factual lesson is an individual occurrence, but it is not a
+  // cancelled planned occurrence. Cancellation is a separate state transition.
+  if (!previous) return ALL_INDIVIDUAL_CHANGE_BITS
 
   let mask = 0
   if (previous.date !== next.date || previous.startTime !== next.startTime || previous.endTime !== next.endTime) {
@@ -84,6 +88,9 @@ export function getManualOverrideMask(
     || Number(previous.lockMask ?? 0) !== Number(next.lockMask ?? 0)
   ) {
     mask |= MANUAL_OVERRIDE_MASK.DETAILS
+  }
+  if (Boolean(previous.isCancelled) !== Boolean(next.isCancelled)) {
+    mask |= MANUAL_OVERRIDE_MASK.CANCELLED
   }
 
   return mask

@@ -84,6 +84,7 @@ interface ScheduleFormData {
 
 interface SeriesLesson {
   id?: string // Добавляем ID для редактирования
+  seriesSlotId?: number | null
   day: number
   slot: number
   date: Date // Дата конкретного занятия
@@ -1579,6 +1580,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       const dates = calculateLessonDates(slot.day, formData.weeks, slotStartWeek, slotSkipWeeks, slotEndWeek)
       dates.forEach(({ date, weekNumber }) => {
         generatedSeries.push({
+          seriesSlotId: slot.id ?? null,
           day: slot.day,
           slot: slot.slot,
           date,
@@ -1594,9 +1596,16 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
     generatedSeries.sort((left, right) => left.date.getTime() - right.date.getTime())
 
+    const existingBySlotOccurrence = new Map<string, LessonRecord>()
     const existingByOccurrence = new Map<string, LessonRecord>()
     const existingByFact = new Map<string, LessonRecord>()
     for (const record of existingRecords) {
+      if (record.seriesSlotId != null && record.occurrenceNo != null) {
+        existingBySlotOccurrence.set(
+          `${record.seriesSlotId}|${record.occurrenceNo}`,
+          record
+        )
+      }
       if (
         record.plannedDayOfWeek != null
         && record.plannedSlotIndex != null
@@ -1613,9 +1622,14 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     const generatedRecords: LessonRecord[] = generatedSeries.map((lesson, index) => {
       const date = formatLocalDate(lesson.date)
       const occurrenceNo = lesson.weekNumbers[0] ?? null
+      const slotOccurrenceKey = lesson.seriesSlotId != null
+        ? `${lesson.seriesSlotId}|${occurrenceNo}`
+        : null
       const occurrenceKey = `${lesson.day}|${lesson.slot}|${occurrenceNo}`
       const factKey = `${date}|${lesson.startTime}|${lesson.endTime}`
-      const existingRecord = existingByOccurrence.get(occurrenceKey) ?? existingByFact.get(factKey)
+      const existingRecord = (
+        slotOccurrenceKey ? existingBySlotOccurrence.get(slotOccurrenceKey) : undefined
+      ) ?? existingByOccurrence.get(occurrenceKey) ?? existingByFact.get(factKey)
       const preserveManual = mode !== 'template-overwrite'
         && (Boolean(existingRecord?.isManualOverride) || Boolean(existingRecord?.isCancelled))
       const recordPrepods = preserveManual ? (existingRecord?.prepods ?? []) : formData.prepods
@@ -1640,9 +1654,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         lockMask: preserveManual ? (existingRecord?.lockMask ?? 0) : 0,
         isManualOverride: preserveManual,
         manualOverrideMask: preserveManual ? (existingRecord?.manualOverrideMask ?? 0) : 0,
-        manualOverrideAt: preserveManual ? (existingRecord?.manualOverrideAt ?? null) : null
-        ,
-        seriesSlotId: existingRecord?.seriesSlotId ?? null,
+        manualOverrideAt: preserveManual ? (existingRecord?.manualOverrideAt ?? null) : null,
+        seriesSlotId: lesson.seriesSlotId ?? existingRecord?.seriesSlotId ?? null,
         occurrenceNo,
         plannedDayOfWeek: lesson.day,
         plannedSlotIndex: lesson.slot,
@@ -1820,13 +1833,18 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   }
 
   const getManualOverrideStats = () => {
-    const cancelledCount = lessonRecords.filter((lesson) => lesson.isCancelled).length
-    const additionalCount = lessonRecords.filter((lesson) => (
+    const isAdditionalLesson = (lesson: LessonRecord) => (
       lesson.seriesSlotId == null
       && lesson.plannedDayOfWeek == null
       && lesson.occurrenceNo == null
+    )
+    const cancelledCount = lessonRecords.filter((lesson) => lesson.isCancelled).length
+    const additionalCount = lessonRecords.filter(isAdditionalLesson).length
+    const manualCount = lessonRecords.filter((lesson) => (
+      lesson.isManualOverride
+      && !lesson.isCancelled
+      && !isAdditionalLesson(lesson)
     )).length
-    const manualCount = lessonRecords.filter((lesson) => lesson.isManualOverride && !lesson.isCancelled).length
     return { manualCount, cancelledCount, additionalCount, totalCount: lessonRecords.length }
   }
 

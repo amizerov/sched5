@@ -5,6 +5,7 @@ import test from 'node:test'
 // @ts-ignore Node's type-stripping test runner requires explicit TypeScript extensions.
 import {
   ALL_MANUAL_OVERRIDE_BITS,
+  ALL_INDIVIDUAL_CHANGE_BITS,
   MANUAL_OVERRIDE_MASK,
   applyTemplateSavePolicy,
   getManualOverrideMask,
@@ -79,9 +80,10 @@ test('DETAILS bit covers subject, lesson type, comment and lock mask', () => {
   }
 })
 
-test('a new individual lesson receives the combined mask 31', () => {
-  assert.equal(getManualOverrideMask(null, factualLesson), ALL_MANUAL_OVERRIDE_BITS)
-  assert.equal(ALL_MANUAL_OVERRIDE_BITS, 31)
+test('a new individual lesson receives the editable-field mask 31 without cancellation', () => {
+  assert.equal(getManualOverrideMask(null, factualLesson), ALL_INDIVIDUAL_CHANGE_BITS)
+  assert.equal(ALL_INDIVIDUAL_CHANGE_BITS, 31)
+  assert.equal(ALL_MANUAL_OVERRIDE_BITS, 63)
 })
 
 test('changes in every protected field produce the combined mask 31', () => {
@@ -95,7 +97,14 @@ test('changes in every protected field produce the combined mask 31', () => {
       auditoriya: 'Ауд. М-1 (230 мест)',
       comment: 'Все поля изменены'
     })),
-    ALL_MANUAL_OVERRIDE_BITS
+    ALL_INDIVIDUAL_CHANGE_BITS
+  )
+})
+
+test('cancelling a planned occurrence sets only the cancellation bit', () => {
+  assert.equal(
+    getManualOverrideMask(factualLesson, changed({ isCancelled: true })),
+    MANUAL_OVERRIDE_MASK.CANCELLED
   )
 })
 
@@ -187,7 +196,7 @@ test('server synchronization excludes manual rows from safe MERGE updates', () =
 
   assert.match(
     source,
-    /AND NOT \(@template_safe = 1 AND ISNULL\(target\.is_manual_override, 0\) = 1\)/
+    /@template_safe = 1[\s\S]*?ISNULL\(target\.is_manual_override, 0\) = 1[\s\S]*?ISNULL\(target\.is_cancelled, 0\) = 1/
   )
 })
 
@@ -211,6 +220,29 @@ test('server synchronization never deletes a manual row in template-safe mode', 
 
   assert.match(
     source,
-    /@template_safe = 0\s+OR ISNULL\(s\.is_manual_override, 0\) = 0/
+    /@template_safe = 1[\s\S]*?ISNULL\(s\.is_manual_override, 0\) = 0[\s\S]*?ISNULL\(s\.is_cancelled, 0\) = 0/
+  )
+})
+
+test('template regeneration matches an individual occurrence by stable slot identity first', () => {
+  const source = readFileSync(
+    path.join(process.cwd(), 'app', 'schedule', 'series', 'components', 'seriesEditor.tsx'),
+    'utf8'
+  )
+
+  assert.match(source, /const existingBySlotOccurrence = new Map<string, LessonRecord>\(\)/)
+  assert.match(source, /existingBySlotOccurrence\.get\(slotOccurrenceKey\)/)
+  assert.match(source, /seriesSlotId: lesson\.seriesSlotId \?\? existingRecord\?\.seriesSlotId \?\? null/)
+})
+
+test('server keeps a supplied slot identity instead of remapping it by changed coordinates', () => {
+  const source = readFileSync(
+    path.join(process.cwd(), 'app', 'schedule', 'series', '[id]', 'actions.ts'),
+    'utf8'
+  )
+
+  assert.match(
+    source,
+    /WHERE incoming\.series_slot_id IS NULL\s+AND incoming\.occurrence_no IS NOT NULL/
   )
 })

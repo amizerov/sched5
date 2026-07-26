@@ -79,6 +79,31 @@ test('room id and room name changes are shown as an auditorium change', () => {
   )
 })
 
+test('cancelled and restored planned occurrences are explicit journal changes', () => {
+  const baseLesson = {
+    id: 10,
+    series_slot_id: 55,
+    occurrence_no: 3,
+    startDt: '2026-09-03T08:30:00',
+    endDt: '2026-09-03T10:00:00'
+  }
+  const cancelled = buildAuditPresentation(event(
+    'UPDATE',
+    { lessons: [{ ...baseLesson, is_cancelled: false }] },
+    { lessons: [{ ...baseLesson, is_cancelled: true }] }
+  ))
+  const restored = buildAuditPresentation(event(
+    'UPDATE',
+    { lessons: [{ ...baseLesson, is_cancelled: true }] },
+    { lessons: [{ ...baseLesson, is_cancelled: false }] }
+  ))
+
+  assert.equal(cancelled.lessons.length, 1)
+  assert.equal(cancelled.lessons[0].kind, 'cancelled')
+  assert.equal(restored.lessons.length, 1)
+  assert.equal(restored.lessons[0].kind, 'restored')
+})
+
 test('create produces an object card and created lessons, not scalar json rows', () => {
   const presentation = buildAuditPresentation(event(
     'CREATE',

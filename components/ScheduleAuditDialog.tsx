@@ -102,6 +102,8 @@ function formatJson(value: string | null): string {
 function lessonBadgeClass(kind: LessonChange['kind']): string {
   if (kind === 'added') return 'bg-[#eaf8ed] text-[#15803d]'
   if (kind === 'removed') return 'bg-[#feebeb] text-[#b91c1c]'
+  if (kind === 'cancelled') return 'bg-[#fff1f1] text-[#b91c1c]'
+  if (kind === 'restored') return 'bg-[#eaf8ed] text-[#15803d]'
   if (kind === 'room' || kind === 'moved' || kind === 'time') return 'bg-[#e7f1ff] text-[#126bb8]'
   return 'bg-[#fff5df] text-[#a15c00]'
 }

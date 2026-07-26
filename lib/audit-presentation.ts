@@ -25,6 +25,8 @@ export type SlotChange = {
 export type LessonChangeKind =
   | 'added'
   | 'removed'
+  | 'cancelled'
+  | 'restored'
   | 'moved'
   | 'room'
   | 'teacher'
@@ -77,7 +79,9 @@ const TECHNICAL_KEYS = new Set([
   'manual_override_mask',
   'manual_override_at',
   'lock_mask',
-  'is_manual_override'
+  'is_manual_override',
+  'series_slot_id',
+  'occurrence_no'
 ])
 
 const STRUCTURAL_KEYS = new Set([
@@ -441,6 +445,10 @@ function meaningfulLessonChanged(before: Snapshot, after: Snapshot): boolean {
   return !sameValue(meaningful(before), meaningful(after))
 }
 
+function snapshotFlag(value: unknown): boolean {
+  return value === true || value === 1 || value === '1'
+}
+
 function buildLessonChanges(before: Snapshot[], after: Snapshot[]): LessonChange[] {
   const left = lessonMap(before)
   const right = lessonMap(after)
@@ -458,6 +466,28 @@ function buildLessonChanges(before: Snapshot[], after: Snapshot[]): LessonChange
       continue
     }
     if (!previous || !next || !meaningfulLessonChanged(previous, next)) continue
+
+    const wasCancelled = snapshotFlag(previous.is_cancelled)
+    const isCancelled = snapshotFlag(next.is_cancelled)
+    if (!wasCancelled && isCancelled) {
+      result.push(createLessonChange(
+        next,
+        id,
+        'cancelled',
+        'Отменено',
+        `${lessonDate(previous)} · ${lessonPair(previous)}`,
+        'Плановое занятие оставлено пустым'
+      ))
+    } else if (wasCancelled && !isCancelled) {
+      result.push(createLessonChange(
+        next,
+        id,
+        'restored',
+        'Восстановлено',
+        'Плановое занятие было отменено',
+        `${lessonDate(next)} · ${lessonPair(next)}`
+      ))
+    }
 
     const dateOrPairChanged = displayDate(previous.startDt) !== displayDate(next.startDt)
       || String(previous.paraNum ?? '') !== String(next.paraNum ?? '')
@@ -480,6 +510,7 @@ function buildLessonChanges(before: Snapshot[], after: Snapshot[]): LessonChange
     const representedKeys = new Set([
       'id', 'schedule_id', 'startDt', 'endDt', 'paraNum', 'room_id', 'room_name',
       'prepod_id', 'prepod_name', 'teachers', 'comment', 'audiences', 'classType_id',
+      'is_cancelled',
       ...TECHNICAL_KEYS
     ])
     const otherChanged = Array.from(new Set([...Object.keys(previous), ...Object.keys(next)]))
