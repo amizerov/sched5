@@ -60,6 +60,39 @@ export interface AudienceCheckSummary {
   createdAt: string | null
 }
 
+export type AudienceEducationContextStatus = 'single' | 'mixed' | 'unknown'
+
+export interface AudienceEducationContextValue {
+  id: number
+  name: string
+}
+
+export interface AudienceEducationContextPlan {
+  sourceType: 'plan' | 'subplan' | 'group'
+  sourceId: number | null
+  audienceId: number
+  nfirm: number
+  planId: number
+  planName: string | null
+  subplanId: number | null
+  subplanName: string | null
+  formId: number | null
+  formName: string | null
+  levelId: number | null
+  levelName: string | null
+}
+
+export interface DerivedAudienceEducationContext {
+  educationFormId: number | null
+  educationLevelId: number | null
+  formStatus: AudienceEducationContextStatus
+  levelStatus: AudienceEducationContextStatus
+  forms: AudienceEducationContextValue[]
+  levels: AudienceEducationContextValue[]
+  plans: AudienceEducationContextPlan[]
+  warnings: string[]
+}
+
 export interface AudienceSummary {
   id: number
   name: string
@@ -117,6 +150,7 @@ export interface AudienceRegistryPage {
 export interface AudienceDetail extends AudienceSummary {
   members: AudienceMemberSummary[]
   parts: AudiencePartSummary[]
+  educationContext?: DerivedAudienceEducationContext | null
 }
 
 export interface AudienceOption extends AudienceSummary {

@@ -1,57 +1,42 @@
+USE [NewStud];
+GO
+
 /*
-  Проверка обязательного уровня образования и формы обучения состава.
+  Совместимый диагностический файл для старого имени.
 
-  Файл можно запускать непосредственно в SSMS. Перед запуском укажите
-  существующий идентификатор состава в @audience_id.
+  Текущая модель:
+  - msu_sched.dbo.Audience.education_form_id и education_level_id не вводятся вручную;
+  - эти колонки являются кэшем однозначно вычисленного учебного контекста;
+  - если состав смешанный или контекст неизвестен, соответствующий кэш должен быть NULL;
+  - подробности расчёта смотрите в sql/recalculate_audience_education_context.sql.
 
-  Запрос ничего не изменяет в базе.
+  Этот файл ничего не изменяет. Для полного пересчёта используйте:
+  sql/recalculate_audience_education_context.sql
 */
 
 DECLARE @audience_id INT = 146;
 
 SELECT
-    planLink.plan_id,
-    educPlan.[Name_Plan] AS plan_name,
-    educPlan.Fk_Form_Educ AS education_form_id,
-    levels.min_level_id,
-    levels.max_level_id
-FROM msu_sched.dbo.AudiencePlan AS planLink
-INNER JOIN NewStud.dbo.Educ_Plan AS educPlan
-    ON educPlan.NFirm = planLink.nfirm
-   AND educPlan.PrK_Plan = planLink.plan_id
-OUTER APPLY
-(
-    SELECT
-        MIN(mappedLevel.education_level_id) AS min_level_id,
-        MAX(mappedLevel.education_level_id) AS max_level_id
-    FROM
-    (
-        SELECT
-            CASE
-                WHEN educPlan.FK_Type IN (1, 3) AND specialty.FK_Type_Spec = 1 THEN 1
-                WHEN educPlan.FK_Type IN (1, 3) AND specialty.FK_Type_Spec = 2 THEN 2
-                WHEN educPlan.FK_Type = 2 AND specialty.FK_Type_Spec = 2 THEN 3
-                ELSE NULL
-            END AS education_level_id
-        FROM NewStud.dbo.Sub_Plan AS mainSubplan
-        INNER JOIN NewStud.dbo.Sub_Plan_Spec AS subplanSpecialty
-            ON subplanSpecialty.NFirm = mainSubplan.NFirm
-           AND subplanSpecialty.FK_Sub_Plan = mainSubplan.PrK_Sub_Plan
-        INNER JOIN NewStud.dbo.Spec AS specialty
-            ON specialty.PrK_Spec = subplanSpecialty.FK_Spec
-        WHERE mainSubplan.NFirm = educPlan.NFirm
-          AND mainSubplan.FK_Plan = educPlan.PrK_Plan
-          AND mainSubplan.Sub_Plan_Num = 0
-    ) AS mappedLevel
-) AS levels
-WHERE planLink.audience_id = @audience_id;
+    audience.id,
+    audience.[Name],
+    audience.education_level_id,
+    level_ref.[name] AS education_level_name,
+    audience.education_form_id,
+    form_ref.[name] AS education_form_name,
+    CASE
+        WHEN audience.education_level_id IS NULL THEN N'level cache is NULL: mixed or unknown'
+        ELSE N'level cache is set'
+    END AS level_cache_status,
+    CASE
+        WHEN audience.education_form_id IS NULL THEN N'form cache is NULL: mixed or unknown'
+        ELSE N'form cache is set'
+    END AS form_cache_status
+FROM msu_sched.dbo.Audience AS audience
+LEFT JOIN msu_sched.dbo.Educ_Level AS level_ref
+    ON level_ref.id = audience.education_level_id
+LEFT JOIN msu_sched.dbo.Educ_Form AS form_ref
+    ON form_ref.id = audience.education_form_id
+WHERE audience.id = @audience_id;
 
 SELECT
-    child.id,
-    child.[Name] AS child_name,
-    child.education_level_id,
-    child.education_form_id
-FROM msu_sched.dbo.AudiencePart AS part
-INNER JOIN msu_sched.dbo.Audience AS child
-    ON child.id = part.child_audience_id
-WHERE part.parent_audience_id = @audience_id;
+    N'Для полной диагностики источников и безопасного пересчёта откройте sql/recalculate_audience_education_context.sql' AS next_step;

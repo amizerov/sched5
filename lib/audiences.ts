@@ -4,6 +4,7 @@ import { readFileSync } from 'fs'
 import path from 'path'
 import { getDbPool, sql } from './db'
 import { getGroupsBySubject, getStudentGroupsForSubplan } from './groups'
+import { buildDerivedAudienceEducationContext, type AudienceEducationContextRow } from './audience-education-context'
 import type {
   AudienceCheckSummary,
   AudienceGroupSeed,
@@ -28,6 +29,7 @@ import type {
   CreateAudienceFromSourceGroupsInput,
   CreateAudienceManualInput,
   CreateSmallAudienceFromStudentsInput,
+  DerivedAudienceEducationContext,
   SourceGroupSummary,
   SourceStudentSummary
 } from './audienceTypes'
@@ -40,7 +42,6 @@ const AUDIENCE_SCOPE_TYPES: AudienceScopeType[] = ['faculty', 'plan', 'subject',
 
 let fetchIndividualStudentsForAudienceSql: string | null = null
 let fetchSeriesAudienceSelectionsSql: string | null = null
-let validateAudienceEducationContextSql: string | null = null
 
 function getFetchIndividualStudentsForAudienceSql(): string {
   if (!fetchIndividualStudentsForAudienceSql) {
@@ -60,20 +61,6 @@ function getFetchSeriesAudienceSelectionsSql(): string {
     )
   }
   return fetchSeriesAudienceSelectionsSql
-}
-
-function getValidateAudienceEducationContextSql(): string {
-  if (!validateAudienceEducationContextSql) {
-    const sqlFile = readFileSync(
-      path.join(process.cwd(), 'sql', 'validate_audience_education_context.sql'),
-      'utf8'
-    )
-    validateAudienceEducationContextSql = sqlFile.replace(
-      'DECLARE @audience_id INT = 146;',
-      'DECLARE @audience_id INT = @p_audience_id;'
-    )
-  }
-  return validateAudienceEducationContextSql
 }
 
 type Pool = Awaited<ReturnType<typeof getDbPool>>
@@ -691,11 +678,14 @@ async function getAudienceByIdFromExecutor(executor: DbExecutor, audienceId: num
     createdAt: toIsoDateTime(row.created_at)
   }))
 
+  const educationContext = await deriveAudienceEducationContextFromExecutor(executor, audienceId)
+
   return {
     ...summary,
     manualMemberCount: members.filter((member) => member.isManual).length,
     members,
-    parts
+    parts,
+    educationContext
   }
 }
 
@@ -1722,47 +1712,225 @@ async function replaceNormalizedAudienceRelations(
   `)
 }
 
-async function validateAudienceEducationContext(
+const deriveAudienceEducationContextSql = `
+WITH AudienceTree AS
+(
+  SELECT
+    audience.id AS audience_id,
+    CAST(N',' + CAST(audience.id AS nvarchar(20)) + N',' AS nvarchar(max)) AS visited_path
+  FROM ${MSU_SCHED}.Audience AS audience
+  WHERE audience.id = @audience_id
+
+  UNION ALL
+
+  SELECT
+    part.child_audience_id AS audience_id,
+    CAST(tree.visited_path + CAST(part.child_audience_id AS nvarchar(20)) + N',' AS nvarchar(max)) AS visited_path
+  FROM AudienceTree AS tree
+  INNER JOIN ${MSU_SCHED}.AudiencePart AS part
+    ON part.parent_audience_id = tree.audience_id
+  WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS nvarchar(20)) + N',', tree.visited_path) = 0
+),
+PlanLinks AS
+(
+  SELECT
+    N'plan' AS source_type,
+    link.id AS source_id,
+    tree.audience_id,
+    link.nfirm,
+    educ_plan.PrK_Plan AS plan_id,
+    educ_plan.Name_Plan AS plan_name,
+    main_subplan.PrK_Sub_Plan AS subplan_id,
+    main_subplan.Sub_Plan_Name AS subplan_name,
+    educ_plan.Fk_Form_Educ AS form_source_id
+  FROM AudienceTree AS tree
+  INNER JOIN ${MSU_SCHED}.AudiencePlan AS link
+    ON link.audience_id = tree.audience_id
+  INNER JOIN dbo.Educ_Plan AS educ_plan
+    ON educ_plan.Nfirm = link.nfirm
+   AND educ_plan.PrK_Plan = link.plan_id
+  LEFT JOIN dbo.Sub_Plan AS main_subplan
+    ON main_subplan.NFirm = educ_plan.Nfirm
+   AND main_subplan.FK_Plan = educ_plan.PrK_Plan
+   AND main_subplan.Sub_Plan_Num = 0
+),
+SubplanLinks AS
+(
+  SELECT
+    N'subplan' AS source_type,
+    link.id AS source_id,
+    tree.audience_id,
+    link.nfirm,
+    educ_plan.PrK_Plan AS plan_id,
+    educ_plan.Name_Plan AS plan_name,
+    subplan.PrK_Sub_Plan AS subplan_id,
+    subplan.Sub_Plan_Name AS subplan_name,
+    educ_plan.Fk_Form_Educ AS form_source_id
+  FROM AudienceTree AS tree
+  INNER JOIN ${MSU_SCHED}.AudienceSubplan AS link
+    ON link.audience_id = tree.audience_id
+  INNER JOIN dbo.Sub_Plan AS subplan
+    ON subplan.NFirm = link.nfirm
+   AND subplan.PrK_Sub_Plan = link.subplan_id
+  INNER JOIN dbo.Educ_Plan AS educ_plan
+    ON educ_plan.Nfirm = subplan.NFirm
+   AND educ_plan.PrK_Plan = subplan.FK_Plan
+),
+GroupLinks AS
+(
+  SELECT
+    N'group' AS source_type,
+    link.id AS source_id,
+    tree.audience_id,
+    link.nfirm,
+    educ_plan.PrK_Plan AS plan_id,
+    educ_plan.Name_Plan AS plan_name,
+    COALESCE(group_subplan.PrK_Sub_Plan, main_subplan.PrK_Sub_Plan) AS subplan_id,
+    COALESCE(group_subplan.Sub_Plan_Name, main_subplan.Sub_Plan_Name) AS subplan_name,
+    educ_plan.Fk_Form_Educ AS form_source_id
+  FROM AudienceTree AS tree
+  INNER JOIN ${MSU_SCHED}.AudienceGroup AS link
+    ON link.audience_id = tree.audience_id
+  INNER JOIN dbo.Group_Stud AS student_group
+    ON student_group.Nfirm = link.nfirm
+   AND student_group.PrK_Group_Stud = link.group_id
+  INNER JOIN dbo.Plan_Year_Enter AS plan_year
+    ON plan_year.Nfirm = student_group.Nfirm
+   AND plan_year.PrK_Plan_Year = student_group.FK_Plan_Year
+  INNER JOIN dbo.Educ_Plan AS educ_plan
+    ON educ_plan.Nfirm = plan_year.Nfirm
+   AND educ_plan.PrK_Plan = plan_year.FK_Plan
+  LEFT JOIN dbo.Sub_Plan AS group_subplan
+    ON group_subplan.NFirm = student_group.Nfirm
+   AND group_subplan.PrK_Sub_Plan = student_group.FK_Sub_Plan
+  LEFT JOIN dbo.Sub_Plan AS main_subplan
+    ON main_subplan.NFirm = educ_plan.Nfirm
+   AND main_subplan.FK_Plan = educ_plan.PrK_Plan
+   AND main_subplan.Sub_Plan_Num = 0
+),
+RawContext AS
+(
+  SELECT * FROM PlanLinks
+  UNION ALL
+  SELECT * FROM SubplanLinks
+  UNION ALL
+  SELECT * FROM GroupLinks
+)
+SELECT DISTINCT
+  raw_context.source_type,
+  raw_context.source_id,
+  raw_context.audience_id,
+  raw_context.nfirm,
+  raw_context.plan_id,
+  raw_context.plan_name,
+  raw_context.subplan_id,
+  raw_context.subplan_name,
+  form_dictionary.id AS education_form_id,
+  COALESCE(form_dictionary.[name], form_source.Name_Form_Educ) AS education_form_name,
+  COALESCE(level_by_code.id, level_by_id.id) AS education_level_id,
+  COALESCE(level_by_code.[name], level_by_id.[name], type_spec.name_type_spec) AS education_level_name
+FROM RawContext AS raw_context
+LEFT JOIN dbo.Form_Education AS form_source
+  ON form_source.PrK_Form_Educ = raw_context.form_source_id
+LEFT JOIN ${MSU_SCHED}.Educ_Form AS form_dictionary
+  ON form_dictionary.id = raw_context.form_source_id
+LEFT JOIN dbo.Sub_Plan_Spec AS subplan_spec
+  ON subplan_spec.NFirm = raw_context.nfirm
+ AND subplan_spec.FK_Sub_Plan = raw_context.subplan_id
+LEFT JOIN dbo.Spec AS specialty
+  ON specialty.PrK_Spec = subplan_spec.FK_Spec
+LEFT JOIN dbo.Type_Spec AS type_spec
+  ON type_spec.Prk_type_spec = specialty.FK_type_spec
+LEFT JOIN ${MSU_SCHED}.Educ_Level AS level_by_code
+  ON level_by_code.code_1c = type_spec.Prk_type_spec
+LEFT JOIN ${MSU_SCHED}.Educ_Level AS level_by_id
+  ON level_by_id.id = type_spec.Prk_type_spec
+ AND NOT EXISTS
+ (
+   SELECT 1
+   FROM ${MSU_SCHED}.Educ_Level AS coded_level
+   WHERE coded_level.code_1c IS NOT NULL
+ )
+ORDER BY raw_context.plan_name, raw_context.subplan_name
+OPTION (MAXRECURSION 50);
+`
+
+async function deriveAudienceEducationContextFromExecutor(
   executor: DbExecutor,
-  audienceId: number,
-  educationLevelId: number,
-  educationFormId: number
-): Promise<void> {
+  audienceId: number
+): Promise<DerivedAudienceEducationContext> {
   const result = await requestOf(executor)
-    .input('p_audience_id', sql.Int, audienceId)
-    .query(getValidateAudienceEducationContextSql())
+    .input('audience_id', sql.Int, audienceId)
+    .query(deriveAudienceEducationContextSql)
 
-  const recordsets = result.recordsets as sql.IRecordSet<any>[] | undefined
-  const planRows = recordsets?.[0] ?? []
-  for (const row of planRows as any[]) {
-    const formId = normalizeOptionalId(row.education_form_id)
-    const minLevelId = normalizeOptionalId(row.min_level_id)
-    const maxLevelId = normalizeOptionalId(row.max_level_id)
-    const planLabel = String(row.plan_name ?? `ID ${row.plan_id}`).trim()
+  return buildDerivedAudienceEducationContext((result.recordset ?? []) as AudienceEducationContextRow[])
+}
 
-    if (formId && formId !== educationFormId) {
-      throw new Error(`Учебный план «${planLabel}» имеет другую форму обучения. Один состав не может смешивать формы обучения.`)
-    }
-    if (minLevelId && maxLevelId && minLevelId !== maxLevelId) {
-      throw new Error(`Для учебного плана «${planLabel}» нельзя однозначно определить один уровень образования.`)
-    }
-    if (minLevelId && minLevelId !== educationLevelId) {
-      throw new Error(`Учебный план «${planLabel}» имеет другой уровень образования. Один состав не может смешивать уровни образования.`)
-    }
+export async function deriveAudienceEducationContext(audienceId: number): Promise<DerivedAudienceEducationContext> {
+  const normalizedId = Number(audienceId)
+  if (!Number.isFinite(normalizedId) || normalizedId <= 0) {
+    return buildDerivedAudienceEducationContext([])
   }
 
-  const childRows = recordsets?.[1] ?? []
-  for (const row of childRows as any[]) {
-    const childLevelId = normalizeOptionalId(row.education_level_id)
-    const childFormId = normalizeOptionalId(row.education_form_id)
-    const childLabel = String(row.child_name ?? `ID ${row.id}`).trim()
+  const pool = await getDbPool()
+  return deriveAudienceEducationContextFromExecutor(pool, Math.trunc(normalizedId))
+}
 
-    if (childLevelId && childLevelId !== educationLevelId) {
-      throw new Error(`Дочерний состав «${childLabel}» имеет другой уровень образования.`)
-    }
-    if (childFormId && childFormId !== educationFormId) {
-      throw new Error(`Дочерний состав «${childLabel}» имеет другую форму обучения.`)
-    }
+async function syncAudienceEducationContext(
+  executor: DbExecutor,
+  audienceId: number
+): Promise<DerivedAudienceEducationContext> {
+  const context = await deriveAudienceEducationContextFromExecutor(executor, audienceId)
+  await requestOf(executor)
+    .input('audience_id', sql.Int, audienceId)
+    .input('education_form_id', sql.Int, context.educationFormId)
+    .input('education_level_id', sql.Int, context.educationLevelId)
+    .query(`
+      UPDATE ${MSU_SCHED}.Audience
+      SET education_form_id = @education_form_id,
+          education_level_id = @education_level_id,
+          updated_at = SYSUTCDATETIME()
+      WHERE id = @audience_id
+        AND (
+          ISNULL(education_form_id, -1) <> ISNULL(@education_form_id, -1)
+          OR ISNULL(education_level_id, -1) <> ISNULL(@education_level_id, -1)
+        )
+    `)
+  return context
+}
+
+async function syncAudienceAndParentEducationContexts(executor: DbExecutor, audienceId: number): Promise<void> {
+  await syncAudienceEducationContext(executor, audienceId)
+
+  const parentsResult = await requestOf(executor)
+    .input('audience_id', sql.Int, audienceId)
+    .query(`
+      WITH ParentTree AS
+      (
+        SELECT
+          part.parent_audience_id AS audience_id,
+          CAST(N',' + CAST(part.parent_audience_id AS nvarchar(20)) + N',' AS nvarchar(max)) AS visited_path
+        FROM ${MSU_SCHED}.AudiencePart AS part
+        WHERE part.child_audience_id = @audience_id
+
+        UNION ALL
+
+        SELECT
+          part.parent_audience_id AS audience_id,
+          CAST(tree.visited_path + CAST(part.parent_audience_id AS nvarchar(20)) + N',' AS nvarchar(max)) AS visited_path
+        FROM ParentTree AS tree
+        INNER JOIN ${MSU_SCHED}.AudiencePart AS part
+          ON part.child_audience_id = tree.audience_id
+        WHERE CHARINDEX(N',' + CAST(part.parent_audience_id AS nvarchar(20)) + N',', tree.visited_path) = 0
+      )
+      SELECT DISTINCT audience_id
+      FROM ParentTree
+      OPTION (MAXRECURSION 50);
+    `)
+
+  for (const parent of parentsResult.recordset ?? []) {
+    const parentId = normalizeOptionalId(parent.audience_id)
+    if (parentId) await syncAudienceEducationContext(executor, parentId)
   }
 }
 
@@ -1802,8 +1970,6 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
   const numTerm = normalizeOptionalId(input.numTerm)
   const yearEnter = normalizeOptionalId(input.yearEnter)
   const parentAudienceId = normalizeOptionalId(input.parentAudienceId)
-  const educationLevelId = normalizeOptionalId(input.educationLevelId)
-  const educationFormId = normalizeOptionalId(input.educationFormId)
 
   if (type === 'group' && normalizedBaseGroupId == null) {
     throw new Error('Для академической группы нужно выбрать базовую группу')
@@ -1873,8 +2039,8 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
         .input('audience_type', sql.NVarChar(20), type)
         .input('faculty_id', sql.Int, normalizedFacultyId)
         .input('course_no', sql.Int, Number.isFinite(Number(input.courseNo)) ? Number(input.courseNo) : null)
-        .input('education_form_id', sql.Int, educationFormId)
-        .input('education_level_id', sql.Int, educationLevelId)
+        .input('education_form_id', sql.Int, null)
+        .input('education_level_id', sql.Int, null)
         .input('expected_count', sql.Int, expectedCount)
         .input('scope_type', sql.NVarChar(30), scopeType)
         .input('timetable_id', sql.Int, timetableId)
@@ -1913,8 +2079,8 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
         .input('audience_type', sql.NVarChar(20), type)
         .input('faculty_id', sql.Int, normalizedFacultyId)
         .input('course_no', sql.Int, Number.isFinite(Number(input.courseNo)) ? Number(input.courseNo) : null)
-        .input('education_form_id', sql.Int, educationFormId)
-        .input('education_level_id', sql.Int, educationLevelId)
+        .input('education_form_id', sql.Int, null)
+        .input('education_level_id', sql.Int, null)
         .input('expected_count', sql.Int, expectedCount)
         .input('scope_type', sql.NVarChar(30), scopeType)
         .input('timetable_id', sql.Int, timetableId)
@@ -1971,14 +2137,7 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
     await replaceAudienceParts(transaction, persistedId, partAudienceIds)
     await replaceAudienceSources(transaction, persistedId, input, sourceSystem, externalId)
     await replaceNormalizedAudienceRelations(transaction, persistedId, input)
-    if (educationLevelId && educationFormId) {
-      await validateAudienceEducationContext(
-        transaction,
-        persistedId,
-        educationLevelId,
-        educationFormId
-      )
-    }
+    await syncAudienceAndParentEducationContexts(transaction, persistedId)
 
     await transaction.commit()
 

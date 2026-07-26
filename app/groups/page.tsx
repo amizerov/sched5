@@ -545,8 +545,6 @@ export default function GroupsPage() {
           timetableId: typeof timetableId === 'number' ? timetableId : null,
           scopeType: typeof timetableId === 'number' ? 'timetable' : null,
           courseNo: course,
-          educationFormId: contextPlan?.formId ?? positiveNumber(formEducId),
-          educationLevelId: contextPlan?.educLevelId ?? positiveNumber(educLevelId),
           educPlanId: planId,
           subPlanId,
           numTerm,

@@ -1,10 +1,6 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import {
-  fetchEducPlanDictionaries,
-  type EducPlanDictionaryOption
-} from '@/app/educplans/actions'
 import AppShell from '@/components/AppShell'
 import Alert from '@/components/Alert'
 import { ErrorCloud } from '@/components/InfoCloud'
@@ -46,8 +42,6 @@ type EditorState = {
   type: AudienceType
   comment: string
   expectedCount: string
-  educationLevelId: string
-  educationFormId: string
   isActive: boolean
   baseGroup: SourceGroupSummary | null
   members: SourceStudentSummary[]
@@ -95,8 +89,6 @@ const emptyEditor: EditorState = {
   type: 'group',
   comment: '',
   expectedCount: '',
-  educationLevelId: '',
-  educationFormId: '',
   isActive: true,
   baseGroup: null,
   members: [],
@@ -154,9 +146,16 @@ function pluralCount(value: number, one: string, few: string, many: string): str
   return many
 }
 
-function positiveIdString(value: unknown): string {
-  const id = Number(value)
-  return Number.isFinite(id) && id > 0 ? String(id) : ''
+function educationContextText(
+  context: AudienceDetail['educationContext'] | null | undefined,
+  kind: 'form' | 'level'
+): string {
+  if (!context) return 'Будет рассчитано после сохранения'
+  const status = kind === 'form' ? context.formStatus : context.levelStatus
+  const values = kind === 'form' ? context.forms : context.levels
+  if (status === 'single') return values[0]?.name ?? 'Определено'
+  if (status === 'mixed') return `Смешано: ${values.map((value) => value.name).join(', ')}`
+  return 'Не удалось определить по учебным планам'
 }
 
 function mapDetailToEditor(detail: AudienceDetail): EditorState {
@@ -180,8 +179,6 @@ function mapDetailToEditor(detail: AudienceDetail): EditorState {
     type: detail.type,
     comment: detail.comment ?? '',
     expectedCount: detail.expectedCount == null ? '' : String(detail.expectedCount),
-    educationLevelId: positiveIdString(detail.educationLevelId),
-    educationFormId: positiveIdString(detail.educationFormId),
     isActive: detail.isActive,
     baseGroup,
     members: uniqueMembers(detail.members.map((member) => ({
@@ -210,8 +207,6 @@ type AudienceManagerProps = {
     timetableId?: number | null
     scopeType?: 'faculty' | 'plan' | 'subject' | 'timetable' | 'series' | null
     courseNo?: number | null
-    educationFormId?: number | null
-    educationLevelId?: number | null
     educPlanId?: number | null
     subPlanId?: number | null
     subjectId?: number | null
@@ -294,8 +289,6 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   const [participantsLoading, setParticipantsLoading] = useState(false)
   const [participantsNameSort, setParticipantsNameSort] = useState<'asc' | 'desc'>('asc')
   const [participantsSelectionSort, setParticipantsSelectionSort] = useState<'none' | 'selected-first' | 'unselected-first'>('none')
-  const [educationLevels, setEducationLevels] = useState<EducPlanDictionaryOption[]>([])
-  const [educationForms, setEducationForms] = useState<EducPlanDictionaryOption[]>([])
   const participantsSelectAllRef = useRef<HTMLInputElement | null>(null)
   const [selectedContextGroupIds, setSelectedContextGroupIds] = useState<Set<number>>(new Set())
   const [contextGroupMemberIds, setContextGroupMemberIds] = useState<Record<number, number[]>>({})
@@ -535,35 +528,15 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         ...current,
         type: current.name || current.baseGroup || current.members.length || current.partIds.length
           ? current.type
-          : createContext?.flowGroups?.length ? 'virtual' : 'group',
-        educationLevelId: current.educationLevelId || positiveIdString(createContext?.educationLevelId),
-        educationFormId: current.educationFormId || positiveIdString(createContext?.educationFormId)
+          : createContext?.flowGroups?.length ? 'virtual' : 'group'
       }))
     }
   }, [
-    createContext?.educationFormId,
-    createContext?.educationLevelId,
     createContext?.facultyId,
     createContext?.flowGroups?.length,
     initialAudienceId,
     isModal
   ])
-
-  useEffect(() => {
-    let cancelled = false
-    fetchEducPlanDictionaries()
-      .then((result) => {
-        if (cancelled) return
-        setEducationLevels(result.educLevels)
-        setEducationForms(result.educForms)
-      })
-      .catch(() => {
-        if (cancelled) return
-        setEducationLevels([])
-        setEducationForms([])
-      })
-    return () => { cancelled = true }
-  }, [])
 
   const loadItems = async () => {
     if (!facultyId) return
@@ -835,11 +808,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
 
   const startNew = () => {
     setSelectedId(null)
-    setEditor({
-      ...emptyEditor,
-      educationLevelId: positiveIdString(createContext?.educationLevelId),
-      educationFormId: positiveIdString(createContext?.educationFormId)
-    })
+    setEditor(emptyEditor)
     setMessage('')
     setError('')
     setStudentQuery('')
@@ -1046,17 +1015,6 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       return
     }
 
-    const educationLevelId = Number(editor.educationLevelId)
-    const educationFormId = Number(editor.educationFormId)
-    if (!Number.isFinite(educationLevelId) || educationLevelId <= 0) {
-      setError('Укажите уровень образования состава')
-      return
-    }
-    if (!Number.isFinite(educationFormId) || educationFormId <= 0) {
-      setError('Укажите форму обучения состава')
-      return
-    }
-
     setSaving(true)
     setError('')
     setMessage('')
@@ -1075,8 +1033,6 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         type: editor.type,
         facultyId,
         courseNo: loadedDetail?.courseNo ?? createContext?.courseNo ?? null,
-        educationFormId,
-        educationLevelId,
         timetableId: loadedDetail?.timetableId ?? createContext?.timetableId ?? null,
         scopeType: loadedDetail?.scopeType ?? createContext?.scopeType ?? (createContext?.timetableId ? 'timetable' : null),
         educPlanId: loadedDetail?.educPlanId ?? createContext?.educPlanId ?? null,
@@ -1276,33 +1232,36 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                   {editableTypeOptions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
                 </select>
               </label>
-              <div className="grid gap-4 md:col-span-2 md:grid-cols-2">
-                <label className="block text-sm font-medium text-[#334155]">
-                  Уровень образования <span className="text-red-600" aria-hidden="true">*</span>
-                  <select
-                    required
-                    aria-required="true"
-                    value={editor.educationLevelId}
-                    onChange={(event) => setEditor((current) => ({ ...current, educationLevelId: event.target.value }))}
-                    className="mt-1 w-full cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-sm font-normal"
-                  >
-                    <option value="">Выберите уровень</option>
-                    {educationLevels.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-                  </select>
-                </label>
-                <label className="block text-sm font-medium text-[#334155]">
-                  Форма обучения <span className="text-red-600" aria-hidden="true">*</span>
-                  <select
-                    required
-                    aria-required="true"
-                    value={editor.educationFormId}
-                    onChange={(event) => setEditor((current) => ({ ...current, educationFormId: event.target.value }))}
-                    className="mt-1 w-full cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-sm font-normal"
-                  >
-                    <option value="">Выберите форму</option>
-                    {educationForms.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-                  </select>
-                </label>
+                            <div className="rounded-lg border border-[#dbe7f3] bg-[#f8fbff] p-3 text-sm text-[#334155] md:col-span-2">
+                <div className="grid gap-3 md:grid-cols-2">
+                  <div>
+                    <div className="text-xs font-semibold uppercase tracking-wide text-[#6b7d95]">Уровень образования</div>
+                    <div className="mt-1 font-semibold text-[#0b2d55]">{educationContextText(loadedDetail?.educationContext, 'level')}</div>
+                  </div>
+                  <div>
+                    <div className="text-xs font-semibold uppercase tracking-wide text-[#6b7d95]">Форма обучения</div>
+                    <div className="mt-1 font-semibold text-[#0b2d55]">{educationContextText(loadedDetail?.educationContext, 'form')}</div>
+                  </div>
+                </div>
+                {loadedDetail?.educationContext?.warnings?.length ? (
+                  <ul className="mt-3 space-y-1 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    {loadedDetail.educationContext.warnings.map((warning, index) => <li key={`${warning}-${index}`}>{warning}</li>)}
+                  </ul>
+                ) : null}
+                {loadedDetail?.educationContext?.plans?.length ? (
+                  <details className="mt-3 text-xs text-[#52657d]">
+                    <summary className="cursor-pointer font-semibold text-[#2f6f9f]">Показать учебные планы, из которых рассчитан контекст</summary>
+                    <div className="mt-2 grid gap-2">
+                      {loadedDetail.educationContext.plans.map((plan, index) => (
+                        <div key={`${plan.sourceType}-${plan.sourceId ?? index}-${plan.planId}-${plan.subplanId ?? 0}`} className="rounded-md border border-[#dbe7f3] bg-white px-3 py-2">
+                          <div className="font-semibold text-[#0b2d55]">{plan.planName ?? `План ID ${plan.planId}`}</div>
+                          <div>{plan.subplanName ?? (plan.subplanId ? `Подплан ID ${plan.subplanId}` : 'Основной подплан')}</div>
+                          <div>Форма: {plan.formName ?? 'не определена'} · Уровень: {plan.levelName ?? 'не определён'}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                ) : null}
               </div>
               <label className={`text-sm font-medium text-[#334155] md:col-span-2 ${isModal ? 'flex min-h-0 flex-1 flex-col' : 'block'}`}>
                 Описание
@@ -1413,7 +1372,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                                   aria-label="Сортировать по выбору"
                                   className="cursor-pointer text-sm font-semibold text-[#64748b] hover:text-[#2f6f9f]"
                                 >
-                                  {participantsSelectionSort === 'none' ? '↕' : participantsSelectionSort === 'selected-first' ? '↓' : '↑'}
+                                  {participantsSelectionSort === 'none' ? 'в†•' : participantsSelectionSort === 'selected-first' ? 'в†“' : 'в†‘'}
                                 </button>
                               </div>
                             </th>
@@ -1644,3 +1603,6 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   if (isModal) return <div className="h-full min-h-0 [&_[data-audience-registry-header]]:hidden [&_[data-audience-active-field]]:hidden [&_[data-audience-editor-title]]:hidden [&_[data-audience-expected-field]]:hidden [&_[data-audience-name-field]]:hidden">{content}</div>
   return <AppShell mainClassName="px-4 py-8">{content}</AppShell>
 }
+
+
+
