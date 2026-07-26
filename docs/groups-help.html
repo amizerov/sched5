@@ -143,6 +143,7 @@ INNER JOIN NewStud.dbo.Sub_Plan AS sp
   ON sp.NFirm = asp.nfirm
  AND sp.PrK_Sub_Plan = asp.subplan_id
 WHERE asp.audience_id = @audience_id;</pre>
+      <p>Полная серверная проверка совместимости уровня и формы связанных планов и дочерних составов вынесена в <code>sql/validate_audience_education_context.sql</code>. В начале файла объявлен <code>@audience_id</code>; файл выполняет только чтение и готов для самостоятельного запуска в SSMS.</p>
       <p>Для ранее созданных записей с пустой классификацией используется файл <code>sql/update_audience_education_context.sql</code>. В нём <code>@apply_changes = 0</code> оставляет только диагностику, а <code>1</code> заполняет значения исключительно для однозначно классифицированных составов.</p>
       <p>Фильтрация реестра использует точное условие:</p>
       <pre>USE [msu_sched];

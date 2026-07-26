@@ -40,6 +40,7 @@ const AUDIENCE_SCOPE_TYPES: AudienceScopeType[] = ['faculty', 'plan', 'subject',
 
 let fetchIndividualStudentsForAudienceSql: string | null = null
 let fetchSeriesAudienceSelectionsSql: string | null = null
+let validateAudienceEducationContextSql: string | null = null
 
 function getFetchIndividualStudentsForAudienceSql(): string {
   if (!fetchIndividualStudentsForAudienceSql) {
@@ -59,6 +60,20 @@ function getFetchSeriesAudienceSelectionsSql(): string {
     )
   }
   return fetchSeriesAudienceSelectionsSql
+}
+
+function getValidateAudienceEducationContextSql(): string {
+  if (!validateAudienceEducationContextSql) {
+    const sqlFile = readFileSync(
+      path.join(process.cwd(), 'sql', 'validate_audience_education_context.sql'),
+      'utf8'
+    )
+    validateAudienceEducationContextSql = sqlFile.replace(
+      'DECLARE @audience_id INT = 146;',
+      'DECLARE @audience_id INT = @p_audience_id;'
+    )
+  }
+  return validateAudienceEducationContextSql
 }
 
 type Pool = Awaited<ReturnType<typeof getDbPool>>
@@ -1714,59 +1729,8 @@ async function validateAudienceEducationContext(
   educationFormId: number
 ): Promise<void> {
   const result = await requestOf(executor)
-    .input('audience_id', sql.Int, audienceId)
-    .query(`
-      SELECT
-        planLink.plan_id,
-        educPlan.[Name_Plan] AS plan_name,
-        educPlan.Fk_Form_Educ AS education_form_id,
-        levels.min_level_id,
-        levels.max_level_id
-      FROM ${MSU_SCHED}.AudiencePlan AS planLink
-      INNER JOIN dbo.Educ_Plan AS educPlan
-        ON educPlan.NFirm = planLink.nfirm
-       AND educPlan.PrK_Plan = planLink.plan_id
-      OUTER APPLY
-      (
-        SELECT
-          MIN(
-            CASE
-              WHEN educPlan.FK_Type IN (1, 3) AND specialty.FK_Type_Spec = 1 THEN 1
-              WHEN educPlan.FK_Type IN (1, 3) AND specialty.FK_Type_Spec = 2 THEN 2
-              WHEN educPlan.FK_Type = 2 AND specialty.FK_Type_Spec = 2 THEN 3
-              ELSE NULL
-            END
-          ) AS min_level_id,
-          MAX(
-            CASE
-              WHEN educPlan.FK_Type IN (1, 3) AND specialty.FK_Type_Spec = 1 THEN 1
-              WHEN educPlan.FK_Type IN (1, 3) AND specialty.FK_Type_Spec = 2 THEN 2
-              WHEN educPlan.FK_Type = 2 AND specialty.FK_Type_Spec = 2 THEN 3
-              ELSE NULL
-            END
-          ) AS max_level_id
-        FROM dbo.Sub_Plan AS mainSubplan
-        INNER JOIN dbo.Sub_Plan_Spec AS subplanSpecialty
-          ON subplanSpecialty.NFirm = mainSubplan.NFirm
-         AND subplanSpecialty.FK_Sub_Plan = mainSubplan.PrK_Sub_Plan
-        INNER JOIN dbo.Spec AS specialty
-          ON specialty.PrK_Spec = subplanSpecialty.FK_Spec
-        WHERE mainSubplan.NFirm = educPlan.NFirm
-          AND mainSubplan.FK_Plan = educPlan.PrK_Plan
-          AND mainSubplan.Sub_Plan_Num = 0
-      ) AS levels
-      WHERE planLink.audience_id = @audience_id;
-
-      SELECT
-        child.id,
-        child.[Name] AS child_name,
-        child.education_level_id,
-        child.education_form_id
-      FROM ${MSU_SCHED}.AudiencePart AS part
-      INNER JOIN ${MSU_SCHED}.Audience AS child
-        ON child.id = part.child_audience_id
-      WHERE part.parent_audience_id = @audience_id;
-    `)
+    .input('p_audience_id', sql.Int, audienceId)
+    .query(getValidateAudienceEducationContextSql())
 
   const recordsets = result.recordsets as sql.IRecordSet<any>[] | undefined
   const planRows = recordsets?.[0] ?? []
