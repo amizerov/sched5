@@ -21,6 +21,11 @@ export interface LessonRecord {
   isManualOverride?: boolean
   manualOverrideMask?: number
   manualOverrideAt?: string | null
+  seriesSlotId?: number | null
+  occurrenceNo?: number | null
+  plannedDayOfWeek?: number | null
+  plannedSlotIndex?: number | null
+  isCancelled?: boolean
 }
 
 interface LessonsTableProps {
@@ -56,6 +61,7 @@ export default function LessonsTable({
   const plannedHoursNumber = Number(plannedHours)
   const hasPlannedHours = Number.isFinite(plannedHoursNumber) && plannedHoursNumber > 0
   const actualHours = lessons.reduce((sum, lesson) => {
+    if (lesson.isCancelled) return sum
     const start = new Date(`2000-01-01T${lesson.startTime}:00`)
     const end = new Date(`2000-01-01T${lesson.endTime}:00`)
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
@@ -159,7 +165,7 @@ export default function LessonsTable({
                 <tr
                   key={lesson.id}
                   onClick={() => onEdit(lesson)}
-                  className="hover:bg-gray-50 cursor-pointer group transition-colors"
+                  className={`${lesson.isCancelled ? 'bg-slate-50 opacity-70' : 'hover:bg-gray-50'} cursor-pointer group transition-colors`}
                 >
                   <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-900">
                     <div className="flex items-center gap-2">
@@ -167,6 +173,16 @@ export default function LessonsTable({
                       {lesson.isManualOverride ? (
                         <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
                           изменено вручную
+                        </span>
+                      ) : null}
+                      {lesson.isCancelled ? (
+                        <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                          отменено
+                        </span>
+                      ) : null}
+                      {!lesson.seriesSlotId && lesson.occurrenceNo == null ? (
+                        <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700">
+                          сверх шаблона
                         </span>
                       ) : null}
                     </div>

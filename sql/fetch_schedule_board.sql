@@ -86,6 +86,7 @@ RelevantSchedules AS (
     FROM dbo.Schedule AS schedule
     INNER JOIN dbo.Series AS series ON series.id = schedule.series_id
     WHERE series.timetable_id = @effective_timetable_id
+      AND ISNULL(schedule.is_cancelled, 0) = 0
       AND (
         @week_start IS NULL
         OR (schedule.startDt >= @week_start AND schedule.startDt < @week_end)
@@ -119,6 +120,7 @@ FactRows AS (
         sc.id AS schedule_id,
         sc.row_version,
         sc.series_id,
+        sc.series_slot_id,
         s.[Name] AS series_name,
         sc.classType_id,
         teacher.teacher_id,
@@ -159,6 +161,7 @@ FactRows AS (
 SELECT
     MIN(schedule_id) AS schedule_id,
     series_id,
+    series_slot_id,
     series_name,
     classType_id,
     teacher_id,
@@ -188,13 +191,14 @@ SELECT
     COUNT(*) AS occurrence_count,
     MIN(lesson_date) AS first_lesson_date,
     MAX(lesson_date) AS last_lesson_date,
-    CONVERT(BIT, MAX(CONVERT(INT, is_manual_override))) AS is_manual_override,
+    is_manual_override,
     MAX(manual_override_mask) AS manual_override_mask,
     MAX(lock_mask) AS lock_mask
 FROM FactRows
 WHERE day_of_week BETWEEN 0 AND 5
 GROUP BY
     series_id,
+    series_slot_id,
     series_name,
     classType_id,
     teacher_id,
@@ -205,6 +209,7 @@ GROUP BY
     end_time,
     room_id,
     room_name,
+    is_manual_override,
     audience_id,
     audience_name,
     student_count

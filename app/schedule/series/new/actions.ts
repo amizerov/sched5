@@ -198,6 +198,7 @@ export interface SeriesLesson {
 
 export interface LessonRecord {
   id: string
+  rowVersion?: string | null
   date: string
   startTime: string
   endTime: string
@@ -213,6 +214,11 @@ export interface LessonRecord {
   isManualOverride?: boolean
   manualOverrideMask?: number
   manualOverrideAt?: string | null
+  seriesSlotId?: number | null
+  occurrenceNo?: number | null
+  plannedDayOfWeek?: number | null
+  plannedSlotIndex?: number | null
+  isCancelled?: boolean
 }
 
 export type SeriesWeekParity = 'all' | 'odd' | 'even'
@@ -376,6 +382,7 @@ export async function getSubjectHours(args: {
 }
 
 export interface SeriesTemplateSlot {
+  id?: number | null
   day: number
   slot: number
   paraNumId?: number | null
@@ -924,7 +931,9 @@ export async function syncSeriesTemplate(
   await transaction.request().input('series_id', sql.Int, seriesId).query(`
     IF OBJECT_ID(N'msu_sched.dbo.SeriesSlot', N'U') IS NOT NULL
     BEGIN
-      DELETE FROM msu_sched.dbo.SeriesSlot
+      UPDATE msu_sched.dbo.SeriesSlot
+      SET is_active = 0,
+          updated_at = SYSUTCDATETIME()
       WHERE series_id = @series_id;
     END
 
@@ -939,6 +948,7 @@ export async function syncSeriesTemplate(
     await transaction
       .request()
       .input('series_id', sql.Int, seriesId)
+      .input('requested_slot_id', sql.Int, Number.isFinite(Number(slot.id)) && Number(slot.id) > 0 ? Math.trunc(Number(slot.id)) : null)
       .input('day_of_week', sql.TinyInt, slot.day)
       .input('slot_index', sql.TinyInt, slot.slot)
       .input('paraNum_id', sql.Int, Number.isFinite(Number(slot.paraNumId)) && Number(slot.paraNumId) > 0 ? Math.trunc(Number(slot.paraNumId)) : slot.slot + 1)
@@ -955,6 +965,53 @@ export async function syncSeriesTemplate(
       .query(`
         IF OBJECT_ID(N'msu_sched.dbo.SeriesSlot', N'U') IS NOT NULL
         BEGIN
+          DECLARE @existing_slot_id INT;
+          IF @requested_slot_id IS NOT NULL
+          BEGIN
+            SELECT @existing_slot_id = id
+            FROM msu_sched.dbo.SeriesSlot WITH (UPDLOCK, HOLDLOCK)
+            WHERE id = @requested_slot_id
+              AND series_id = @series_id;
+          END
+
+          IF @existing_slot_id IS NULL
+          BEGIN
+            SELECT @existing_slot_id = id
+            FROM msu_sched.dbo.SeriesSlot WITH (UPDLOCK, HOLDLOCK)
+            WHERE series_id = @series_id
+              AND day_of_week = @day_of_week
+              AND slot_index = @slot_index;
+          END
+
+          IF @existing_slot_id IS NOT NULL
+          BEGIN
+            UPDATE msu_sched.dbo.SeriesSlot
+            SET paraNum_id = @paraNum_id,
+                para_num = @para_num,
+                start_time = CAST(@start_time AS time(0)),
+                end_time = CAST(@end_time AS time(0)),
+                room_id = @room_id,
+                room_name = @room_name,
+                bellSchema_id = @bellSchema_id,
+                is_active = 1,
+                updated_at = SYSUTCDATETIME()
+            WHERE id = @existing_slot_id;
+
+            IF COL_LENGTH(N'msu_sched.dbo.SeriesSlot', N'start_week') IS NOT NULL
+            BEGIN
+              EXEC sp_executesql
+                N'UPDATE msu_sched.dbo.SeriesSlot
+                  SET start_week=@start_week, end_week=@end_week,
+                      skip_weeks=@skip_weeks, [comment]=@comment
+                  WHERE id=@id',
+                N'@id INT, @start_week INT, @end_week INT, @skip_weeks TINYINT, @comment NVARCHAR(500)',
+                @id=@existing_slot_id, @start_week=@slot_start_week,
+                @end_week=@slot_end_week, @skip_weeks=@slot_skip_weeks,
+                @comment=@slot_comment;
+            END
+            RETURN;
+          END
+
           DECLARE @columns NVARCHAR(MAX) = N'
             series_id,
             day_of_week,
@@ -1354,16 +1411,34 @@ export async function saveSeriesToDatabase(
         scheduleReq.input('endDt', sql.DateTime, new Date(`${lesson.date}T${lesson.endTime}`));
         scheduleReq.input('comment', sql.NVarChar(1000), String(lesson.comment ?? '').trim() || null);
         scheduleReq.input('lock_mask', sql.Int, Math.max(0, Math.trunc(Number(lesson.lockMask) || 0)));
+        scheduleReq.input('series_slot_id', sql.Int, lesson.seriesSlotId ?? null);
+        scheduleReq.input('occurrence_no', sql.Int, lesson.occurrenceNo ?? null);
+        scheduleReq.input('planned_day', sql.Int, lesson.plannedDayOfWeek ?? null);
+        scheduleReq.input('planned_slot', sql.Int, lesson.plannedSlotIndex ?? null);
+        scheduleReq.input('is_cancelled', sql.Bit, Boolean(lesson.isCancelled));
 
         const scheduleInsert = await scheduleReq.query(`
+          IF @series_slot_id IS NULL
+             AND @planned_day IS NOT NULL
+             AND @planned_slot IS NOT NULL
+          BEGIN
+            SELECT @series_slot_id = id
+            FROM msu_sched.dbo.SeriesSlot
+            WHERE series_id = @series_id
+              AND day_of_week = @planned_day
+              AND slot_index = @planned_slot;
+          END;
+
           INSERT INTO msu_sched.dbo.Schedule (
             series_id, prepod_id, classType_id, room_id, room_name, paraNum,
-            startDt, endDt, [comment], lock_mask, updated_at
+            startDt, endDt, series_slot_id, occurrence_no, is_cancelled,
+            [comment], lock_mask, updated_at
           )
           OUTPUT INSERTED.id AS schedule_id
           VALUES (
             @series_id, @prepod_id, @classType_id, @room_id, @room_name, @paraNum,
-            @startDt, @endDt, @comment, @lock_mask, SYSUTCDATETIME()
+            @startDt, @endDt, @series_slot_id, @occurrence_no, @is_cancelled,
+            @comment, @lock_mask, SYSUTCDATETIME()
           )
         `);
 

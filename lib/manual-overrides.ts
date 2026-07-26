@@ -3,7 +3,8 @@ export const MANUAL_OVERRIDE_MASK = {
   TEACHERS: 2,
   GROUPS: 4,
   ROOM: 8,
-  DETAILS: 16
+  DETAILS: 16,
+  CANCELLED: 32
 } as const
 
 export const ALL_MANUAL_OVERRIDE_BITS = Object.values(MANUAL_OVERRIDE_MASK)
@@ -27,6 +28,7 @@ export interface ManualOverrideLesson {
   isManualOverride?: boolean
   manualOverrideMask?: number
   manualOverrideAt?: string | null
+  isCancelled?: boolean
 }
 
 function normalizedStrings(values: string[] | null | undefined): string[] {
@@ -100,7 +102,9 @@ export function applyTemplateSavePolicy<T extends ManualOverrideLesson>(
 ): T {
   if (mode === 'manual-list') return { ...current }
 
-  const isManual = Boolean(current.isManualOverride) || Number(current.manualOverrideMask ?? 0) > 0
+  const isManual = Boolean(current.isManualOverride)
+    || Number(current.manualOverrideMask ?? 0) > 0
+    || Boolean(current.isCancelled)
   if (mode === 'template-safe' && isManual) {
     return {
       ...current,
@@ -120,6 +124,7 @@ export function applyTemplateSavePolicy<T extends ManualOverrideLesson>(
       : (current.audienceIds ? [...current.audienceIds] : undefined),
     isManualOverride: false,
     manualOverrideMask: 0,
-    manualOverrideAt: null
+    manualOverrideAt: null,
+    isCancelled: false
   }
 }

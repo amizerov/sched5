@@ -44,6 +44,22 @@ function formatHours(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(1)
 }
 
+function seriesExcessHours(actualHours: number, requiredHours: number): number {
+  const normalizedActualHours = Number.isFinite(actualHours) ? Math.max(0, actualHours) : 0
+  const normalizedRequiredHours = Number.isFinite(requiredHours) ? Math.max(0, requiredHours) : 0
+  return Math.max(0, normalizedActualHours - normalizedRequiredHours)
+}
+
+function seriesRowTitle(actualHours: number, requiredHours: number): string {
+  const excessHours = seriesExcessHours(actualHours, requiredHours)
+  if (excessHours <= 0) return 'Открыть редактор серии'
+  return [
+    `Превышение нагрузки: в серии ${formatHours(actualHours)} ч при плане ${formatHours(requiredHours)} ч.`,
+    `Лишние ${formatHours(excessHours)} ч.`,
+    'Нажмите, чтобы открыть редактор серии.'
+  ].join(' ')
+}
+
 function resolutionLabel(state: PlanFlowCluster['loads'][number]['resolutionState']): string {
   if (state === 'student_choice') return 'Выбор студента'
   if (state === 'functional_replacement') return 'функц. замена'
@@ -457,32 +473,49 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                                   </tr>
                                 </thead>
                                 <tbody className="divide-y divide-[#e2e8f0]">
-                                  {cluster.existingSeries.map((series) => (
-                                    <tr
-                                      key={series.id}
-                                      className="cursor-pointer transition-colors hover:bg-[#f8fafc]"
-                                      onClick={(event) => {
-                                        event.stopPropagation()
-                                        openCluster(cluster, series.id)
-                                      }}
-                                      tabIndex={0}
-                                      role="button"
-                                      title="Открыть редактор серии"
-                                    >
-                                      <td className="px-4 py-3 text-sm text-[#475569]">
-                                        {series.slotSummaries.length
-                                          ? series.slotSummaries.map((slot, index) => <div key={`${series.id}-${index}`}>{formatSeriesSlot(slot)}</div>)
-                                          : 'День, пара и аудитория не указаны'}
-                                      </td>
-                                      <td className="px-4 py-3 text-sm text-[#475569]">{series.teacherName || 'Преподаватель не указан'}</td>
-                                      <td className="px-4 py-3 text-sm text-[#475569]">
-                                        <div className="font-medium text-[#020817]">{series.audienceNames.length ? series.audienceNames.map((name) => <div key={`${series.id}-${name}`}>{name}</div>) : 'Группа не выбрана'}</div>
-                                        <div className="mt-1 text-xs text-[#64748b]">{peopleLabel(series.studentCount)}</div>
-                                      </td>
-                                      <td className="px-4 py-3 text-sm text-[#475569]">{formatHours(series.plannedHours)} ч.</td>
-                                      <td className="px-4 py-3 text-sm text-[#475569]">{series.lessonsCount} зан.</td>
-                                    </tr>
-                                  ))}
+                                  {cluster.existingSeries.map((series) => {
+                                    const excessHours = seriesExcessHours(series.plannedHours, cluster.totalHours)
+                                    const hasExcessHours = excessHours > 0
+                                    return (
+                                      <tr
+                                        key={series.id}
+                                        className={`cursor-pointer transition-colors ${
+                                          hasExcessHours
+                                            ? 'bg-[#fff8e8] hover:bg-[#fff1cf]'
+                                            : 'hover:bg-[#f8fafc]'
+                                        }`}
+                                        onClick={(event) => {
+                                          event.stopPropagation()
+                                          openCluster(cluster, series.id)
+                                        }}
+                                        tabIndex={0}
+                                        role="button"
+                                        title={seriesRowTitle(series.plannedHours, cluster.totalHours)}
+                                      >
+                                        <td className="px-4 py-3 text-sm text-[#475569]">
+                                          {series.slotSummaries.length
+                                            ? series.slotSummaries.map((slot, index) => <div key={`${series.id}-${index}`}>{formatSeriesSlot(slot)}</div>)
+                                            : 'День, пара и аудитория не указаны'}
+                                        </td>
+                                        <td className="px-4 py-3 text-sm text-[#475569]">{series.teacherName || 'Преподаватель не указан'}</td>
+                                        <td className="px-4 py-3 text-sm text-[#475569]">
+                                          <div className="font-medium text-[#020817]">{series.audienceNames.length ? series.audienceNames.map((name) => <div key={`${series.id}-${name}`}>{name}</div>) : 'Группа не выбрана'}</div>
+                                          <div className="mt-1 text-xs text-[#64748b]">{peopleLabel(series.studentCount)}</div>
+                                        </td>
+                                        <td className="px-4 py-3 text-sm text-[#475569]">
+                                          <div className={hasExcessHours ? 'font-semibold text-[#9a5b00]' : undefined}>
+                                            {formatHours(series.plannedHours)} ч.
+                                          </div>
+                                          {hasExcessHours ? (
+                                            <div className="mt-1 text-xs font-medium text-[#a16207]">
+                                              +{formatHours(excessHours)} ч сверх плана
+                                            </div>
+                                          ) : null}
+                                        </td>
+                                        <td className="px-4 py-3 text-sm text-[#475569]">{series.lessonsCount} зан.</td>
+                                      </tr>
+                                    )
+                                  })}
                                 </tbody>
                               </table>
                             ) : <div className="px-4 py-3 text-sm text-[#64748b]">Серии пока не созданы</div>}

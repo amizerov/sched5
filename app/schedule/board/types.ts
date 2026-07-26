@@ -51,6 +51,7 @@ export type ScheduleBoardEvent = {
   scheduleId: number
   scheduleRefs: ScheduleBoardScheduleRef[]
   seriesId: number
+  seriesSlotId: number | null
   subjectName: string
   lessonType: string
   teacherName: string | null

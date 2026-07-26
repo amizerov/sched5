@@ -105,10 +105,11 @@ function ScheduleBoardEventCard({
   onDragEnd?: () => void
 }) {
   const suppressClickAfterDragRef = useRef(false)
+  const canDrag = event.seriesSlotId != null && !event.isManualOverride && event.lockMask <= 0
   const audienceNames = event.audiences.map((audience) => audience.name)
   const teacherNames = event.teachers.map((teacher) => teacher.name)
   const content = (
-    <div className={`rounded-md border bg-white px-2.5 py-2 shadow-sm transition-colors ${!presentation ? 'cursor-grab active:cursor-grabbing' : ''} ${conflict ? 'border-[#e99696] bg-[#fff6f6]' : 'border-[#c9d8e6] hover:border-[#5793bd] hover:bg-[#f7fbff]'}`}>
+    <div className={`rounded-md border bg-white px-2.5 py-2 shadow-sm transition-colors ${!presentation && canDrag ? 'cursor-grab active:cursor-grabbing' : ''} ${conflict ? 'border-[#e99696] bg-[#fff6f6]' : 'border-[#c9d8e6] hover:border-[#5793bd] hover:bg-[#f7fbff]'}`}>
       <div className="line-clamp-2 text-sm font-semibold leading-4 text-[#0b2b50]">{event.subjectName || 'Без названия'}</div>
       <div className="mt-1 text-xs font-medium text-[#3b7fb3]">{event.lessonType}</div>
       {view !== 'audiences' ? (
@@ -134,8 +135,12 @@ function ScheduleBoardEventCard({
   return (
     <Link
       href={`/schedule/series/${event.seriesId}`}
-      draggable
+      draggable={canDrag}
       onDragStart={(dragEvent) => {
+        if (!canDrag) {
+          dragEvent.preventDefault()
+          return
+        }
         suppressClickAfterDragRef.current = true
         dragEvent.dataTransfer.effectAllowed = 'move'
         dragEvent.dataTransfer.setData('text/plain', String(event.scheduleId))

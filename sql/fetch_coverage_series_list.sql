@@ -22,6 +22,7 @@ SELECT
 FROM dbo.Series AS s
 LEFT JOIN dbo.Schedule AS sc
     ON sc.series_id = s.id
+   AND ISNULL(sc.is_cancelled, 0) = 0
 WHERE s.timetable_id = @timetable_id
   AND s.educplan_id = @educplan_id
   /*__SUBPLAN_FILTER__*/

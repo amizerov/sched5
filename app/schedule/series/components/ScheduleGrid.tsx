@@ -1,6 +1,7 @@
 'use client';
 
 export interface ScheduleSlot {
+  id?: number | null
   day: number // 0-5 (Пн-Сб)
   slot: number // 0-5 (1-6 пары)
   isSelected: boolean

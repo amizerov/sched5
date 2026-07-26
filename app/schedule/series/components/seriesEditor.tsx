@@ -276,6 +276,7 @@ function buildWeekTemplateFromTemplateSlots(templateSlots: SeriesTemplateSlot[])
     if (!Number.isInteger(templateSlot.slot) || templateSlot.slot < 0 || templateSlot.slot > 5) continue
 
     template[templateSlot.day][templateSlot.slot] = {
+      id: templateSlot.id ?? null,
       day: templateSlot.day,
       slot: templateSlot.slot,
       isSelected: true,
@@ -530,11 +531,15 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   const [templateSaveDialog, setTemplateSaveDialog] = useState<{
     isOpen: boolean
     manualCount: number
+    cancelledCount: number
+    additionalCount: number
     totalCount: number
     confirmOverwrite: boolean
   }>({
     isOpen: false,
     manualCount: 0,
+    cancelledCount: 0,
+    additionalCount: 0,
     totalCount: 0,
     confirmOverwrite: false
   })
@@ -1589,24 +1594,39 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
     generatedSeries.sort((left, right) => left.date.getTime() - right.date.getTime())
 
-    const existingRecordMap = new Map<string, LessonRecord>(
-      existingRecords.map((record) => [`${record.date}|${record.startTime}|${record.endTime}`, record])
-    )
+    const existingByOccurrence = new Map<string, LessonRecord>()
+    const existingByFact = new Map<string, LessonRecord>()
+    for (const record of existingRecords) {
+      if (
+        record.plannedDayOfWeek != null
+        && record.plannedSlotIndex != null
+        && record.occurrenceNo != null
+      ) {
+        existingByOccurrence.set(
+          `${record.plannedDayOfWeek}|${record.plannedSlotIndex}|${record.occurrenceNo}`,
+          record
+        )
+      }
+      existingByFact.set(`${record.date}|${record.startTime}|${record.endTime}`, record)
+    }
 
     const generatedRecords: LessonRecord[] = generatedSeries.map((lesson, index) => {
       const date = formatLocalDate(lesson.date)
-      const key = `${date}|${lesson.startTime}|${lesson.endTime}`
-      const existingRecord = existingRecordMap.get(key)
-      const preserveManual = mode !== 'template-overwrite' && Boolean(existingRecord?.isManualOverride)
+      const occurrenceNo = lesson.weekNumbers[0] ?? null
+      const occurrenceKey = `${lesson.day}|${lesson.slot}|${occurrenceNo}`
+      const factKey = `${date}|${lesson.startTime}|${lesson.endTime}`
+      const existingRecord = existingByOccurrence.get(occurrenceKey) ?? existingByFact.get(factKey)
+      const preserveManual = mode !== 'template-overwrite'
+        && (Boolean(existingRecord?.isManualOverride) || Boolean(existingRecord?.isCancelled))
       const recordPrepods = preserveManual ? (existingRecord?.prepods ?? []) : formData.prepods
       const recordGroups = preserveManual ? (existingRecord?.groups ?? []) : formData.groups
 
       return {
         id: existingRecord?.id ?? `${lesson.day}-${lesson.slot}-${index}`,
         rowVersion: existingRecord?.rowVersion ?? null,
-        date,
-        startTime: lesson.startTime,
-        endTime: lesson.endTime,
+        date: preserveManual ? (existingRecord?.date ?? date) : date,
+        startTime: preserveManual ? (existingRecord?.startTime ?? lesson.startTime) : lesson.startTime,
+        endTime: preserveManual ? (existingRecord?.endTime ?? lesson.endTime) : lesson.endTime,
         subject: formData.subject,
         lessonType: formData.lessonType,
         prepods: [...recordPrepods],
@@ -1621,8 +1641,24 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         isManualOverride: preserveManual,
         manualOverrideMask: preserveManual ? (existingRecord?.manualOverrideMask ?? 0) : 0,
         manualOverrideAt: preserveManual ? (existingRecord?.manualOverrideAt ?? null) : null
+        ,
+        seriesSlotId: existingRecord?.seriesSlotId ?? null,
+        occurrenceNo,
+        plannedDayOfWeek: lesson.day,
+        plannedSlotIndex: lesson.slot,
+        isCancelled: preserveManual ? Boolean(existingRecord?.isCancelled) : false
       }
     })
+
+    if (mode !== 'template-overwrite') {
+      const generatedIds = new Set(generatedRecords.map((record) => record.id))
+      for (const record of existingRecords) {
+        const isAdditional = record.seriesSlotId == null
+          && record.plannedDayOfWeek == null
+          && record.occurrenceNo == null
+        if (isAdditional && !generatedIds.has(record.id)) generatedRecords.push(record)
+      }
+    }
 
     return {
       series: generatedSeries,
@@ -1784,16 +1820,24 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   }
 
   const getManualOverrideStats = () => {
-    const manualCount = lessonRecords.filter((lesson) => lesson.isManualOverride).length
-    return { manualCount, totalCount: lessonRecords.length }
+    const cancelledCount = lessonRecords.filter((lesson) => lesson.isCancelled).length
+    const additionalCount = lessonRecords.filter((lesson) => (
+      lesson.seriesSlotId == null
+      && lesson.plannedDayOfWeek == null
+      && lesson.occurrenceNo == null
+    )).length
+    const manualCount = lessonRecords.filter((lesson) => lesson.isManualOverride && !lesson.isCancelled).length
+    return { manualCount, cancelledCount, additionalCount, totalCount: lessonRecords.length }
   }
 
   const requestTemplateSave = () => {
-    const { manualCount, totalCount } = getManualOverrideStats()
-    if (isEditMode && manualCount > 0) {
+    const { manualCount, cancelledCount, additionalCount, totalCount } = getManualOverrideStats()
+    if (isEditMode && (manualCount > 0 || cancelledCount > 0 || additionalCount > 0)) {
       setTemplateSaveDialog({
         isOpen: true,
         manualCount,
+        cancelledCount,
+        additionalCount,
         totalCount,
         confirmOverwrite: false
       })
@@ -1807,6 +1851,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
     setTemplateSaveDialog({
       isOpen: false,
       manualCount: 0,
+      cancelledCount: 0,
+      additionalCount: 0,
       totalCount: 0,
       confirmOverwrite: false
     })
@@ -1926,7 +1972,12 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       id: Date.now().toString(),
       isManualOverride: true,
       manualOverrideMask: getManualOverrideMask(null, record),
-      manualOverrideAt: new Date().toISOString()
+      manualOverrideAt: new Date().toISOString(),
+      seriesSlotId: null,
+      occurrenceNo: null,
+      plannedDayOfWeek: null,
+      plannedSlotIndex: null,
+      isCancelled: false
     }
     persistLessonList([...lessonRecords, newRecord], 'Занятие добавлено', [newRecord.id])
   }
@@ -2009,6 +2060,11 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
             ...record,
             id,
             rowVersion: previousRecord?.rowVersion ?? null,
+            seriesSlotId: previousRecord?.seriesSlotId ?? null,
+            occurrenceNo: previousRecord?.occurrenceNo ?? null,
+            plannedDayOfWeek: previousRecord?.plannedDayOfWeek ?? null,
+            plannedSlotIndex: previousRecord?.plannedSlotIndex ?? null,
+            isCancelled: false,
             isManualOverride,
             manualOverrideMask: nextManualMask,
             manualOverrideAt: isManualOverride
@@ -2022,7 +2078,24 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   }
 
   const deleteLessonRecord = (id: string) => {
-    persistLessonList(lessonRecords.filter(item => item.id !== id), 'Занятие удалено')
+    const lesson = lessonRecords.find((item) => item.id === id)
+    if (!lesson) return
+    const isPlannedOccurrence = lesson.seriesSlotId != null
+      || (lesson.plannedDayOfWeek != null && lesson.occurrenceNo != null)
+    if (!isPlannedOccurrence) {
+      persistLessonList(lessonRecords.filter(item => item.id !== id), 'Дополнительное занятие удалено')
+      return
+    }
+    const nextRecords = lessonRecords.map((item) => item.id === id
+      ? {
+          ...item,
+          isCancelled: true,
+          isManualOverride: true,
+          manualOverrideMask: Number(item.manualOverrideMask ?? 0) | MANUAL_OVERRIDE_MASK.CANCELLED,
+          manualOverrideAt: new Date().toISOString()
+        }
+      : item)
+    persistLessonList(nextRecords, 'Плановое занятие отменено')
   }
 
   // Функция преобразования ScheduleFormData в SeriesData
@@ -2086,6 +2159,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       .flat()
       .filter((slot) => slot.isSelected)
       .map((slot) => ({
+        id: slot.id ?? null,
         day: slot.day,
         slot: slot.slot,
         paraNumId: slot.slot + 1,
@@ -2601,15 +2675,22 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                   <div className="text-[14px] leading-6 text-[#475569]">
                     {templateSaveDialog.confirmOverwrite ? (
                       <p>
-                        Будут перезаписаны преподаватели, аудитории, составы, даты, время и параметры всех занятий серии.
-                        Ручные изменения будут потеряны.
+                        Фактические занятия будут приведены в точное соответствие шаблону: индивидуальные изменения
+                        сбросятся, отменённые появления восстановятся, а дополнительные занятия сверх шаблона удалятся.
                       </p>
                     ) : (
-                      <p>
-                        В серии есть занятия с индивидуальными правками: <strong className="font-bold text-[#111827]">{templateSaveDialog.manualCount}</strong> из{' '}
-                        <strong className="font-bold text-[#111827]">{templateSaveDialog.totalCount}</strong>.<br />
-                        Выберите, как применить изменения шаблона.
-                      </p>
+                      <div className="space-y-2">
+                        <p>В фактической серии обнаружены исключения:</p>
+                        <ul className="list-disc pl-5">
+                          <li>индивидуально изменено — <strong className="text-[#111827]">{templateSaveDialog.manualCount}</strong>;</li>
+                          <li>отменено плановых появлений — <strong className="text-[#111827]">{templateSaveDialog.cancelledCount}</strong>;</li>
+                          <li>добавлено сверх шаблона — <strong className="text-[#111827]">{templateSaveDialog.additionalCount}</strong>.</li>
+                        </ul>
+                        <p>
+                          Безопасное сохранение обновит шаблон и обычные появления, но не создаст замену
+                          индивидуальным и отменённым занятиям.
+                        </p>
+                      </div>
                     )}
                   </div>
                 </div>

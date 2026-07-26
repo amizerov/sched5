@@ -9,6 +9,7 @@ GO
   refs_xml содержит идентификаторы всех Schedule, объединённых в карточку серии.
 */
 DECLARE @series_id int = 1186;
+DECLARE @series_slot_id int = 1;
 DECLARE @timetable_id int = 2204;
 DECLARE @faculty_id int = 5; -- Facultet.NFirm
 DECLARE @refs_xml nvarchar(max) =
@@ -36,6 +37,10 @@ SELECT
   schedule.id,
   schedule.row_version,
   schedule.series_id,
+  schedule.series_slot_id,
+  schedule.occurrence_no,
+  schedule.is_manual_override,
+  schedule.is_cancelled,
   series.timetable_id,
   schedule.classType_id,
   schedule.prepod_id,
@@ -48,11 +53,22 @@ SELECT
   schedule.startDt,
   schedule.endDt,
   schedule.lock_mask,
-  schedule.manual_override_mask
+  schedule.manual_override_mask,
+  (
+    SELECT COUNT(*)
+    FROM dbo.Schedule AS linked_schedule
+    WHERE linked_schedule.series_id = @series_id
+      AND linked_schedule.series_slot_id = @series_slot_id
+      AND ISNULL(linked_schedule.is_manual_override, 0) = 0
+      AND ISNULL(linked_schedule.is_cancelled, 0) = 0
+  ) AS linked_regular_count
 FROM @Expected AS expected
 INNER JOIN dbo.Schedule AS schedule
-  ON schedule.id = expected.schedule_id
+ ON schedule.id = expected.schedule_id
  AND schedule.row_version = expected.expected_row_version
+ AND schedule.series_slot_id = @series_slot_id
+ AND ISNULL(schedule.is_manual_override, 0) = 0
+ AND ISNULL(schedule.is_cancelled, 0) = 0
 INNER JOIN dbo.Series AS series
   ON series.id = schedule.series_id
  AND series.id = @series_id

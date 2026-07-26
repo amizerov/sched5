@@ -574,6 +574,11 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
                sc.is_manual_override,
                sc.manual_override_mask,
                sc.manual_override_at,
+               sc.series_slot_id,
+               sc.occurrence_no,
+               sc.is_cancelled,
+               templateSlot.day_of_week AS planned_day_of_week,
+               templateSlot.slot_index AS planned_slot_index,
                sc.[comment],
                sc.lock_mask,
                (
@@ -591,6 +596,8 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
                  FOR JSON PATH
                ) AS audiences_json
         FROM ${MSU_SCHED}.Schedule AS sc
+        LEFT JOIN ${MSU_SCHED}.SeriesSlot AS templateSlot
+          ON templateSlot.id = sc.series_slot_id
         WHERE sc.series_id = @series_id
         ORDER BY sc.startDt
         `
@@ -604,6 +611,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         IF OBJECT_ID(N'${MSU_SCHED}.SeriesSlot', N'U') IS NOT NULL
         BEGIN
           SELECT
+            ss.id AS series_slot_id,
             ss.day_of_week,
             ss.slot_index,
             ss.paraNum_id,
@@ -630,6 +638,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         BEGIN
           SELECT
             CAST(NULL AS TINYINT) AS day_of_week,
+            CAST(NULL AS INT) AS series_slot_id,
             CAST(NULL AS TINYINT) AS slot_index,
             CAST(NULL AS INT) AS paraNum_id,
             CAST(NULL AS INT) AS para_number,
@@ -722,6 +731,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
 
     const templateSlots: SeriesTemplateSlot[] = (templateSlotsRes.recordset || [])
       .map((slotRow: any) => ({
+        id: slotRow?.series_slot_id == null ? null : Number(slotRow.series_slot_id),
         day: slotRow?.day_of_week == null ? NaN : Number(slotRow.day_of_week),
         slot: slotRow?.para_number == null ? (slotRow?.slot_index == null ? NaN : Number(slotRow.slot_index)) : Number(slotRow.para_number) - 1,
         paraNumId: slotRow?.paraNum_id == null ? null : Number(slotRow.paraNum_id),
@@ -873,6 +883,12 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         isManualOverride: Boolean(r.is_manual_override),
         manualOverrideMask,
         manualOverrideAt: r.manual_override_at ? new Date(r.manual_override_at).toISOString() : null
+        ,
+        seriesSlotId: r.series_slot_id == null ? null : Number(r.series_slot_id),
+        occurrenceNo: r.occurrence_no == null ? null : Number(r.occurrence_no),
+        plannedDayOfWeek: r.planned_day_of_week == null ? null : Number(r.planned_day_of_week),
+        plannedSlotIndex: r.planned_slot_index == null ? null : Number(r.planned_slot_index),
+        isCancelled: Boolean(r.is_cancelled)
       }
 
       const templateSlot = findTemplateSlotForLesson(lesson, templateSlots)
@@ -1171,7 +1187,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
 
     // 1) Обновляем Series (минимально: Name, hoursLoad, classType_id)
     const templateApplyMode = data.templateApplyMode ?? 'manual-list'
-    const shouldDeleteMissing = templateApplyMode === 'manual-list' || templateApplyMode === 'template-overwrite'
+    const shouldDeleteMissing = true
     const classTypeId = getClassTypeId(data.series.lessonType)
     const nextSeriesName = buildSeriesName(data.series.subject, data.series.lessonType, data.series.name)
     const lessonTeacherNames = Array.from(
@@ -1317,7 +1333,12 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       const lessonTeacherIds = lessonSpecificTeacherIds.length
         ? lessonSpecificTeacherIds
         : normalizedSeriesTeacherIds
-      const nextIsManualOverride = templateApplyMode === 'manual-list' && Boolean(lesson.isManualOverride)
+      const nextIsManualOverride = templateApplyMode === 'template-overwrite'
+        ? false
+        : Boolean(lesson.isManualOverride)
+      const nextIsCancelled = templateApplyMode === 'template-overwrite'
+        ? false
+        : Boolean(lesson.isCancelled)
       const lessonAudienceIds = normalizeTeacherIds(
         lesson.audienceIds != null
           ? lesson.audienceIds
@@ -1340,6 +1361,11 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         paraNum: resolveParaNumForLesson(lesson, resolvedTemplateSlots),
         isManualOverride: nextIsManualOverride,
         manualOverrideMask: nextIsManualOverride ? Number(lesson.manualOverrideMask ?? 0) : 0,
+        seriesSlotId: lesson.seriesSlotId == null ? null : Number(lesson.seriesSlotId),
+        occurrenceNo: lesson.occurrenceNo == null ? null : Number(lesson.occurrenceNo),
+        plannedDayOfWeek: lesson.plannedDayOfWeek == null ? null : Number(lesson.plannedDayOfWeek),
+        plannedSlotIndex: lesson.plannedSlotIndex == null ? null : Number(lesson.plannedSlotIndex),
+        isCancelled: nextIsCancelled,
         comment: String(lesson.comment ?? '').trim() || null,
         lockMask: Math.max(0, Math.trunc(Number(lesson.lockMask) || 0)),
         teacherIds: lessonTeacherIds,
@@ -1398,6 +1424,11 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         paraNum="${lesson.paraNum}"
         isManualOverride="${lesson.isManualOverride ? 1 : 0}"
         manualOverrideMask="${lesson.manualOverrideMask}"
+        seriesSlotId="${lesson.seriesSlotId ?? ''}"
+        occurrenceNo="${lesson.occurrenceNo ?? ''}"
+        plannedDayOfWeek="${lesson.plannedDayOfWeek ?? ''}"
+        plannedSlotIndex="${lesson.plannedSlotIndex ?? ''}"
+        isCancelled="${lesson.isCancelled ? 1 : 0}"
         comment="${escapeXmlAttribute(lesson.comment)}"
         lockMask="${lesson.lockMask}"
       ><teachers>${lesson.teacherIds.map((teacherId) => `<teacher id="${teacherId}" />`).join('')}</teachers><audiences>${lesson.audienceIds.map((audienceId) => `<audience id="${audienceId}" />`).join('')}</audiences></lesson>
@@ -1414,6 +1445,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       .input('series_id', sql.Int, idNum)
       .input('classType_id', sql.Int, classTypeId)
       .input('template_safe', sql.Bit, templateApplyMode === 'template-safe')
+      .input('full_overwrite', sql.Bit, templateApplyMode === 'template-overwrite')
       .input('should_delete_missing', sql.Bit, shouldDeleteMissing)
       .input('lessons_xml', sql.NVarChar(sql.MAX), lessonsXml)
       .input('expected_versions_xml', sql.NVarChar(sql.MAX), expectedLessonVersionsXml)
@@ -1433,6 +1465,11 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           paraNum INT NOT NULL,
           is_manual_override BIT NOT NULL,
           manual_override_mask INT NOT NULL,
+          series_slot_id INT NULL,
+          occurrence_no INT NULL,
+          planned_day_of_week INT NULL,
+          planned_slot_index INT NULL,
+          is_cancelled BIT NOT NULL,
           [comment] NVARCHAR(1000) NULL,
           lock_mask INT NOT NULL,
           teacher_ids_xml XML NULL,
@@ -1454,6 +1491,11 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           paraNum,
           is_manual_override,
           manual_override_mask,
+          series_slot_id,
+          occurrence_no,
+          planned_day_of_week,
+          planned_slot_index,
+          is_cancelled,
           [comment],
           lock_mask,
           teacher_ids_xml,
@@ -1471,11 +1513,25 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           CONVERT(INT, payload.node.value('(@paraNum)[1]', 'NVARCHAR(20)')),
           CONVERT(BIT, payload.node.value('(@isManualOverride)[1]', 'NVARCHAR(5)')),
           CONVERT(INT, payload.node.value('(@manualOverrideMask)[1]', 'NVARCHAR(20)')),
+          CONVERT(INT, NULLIF(payload.node.value('(@seriesSlotId)[1]', 'NVARCHAR(20)'), N'')),
+          CONVERT(INT, NULLIF(payload.node.value('(@occurrenceNo)[1]', 'NVARCHAR(20)'), N'')),
+          CONVERT(INT, NULLIF(payload.node.value('(@plannedDayOfWeek)[1]', 'NVARCHAR(20)'), N'')),
+          CONVERT(INT, NULLIF(payload.node.value('(@plannedSlotIndex)[1]', 'NVARCHAR(20)'), N'')),
+          CONVERT(BIT, payload.node.value('(@isCancelled)[1]', 'NVARCHAR(5)')),
           NULLIF(LTRIM(RTRIM(payload.node.value('(@comment)[1]', 'NVARCHAR(1000)'))), N''),
           CONVERT(INT, payload.node.value('(@lockMask)[1]', 'NVARCHAR(20)')),
           payload.node.query('teachers'),
           payload.node.query('audiences')
         FROM @lessons_document.nodes('/lessons/lesson') AS payload(node);
+
+        UPDATE incoming
+        SET series_slot_id = slotRow.id
+        FROM @Incoming AS incoming
+        INNER JOIN ${MSU_SCHED}.SeriesSlot AS slotRow
+          ON slotRow.series_id = @series_id
+         AND slotRow.day_of_week = incoming.planned_day_of_week
+         AND slotRow.slot_index = incoming.planned_slot_index
+        WHERE incoming.occurrence_no IS NOT NULL;
 
         DECLARE @ExpectedVersions TABLE (
           schedule_id INT NOT NULL PRIMARY KEY,
@@ -1573,7 +1629,13 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           ON target.series_id = @series_id
          AND target.id = source.existing_id
         WHEN MATCHED
-          AND NOT (@template_safe = 1 AND ISNULL(target.is_manual_override, 0) = 1)
+          AND NOT (
+            @template_safe = 1
+            AND (
+              ISNULL(target.is_manual_override, 0) = 1
+              OR ISNULL(target.is_cancelled, 0) = 1
+            )
+          )
         THEN UPDATE SET
           startDt = source.startDt,
           endDt = source.endDt,
@@ -1584,6 +1646,9 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           paraNum = source.paraNum,
           is_manual_override = source.is_manual_override,
           manual_override_mask = source.manual_override_mask,
+          series_slot_id = source.series_slot_id,
+          occurrence_no = source.occurrence_no,
+          is_cancelled = source.is_cancelled,
           [comment] = source.[comment],
           lock_mask = source.lock_mask,
           updated_at = SYSUTCDATETIME(),
@@ -1604,6 +1669,9 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           is_manual_override,
           manual_override_mask,
           manual_override_at,
+          series_slot_id,
+          occurrence_no,
+          is_cancelled,
           [comment],
           lock_mask,
           updated_at
@@ -1620,6 +1688,9 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           source.is_manual_override,
           source.manual_override_mask,
           CASE WHEN source.is_manual_override = 1 THEN SYSDATETIME() ELSE NULL END,
+          source.series_slot_id,
+          source.occurrence_no,
+          source.is_cancelled,
           source.[comment],
           source.lock_mask,
           SYSUTCDATETIME()
@@ -1627,8 +1698,19 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         OUTPUT source.row_number, INSERTED.id
         INTO @Resolved (row_number, schedule_id);
 
-        -- В безопасном режиме ручные исключения не обновляются и не попадают в OUTPUT MERGE.
-        -- Их связи с преподавателями также должны остаться без изменений.
+        -- Пропущенные безопасным режимом индивидуальные/отменённые появления
+        -- не попадают в OUTPUT MERGE. Возвращаем их идентичность в итоговый
+        -- снимок; входные значения для них уже взяты из фактической строки.
+        INSERT INTO @Resolved (row_number, schedule_id)
+        SELECT incoming.row_number, incoming.existing_id
+        FROM @Incoming AS incoming
+        WHERE incoming.existing_id IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1
+            FROM @Resolved AS resolved
+            WHERE resolved.row_number = incoming.row_number
+          );
+
         IF OBJECT_ID(N'${MSU_SCHED}.x_Schedule_Prepod', N'U') IS NOT NULL
         BEGIN
           DELETE links
@@ -1673,12 +1755,13 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         CROSS APPLY incoming.audience_ids_xml.nodes('/audiences/audience') AS audience(node)
         WHERE CONVERT(INT, audience.node.value('(@id)[1]', 'NVARCHAR(20)')) > 0;
 
-        -- При повторном применении шаблона входной список является полным снимком
-        -- автоматически созданных занятий. Устаревшие строки нужно убрать и в
-        -- безопасном режиме, иначе после смены дня/пары новые Schedule вставляются
-        -- рядом со старыми и нагрузка удваивается. Ручные исключения при этом
-        -- сохраняются согласно бизнес-правилу безопасного применения шаблона.
-        IF @should_delete_missing = 1 OR @template_safe = 1
+        -- Строки, исчезнувшие из нового снимка, обрабатываются по режиму:
+        -- * полная перезапись удаляет всё отсутствующее;
+        -- * безопасное сохранение удаляет только обычные шаблонные появления,
+        --   но сохраняет индивидуально изменённые и отменённые появления;
+        -- * ручной список может физически удалить только дополнительные занятия,
+        --   не связанные с SeriesSlot. Плановое удаление хранится как is_cancelled=1.
+        IF @should_delete_missing = 1
         BEGIN
           DECLARE @ToDelete TABLE (schedule_id INT NOT NULL PRIMARY KEY);
 
@@ -1692,8 +1775,17 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
               WHERE resolved.schedule_id = s.id
             )
             AND (
-              @template_safe = 0
-              OR ISNULL(s.is_manual_override, 0) = 0
+              @full_overwrite = 1
+              OR (
+                @template_safe = 1
+                AND ISNULL(s.is_manual_override, 0) = 0
+                AND ISNULL(s.is_cancelled, 0) = 0
+              )
+              OR (
+                @template_safe = 0
+                AND @full_overwrite = 0
+                AND s.series_slot_id IS NULL
+              )
             );
 
           IF OBJECT_ID(N'${MSU_SCHED}.x_Schedule_Prepod', N'U') IS NOT NULL
@@ -1736,6 +1828,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       )
 
       for (const lesson of lessonsPayload) {
+        if (lesson.isCancelled) continue
         const sourceLessonId = String(data.lessons[lesson.rowNumber]?.id ?? '')
         const resolvedScheduleId = resolvedScheduleIdByRow.get(lesson.rowNumber)
         const shouldValidate = validateAllTemplatePlacements

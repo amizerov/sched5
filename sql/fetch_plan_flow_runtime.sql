@@ -107,6 +107,7 @@ ScheduleHours AS
         FROM RelevantPlanLoadLinks
     ) AS relevantSeries
         ON relevantSeries.series_id = scheduleRow.series_id
+    WHERE ISNULL(scheduleRow.is_cancelled, 0) = 0
     GROUP BY scheduleRow.series_id
 )
 SELECT
@@ -203,6 +204,7 @@ SeriesScheduleStats AS
         COUNT(*) AS lessons_count,
         CAST(SUM(DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt) / 45.0) AS DECIMAL(10, 2)) AS planned_hours
     FROM dbo.Schedule AS scheduleRow
+    WHERE ISNULL(scheduleRow.is_cancelled, 0) = 0
     GROUP BY scheduleRow.series_id
 )
 SELECT

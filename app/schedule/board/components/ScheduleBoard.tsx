@@ -230,6 +230,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
         timetableId: workingTimetable.id,
         view,
         seriesId: event.seriesId,
+        seriesSlotId: event.seriesSlotId,
         scheduleRefs: event.scheduleRefs,
         target: {
           dayOfWeek: target.dayOfWeek,
@@ -288,6 +289,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
       timetableId: workingTimetable.id,
       view,
       seriesId: event.seriesId,
+      seriesSlotId: event.seriesSlotId,
       scheduleRefs: event.scheduleRefs,
       alternativeSlots: data.timeSlots,
       target: {

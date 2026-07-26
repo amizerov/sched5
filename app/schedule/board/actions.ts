@@ -7,7 +7,6 @@ import sql from 'mssql'
 import { authorize } from '@/lib/auth/authorization'
 import { getMsuSchedDbPool } from '@/lib/db'
 import { loadPlanFlows } from '@/lib/load-plan-flows'
-import { MANUAL_OVERRIDE_MASK } from '@/lib/manual-overrides'
 import {
   appendScheduleAuditEvent,
   getSeriesAuditSnapshot
@@ -239,6 +238,7 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
   for (const row of eventRows as any[]) {
     const scheduleId = positiveInteger(row.schedule_id)
     const seriesId = positiveInteger(row.series_id)
+    const seriesSlotId = positiveInteger(row.series_slot_id)
     const audienceId = positiveInteger(row.audience_id)
     const pairNumber = positiveInteger(row.pair_number)
     const dayOfWeek = Number(row.day_of_week)
@@ -264,6 +264,7 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
     const scheduleRefs = parseScheduleRefs(row.schedule_refs)
     const eventKey = [
       seriesId,
+      seriesSlotId ?? '',
       dayOfWeek,
       pairNumber,
       startTime,
@@ -311,6 +312,7 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
         scheduleId,
         scheduleRefs,
         seriesId,
+        seriesSlotId,
         subjectName: subjectFromSeriesName(String(row.series_name ?? '').trim(), lessonType),
         lessonType,
         teacherName: teacherName || null,
@@ -386,6 +388,7 @@ type BoardMoveInput = {
   timetableId: number
   view: ScheduleBoardView
   seriesId: number
+  seriesSlotId: number | null
   scheduleRefs: ScheduleBoardScheduleRef[]
   alternativeSlots?: ScheduleBoardTimeSlot[]
   target: {
@@ -402,6 +405,10 @@ type CurrentScheduleRow = {
   id: number
   row_version: Buffer
   series_id: number
+  series_slot_id: number | null
+  occurrence_no: number | null
+  is_manual_override: boolean | null
+  is_cancelled: boolean | null
   timetable_id: number
   classType_id: number | null
   prepod_id: number | null
@@ -412,6 +419,7 @@ type CurrentScheduleRow = {
   endDt: Date
   lock_mask: number | null
   manual_override_mask: number | null
+  linked_regular_count?: number | null
 }
 
 function parseDayOfWeek(value: unknown): number | null {
@@ -709,13 +717,14 @@ export async function previewScheduleBoardMove(input: BoardMoveInput): Promise<S
   const facultyId = positiveInteger(input.facultyId)
   const timetableId = positiveInteger(input.timetableId)
   const seriesId = positiveInteger(input.seriesId)
+  const seriesSlotId = positiveInteger(input.seriesSlotId)
   const targetDayOfWeek = parseDayOfWeek(input.target?.dayOfWeek)
   const targetPairNumber = positiveInteger(input.target?.pairNumber)
   const targetStartTime = timeText(input.target?.startTime)
   const targetEndTime = timeText(input.target?.endTime)
   const scheduleRefs = normalizedMoveScheduleRefs(input)
 
-  if (!facultyId || !timetableId || !seriesId || targetDayOfWeek == null || !targetPairNumber || !targetStartTime || !targetEndTime) {
+  if (!facultyId || !timetableId || !seriesId || !seriesSlotId || targetDayOfWeek == null || !targetPairNumber || !targetStartTime || !targetEndTime) {
     return { allowed: false, message: 'Не удалось определить занятие или целевую ячейку.', alternatives: [] }
   }
   if (!scheduleRefs.length) {
@@ -741,13 +750,17 @@ export async function previewScheduleBoardMove(input: BoardMoveInput): Promise<S
     const pool = await getMsuSchedDbPool()
     const currentResult = await pool.request()
       .input('series_id', sql.Int, seriesId)
+      .input('series_slot_id', sql.Int, seriesSlotId)
       .input('timetable_id', sql.Int, timetableId)
       .input('faculty_id', sql.Int, facultyId)
       .input('refs_xml', sql.NVarChar(sql.MAX), idsXml(scheduleRefs))
       .query<CurrentScheduleRow>(await getPreviewScheduleBoardMoveSql())
 
     const rows = currentResult.recordsets[0] as unknown as CurrentScheduleRow[]
-    if (rows.length !== scheduleRefs.length) {
+    if (
+      rows.length !== scheduleRefs.length
+      || Number(rows[0]?.linked_regular_count ?? 0) !== scheduleRefs.length
+    ) {
       return { allowed: false, message: 'Занятия уже изменились. Обновите шахматку перед переносом.', alternatives: [] }
     }
     if (rows.some((row) => Number(row.lock_mask) > 0)) {
@@ -864,13 +877,14 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
   const facultyId = positiveInteger(input.facultyId)
   const timetableId = positiveInteger(input.timetableId)
   const seriesId = positiveInteger(input.seriesId)
+  const seriesSlotId = positiveInteger(input.seriesSlotId)
   const targetDayOfWeek = parseDayOfWeek(input.target?.dayOfWeek)
   const targetPairNumber = positiveInteger(input.target?.pairNumber)
   const targetStartTime = timeText(input.target?.startTime)
   const targetEndTime = timeText(input.target?.endTime)
   const scheduleRefs = normalizedMoveScheduleRefs(input)
 
-  if (!facultyId || !timetableId || !seriesId || targetDayOfWeek == null || !targetPairNumber || !targetStartTime || !targetEndTime) {
+  if (!facultyId || !timetableId || !seriesId || !seriesSlotId || targetDayOfWeek == null || !targetPairNumber || !targetStartTime || !targetEndTime) {
     return { success: false, message: 'Не удалось определить занятие или целевую ячейку шахматки.' }
   }
   if (!scheduleRefs.length) {
@@ -908,6 +922,7 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
     const refsXml = idsXml(scheduleRefs)
     const currentResult = await tx.request()
       .input('series_id', sql.Int, seriesId)
+      .input('series_slot_id', sql.Int, seriesSlotId)
       .input('timetable_id', sql.Int, timetableId)
       .input('faculty_id', sql.Int, facultyId)
       .input('refs_xml', sql.NVarChar(sql.MAX), refsXml)
@@ -931,6 +946,10 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
           schedule.id,
           schedule.row_version,
           schedule.series_id,
+          schedule.series_slot_id,
+          schedule.occurrence_no,
+          schedule.is_manual_override,
+          schedule.is_cancelled,
           series.timetable_id,
           schedule.classType_id,
           schedule.prepod_id,
@@ -940,11 +959,22 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
           schedule.startDt,
           schedule.endDt,
           schedule.lock_mask,
-          schedule.manual_override_mask
+          schedule.manual_override_mask,
+          (
+            SELECT COUNT(*)
+            FROM dbo.Schedule AS linked_schedule
+            WHERE linked_schedule.series_id = @series_id
+              AND linked_schedule.series_slot_id = @series_slot_id
+              AND ISNULL(linked_schedule.is_manual_override, 0) = 0
+              AND ISNULL(linked_schedule.is_cancelled, 0) = 0
+          ) AS linked_regular_count
         FROM @Expected AS expected
         INNER JOIN dbo.Schedule AS schedule WITH (UPDLOCK, HOLDLOCK)
           ON schedule.id = expected.schedule_id
          AND schedule.row_version = expected.expected_row_version
+         AND schedule.series_slot_id = @series_slot_id
+         AND ISNULL(schedule.is_manual_override, 0) = 0
+         AND ISNULL(schedule.is_cancelled, 0) = 0
         INNER JOIN dbo.Series AS series WITH (UPDLOCK, HOLDLOCK)
           ON series.id = schedule.series_id
          AND series.id = @series_id
@@ -979,7 +1009,10 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
       `)
 
     const rows = currentResult.recordsets[0] as unknown as CurrentScheduleRow[]
-    if (rows.length !== scheduleRefs.length) {
+    if (
+      rows.length !== scheduleRefs.length
+      || Number(rows[0]?.linked_regular_count ?? 0) !== scheduleRefs.length
+    ) {
       throwRowVersionConflict('Schedule')
     }
 
@@ -1014,6 +1047,14 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
       throw new Error('Нельзя перенести занятие в колонку без аудитории. Выберите конкретную аудиторию.')
     }
 
+    const preparedRows: Array<{
+      row: CurrentScheduleRow
+      startDt: Date
+      endDt: Date
+      roomId: number | null
+      roomName: string | null
+    }> = []
+
     for (const row of rows) {
       const sourceDate = row.startDt instanceof Date ? row.startDt : new Date(row.startDt)
       const targetDate = shiftedDate(sourceDate, targetDayOfWeek)
@@ -1044,11 +1085,77 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
           .join('\n'))
       }
 
+      preparedRows.push({
+        row,
+        startDt,
+        endDt,
+        roomId: nextRoomId,
+        roomName: nextRoomName
+      })
+    }
+
+    const slotRoomId = input.view === 'rooms'
+      ? targetRoomId
+      : (rows[0]?.room_id == null ? null : Number(rows[0].room_id))
+    const slotRoomName = input.view === 'rooms'
+      ? targetRoomName
+      : (rows[0]?.room_name == null ? null : String(rows[0].room_name))
+
+    const slotUpdate = await tx.request()
+      .input('series_id', sql.Int, seriesId)
+      .input('series_slot_id', sql.Int, seriesSlotId)
+      .input('day_of_week', sql.TinyInt, targetDayOfWeek)
+      .input('slot_index', sql.TinyInt, targetPairNumber - 1)
+      .input('para_num', sql.Int, targetPairNumber)
+      .input('start_time', sql.NVarChar(5), targetStartTime)
+      .input('end_time', sql.NVarChar(5), targetEndTime)
+      .input('room_id', sql.Int, slotRoomId)
+      .input('room_name', sql.NVarChar(200), slotRoomName)
+      .query(`
+        SET NOCOUNT ON;
+
+        IF EXISTS (
+          SELECT 1
+          FROM dbo.SeriesSlot WITH (UPDLOCK, HOLDLOCK)
+          WHERE series_id = @series_id
+            AND day_of_week = @day_of_week
+            AND slot_index = @slot_index
+            AND id <> @series_slot_id
+            AND is_active = 1
+        )
+          THROW 51041, N'В серии уже есть другое регулярное размещение в выбранной ячейке.', 1;
+
+        DECLARE @para_num_id INT;
+        SELECT TOP (1) @para_num_id = id
+        FROM dbo.ParaNum
+        WHERE [Number] = @para_num;
+
+        IF @para_num_id IS NULL
+          THROW 51042, N'Для выбранной пары не найдена запись ParaNum.', 1;
+
+        UPDATE dbo.SeriesSlot WITH (UPDLOCK, HOLDLOCK)
+        SET day_of_week = @day_of_week,
+            slot_index = @slot_index,
+            paraNum_id = @para_num_id,
+            para_num = @para_num,
+            start_time = CONVERT(TIME(0), @start_time),
+            end_time = CONVERT(TIME(0), @end_time),
+            room_id = @room_id,
+            room_name = @room_name,
+            is_active = 1,
+            updated_at = SYSUTCDATETIME()
+        WHERE id = @series_slot_id
+          AND series_id = @series_id;
+
+        SELECT @@ROWCOUNT AS affected;
+      `)
+    if (Number(slotUpdate.recordset?.[0]?.affected ?? 0) !== 1) {
+      throw new Error('Регулярное положение серии больше не найдено. Обновите шахматку.')
+    }
+
+    for (const prepared of preparedRows) {
+      const { row, startDt, endDt, roomId: nextRoomId, roomName: nextRoomName } = prepared
       const currentRowVersion = requireExpectedRowVersion(rowVersionToHex(row.row_version), 'Schedule')
-      const roomChanged = input.view === 'rooms'
-        && ((row.room_id == null ? null : Number(row.room_id)) !== nextRoomId
-          || String(row.room_name ?? '').trim() !== String(nextRoomName ?? '').trim())
-      const manualMask = MANUAL_OVERRIDE_MASK.TIME | (roomChanged ? MANUAL_OVERRIDE_MASK.ROOM : 0)
       const updateResult = await tx.request()
         .input('schedule_id', sql.Int, Number(row.id))
         .input('expected_row_version', sql.VarBinary(8), currentRowVersion)
@@ -1057,7 +1164,6 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
         .input('para_num', sql.Int, targetPairNumber)
         .input('room_id', sql.Int, nextRoomId)
         .input('room_name', sql.NVarChar(200), nextRoomName)
-        .input('manual_mask', sql.Int, manualMask)
         .query(`
           UPDATE dbo.Schedule
           SET startDt = @start_dt,
@@ -1065,9 +1171,10 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
               paraNum = @para_num,
               room_id = @room_id,
               room_name = @room_name,
-              is_manual_override = 1,
-              manual_override_mask = ISNULL(manual_override_mask, 0) | @manual_mask,
-              manual_override_at = SYSDATETIME(),
+              is_manual_override = 0,
+              manual_override_mask = 0,
+              manual_override_at = NULL,
+              is_cancelled = 0,
               updated_at = SYSUTCDATETIME()
           OUTPUT INSERTED.row_version AS row_version
           WHERE id = @schedule_id
@@ -1086,8 +1193,8 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
       entityId: seriesId,
       operation: 'UPDATE',
       reason: input.view === 'rooms'
-        ? 'Перенос занятия в шахматке с изменением аудитории'
-        : 'Перенос занятия в шахматке',
+        ? 'Пакетный перенос регулярного положения серии с изменением аудитории'
+        : 'Пакетный перенос регулярного положения серии',
       beforeJson,
       afterJson
     })
@@ -1095,7 +1202,7 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
     await tx.commit()
     return {
       success: true,
-      message: `Перенесено занятий: ${rows.length}.`
+      message: `Перенесено регулярное положение серии. Обновлено занятий: ${rows.length}.`
     }
   } catch (error) {
     await tx.rollback()

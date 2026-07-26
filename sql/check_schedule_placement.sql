@@ -190,6 +190,7 @@ OUTER APPLY
 ) AS audienceConflict
 WHERE @effective_timetable_id IS NOT NULL
   AND series.timetable_id = @effective_timetable_id
+  AND ISNULL(schedule.is_cancelled, 0) = 0
   AND schedule.startDt < @end_dt
   AND schedule.endDt > @start_dt
   AND (@schedule_id IS NULL OR schedule.id <> @schedule_id)
