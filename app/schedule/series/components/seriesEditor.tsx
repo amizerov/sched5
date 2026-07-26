@@ -31,11 +31,14 @@ import BellScheme, { getTimeSlotsByScheduleId } from '@/components/BellScheme'
 import type { AudienceSummary } from '../../../../lib/audienceTypes'
 import { useSeriesContext } from '../../SeriesContext'
 import {
+  attachCreatedSeriesToPlanFlowLoads,
   initialPlanLoadAssignment,
+  mergePlanLoadInputs,
   planLoadAssignmentKey,
   shouldIncludePlanLoadInEditor,
   type PlanLoadEditorAssignment
 } from '@/lib/plan-load-editor-assignments'
+import type { CommonSeriesPlanLoadInput } from '@/lib/plan-flow-types'
 import SeriesEditorHelpDialog from './SeriesEditorHelpDialog'
 import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
 import {
@@ -593,6 +596,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   const [isPrepodPickerOpen, setIsPrepodPickerOpen] = useState(false)
   const [isAudiencePickerOpen, setIsAudiencePickerOpen] = useState(false)
   const [planLoadAssignments, setPlanLoadAssignments] = useState<Record<string, PlanLoadEditorAssignment>>({})
+  const [persistedPlanLoads, setPersistedPlanLoads] = useState<CommonSeriesPlanLoadInput[]>([])
   const planLoadAssignmentsContextRef = useRef<string | null>(null)
   const [selectedBellSchedule, setSelectedBellSchedule] = useState<number>(1)
   const lessonTypeDropdownRef = useRef<HTMLDivElement | null>(null)
@@ -887,6 +891,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
               })
         }))
 
+        setPersistedPlanLoads(data.series.planLoads ?? [])
         if (activePlanFlow && data.series.planLoads?.length) {
           setPlanLoadAssignments((current) => {
             const next = { ...current }
@@ -1323,6 +1328,14 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
           next[planLoadAssignmentKey(load)] = {
             audienceId: null,
             sourceAudienceIds
+          }
+        }
+        if (currentPlanFlowSeriesId != null) {
+          for (const load of persistedPlanLoads) {
+            next[planLoadAssignmentKey(load)] = {
+              audienceId: null,
+              sourceAudienceIds
+            }
           }
         }
         return next
@@ -1819,7 +1832,21 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       setOperationMessage(result.message)
       if (result.seriesId) {
         if (activePlanFlow && seriesCtx.planFlow) {
-          setSeriesCtx({ planFlow: { ...seriesCtx.planFlow, seriesId: Number(result.seriesId) } })
+          const createdSeriesId = Number(result.seriesId)
+          const savedPlanLoads = seriesData.planLoads ?? []
+          setSeriesCtx((current) => current.planFlow
+            ? {
+                planFlow: {
+                  ...current.planFlow,
+                  seriesId: createdSeriesId,
+                  loads: attachCreatedSeriesToPlanFlowLoads(
+                    current.planFlow.loads,
+                    createdSeriesId,
+                    savedPlanLoads
+                  )
+                }
+              }
+            : {})
         }
         router.push(`/schedule/series/${result.seriesId}?view=list`)
       } else {
@@ -2118,7 +2145,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
   // Функция преобразования ScheduleFormData в SeriesData
   const convertToSeriesData = (formData: ScheduleFormData): SeriesData => {
-    const planLoads = activePlanFlow && seriesCtx.planFlow
+    const contextPlanLoads: CommonSeriesPlanLoadInput[] = activePlanFlow && seriesCtx.planFlow
       ? seriesCtx.planFlow.loads.flatMap((load) => {
           if (load.resolutionState && load.resolutionState !== 'schedulable') return []
           if (!shouldIncludePlanLoadInEditor(load, currentPlanFlowSeriesId)) return []
@@ -2142,6 +2169,18 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
               && Boolean(load.linkedSeriesIds?.includes(currentPlanFlowSeriesId))
           }]
         })
+      : []
+    const persistedPlanLoadFallback = persistedPlanLoads.map((load) => {
+      const assignment = planLoadAssignments[planLoadAssignmentKey(load)]
+      return {
+        ...load,
+        audienceId: assignment?.audienceId ?? load.audienceId,
+        sourceAudienceIds: assignment?.sourceAudienceIds ?? load.sourceAudienceIds ?? [],
+        preserveWithoutAudience: true
+      }
+    })
+    const planLoads = activePlanFlow
+      ? mergePlanLoadInputs(contextPlanLoads, persistedPlanLoadFallback)
       : undefined
 
     return {
