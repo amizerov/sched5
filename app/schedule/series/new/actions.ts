@@ -1516,7 +1516,9 @@ export async function saveSeriesToDatabase(
         entityType: 'Series',
         entityId: seriesId,
         operation: 'CREATE',
-        reason: 'Создание серии и фактических занятий',
+        reason: lessons.length
+          ? 'Создание серии и фактических занятий'
+          : 'Создание серии без размещения',
         beforeJson: null,
         afterJson
       })
@@ -1525,7 +1527,9 @@ export async function saveSeriesToDatabase(
 
       return {
         success: true,
-        message: `Серия "${seriesData.subject} - ${seriesData.lessonType}" успешно сохранена с ID ${seriesId}. Создано ${lessons.length} занятий.`,
+        message: lessons.length
+          ? `Серия "${seriesData.subject} - ${seriesData.lessonType}" успешно сохранена с ID ${seriesId}. Создано ${lessons.length} занятий.`
+          : `Серия "${seriesData.subject} - ${seriesData.lessonType}" успешно сохранена с ID ${seriesId} без размещения.`,
         seriesId: seriesId
       };
 

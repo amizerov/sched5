@@ -1732,7 +1732,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       : recordsToSave
     const templatePayload = buildTemplatePayload()
 
-    if (recordsForSave.length === 0 && (!isEditMode || options.applyTemplateFields)) {
+    const isUnplacedTemplateSave = !isEditMode && templatePayload.slots.length === 0
+    if (recordsForSave.length === 0 && !isUnplacedTemplateSave && (!isEditMode || options.applyTemplateFields)) {
       setOperationMessage('Нет занятий для сохранения')
       return 'failed'
     }
@@ -1957,7 +1958,9 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
       setValidationState(null)
       const { series: newSeries, records } = buildLessonsFromTemplate(lessonRecords, weekTemplate, templateApplyMode)
-      if (!records.length) {
+      const templatePayload = buildTemplatePayload()
+      const isUnplacedTemplateSave = !isEditMode && templatePayload.slots.length === 0
+      if (!records.length && !isUnplacedTemplateSave) {
         setValidationState({ isValid: false, errors: ['Выбранный шаблон недель не даёт ни одного занятия'] })
         return
       }
@@ -1968,7 +1971,9 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         templateApplyMode,
         goToList: true,
         reloadAfterEdit: true,
-        successMessage: `Серия сохранена. Создано ${records.length} занятий по шаблону.`
+        successMessage: records.length
+          ? `Серия сохранена. Создано ${records.length} занятий по шаблону.`
+          : 'Серия сохранена без размещения. Слоты и фактические занятия не созданы.'
       })
       if (saved === 'saved') closeTemplateSaveDialog()
     })
