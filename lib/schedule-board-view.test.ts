@@ -67,3 +67,31 @@ test('missing resources stay visible in a separate final column', () => {
   assert.equal(teacherColumns.at(-1)?.key, 'teacher:missing')
   assert.deepEqual(eventColumnKeys(missing, 'rooms'), ['room:missing'])
 })
+
+test('unassigned series add their audience and teacher columns before placement', () => {
+  const queued = {
+    key: 'series:1201',
+    seriesId: 1201,
+    subjectName: 'Биохимия',
+    lessonType: 'Лекция',
+    subPlanName: 'Подплан',
+    audienceName: 'Поток 3к. 3',
+    audienceIds: [42],
+    audienceNames: ['Поток 3к. 3'],
+    teacherName: 'Сидоров С.С.',
+    teacherIds: [3],
+    teacherNames: ['Сидоров С.С.'],
+    roomId: null,
+    roomName: null,
+    studentCount: 27,
+    totalHours: 36,
+    remainingHours: 36,
+    coveragePercent: 0,
+    status: 'unassigned' as const,
+    reason: null,
+    canCreateSeriesNow: false
+  }
+
+  assert.equal(buildScheduleBoardColumns('audiences', [], [], [queued])[0]?.key, 'audience:42')
+  assert.equal(buildScheduleBoardColumns('teachers', [], [], [queued])[0]?.key, 'teacher:3')
+})

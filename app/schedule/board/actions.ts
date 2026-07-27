@@ -15,6 +15,10 @@ import {
   type ScheduleBoardUnassignedItem
 } from '@/lib/schedule-board-unassigned'
 import {
+  buildScheduleBoardUnassignedOccurrences,
+  type ScheduleBoardUnassignedOccurrence
+} from '@/lib/schedule-board-unassigned-placement'
+import {
   formatBoardTimeAlternative,
   nearestBoardTimeTargets,
   normalizeBoardAlternativeSlots,
@@ -52,6 +56,10 @@ let fetchScheduleBoardSql: Promise<string> | null = null
 const fetchScheduleBoardSqlPath = path.join(process.cwd(), 'sql', 'fetch_schedule_board.sql')
 let fetchScheduleBoardUnplacedSeriesSql: Promise<string> | null = null
 const fetchScheduleBoardUnplacedSeriesSqlPath = path.join(process.cwd(), 'sql', 'fetch_schedule_board_unplaced_series.sql')
+let fetchScheduleBoardUnplacedSeriesContextSql: Promise<string> | null = null
+const fetchScheduleBoardUnplacedSeriesContextSqlPath = path.join(process.cwd(), 'sql', 'fetch_schedule_board_unplaced_series_context.sql')
+let placeScheduleBoardUnplacedSeriesSql: Promise<string> | null = null
+const placeScheduleBoardUnplacedSeriesSqlPath = path.join(process.cwd(), 'sql', 'place_schedule_board_unplaced_series.sql')
 let previewScheduleBoardMoveSql: Promise<string> | null = null
 const previewScheduleBoardMoveSqlPath = path.join(process.cwd(), 'sql', 'preview_schedule_board_move.sql')
 
@@ -90,6 +98,41 @@ async function getFetchScheduleBoardUnplacedSeriesSql(): Promise<string> {
     throw new Error(`В ${path.basename(fetchScheduleBoardUnplacedSeriesSqlPath)} отсутствует маркер ${queryMarker}`)
   }
   return sqlFile.slice(markerIndex + queryMarker.length).trim()
+}
+
+async function getMarkedSql(
+  filePath: string,
+  productionCache: Promise<string> | null
+): Promise<string> {
+  const sqlFile = process.env.NODE_ENV === 'development'
+    ? await readFile(filePath, 'utf8')
+    : await (productionCache ?? readFile(filePath, 'utf8'))
+  const queryMarker = '-- APP_QUERY_BEGIN'
+  const markerIndex = sqlFile.indexOf(queryMarker)
+  if (markerIndex < 0) {
+    throw new Error(`В ${path.basename(filePath)} отсутствует маркер ${queryMarker}`)
+  }
+  return sqlFile.slice(markerIndex + queryMarker.length).trim()
+}
+
+async function getFetchScheduleBoardUnplacedSeriesContextSql(): Promise<string> {
+  if (!fetchScheduleBoardUnplacedSeriesContextSql) {
+    fetchScheduleBoardUnplacedSeriesContextSql = readFile(fetchScheduleBoardUnplacedSeriesContextSqlPath, 'utf8')
+  }
+  return getMarkedSql(
+    fetchScheduleBoardUnplacedSeriesContextSqlPath,
+    fetchScheduleBoardUnplacedSeriesContextSql
+  )
+}
+
+async function getPlaceScheduleBoardUnplacedSeriesSql(): Promise<string> {
+  if (!placeScheduleBoardUnplacedSeriesSql) {
+    placeScheduleBoardUnplacedSeriesSql = readFile(placeScheduleBoardUnplacedSeriesSqlPath, 'utf8')
+  }
+  return getMarkedSql(
+    placeScheduleBoardUnplacedSeriesSqlPath,
+    placeScheduleBoardUnplacedSeriesSql
+  )
 }
 
 function classTypeLabel(classTypeId: number | null): string {
@@ -397,6 +440,99 @@ type BoardMoveInput = {
     endTime: string
     roomId?: number | null
     roomName?: string | null
+  }
+}
+
+type BoardPlaceUnassignedSeriesInput = {
+  facultyId: number
+  timetableId: number
+  view: ScheduleBoardView
+  seriesId: number
+  target: {
+    dayOfWeek: number
+    pairNumber: number
+    startTime: string
+    endTime: string
+    roomId?: number | null
+    roomName?: string | null
+    audienceId?: number | null
+    teacherId?: number | null
+  }
+}
+
+type UnplacedSeriesPlacementContext = {
+  seriesId: number
+  seriesRowVersion: string
+  timetableId: number
+  classTypeId: number
+  mainPrepodId: number
+  teacherIds: number[]
+  audienceIds: number[]
+  weeksCount: number
+  startDate: string
+  endDate: string | null
+  startWeek: number
+  skipWeeks: number
+  bellSchemaId: number
+}
+
+type RequestProvider = {
+  request(): sql.Request
+}
+
+async function loadUnplacedSeriesPlacementContext(
+  provider: RequestProvider,
+  input: { facultyId: number; timetableId: number; seriesId: number }
+): Promise<UnplacedSeriesPlacementContext | null> {
+  const result = await provider.request()
+    .input('faculty_id', sql.Int, input.facultyId)
+    .input('timetable_id', sql.Int, input.timetableId)
+    .input('series_id', sql.Int, input.seriesId)
+    .query(await getFetchScheduleBoardUnplacedSeriesContextSql())
+  const recordsets = result.recordsets as unknown as Array<Array<Record<string, unknown>>>
+  const series = recordsets[0]?.[0]
+  const metadata = recordsets[1]?.[0]
+  if (!series || !metadata) return null
+
+  const seriesRowVersion = rowVersionToHex(series.series_row_version)
+  const timetableId = positiveInteger(series.timetable_id)
+  const classTypeId = positiveInteger(series.classType_id)
+  const storedMainPrepodId = positiveInteger(series.prepod_id)
+  const weeksCount = positiveInteger(metadata.weeks_count)
+  const startDate = isoDateValue(metadata.start_date)
+  if (
+    !seriesRowVersion
+    || !timetableId
+    || !classTypeId
+    || !weeksCount
+    || !startDate
+  ) {
+    return null
+  }
+
+  const teacherIds = uniquePositiveIds(
+    (recordsets[2] ?? []).map((row) => positiveInteger(row.prepod_id))
+  )
+  const audienceIds = uniquePositiveIds(
+    (recordsets[3] ?? []).map((row) => positiveInteger(row.audience_id))
+  )
+  const mainPrepodId = storedMainPrepodId ?? teacherIds[0] ?? null
+  if (!mainPrepodId) return null
+
+  return {
+    seriesId: input.seriesId,
+    seriesRowVersion,
+    timetableId,
+    classTypeId,
+    mainPrepodId,
+    teacherIds,
+    audienceIds,
+    weeksCount,
+    startDate,
+    endDate: isoDateValue(metadata.end_date),
+    startWeek: positiveInteger(metadata.start_week) ?? 1,
+    skipWeeks: Math.max(0, Math.trunc(Number(metadata.skip_weeks) || 0)),
+    bellSchemaId: positiveInteger(metadata.bellSchema_id) ?? 1
   }
 }
 
@@ -1213,6 +1349,319 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
     return {
       success: false,
       message: error instanceof Error ? error.message : 'Не удалось перенести занятие в шахматке.'
+    }
+  }
+}
+
+function resourceIdsXml(values: number[], elementName: 'teacher' | 'audience'): string {
+  return `<ids>${values.map((value) => `<${elementName} id="${value}" />`).join('')}</ids>`
+}
+
+function occurrencesXml(occurrences: ScheduleBoardUnassignedOccurrence[]): string {
+  return `<occurrences>${occurrences.map((occurrence, rowNumber) => (
+    `<occurrence rowNumber="${rowNumber}" occurrenceNo="${occurrence.occurrenceNo}" startDt="${occurrence.startDt}" endDt="${occurrence.endDt}" />`
+  )).join('')}</occurrences>`
+}
+
+function unassignedSeriesTargetIssue(
+  input: BoardPlaceUnassignedSeriesInput,
+  context: UnplacedSeriesPlacementContext
+): string | null {
+  if (!context.teacherIds.length) return 'В серии не выбран преподаватель.'
+  if (!context.audienceIds.length) return 'В серии не выбран состав слушателей.'
+
+  if (input.view === 'rooms') {
+    return positiveInteger(input.target.roomId) || String(input.target.roomName ?? '').trim()
+      ? null
+      : 'Выберите колонку конкретной аудитории.'
+  }
+
+  if (input.view === 'audiences') {
+    const audienceId = positiveInteger(input.target.audienceId)
+    return audienceId && context.audienceIds.includes(audienceId)
+      ? null
+      : 'Перетащите серию в колонку одного из её составов слушателей.'
+  }
+
+  if (input.view === 'teachers') {
+    const teacherId = positiveInteger(input.target.teacherId)
+    return teacherId && context.teacherIds.includes(teacherId)
+      ? null
+      : 'Перетащите серию в колонку одного из её преподавателей.'
+  }
+
+  return 'Не удалось определить разрез шахматки.'
+}
+
+function buildUnassignedSeriesTargetOccurrences(
+  input: BoardPlaceUnassignedSeriesInput,
+  context: UnplacedSeriesPlacementContext
+): ScheduleBoardUnassignedOccurrence[] {
+  return buildScheduleBoardUnassignedOccurrences({
+    startDate: context.startDate,
+    endDate: context.endDate,
+    weeksCount: context.weeksCount,
+    startWeek: context.startWeek,
+    skipWeeks: context.skipWeeks,
+    dayOfWeek: input.target.dayOfWeek,
+    startTime: input.target.startTime,
+    endTime: input.target.endTime
+  })
+}
+
+async function checkUnassignedSeriesOccurrences(
+  provider: RequestProvider,
+  input: BoardPlaceUnassignedSeriesInput,
+  context: UnplacedSeriesPlacementContext,
+  occurrences: ScheduleBoardUnassignedOccurrence[]
+): Promise<string[]> {
+  const roomId = positiveInteger(input.target.roomId)
+  const roomName = String(input.target.roomName ?? '').trim() || null
+  const messages: string[] = []
+
+  for (const occurrence of occurrences) {
+    const placement = await checkPlacement({
+      seriesId: context.seriesId,
+      timetableId: context.timetableId,
+      startDt: new Date(occurrence.startDt),
+      endDt: new Date(occurrence.endDt),
+      roomId,
+      roomName,
+      teacherIds: context.teacherIds,
+      audienceIds: context.audienceIds,
+      facultyId: input.facultyId
+    }, provider)
+    messages.push(...placement.violations
+      .filter((violation) => violation.severity === 'hard')
+      .map((violation) => violation.message))
+  }
+
+  return Array.from(new Set(messages))
+}
+
+function normalizedUnassignedPlacementInput(
+  input: BoardPlaceUnassignedSeriesInput
+): BoardPlaceUnassignedSeriesInput | null {
+  const facultyId = positiveInteger(input.facultyId)
+  const timetableId = positiveInteger(input.timetableId)
+  const seriesId = positiveInteger(input.seriesId)
+  const dayOfWeek = parseDayOfWeek(input.target?.dayOfWeek)
+  const pairNumber = positiveInteger(input.target?.pairNumber)
+  const startTime = timeText(input.target?.startTime)
+  const endTime = timeText(input.target?.endTime)
+  if (
+    !facultyId
+    || !timetableId
+    || !seriesId
+    || dayOfWeek == null
+    || !pairNumber
+    || !startTime
+    || !endTime
+    || endTime <= startTime
+    || !['audiences', 'rooms', 'teachers'].includes(input.view)
+  ) {
+    return null
+  }
+
+  return {
+    ...input,
+    facultyId,
+    timetableId,
+    seriesId,
+    target: {
+      ...input.target,
+      dayOfWeek,
+      pairNumber,
+      startTime,
+      endTime
+    }
+  }
+}
+
+export async function previewScheduleBoardUnassignedSeries(
+  rawInput: BoardPlaceUnassignedSeriesInput
+): Promise<ScheduleBoardMovePreview> {
+  const input = normalizedUnassignedPlacementInput(rawInput)
+  if (!input) {
+    return { allowed: false, message: 'Не удалось определить серию или целевую ячейку.', alternatives: [] }
+  }
+
+  try {
+    await authorize({
+      permission: 'schedule.edit',
+      resource: { type: 'timetable', id: input.timetableId }
+    })
+    const pool = await getMsuSchedDbPool()
+    const context = await loadUnplacedSeriesPlacementContext(pool, input)
+    if (!context) {
+      return {
+        allowed: false,
+        message: 'Серия уже размещена, изменилась или не содержит календарных параметров. Обновите шахматку.',
+        alternatives: []
+      }
+    }
+
+    const targetIssue = unassignedSeriesTargetIssue(input, context)
+    if (targetIssue) return { allowed: false, message: targetIssue, alternatives: [] }
+    const occurrences = buildUnassignedSeriesTargetOccurrences(input, context)
+    if (!occurrences.length) {
+      return {
+        allowed: false,
+        message: 'Календарный шаблон серии не создаёт занятий для выбранной ячейки.',
+        alternatives: []
+      }
+    }
+
+    const messages = await checkUnassignedSeriesOccurrences(pool, input, context, occurrences)
+    const roomSelected = Boolean(positiveInteger(input.target.roomId))
+    return {
+      allowed: messages.length === 0,
+      message: messages.length
+        ? previewMessage(messages)
+        : roomSelected
+          ? `Можно разместить серию. Будет создано занятий: ${occurrences.length}.`
+          : `Время свободно. После отпускания карточки выберите аудиторию. Будет создано занятий: ${occurrences.length}.`,
+      alternatives: []
+    }
+  } catch (error) {
+    console.error('previewScheduleBoardUnassignedSeries error:', error)
+    return {
+      allowed: false,
+      message: error instanceof Error ? error.message : 'Не удалось проверить размещение серии.',
+      alternatives: []
+    }
+  }
+}
+
+export async function placeScheduleBoardUnassignedSeries(
+  rawInput: BoardPlaceUnassignedSeriesInput
+): Promise<{ success: boolean; message: string }> {
+  const input = normalizedUnassignedPlacementInput(rawInput)
+  if (!input) {
+    return { success: false, message: 'Не удалось определить серию или целевую ячейку.' }
+  }
+
+  let actor: Awaited<ReturnType<typeof authorize>>
+  try {
+    actor = await authorize({
+      permission: 'schedule.edit',
+      resource: { type: 'timetable', id: input.timetableId }
+    })
+  } catch (error) {
+    return {
+      success: false,
+      message: error instanceof Error ? error.message : 'Недостаточно прав для размещения серии.'
+    }
+  }
+
+  const pool = await getMsuSchedDbPool()
+  const tx = pool.transaction()
+  await tx.begin()
+
+  try {
+    const lockResult = await tx.request()
+      .input('faculty_id', sql.Int, input.facultyId)
+      .input('timetable_id', sql.Int, input.timetableId)
+      .input('series_id', sql.Int, input.seriesId)
+      .query(`
+        SELECT series.id
+        FROM dbo.Series AS series WITH (UPDLOCK, HOLDLOCK)
+        INNER JOIN dbo.Timetable AS timetable
+          ON timetable.id = series.timetable_id
+         AND timetable.id = @timetable_id
+         AND timetable.is_working = 1
+        INNER JOIN dbo.Facultet AS faculty
+          ON faculty.id = timetable.facultet_id
+         AND faculty.NFirm = @faculty_id
+        WHERE series.id = @series_id;
+      `)
+    if (!lockResult.recordset?.length) {
+      throw new Error('Серия не относится к выбранному рабочему расписанию.')
+    }
+
+    const context = await loadUnplacedSeriesPlacementContext(tx, input)
+    if (!context) {
+      throw new Error('Серия уже размещена, изменилась или не содержит календарных параметров. Обновите шахматку.')
+    }
+    const targetIssue = unassignedSeriesTargetIssue(input, context)
+    if (targetIssue) throw new Error(targetIssue)
+    const selectedRoomId = positiveInteger(input.target.roomId)
+    const selectedRoomName = String(input.target.roomName ?? '').trim() || null
+    if (!selectedRoomId) {
+      throw new Error('Перед размещением серии выберите аудиторию.')
+    }
+
+    const occurrences = buildUnassignedSeriesTargetOccurrences(input, context)
+    if (!occurrences.length) {
+      throw new Error('Календарный шаблон серии не создаёт занятий для выбранной ячейки.')
+    }
+    const messages = await checkUnassignedSeriesOccurrences(tx, input, context, occurrences)
+    if (messages.length) throw new Error(messages.join('\n'))
+
+    const beforeJson = await getSeriesAuditSnapshot(tx, context.seriesId)
+    if (!beforeJson) throw new Error(`Серия ID ${context.seriesId} не найдена.`)
+
+    const expectedSeriesRowVersion = requireExpectedRowVersion(context.seriesRowVersion, 'Series')
+    const placementResult = await tx.request()
+      .input('faculty_id', sql.Int, input.facultyId)
+      .input('timetable_id', sql.Int, input.timetableId)
+      .input('series_id', sql.Int, context.seriesId)
+      .input('expected_series_row_version', sql.VarBinary(8), expectedSeriesRowVersion)
+      .input('day_of_week', sql.TinyInt, input.target.dayOfWeek)
+      .input('slot_index', sql.TinyInt, input.target.pairNumber - 1)
+      .input('para_num', sql.Int, input.target.pairNumber)
+      .input('start_time', sql.NVarChar(5), input.target.startTime)
+      .input('end_time', sql.NVarChar(5), input.target.endTime)
+      .input('room_id', sql.Int, selectedRoomId)
+      .input('room_name', sql.NVarChar(200), selectedRoomName)
+      .input('bell_schema_id', sql.Int, context.bellSchemaId)
+      .input('start_week', sql.Int, context.startWeek)
+      .input('end_week', sql.Int, context.weeksCount)
+      .input('skip_weeks', sql.TinyInt, context.skipWeeks)
+      .input('class_type_id', sql.Int, context.classTypeId)
+      .input('main_prepod_id', sql.Int, context.mainPrepodId)
+      .input('occurrences_xml', sql.NVarChar(sql.MAX), occurrencesXml(occurrences))
+      .input('teacher_ids_xml', sql.NVarChar(sql.MAX), resourceIdsXml(context.teacherIds, 'teacher'))
+      .input('audience_ids_xml', sql.NVarChar(sql.MAX), resourceIdsXml(context.audienceIds, 'audience'))
+      .query(await getPlaceScheduleBoardUnplacedSeriesSql())
+
+    const createdCount = Number(placementResult.recordset?.[0]?.created_schedule_count ?? 0)
+    if (createdCount !== occurrences.length) {
+      throw new Error('Не удалось создать полный набор занятий серии.')
+    }
+
+    const afterJson = await getSeriesAuditSnapshot(tx, context.seriesId)
+    await appendScheduleAuditEvent(tx, {
+      actor,
+      timetableId: input.timetableId,
+      entityType: 'Series',
+      entityId: context.seriesId,
+      operation: 'UPDATE',
+      reason: 'Первичное размещение серии в шахматке',
+      beforeJson,
+      afterJson
+    })
+
+    await tx.commit()
+    return {
+      success: true,
+      message: `Серия размещена. Создано занятий: ${createdCount}.`
+    }
+  } catch (error) {
+    try {
+      await tx.rollback()
+    } catch (rollbackError) {
+      const rollbackCode = rollbackError && typeof rollbackError === 'object' && 'code' in rollbackError
+        ? String(rollbackError.code)
+        : ''
+      if (rollbackCode !== 'EABORT') {
+        console.error('placeScheduleBoardUnassignedSeries rollback error:', rollbackError)
+      }
+    }
+    console.error('placeScheduleBoardUnassignedSeries error:', error)
+    return {
+      success: false,
+      message: error instanceof Error ? error.message : 'Не удалось разместить серию.'
     }
   }
 }

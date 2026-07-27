@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useMemo, useState } from 'react'
+import { type DragEvent, useMemo, useState } from 'react'
 
 import type { ScheduleBoardUnassignedItem } from '@/lib/schedule-board-unassigned'
 
@@ -17,11 +17,15 @@ function statusLabel(item: ScheduleBoardUnassignedItem): string {
 export default function ScheduleBoardUnassignedPanel({
   items,
   contextAvailable,
-  error
+  error,
+  onDragStart,
+  onDragEnd
 }: {
   items: ScheduleBoardUnassignedItem[]
   contextAvailable: boolean
   error: string | null
+  onDragStart?: (item: ScheduleBoardUnassignedItem) => void
+  onDragEnd?: () => void
 }) {
   const [search, setSearch] = useState('')
   const normalizedSearch = search.trim().toLocaleLowerCase('ru')
@@ -44,6 +48,9 @@ export default function ScheduleBoardUnassignedPanel({
             <h2 className="text-sm font-bold text-[#0b2b50]">Нераспределённые</h2>
             <p className="mt-0.5 text-xs leading-4 text-[#64748b]">
               Подготовленные серии без размещения в шахматке
+            </p>
+            <p className="mt-1 text-[11px] leading-4 text-[#64748b]">
+              Перетащите карточку в подходящую ячейку
             </p>
           </div>
           <span className="rounded-full bg-[#e5eef6] px-2 py-0.5 text-xs font-semibold text-[#2f6f9f]">
@@ -76,7 +83,25 @@ export default function ScheduleBoardUnassignedPanel({
         ) : (
           <div className="space-y-2">
             {visibleItems.map((item) => (
-              <article key={item.key} className="rounded-lg border border-[#d7e0e9] bg-white p-3 shadow-sm">
+              <article
+                key={item.key}
+                draggable={item.status !== 'blocked'}
+                onDragStart={(dragEvent: DragEvent<HTMLElement>) => {
+                  if (item.status === 'blocked') {
+                    dragEvent.preventDefault()
+                    return
+                  }
+                  dragEvent.dataTransfer.effectAllowed = 'move'
+                  dragEvent.dataTransfer.setData('text/plain', `series:${item.seriesId}`)
+                  onDragStart?.(item)
+                }}
+                onDragEnd={() => onDragEnd?.()}
+                className={`rounded-lg border border-[#d7e0e9] bg-white p-3 shadow-sm ${
+                  item.status === 'blocked'
+                    ? ''
+                    : 'cursor-grab active:cursor-grabbing'
+                }`}
+              >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <h3 className="line-clamp-2 text-sm font-semibold leading-4 text-[#0b2b50]">{item.subjectName}</h3>
@@ -105,6 +130,7 @@ export default function ScheduleBoardUnassignedPanel({
 
                 <Link
                   href={`/schedule/series/${item.seriesId}`}
+                  draggable={false}
                   className="mt-2 inline-flex h-8 items-center rounded-md border border-[#9ebdd5] px-2.5 text-xs font-semibold text-[#2f6f9f] hover:bg-[#eef6fb]"
                 >
                   Открыть серию

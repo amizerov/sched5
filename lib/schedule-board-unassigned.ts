@@ -11,6 +11,7 @@ export type ScheduleBoardUnassignedItem = {
   audienceNames: string[]
   teacherName: string | null
   teacherIds: number[]
+  teacherNames: string[]
   roomId: number | null
   roomName: string | null
   studentCount: number
@@ -90,6 +91,7 @@ export function buildScheduleBoardUnassignedItems(
       audienceNames,
       teacherName: firstText(teacherNames),
       teacherIds,
+      teacherNames,
       roomId: positiveInteger(row.room_id),
       roomName: String(row.room_name ?? '').trim() || null,
       studentCount: Math.max(0, Math.trunc(Number(row.student_count) || 0)),

@@ -3,6 +3,7 @@ import type {
   ScheduleBoardEvent,
   ScheduleBoardView
 } from '@/app/schedule/board/types'
+import type { ScheduleBoardUnassignedItem } from '@/lib/schedule-board-unassigned'
 
 export type ScheduleBoardColumn = {
   key: string
@@ -42,16 +43,28 @@ export function eventColumnKeys(event: ScheduleBoardEvent, view: ScheduleBoardVi
 export function buildScheduleBoardColumns(
   view: ScheduleBoardView,
   audiences: ScheduleBoardAudience[],
-  events: ScheduleBoardEvent[]
+  events: ScheduleBoardEvent[],
+  unassignedItems: ScheduleBoardUnassignedItem[] = []
 ): ScheduleBoardColumn[] {
   if (view === 'audiences') {
-    return audiences.map((audience) => ({
+    const availableAudiences = new Map(audiences.map((audience) => [audience.id, audience]))
+    for (const item of unassignedItems) {
+      item.audienceIds.forEach((audienceId, index) => {
+        if (availableAudiences.has(audienceId)) return
+        availableAudiences.set(audienceId, {
+          id: audienceId,
+          name: item.audienceNames[index] ?? `Состав #${audienceId}`,
+          studentCount: item.audienceIds.length === 1 ? item.studentCount : 0
+        })
+      })
+    }
+    return Array.from(availableAudiences.values()).map((audience) => ({
       key: `audience:${audience.id}`,
       name: audience.name,
-      subtitle: `${audience.studentCount} студентов`,
+      subtitle: audience.studentCount > 0 ? `${audience.studentCount} студентов` : 'состав слушателей',
       missing: false,
       audienceId: audience.id
-    }))
+    })).sort((left, right) => left.name.localeCompare(right.name, 'ru', { numeric: true }))
   }
 
   const columns = new Map<string, ScheduleBoardColumn>()
@@ -88,6 +101,22 @@ export function buildScheduleBoardColumns(
         subtitle: 'преподаватель',
         missing: false,
         teacherId: teacher.id
+      })
+    }
+  }
+
+  if (view === 'teachers') {
+    for (const item of unassignedItems) {
+      item.teacherIds.forEach((teacherId, index) => {
+        const key = `teacher:${teacherId}`
+        if (columns.has(key)) return
+        columns.set(key, {
+          key,
+          name: item.teacherNames[index] ?? `Преподаватель #${teacherId}`,
+          subtitle: 'преподаватель',
+          missing: false,
+          teacherId
+        })
       })
     }
   }

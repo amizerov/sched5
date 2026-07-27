@@ -31,6 +31,8 @@ test('drag-and-drop uses the same placement validator as series editing', () => 
 
 test('schedule board grid exposes draggable cards and drop targets', () => {
   const grid = readFileSync('app/schedule/board/components/ScheduleBoardGrid.tsx', 'utf8')
+  const panel = readFileSync('app/schedule/board/components/ScheduleBoardUnassignedPanel.tsx', 'utf8')
+  const board = readFileSync('app/schedule/board/components/ScheduleBoard.tsx', 'utf8')
 
   assert.match(grid, /draggable/)
   assert.match(grid, /onDragOver/)
@@ -38,6 +40,13 @@ test('schedule board grid exposes draggable cards and drop targets', () => {
   assert.match(grid, /onDrop/)
   assert.match(grid, /onPreviewMove/)
   assert.match(grid, /onMoveEvent/)
+  assert.match(grid, /onPreviewPlaceSeries/)
+  assert.match(grid, /onPlaceSeries/)
+  assert.match(panel, /draggable=\{item\.status !== 'blocked'\}/)
+  assert.match(panel, /onDragStart\?\.\(item\)/)
+  assert.match(board, /setPendingRoomPlacement\(\{ item, target, view \}\)/)
+  assert.match(board, /<RoomPicker/)
+  assert.match(board, /handlePlacementRoomSelect/)
 })
 
 test('drop target explains checking, allowed and blocked placement before drop', () => {
@@ -72,4 +81,26 @@ test('blocked drag preview searches reason-aware time and room alternatives', ()
   assert.match(actions, /ROOM_OVERLAP/)
   assert.match(actions, /alternativeSlots/)
   assert.match(actions, /rankBoardRoomCandidates/)
+})
+
+test('unassigned series placement validates every occurrence and writes one template slot', () => {
+  const actions = readFileSync('app/schedule/board/actions.ts', 'utf8')
+  const contextSql = readFileSync('sql/fetch_schedule_board_unplaced_series_context.sql', 'utf8')
+  const placementSql = readFileSync('sql/place_schedule_board_unplaced_series.sql', 'utf8')
+
+  assert.match(actions, /export async function previewScheduleBoardUnassignedSeries/)
+  assert.match(actions, /export async function placeScheduleBoardUnassignedSeries/)
+  assert.match(actions, /buildScheduleBoardUnassignedOccurrences/)
+  assert.match(actions, /checkUnassignedSeriesOccurrences/)
+  assert.match(actions, /checkPlacement\(/)
+  assert.match(actions, /Первичное размещение серии в шахматке/)
+  assert.match(contextSql, /series\.row_version/i)
+  assert.match(contextSql, /NOT EXISTS[\s\S]*SeriesSlot/i)
+  assert.match(contextSql, /NOT EXISTS[\s\S]*Schedule/i)
+  assert.match(placementSql, /INSERT INTO dbo\.SeriesSlot/i)
+  assert.match(placementSql, /MERGE dbo\.Schedule/i)
+  assert.match(actions, /Перед размещением серии выберите аудиторию/)
+  assert.match(actions, /rollbackCode !== 'EABORT'/)
+  assert.match(placementSql, /x_Schedule_Prepod/i)
+  assert.match(placementSql, /x_Schedule_Audience/i)
 })

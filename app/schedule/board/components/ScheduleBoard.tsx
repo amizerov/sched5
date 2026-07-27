@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import { ErrorCloud } from '@/components/InfoCloud'
+import RoomPicker from '@/components/modals/RoomPicker'
 import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import { listTimetablesByFaculty, type TimetableRow } from '@/app/schedule/timetable/actions'
 import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
@@ -10,7 +11,9 @@ import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
 import {
   loadScheduleBoard,
   moveScheduleBoardEvent,
-  previewScheduleBoardMove
+  placeScheduleBoardUnassignedSeries,
+  previewScheduleBoardMove,
+  previewScheduleBoardUnassignedSeries
 } from '../actions'
 import type {
   ScheduleBoardData,
@@ -34,6 +37,19 @@ const EMPTY_DATA: ScheduleBoardData = {
   unassignedError: null
 }
 
+type BoardPlacementTarget = {
+  dayOfWeek: number
+  pairNumber: number
+  startTime: string
+  endTime: string
+  column: {
+    roomId?: number | null
+    roomName?: string | null
+    audienceId?: number | null
+    teacherId?: number | null
+  }
+}
+
 export default function ScheduleBoard({ presentation }: { presentation: boolean }) {
   const {
     state: seriesContext,
@@ -50,6 +66,14 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
   const [error, setError] = useState<string | null>(null)
   const [isHelpOpen, setIsHelpOpen] = useState(false)
   const [unassignedVisible, setUnassignedVisible] = useState(!presentation)
+  const [draggedUnassignedItem, setDraggedUnassignedItem] = useState<
+    ScheduleBoardData['unassignedItems'][number] | null
+  >(null)
+  const [pendingRoomPlacement, setPendingRoomPlacement] = useState<{
+    item: ScheduleBoardData['unassignedItems'][number]
+    target: BoardPlacementTarget
+    view: ScheduleBoardView
+  } | null>(null)
 
   const refresh = useCallback(async (
     selectedFaculty: SelectedFaculty,
@@ -303,6 +327,101 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
     }) satisfies Promise<ScheduleBoardMovePreview>
   }
 
+  const handlePreviewPlaceSeries = async (
+    item: ScheduleBoardData['unassignedItems'][number],
+    target: BoardPlacementTarget
+  ) => {
+    if (!faculty || !workingTimetable) {
+      return { allowed: false, message: 'Рабочее расписание не выбрано.', alternatives: [] }
+    }
+
+    return previewScheduleBoardUnassignedSeries({
+      facultyId: faculty.id,
+      timetableId: workingTimetable.id,
+      view,
+      seriesId: item.seriesId,
+      target: {
+        dayOfWeek: target.dayOfWeek,
+        pairNumber: target.pairNumber,
+        startTime: target.startTime,
+        endTime: target.endTime,
+        roomId: target.column.roomId,
+        roomName: target.column.roomName,
+        audienceId: target.column.audienceId,
+        teacherId: target.column.teacherId
+      }
+    }) satisfies Promise<ScheduleBoardMovePreview>
+  }
+
+  const executePlaceSeries = async (
+    item: ScheduleBoardData['unassignedItems'][number],
+    target: BoardPlacementTarget,
+    placementView: ScheduleBoardView
+  ) => {
+    if (!faculty || !workingTimetable || moving) return
+    setMoving(true)
+    setDraggedUnassignedItem(null)
+    setError(null)
+    try {
+      const result = await placeScheduleBoardUnassignedSeries({
+        facultyId: faculty.id,
+        timetableId: workingTimetable.id,
+        view: placementView,
+        seriesId: item.seriesId,
+        target: {
+          dayOfWeek: target.dayOfWeek,
+          pairNumber: target.pairNumber,
+          startTime: target.startTime,
+          endTime: target.endTime,
+          roomId: target.column.roomId,
+          roomName: target.column.roomName,
+          audienceId: target.column.audienceId,
+          teacherId: target.column.teacherId
+        }
+      })
+      if (!result.success) {
+        setError(result.message)
+        return
+      }
+      await refresh(faculty, workingTimetable, week)
+    } catch (placeError) {
+      console.error('Failed to place unassigned series', placeError)
+      setError(placeError instanceof Error ? placeError.message : 'Не удалось разместить серию в шахматке')
+    } finally {
+      setMoving(false)
+    }
+  }
+
+  const handlePlaceSeries = (
+    item: ScheduleBoardData['unassignedItems'][number],
+    target: BoardPlacementTarget
+  ) => {
+    const roomId = Number(target.column.roomId)
+    if (Number.isSafeInteger(roomId) && roomId > 0) {
+      return executePlaceSeries(item, target, view)
+    }
+    setPendingRoomPlacement({ item, target, view })
+  }
+
+  const handlePlacementRoomSelect = (room: { id?: string | number; value: string }) => {
+    const pending = pendingRoomPlacement
+    if (!pending) return
+    const roomId = Number(room.id)
+    if (!Number.isSafeInteger(roomId) || roomId <= 0) {
+      setError('Не удалось определить выбранную аудиторию.')
+      return
+    }
+    setPendingRoomPlacement(null)
+    void executePlaceSeries(pending.item, {
+      ...pending.target,
+      column: {
+        ...pending.target.column,
+        roomId,
+        roomName: String(room.value ?? '').trim() || null
+      }
+    }, pending.view)
+  }
+
   return (
     <section className={`relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#eef3f7] ${presentation ? 'text-[15px]' : ''}`}>
       <ErrorCloud
@@ -329,6 +448,8 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
             items={data.unassignedItems}
             contextAvailable={data.unassignedContextAvailable}
             error={data.unassignedError}
+            onDragStart={setDraggedUnassignedItem}
+            onDragEnd={() => setDraggedUnassignedItem(null)}
           />
         ) : null}
 
@@ -345,11 +466,15 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
           <ScheduleBoardGrid
             audiences={data.audiences}
             events={data.events}
+            unassignedItems={data.unassignedItems}
+            draggedUnassignedItem={draggedUnassignedItem}
             timeSlots={data.timeSlots}
             view={view}
             presentation={presentation}
             onPreviewMove={handlePreviewMove}
             onMoveEvent={handleMoveEvent}
+            onPreviewPlaceSeries={handlePreviewPlaceSeries}
+            onPlaceSeries={handlePlaceSeries}
           />
         )}
       </div>
@@ -362,6 +487,12 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
         </div>
       ) : null}
       <ScheduleBoardHelpDialog open={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
+      <RoomPicker
+        isOpen={Boolean(pendingRoomPlacement)}
+        onClose={() => setPendingRoomPlacement(null)}
+        onSelect={handlePlacementRoomSelect}
+        facultyId={faculty?.id}
+      />
     </section>
   )
 }

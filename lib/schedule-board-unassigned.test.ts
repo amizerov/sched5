@@ -35,6 +35,7 @@ test('builds the queue from valid unplaced series rows', () => {
   assert.equal(result[0].key, 'series:1201')
   assert.equal(result[0].status, 'unassigned')
   assert.deepEqual(result[0].teacherIds, [10, 11])
+  assert.deepEqual(result[0].teacherNames, ['Иванов И.И.', 'Петров П.П.'])
   assert.deepEqual(result[0].audienceIds, [146, 147])
   assert.equal(result[0].teacherName, 'Иванов И.И., Петров П.П.')
   assert.equal(result[0].audienceName, 'Поток 3к. 1, Поток 3к. 2')
