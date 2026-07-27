@@ -1,14 +1,18 @@
-import type { PlanFlowLoadCandidate } from './plan-flow-types'
-
-export type ScheduleBoardUnassignedStatus = 'unassigned' | 'partial' | 'blocked'
+export type ScheduleBoardUnassignedStatus = 'unassigned' | 'blocked'
 
 export type ScheduleBoardUnassignedItem = {
   key: string
+  seriesId: number
   subjectName: string
   lessonType: string
   subPlanName: string
   audienceName: string | null
+  audienceIds: number[]
+  audienceNames: string[]
   teacherName: string | null
+  teacherIds: number[]
+  roomId: number | null
+  roomName: string | null
   studentCount: number
   totalHours: number
   remainingHours: number
@@ -18,53 +22,90 @@ export type ScheduleBoardUnassignedItem = {
   canCreateSeriesNow: boolean
 }
 
-function normalizedHours(value: number): number {
-  return Number.isFinite(value) ? Math.max(0, Math.round(value * 100) / 100) : 0
+function normalizedHours(value: unknown): number {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? Math.max(0, Math.round(parsed * 100) / 100) : 0
 }
 
-function itemStatus(load: PlanFlowLoadCandidate): ScheduleBoardUnassignedStatus {
-  if (!load.isSchedulable || !load.canCreateSeriesNow) return 'blocked'
-  return load.coverageStatus === 'partial' ? 'partial' : 'unassigned'
+function positiveInteger(value: unknown): number | null {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : null
 }
 
-function itemReason(load: PlanFlowLoadCandidate): string | null {
-  if (load.notSchedulableReason) return load.notSchedulableReason
-  if (load.resolutionReason) return load.resolutionReason
-  if (!load.audienceId) return 'Не выбран состав слушателей'
-  if (!load.prepodId) return 'Не выбран преподаватель'
-  return null
+function parseIdsCsv(value: unknown): number[] {
+  return Array.from(new Set(String(value ?? '')
+    .split(',')
+    .map((item) => positiveInteger(item.trim()))
+    .filter((item): item is number => item != null)))
+}
+
+function parseNamesCsv(value: unknown): string[] {
+  return Array.from(new Set(String(value ?? '')
+    .split('||')
+    .map((item) => item.trim())
+    .filter(Boolean)))
+}
+
+function firstText(values: string[]): string | null {
+  return values.length ? values.join(', ') : null
+}
+
+function reasonFor(row: Record<string, unknown>, teacherIds: number[], audienceIds: number[]): string | null {
+  const explicit = String(row.missing_reason ?? '').trim()
+  if (explicit) return explicit
+  const reasons: string[] = []
+  if (!teacherIds.length) reasons.push('не выбран преподаватель')
+  if (!audienceIds.length) reasons.push('не выбран состав слушателей')
+  return reasons.length ? reasons.join('; ') : null
 }
 
 /**
- * Builds the dispatcher pool from plan loads that are not completely covered by
- * factual Schedule rows. The function is deliberately pure so the same
- * classification can be tested without a database.
+ * Builds the dispatcher pool from already created Series that still have no
+ * active SeriesSlot and no factual Schedule rows in the current working
+ * timetable. Plan loads without Series deliberately do not enter this queue.
  */
 export function buildScheduleBoardUnassignedItems(
-  loads: PlanFlowLoadCandidate[]
+  rows: Array<Record<string, unknown>>
 ): ScheduleBoardUnassignedItem[] {
-  return loads
-    .filter((load) => load.coverageStatus !== 'covered' && load.totalHours > 0)
-    .map((load) => ({
-      key: `${load.nfirm}:${load.educPlanId}:${load.subPlanId}:${load.compTermId}:${load.classTypeId}`,
-      subjectName: load.subjectName,
-      lessonType: load.classTypeName,
-      subPlanName: load.subPlanName,
-      audienceName: load.audienceName,
-      teacherName: load.prepodName,
-      studentCount: Math.max(0, Math.trunc(load.studentCount)),
-      totalHours: normalizedHours(load.totalHours),
-      remainingHours: normalizedHours(load.remainingHours),
-      coveragePercent: Math.max(0, Math.min(100, Math.round(load.coveragePercent ?? 0))),
-      status: itemStatus(load),
-      reason: itemReason(load),
-      canCreateSeriesNow: load.canCreateSeriesNow
-    }))
-    .sort((left, right) => {
-      const statusOrder = { unassigned: 0, partial: 1, blocked: 2 }
-      return statusOrder[left.status] - statusOrder[right.status]
-        || left.subjectName.localeCompare(right.subjectName, 'ru', { numeric: true })
-        || left.lessonType.localeCompare(right.lessonType, 'ru', { numeric: true })
-        || left.subPlanName.localeCompare(right.subPlanName, 'ru', { numeric: true })
-    })
+  return rows.flatMap((row) => {
+    const seriesId = positiveInteger(row.series_id)
+    if (!seriesId) return []
+
+    const teacherIds = parseIdsCsv(row.teacher_ids)
+    const audienceIds = parseIdsCsv(row.audience_ids)
+    const teacherNames = parseNamesCsv(row.teacher_names ?? row.teacher_name)
+    const audienceNames = parseNamesCsv(row.audience_names ?? row.audience_name)
+    const totalHours = normalizedHours(row.total_hours)
+    const reason = reasonFor(row, teacherIds, audienceIds)
+    const status: ScheduleBoardUnassignedStatus = reason ? 'blocked' : 'unassigned'
+
+    return [{
+      key: `series:${seriesId}`,
+      seriesId,
+      subjectName: String(row.subject_name ?? row.series_name ?? '').trim() || `Серия #${seriesId}`,
+      lessonType: String(row.lesson_type ?? '').trim() || 'Занятие',
+      subPlanName: String(row.subplan_name ?? '').trim() || 'Подплан не указан',
+      audienceName: firstText(audienceNames),
+      audienceIds,
+      audienceNames,
+      teacherName: firstText(teacherNames),
+      teacherIds,
+      roomId: positiveInteger(row.room_id),
+      roomName: String(row.room_name ?? '').trim() || null,
+      studentCount: Math.max(0, Math.trunc(Number(row.student_count) || 0)),
+      totalHours,
+      remainingHours: normalizedHours(row.remaining_hours || totalHours),
+      coveragePercent: Math.max(0, Math.min(100, Math.round(Number(row.coverage_percent) || 0))),
+      status,
+      reason,
+      canCreateSeriesNow: false
+    }]
+  }).sort((left, right) => {
+    const statusOrder = { unassigned: 0, blocked: 1 }
+    return statusOrder[left.status] - statusOrder[right.status]
+      || left.subjectName.localeCompare(right.subjectName, 'ru', { numeric: true })
+      || left.lessonType.localeCompare(right.lessonType, 'ru', { numeric: true })
+      || left.subPlanName.localeCompare(right.subPlanName, 'ru', { numeric: true })
+      || left.seriesId - right.seriesId
+  })
 }

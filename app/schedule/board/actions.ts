@@ -6,7 +6,6 @@ import sql from 'mssql'
 
 import { authorize } from '@/lib/auth/authorization'
 import { getMsuSchedDbPool } from '@/lib/db'
-import { loadPlanFlows } from '@/lib/load-plan-flows'
 import {
   appendScheduleAuditEvent,
   getSeriesAuditSnapshot
@@ -51,6 +50,8 @@ import type {
 
 let fetchScheduleBoardSql: Promise<string> | null = null
 const fetchScheduleBoardSqlPath = path.join(process.cwd(), 'sql', 'fetch_schedule_board.sql')
+let fetchScheduleBoardUnplacedSeriesSql: Promise<string> | null = null
+const fetchScheduleBoardUnplacedSeriesSqlPath = path.join(process.cwd(), 'sql', 'fetch_schedule_board_unplaced_series.sql')
 let previewScheduleBoardMoveSql: Promise<string> | null = null
 const previewScheduleBoardMoveSqlPath = path.join(process.cwd(), 'sql', 'preview_schedule_board_move.sql')
 
@@ -75,6 +76,18 @@ async function getPreviewScheduleBoardMoveSql(): Promise<string> {
   const markerIndex = sqlFile.indexOf(queryMarker)
   if (markerIndex < 0) {
     throw new Error(`В ${path.basename(previewScheduleBoardMoveSqlPath)} отсутствует маркер ${queryMarker}`)
+  }
+  return sqlFile.slice(markerIndex + queryMarker.length).trim()
+}
+
+async function getFetchScheduleBoardUnplacedSeriesSql(): Promise<string> {
+  const sqlFile = process.env.NODE_ENV === 'development'
+    ? await readFile(fetchScheduleBoardUnplacedSeriesSqlPath, 'utf8')
+    : await (fetchScheduleBoardUnplacedSeriesSql ??= readFile(fetchScheduleBoardUnplacedSeriesSqlPath, 'utf8'))
+  const queryMarker = '-- APP_QUERY_BEGIN'
+  const markerIndex = sqlFile.indexOf(queryMarker)
+  if (markerIndex < 0) {
+    throw new Error(`В ${path.basename(fetchScheduleBoardUnplacedSeriesSqlPath)} отсутствует маркер ${queryMarker}`)
   }
   return sqlFile.slice(markerIndex + queryMarker.length).trim()
 }
@@ -142,36 +155,22 @@ type UnassignedLoadResult = {
 }
 
 async function loadUnassignedItems(
-  filters: ScheduleBoardFilters,
   facultyId: number,
-  timetableId: number,
-  semester: 1 | 2 | null
+  timetableId: number
 ): Promise<UnassignedLoadResult> {
-  const educPlanId = positiveInteger(filters.educPlanId)
-  const academicYearStart = positiveInteger(filters.academicYearStart)
-  const course = positiveInteger(filters.course)
-  if (!educPlanId || !academicYearStart || !course || !semester) {
-    return { items: [], contextAvailable: false, error: null }
-  }
-
   try {
-    const flows = await loadPlanFlows({
-      timetableId,
-      timetableName: String(filters.timetableName ?? '').trim() || `Расписание #${timetableId}`,
-      facultyId,
-      facultyName: String(filters.facultyName ?? '').trim() || null,
-      educPlanId,
-      academicYearStart,
-      kurs: course,
-      semestr: semester
-    })
+    const pool = await getMsuSchedDbPool()
+    const result = await pool.request()
+      .input('faculty_id', sql.Int, facultyId)
+      .input('timetable_id', sql.Int, timetableId)
+      .query(await getFetchScheduleBoardUnplacedSeriesSql())
     return {
-      items: buildScheduleBoardUnassignedItems(flows.clusters.flatMap((cluster) => cluster.loads)),
+      items: buildScheduleBoardUnassignedItems(result.recordset as Array<Record<string, unknown>>),
       contextAvailable: true,
       error: null
     }
   } catch (error) {
-    console.error('[loadScheduleBoard] Failed to load unassigned plan loads', error)
+    console.error('[loadScheduleBoard] Failed to load unplaced series', error)
     return {
       items: [],
       contextAvailable: true,
@@ -201,7 +200,7 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
 
   const [query, unassigned] = await Promise.all([
     request.query(await getFetchScheduleBoardSql()),
-    loadUnassignedItems(filters, facultyId, timetableId, semester)
+    loadUnassignedItems(facultyId, timetableId)
   ])
   const recordsets: Array<Array<Record<string, unknown>>> = Array.isArray(query.recordsets)
     ? query.recordsets as Array<Array<Record<string, unknown>>>

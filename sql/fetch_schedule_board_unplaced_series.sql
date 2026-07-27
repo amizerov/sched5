@@ -1,0 +1,234 @@
+DECLARE @faculty_id int = 5;
+DECLARE @timetable_id int = 2204;
+
+-- APP_QUERY_BEGIN
+SET NOCOUNT ON;
+
+DECLARE @effective_timetable_id int = NULL;
+
+SELECT TOP (1)
+    @effective_timetable_id = timetable.id
+FROM dbo.Timetable AS timetable
+INNER JOIN dbo.Facultet AS faculty
+    ON faculty.id = timetable.facultet_id
+WHERE timetable.id = @timetable_id
+  AND timetable.is_working = 1
+  AND faculty.NFirm = @faculty_id;
+
+CREATE TABLE #CandidateSeries
+(
+    series_id int NOT NULL PRIMARY KEY,
+    series_name nvarchar(500) NULL,
+    subject_name nvarchar(500) NULL,
+    classType_id int NULL,
+    lesson_type nvarchar(100) NOT NULL,
+    subplan_id int NULL,
+    subplan_name nvarchar(500) NULL,
+    prepod_id int NULL,
+    hoursLoad decimal(10, 2) NULL,
+    weeks_count int NULL
+);
+
+IF @effective_timetable_id IS NOT NULL
+BEGIN
+    INSERT INTO #CandidateSeries
+    (
+        series_id,
+        series_name,
+        subject_name,
+        classType_id,
+        lesson_type,
+        subplan_id,
+        subplan_name,
+        prepod_id,
+        hoursLoad,
+        weeks_count
+    )
+    SELECT
+        series.id,
+        series.[Name],
+        COALESCE(NULLIF(LTRIM(RTRIM(subject.[Name])), N''), series.[Name]),
+        series.classType_id,
+        CASE series.classType_id
+            WHEN 1 THEN N'Лекция'
+            WHEN 2 THEN N'Семинар'
+            WHEN 3 THEN N'Лабораторная работа'
+            WHEN 4 THEN N'Практикум'
+            WHEN 5 THEN N'Зачёт'
+            WHEN 6 THEN N'Экзамен'
+            ELSE N'Занятие'
+        END,
+        series.subplan_id,
+        CASE
+            WHEN series.subplan_id IS NULL THEN N'Подплан не указан'
+            ELSE CONCAT(N'Подплан #', series.subplan_id)
+        END,
+        series.prepod_id,
+        CONVERT(decimal(10, 2), ISNULL(series.hoursLoad, 0)),
+        ISNULL(series.weeks_count, 0)
+    FROM dbo.Series AS series
+    LEFT JOIN dbo.Subject AS subject
+        ON subject.id = series.subject_id
+    WHERE series.timetable_id = @effective_timetable_id
+      AND NOT EXISTS
+      (
+          SELECT 1
+          FROM dbo.SeriesSlot AS slot
+          WHERE slot.series_id = series.id
+            AND ISNULL(slot.is_active, 1) = 1
+      )
+      AND NOT EXISTS
+      (
+          SELECT 1
+          FROM dbo.Schedule AS schedule
+          WHERE schedule.series_id = series.id
+            AND ISNULL(schedule.is_cancelled, 0) = 0
+      );
+END;
+
+CREATE TABLE #AudienceStudent
+(
+    audience_id int NOT NULL,
+    student_id int NOT NULL,
+    PRIMARY KEY (audience_id, student_id)
+);
+
+INSERT INTO #AudienceStudent (audience_id, student_id)
+SELECT DISTINCT
+    source_rows.audience_id,
+    source_rows.student_id
+FROM
+(
+    SELECT
+        member.audience_id,
+        member.student_id
+    FROM dbo.AudienceMember AS member
+    INNER JOIN dbo.x_Series_Audience AS link
+        ON link.audience_id = member.audience_id
+    INNER JOIN #CandidateSeries AS candidate
+        ON candidate.series_id = link.series_id
+
+    UNION
+
+    SELECT
+        part.parent_audience_id,
+        member.student_id
+    FROM dbo.AudiencePart AS part
+    INNER JOIN dbo.AudienceMember AS member
+        ON member.audience_id = part.child_audience_id
+    INNER JOIN dbo.x_Series_Audience AS link
+        ON link.audience_id = part.parent_audience_id
+    INNER JOIN #CandidateSeries AS candidate
+        ON candidate.series_id = link.series_id
+) AS source_rows
+WHERE source_rows.audience_id IS NOT NULL
+  AND source_rows.student_id IS NOT NULL;
+
+SELECT
+    candidate.series_id,
+    candidate.series_name,
+    candidate.subject_name,
+    candidate.lesson_type,
+    candidate.subplan_name,
+    teacher_list.teacher_ids,
+    teacher_list.teacher_names,
+    audience_list.audience_ids,
+    audience_list.audience_names,
+    ISNULL(audience_counts.student_count, 0) AS student_count,
+    CAST(NULL AS int) AS room_id,
+    CAST(NULL AS nvarchar(200)) AS room_name,
+    candidate.hoursLoad AS hours_load,
+    candidate.weeks_count,
+    CONVERT(decimal(10, 2), candidate.hoursLoad * candidate.weeks_count) AS total_hours,
+    CONVERT(decimal(10, 2), candidate.hoursLoad * candidate.weeks_count) AS remaining_hours,
+    CAST(0 AS int) AS coverage_percent,
+    NULLIF(
+        CONCAT(
+            CASE WHEN NULLIF(teacher_list.teacher_ids, N'') IS NULL THEN N'не выбран преподаватель' ELSE N'' END,
+            CASE
+                WHEN NULLIF(teacher_list.teacher_ids, N'') IS NULL
+                 AND NULLIF(audience_list.audience_ids, N'') IS NULL THEN N'; '
+                ELSE N''
+            END,
+            CASE WHEN NULLIF(audience_list.audience_ids, N'') IS NULL THEN N'не выбран состав слушателей' ELSE N'' END
+        ),
+        N''
+    ) AS missing_reason
+FROM #CandidateSeries AS candidate
+OUTER APPLY
+(
+    SELECT
+        STUFF((
+            SELECT DISTINCT N',' + CONVERT(nvarchar(20), teacher_source.prepod_id)
+            FROM
+            (
+                SELECT link.prepod_id
+                FROM dbo.x_Prepod_Series AS link
+                WHERE link.series_id = candidate.series_id
+
+                UNION
+
+                SELECT candidate.prepod_id
+            ) AS teacher_source
+            WHERE teacher_source.prepod_id IS NOT NULL
+            FOR XML PATH(N''), TYPE
+        ).value(N'.', N'nvarchar(max)'), 1, 1, N'') AS teacher_ids,
+        STUFF((
+            SELECT DISTINCT N'||' + NULLIF(LTRIM(RTRIM(prepod.[Name])), N'')
+            FROM
+            (
+                SELECT link.prepod_id
+                FROM dbo.x_Prepod_Series AS link
+                WHERE link.series_id = candidate.series_id
+
+                UNION
+
+                SELECT candidate.prepod_id
+            ) AS teacher_source
+            INNER JOIN dbo.Prepod AS prepod
+                ON prepod.id = teacher_source.prepod_id
+            WHERE teacher_source.prepod_id IS NOT NULL
+              AND NULLIF(LTRIM(RTRIM(prepod.[Name])), N'') IS NOT NULL
+            FOR XML PATH(N''), TYPE
+        ).value(N'.', N'nvarchar(max)'), 1, 2, N'') AS teacher_names
+) AS teacher_list
+OUTER APPLY
+(
+    SELECT
+        STUFF((
+            SELECT DISTINCT N',' + CONVERT(nvarchar(20), link.audience_id)
+            FROM dbo.x_Series_Audience AS link
+            WHERE link.series_id = candidate.series_id
+              AND link.audience_id IS NOT NULL
+            FOR XML PATH(N''), TYPE
+        ).value(N'.', N'nvarchar(max)'), 1, 1, N'') AS audience_ids,
+        STUFF((
+            SELECT DISTINCT
+                N'||' + COALESCE(
+                    NULLIF(LTRIM(RTRIM(audience.[Name])), N''),
+                    NULLIF(LTRIM(RTRIM(audience.[ShortName])), N''),
+                    CONCAT(N'Состав #', audience.id)
+                )
+            FROM dbo.x_Series_Audience AS link
+            INNER JOIN dbo.Audience AS audience
+                ON audience.id = link.audience_id
+            WHERE link.series_id = candidate.series_id
+              AND link.audience_id IS NOT NULL
+            FOR XML PATH(N''), TYPE
+        ).value(N'.', N'nvarchar(max)'), 1, 2, N'') AS audience_names
+) AS audience_list
+OUTER APPLY
+(
+    SELECT COUNT(DISTINCT audience_student.student_id) AS student_count
+    FROM dbo.x_Series_Audience AS link
+    INNER JOIN #AudienceStudent AS audience_student
+        ON audience_student.audience_id = link.audience_id
+    WHERE link.series_id = candidate.series_id
+) AS audience_counts
+ORDER BY
+    candidate.subject_name,
+    candidate.lesson_type,
+    candidate.series_id;
+
+DROP TABLE #AudienceStudent;
+DROP TABLE #CandidateSeries;
