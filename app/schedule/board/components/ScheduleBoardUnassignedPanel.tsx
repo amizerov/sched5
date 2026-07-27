@@ -10,7 +10,6 @@ function hoursLabel(value: number): string {
 }
 
 function statusLabel(item: ScheduleBoardUnassignedItem): string {
-  if (item.status === 'partial') return `Осталось ${hoursLabel(item.remainingHours)} ч`
   if (item.status === 'blocked') return 'Требует уточнения'
   return 'Не распределено'
 }
@@ -18,13 +17,11 @@ function statusLabel(item: ScheduleBoardUnassignedItem): string {
 export default function ScheduleBoardUnassignedPanel({
   items,
   contextAvailable,
-  error,
-  timetableId
+  error
 }: {
   items: ScheduleBoardUnassignedItem[]
   contextAvailable: boolean
   error: string | null
-  timetableId: number
 }) {
   const [search, setSearch] = useState('')
   const normalizedSearch = search.trim().toLocaleLowerCase('ru')
@@ -46,7 +43,7 @@ export default function ScheduleBoardUnassignedPanel({
           <div>
             <h2 className="text-sm font-bold text-[#0b2b50]">Нераспределённые</h2>
             <p className="mt-0.5 text-xs leading-4 text-[#64748b]">
-              Нагрузки без полного покрытия фактическими занятиями
+              Подготовленные серии без размещения в шахматке
             </p>
           </div>
           <span className="rounded-full bg-[#e5eef6] px-2 py-0.5 text-xs font-semibold text-[#2f6f9f]">
@@ -64,15 +61,15 @@ export default function ScheduleBoardUnassignedPanel({
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {!contextAvailable ? (
           <div className="rounded-lg border border-[#d7e0e9] bg-white p-3 text-sm leading-5 text-[#64748b]">
-            Выберите учебный план и курс в разделе «Плановые нагрузки». После этого здесь появится рабочий пул.
+            Назначьте рабочее расписание для выбранного факультета. После этого здесь появится очередь серий.
           </div>
         ) : error ? (
           <div className="rounded-lg border border-[#efb0b0] bg-[#fff6f6] p-3 text-sm leading-5 text-[#b42318]">
-            Не удалось загрузить рабочий пул: {error}
+            Не удалось загрузить нераспределённые серии: {error}
           </div>
         ) : !items.length ? (
           <div className="rounded-lg border border-[#b9dbc7] bg-[#f2fbf5] p-3 text-sm leading-5 text-[#237a45]">
-            Все плановые нагрузки выбранного учебного плана полностью покрыты фактическими занятиями.
+            Все подготовленные серии рабочего расписания уже размещены или имеют фактические занятия.
           </div>
         ) : !visibleItems.length ? (
           <div className="p-4 text-center text-sm text-[#64748b]">Поиск не дал результатов.</div>
@@ -88,9 +85,7 @@ export default function ScheduleBoardUnassignedPanel({
                   <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                     item.status === 'blocked'
                       ? 'bg-[#fff0e0] text-[#9a5b00]'
-                      : item.status === 'partial'
-                        ? 'bg-[#e8f2fa] text-[#2f6f9f]'
-                        : 'bg-[#eef2f6] text-[#475569]'
+                      : 'bg-[#eef2f6] text-[#475569]'
                   }`}>
                     {statusLabel(item)}
                   </span>
@@ -102,23 +97,17 @@ export default function ScheduleBoardUnassignedPanel({
                   <div className="flex gap-1"><dt className="shrink-0">Преподаватель:</dt><dd className="truncate text-[#334155]" title={item.teacherName ?? ''}>{item.teacherName ?? 'не выбран'}</dd></div>
                 </dl>
 
-                <div className="mt-2">
-                  <div className="flex items-center justify-between text-[11px] text-[#64748b]">
-                    <span>Покрытие {item.coveragePercent}%</span>
-                    <span>{hoursLabel(item.remainingHours)} из {hoursLabel(item.totalHours)} ч осталось</span>
-                  </div>
-                  <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[#e2e8f0]">
-                    <div className="h-full rounded-full bg-[#3b82b6]" style={{ width: `${item.coveragePercent}%` }} />
-                  </div>
-                </div>
+                <p className="mt-2 text-[11px] text-[#64748b]">
+                  Плановый объём: {hoursLabel(item.totalHours)} ч
+                </p>
 
                 {item.reason ? <p className="mt-2 text-xs leading-4 text-[#9a5b00]">{item.reason}</p> : null}
 
                 <Link
-                  href={`/schedule/timetable/${timetableId}/flows`}
+                  href={`/schedule/series/${item.seriesId}`}
                   className="mt-2 inline-flex h-8 items-center rounded-md border border-[#9ebdd5] px-2.5 text-xs font-semibold text-[#2f6f9f] hover:bg-[#eef6fb]"
                 >
-                  {item.canCreateSeriesNow ? 'Создать серию' : 'Открыть нагрузку'}
+                  Открыть серию
                 </Link>
               </article>
             ))}

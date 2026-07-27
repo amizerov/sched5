@@ -329,7 +329,6 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
             items={data.unassignedItems}
             contextAvailable={data.unassignedContextAvailable}
             error={data.unassignedError}
-            timetableId={workingTimetable.id}
           />
         ) : null}
 

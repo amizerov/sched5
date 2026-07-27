@@ -15,7 +15,7 @@ const base = {
   compTermId: 2167,
   classTypeId: 1,
   audienceId: null,
-  coverageStatus: 'uncovered',
+  coverageStatus: 'uncovered' as const,
   linkedSeriesIds: [1159],
   seriesAudienceAssignments: [{ seriesId: 1159, audienceId: null }]
 }

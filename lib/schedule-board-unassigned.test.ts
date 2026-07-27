@@ -1,95 +1,69 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import type { PlanFlowLoadCandidate } from './plan-flow-types.ts'
 import { buildScheduleBoardUnassignedItems } from './schedule-board-unassigned.ts'
 
-function load(overrides: Partial<PlanFlowLoadCandidate> = {}): PlanFlowLoadCandidate {
+function seriesRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    nfirm: 5,
-    timetableId: 2204,
-    educPlanId: 866,
-    subPlanId: 3252,
-    subPlanName: 'Основной подплан',
-    subPlanNum: 0,
-    compTermId: 100,
-    codOrderId: 200,
-    subjectId: 187,
-    subjectName: 'Биохимия',
-    classTypeId: 1,
-    classTypeName: 'Лекция',
-    kind: 'lecture',
-    yearEnter: 2023,
-    numTerm: 5,
-    hoursPerWeek: 2,
-    weeksCount: 18,
-    totalHours: 36,
-    audienceId: 146,
-    audienceName: 'Поток 3к. 1',
-    studentCount: 85,
-    studentIds: [],
-    groupKeys: [],
-    groupStudentIds: [],
-    targetStudentIds: [],
-    listenerGroups: [],
-    targetStudentCount: 85,
-    plannedStudentHours: 3060,
-    coveredStudentHours: 0,
-    coveragePercent: 0,
-    coveredHours: 0,
-    requiredHours: 36,
-    remainingHours: 36,
-    coverageStatus: 'uncovered',
-    linkedSeriesIds: [],
-    seriesAudienceAssignments: [],
-    prepodId: 10,
-    prepodName: 'Иванов И.И.',
-    replacementKind: 'NONE',
-    resolutionState: 'schedulable',
-    resolutionReason: null,
-    specialTreatmentId: null,
-    isSchedulable: true,
-    canCreateSeriesNow: true,
-    needsAudienceSelection: false,
-    notSchedulableReason: null,
+    series_id: 1201,
+    series_name: 'Биохимия - Лекция',
+    subject_name: 'Биохимия',
+    lesson_type: 'Лекция',
+    subplan_name: 'Основной подплан',
+    teacher_ids: '10,11',
+    teacher_names: 'Иванов И.И.||Петров П.П.',
+    audience_ids: '146,147',
+    audience_names: 'Поток 3к. 1||Поток 3к. 2',
+    room_id: null,
+    room_name: null,
+    student_count: 85,
+    total_hours: 36,
+    remaining_hours: 36,
+    coverage_percent: 0,
+    missing_reason: null,
     ...overrides
   }
 }
 
-test('keeps only loads without complete factual coverage', () => {
+test('builds the queue from valid unplaced series rows', () => {
   const result = buildScheduleBoardUnassignedItems([
-    load({ compTermId: 1, coverageStatus: 'covered', coveragePercent: 100, remainingHours: 0 }),
-    load({ compTermId: 2 }),
-    load({ compTermId: 3, coverageStatus: 'partial', coveragePercent: 50, remainingHours: 18 })
+    seriesRow(),
+    seriesRow({ series_id: null })
   ])
 
-  assert.equal(result.length, 2)
-  assert.deepEqual(result.map((item) => item.status), ['unassigned', 'partial'])
-  assert.deepEqual(result.map((item) => item.remainingHours), [36, 18])
+  assert.equal(result.length, 1)
+  assert.equal(result[0].key, 'series:1201')
+  assert.equal(result[0].status, 'unassigned')
+  assert.deepEqual(result[0].teacherIds, [10, 11])
+  assert.deepEqual(result[0].audienceIds, [146, 147])
+  assert.equal(result[0].teacherName, 'Иванов И.И., Петров П.П.')
+  assert.equal(result[0].audienceName, 'Поток 3к. 1, Поток 3к. 2')
+  assert.equal(result[0].remainingHours, 36)
 })
 
-test('marks unresolved loads as blocked and exposes the reason', () => {
+test('marks an incomplete series as blocked and exposes the reason', () => {
   const [result] = buildScheduleBoardUnassignedItems([
-    load({
-      audienceId: null,
-      audienceName: null,
-      studentCount: 0,
-      canCreateSeriesNow: false,
-      needsAudienceSelection: true,
-      notSchedulableReason: 'Нужно выбрать состав слушателей'
+    seriesRow({
+      teacher_ids: '',
+      teacher_names: '',
+      audience_ids: '',
+      audience_names: '',
+      student_count: 0,
+      missing_reason: 'не выбран преподаватель; не выбран состав слушателей'
     })
   ])
 
   assert.equal(result.status, 'blocked')
-  assert.equal(result.reason, 'Нужно выбрать состав слушателей')
+  assert.equal(result.reason, 'не выбран преподаватель; не выбран состав слушателей')
   assert.equal(result.canCreateSeriesNow, false)
 })
 
-test('uses stable plan-load identity and does not combine different subplans', () => {
+test('uses stable series identity and does not combine different series', () => {
   const result = buildScheduleBoardUnassignedItems([
-    load({ subPlanId: 10, subPlanName: 'Подплан 10' }),
-    load({ subPlanId: 11, subPlanName: 'Подплан 11' })
+    seriesRow({ series_id: 1201, subplan_name: 'Подплан 10' }),
+    seriesRow({ series_id: 1202, subplan_name: 'Подплан 11' })
   ])
 
+  assert.deepEqual(result.map((item) => item.key), ['series:1201', 'series:1202'])
   assert.equal(new Set(result.map((item) => item.key)).size, 2)
 })

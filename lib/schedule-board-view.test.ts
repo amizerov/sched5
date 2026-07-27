@@ -11,6 +11,7 @@ const event: ScheduleBoardEvent = {
     { id: 11, rowVersion: '000000000000000B', lessonDate: '2025-09-10' }
   ],
   seriesId: 20,
+  seriesSlotId: 30,
   subjectName: 'Физиология растений',
   lessonType: 'Лекция',
   teacherName: 'Иванова И.И., Петров П.П.',
