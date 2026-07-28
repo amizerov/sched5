@@ -10,6 +10,7 @@ const config: sql.config = {
   options: {
     encrypt: false, // для локальной БД обычно false
     trustServerCertificate: true,
+    useUTC: false, // не использовать UTC для дат
   },
 };
 
