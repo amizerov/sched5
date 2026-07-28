@@ -13,8 +13,29 @@ type SortDirection = 'asc' | 'desc'
 type SortState = { column: SortColumn; direction: SortDirection }
 
 const SORT_STORAGE_KEY = 'schedule.planFlows.sort.v1'
+const RETURN_STATE_STORAGE_KEY_PREFIX = 'schedule.planFlows.return.v1'
+const CLUSTER_ROW_ID_PREFIX = 'plan-flow-cluster-'
 const DEFAULT_SORT: SortState = { column: 'students', direction: 'desc' }
 const SORT_COLUMNS = new Set<SortColumn>(['discipline', 'students', 'type', 'load', 'coverage'])
+
+type PlanFlowsReturnState = {
+  clusterKey: string
+  scrollY: number
+}
+
+function returnStateStorageKey(timetableId: number): string {
+  return `${RETURN_STATE_STORAGE_KEY_PREFIX}:${timetableId}`
+}
+
+function isPlanFlowsReturnState(value: unknown): value is PlanFlowsReturnState {
+  if (!value || typeof value !== 'object') return false
+  const candidate = value as Partial<PlanFlowsReturnState>
+  return typeof candidate.clusterKey === 'string'
+    && candidate.clusterKey.length > 0
+    && typeof candidate.scrollY === 'number'
+    && Number.isFinite(candidate.scrollY)
+    && candidate.scrollY >= 0
+}
 
 function peopleLabel(value: number): string {
   const mod10 = value % 10
@@ -149,6 +170,53 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
     }
   }, [isSortRestored, sort])
 
+  useEffect(() => {
+    if (!isSortRestored) return
+
+    const storageKey = returnStateStorageKey(data.timetableId)
+    let savedState: PlanFlowsReturnState | null = null
+    try {
+      const saved = window.sessionStorage.getItem(storageKey)
+      if (saved) {
+        const parsed: unknown = JSON.parse(saved)
+        if (isPlanFlowsReturnState(parsed)) savedState = parsed
+      }
+    } catch (returnStateError) {
+      console.warn('Failed to restore plan flow selection', returnStateError)
+    }
+
+    if (!savedState || !data.clusters.some((cluster) => cluster.key === savedState?.clusterKey)) {
+      try {
+        window.sessionStorage.removeItem(storageKey)
+      } catch {
+        // sessionStorage may be unavailable in a restricted browser context.
+      }
+      return
+    }
+
+    const restoredState = savedState
+    setExpandedKey(restoredState.clusterKey)
+    let secondFrame = 0
+    const firstFrame = window.requestAnimationFrame(() => {
+      secondFrame = window.requestAnimationFrame(() => {
+        window.scrollTo({ top: restoredState.scrollY, behavior: 'auto' })
+        document.getElementById(`${CLUSTER_ROW_ID_PREFIX}${restoredState.clusterKey}`)?.focus({
+          preventScroll: true
+        })
+        try {
+          window.sessionStorage.removeItem(storageKey)
+        } catch {
+          // The restored UI state is already applied; storage cleanup is best effort.
+        }
+      })
+    })
+
+    return () => {
+      window.cancelAnimationFrame(firstFrame)
+      if (secondFrame) window.cancelAnimationFrame(secondFrame)
+    }
+  }, [data.clusters, data.timetableId, isSortRestored])
+
   const planSummary = useMemo(() => {
     const loads = data.clusters.flatMap((cluster) => cluster.loads)
     const studentIds = new Set(loads.flatMap((load) => load.groupStudentIds))
@@ -207,6 +275,18 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
   }
 
   const openCluster = (cluster: PlanFlowCluster, seriesId: number | null = null) => {
+    try {
+      window.sessionStorage.setItem(
+        returnStateStorageKey(data.timetableId),
+        JSON.stringify({
+          clusterKey: cluster.key,
+          scrollY: window.scrollY
+        } satisfies PlanFlowsReturnState)
+      )
+    } catch (returnStateError) {
+      console.warn('Failed to save plan flow selection', returnStateError)
+    }
+
     const firstLoad = cluster.loads[0]
     const listenerGroups = new Map<string, {
       groupId: number
@@ -397,6 +477,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                 return (
                   <Fragment key={cluster.key}>
                     <tr
+                      id={`${CLUSTER_ROW_ID_PREFIX}${cluster.key}`}
                       className={isUnresolved
                         ? 'cursor-default border-l-4 border-l-[#cbd5e1] bg-[#f1f5f9] text-[#64748b]'
                         : `cursor-pointer border-l-4 transition-colors ${isExpanded ? 'border-l-[#3b7fb3] bg-[#edf4fb]' : 'border-l-transparent hover:border-l-[#3b7fb3] hover:bg-[#f8fafc]'}`}
