@@ -20,6 +20,7 @@ import {
 } from './windowChrome';
 import { ModalNotice, useModalNotice } from './ModalNotice'
 import HelpDocumentDialog from './HelpDocumentDialog'
+import InfoCloud from '@/components/InfoCloud'
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 type SortCol = 'name' | 'years' | 'last'
