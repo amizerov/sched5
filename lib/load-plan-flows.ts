@@ -44,16 +44,18 @@ function getFetchRuntimeSql(): string {
   const sqlFile = productionFetchRuntimeSql
     ?? readFileSync(fetchRuntimeSqlPath, 'utf8')
 
-  const queryMarker = '-- APP_QUERY_BEGIN'
-  const markerIndex = sqlFile.indexOf(queryMarker)
+  const markerPattern = /^-- APP_QUERY_BEGIN\s*$/m
+  const markerMatch = markerPattern.exec(sqlFile)
 
-  if (markerIndex < 0) {
+  if (!markerMatch || markerMatch.index == null) {
     throw new Error(
-      `В ${path.basename(fetchRuntimeSqlPath)} отсутствует маркер ${queryMarker}`
+      `В ${path.basename(fetchRuntimeSqlPath)} отсутствует отдельная строка -- APP_QUERY_BEGIN`
     )
   }
 
-  return sqlFile.slice(markerIndex + queryMarker.length).trim()
+  return sqlFile
+    .slice(markerMatch.index + markerMatch[0].length)
+    .trim()
 }
 
 function positiveInt(value: unknown): number | null {
