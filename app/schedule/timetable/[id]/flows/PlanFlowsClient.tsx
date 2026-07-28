@@ -468,7 +468,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                                     <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Серия</th>
                                     <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Преподаватель</th>
                                     <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Группы</th>
-                                    <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Нагрузка</th>
+                                    <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Покрытие</th>
                                     <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Занятий</th>
                                   </tr>
                                 </thead>
@@ -506,6 +506,12 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                                           <div className={hasExcessHours ? 'font-semibold text-[#9a5b00]' : undefined}>
                                             {formatHours(series.plannedHours)} ч.
                                           </div>
+
+                                          <div className="mt-1 text-xs text-[#64748b]">
+                                            из {formatHours(cluster.totalHours)}
+                                            {'='}
+                                            {formatHours(cluster.hoursPerWeek)}×{cluster.weeksCount}
+                                          </div>                                          
                                           {hasExcessHours ? (
                                             <div className="mt-1 text-xs font-medium text-[#a16207]">
                                               +{formatHours(excessHours)} ч сверх плана
