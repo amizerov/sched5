@@ -41,7 +41,19 @@ const productionFetchRuntimeSql = process.env.NODE_ENV === 'production'
   : null
 
 function getFetchRuntimeSql(): string {
-  return productionFetchRuntimeSql ?? readFileSync(fetchRuntimeSqlPath, 'utf8')
+  const sqlFile = productionFetchRuntimeSql
+    ?? readFileSync(fetchRuntimeSqlPath, 'utf8')
+
+  const queryMarker = '-- APP_QUERY_BEGIN'
+  const markerIndex = sqlFile.indexOf(queryMarker)
+
+  if (markerIndex < 0) {
+    throw new Error(
+      `В ${path.basename(fetchRuntimeSqlPath)} отсутствует маркер ${queryMarker}`
+    )
+  }
+
+  return sqlFile.slice(markerIndex + queryMarker.length).trim()
 }
 
 function positiveInt(value: unknown): number | null {
