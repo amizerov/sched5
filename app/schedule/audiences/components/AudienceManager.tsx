@@ -5,6 +5,10 @@ import AppShell from '@/components/AppShell'
 import Alert from '@/components/Alert'
 import { ErrorCloud } from '@/components/InfoCloud'
 import { ResizeHandles, useWindowChrome } from '@/components/modals/windowChrome'
+import AudienceRegistryHeader from './AudienceRegistryHeader'
+import AudienceListPanel from './AudienceListPanel'
+import EducationContextCard from './EducationContextCard'
+import AudienceUsagePopover from './AudienceUsagePopover'
 import {
   deleteAudienceAction,
   getAvailableGroupsForAudienceAction,
@@ -48,7 +52,13 @@ type EditorState = {
   partIds: number[]
 }
 
-type AudienceGroupUsage = { id: number; name: string }
+type AudienceGroupUsage = {
+  id: number
+  name: string
+  typeLabel: string
+  memberCount: number
+  isActive: boolean
+}
 
 function buildGroupUsageById(
   audiences: AudienceSummary[],
@@ -70,7 +80,15 @@ function buildGroupUsageById(
 
     for (const groupId of groupIds) {
       const usages = usageByGroupId.get(groupId) ?? new Map<number, AudienceGroupUsage>()
-      usages.set(audience.id, { id: audience.id, name: audience.name })
+      usages.set(audience.id, {
+        id: audience.id,
+        name: audience.name,
+        typeLabel: typeLabel(audience.type),
+        memberCount: audience.actualMemberCount && audience.actualMemberCount > 0
+          ? audience.actualMemberCount
+          : audience.effectiveMemberCount ?? audience.memberCount ?? audience.expectedCount ?? 0,
+        isActive: audience.isActive
+      })
       usageByGroupId.set(groupId, usages)
     }
   }
@@ -144,18 +162,6 @@ function pluralCount(value: number, one: string, few: string, many: string): str
   if (mod10 === 1 && mod100 !== 11) return one
   if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few
   return many
-}
-
-function educationContextText(
-  context: AudienceDetail['educationContext'] | null | undefined,
-  kind: 'form' | 'level'
-): string {
-  if (!context) return 'Будет рассчитано после сохранения'
-  const status = kind === 'form' ? context.formStatus : context.levelStatus
-  const values = kind === 'form' ? context.forms : context.levels
-  if (status === 'single') return values[0]?.name ?? 'Определено'
-  if (status === 'mixed') return `Смешано: ${values.map((value) => value.name).join(', ')}`
-  return 'Не удалось определить по учебным планам'
 }
 
 function mapDetailToEditor(detail: AudienceDetail): EditorState {
@@ -1101,30 +1107,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
 
   const content = (
     <>
-        <div data-audience-registry-header className="mb-6 flex flex-wrap items-start justify-between gap-4">
-          <div className="[&>h1:nth-of-type(2)]:hidden [&>p:nth-of-type(2)]:hidden">
-            <h1 className="text-2xl font-bold">Реестр составов</h1>
-            <p className="mt-1 max-w-2xl text-sm text-[#64748b]">
-              Основной способ создания состава — из формы серии занятий при выборе групп слушателей. Здесь можно просмотреть и вручную поправить уже созданные составы.
-            </p>
-            <h1 className="text-2xl font-bold">Составы слушателей</h1>
-            <p className="mt-1 text-sm text-[#64748b]">Редактор групп, подгрупп, потоков и индивидуальных составов</p>
-          </div>
-          <button
-            type="button"
-            onClick={startNew}
-            className="cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-4 py-2 text-sm font-semibold text-[#020817] shadow-sm hover:bg-[#f8fafc]"
-          >
-            Ручной состав
-          </button>
-          <button
-            type="button"
-            onClick={startNew}
-            className="hidden"
-          >
-            Новый состав
-          </button>
-        </div>
+        <AudienceRegistryHeader onCreate={startNew} />
 
         <ErrorCloud
           isVisible={Boolean(error)}
@@ -1135,40 +1118,18 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         {isModal && detailLoading ? <div className="rounded-lg border border-[#dbe4ee] bg-white py-16 text-center text-sm text-[#64748b]">Загрузка состава...</div> : null}
 
         <div className={`${isModal && detailLoading ? 'hidden' : 'grid'} gap-5 ${isModal ? 'h-full min-h-0 grid-cols-1' : 'lg:grid-cols-[360px_minmax(0,1fr)]'}`}>
-          {!isModal ? <section className="overflow-hidden rounded-lg border border-[#dbe4ee] bg-white shadow-sm">
-            <div className="space-y-3 border-b border-[#e2e8f0] bg-[#f8fafc] p-4">
-              <input
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Поиск по названию"
-                className="w-full rounded-md border border-[#cbd5e1] px-3 py-2 text-sm outline-none focus:border-[#3b82b6] focus:ring-2 focus:ring-[#3b82b6]/25"
-              />
-              <select
-                value={filterType}
-                onChange={(event) => setFilterType(event.target.value as AudienceType | 'all')}
-                className="w-full cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-sm"
-              >
-                {typeOptions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-              </select>
-            </div>
-            <div className="max-h-[680px] overflow-y-auto">
-              {loading ? <div className="p-8 text-center text-sm text-[#64748b]">Загрузка...</div> : null}
-              {!loading && items.length === 0 ? <div className="p-8 text-center text-sm text-[#64748b]">Составы пока не созданы</div> : null}
-              {items.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => void openAudience(item.id)}
-                  className={`block w-full cursor-pointer border-b border-[#e2e8f0] px-5 py-4 text-left hover:bg-[#f8fbff] ${selectedId === item.id ? 'bg-[#eaf3fb]' : ''}`}
-                >
-                  <div className="font-semibold">{item.name}</div>
-                  <div className="mt-1 text-sm text-[#64748b]">{typeLabel(item.type)} • {countLabel(item)}</div>
-                  <div className="mt-1 truncate text-xs text-[#64748b]">{sourceGroupsLabel(item)}</div>
-                  {!item.isActive ? <span className="mt-2 inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">неактивен</span> : null}
-                </button>
-              ))}
-            </div>
-          </section> : null}
+          {!isModal ? (
+            <AudienceListPanel
+              items={items}
+              loading={loading}
+              query={query}
+              filterType={filterType}
+              selectedId={selectedId}
+              onQueryChange={setQuery}
+              onFilterTypeChange={setFilterType}
+              onOpen={(id) => void openAudience(id)}
+            />
+          ) : null}
 
           <section className={`rounded-lg border border-[#dbe4ee] bg-white shadow-sm ${isModal ? 'flex h-full min-h-0 flex-col p-4' : 'p-5'}`}>
             <div className="mb-5 flex items-start justify-between gap-4">
@@ -1232,37 +1193,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                   {editableTypeOptions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
                 </select>
               </label>
-                            <div className="rounded-lg border border-[#dbe7f3] bg-[#f8fbff] p-3 text-sm text-[#334155] md:col-span-2">
-                <div className="grid gap-3 md:grid-cols-2">
-                  <div>
-                    <div className="text-xs font-semibold uppercase tracking-wide text-[#6b7d95]">Уровень образования</div>
-                    <div className="mt-1 font-semibold text-[#0b2d55]">{educationContextText(loadedDetail?.educationContext, 'level')}</div>
-                  </div>
-                  <div>
-                    <div className="text-xs font-semibold uppercase tracking-wide text-[#6b7d95]">Форма обучения</div>
-                    <div className="mt-1 font-semibold text-[#0b2d55]">{educationContextText(loadedDetail?.educationContext, 'form')}</div>
-                  </div>
-                </div>
-                {loadedDetail?.educationContext?.warnings?.length ? (
-                  <ul className="mt-3 space-y-1 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                    {loadedDetail.educationContext.warnings.map((warning, index) => <li key={`${warning}-${index}`}>{warning}</li>)}
-                  </ul>
-                ) : null}
-                {loadedDetail?.educationContext?.plans?.length ? (
-                  <details className="mt-3 text-xs text-[#52657d]">
-                    <summary className="cursor-pointer font-semibold text-[#2f6f9f]">Показать учебные планы, из которых рассчитан контекст</summary>
-                    <div className="mt-2 grid gap-2">
-                      {loadedDetail.educationContext.plans.map((plan, index) => (
-                        <div key={`${plan.sourceType}-${plan.sourceId ?? index}-${plan.planId}-${plan.subplanId ?? 0}`} className="rounded-md border border-[#dbe7f3] bg-white px-3 py-2">
-                          <div className="font-semibold text-[#0b2d55]">{plan.planName ?? `План ID ${plan.planId}`}</div>
-                          <div>{plan.subplanName ?? (plan.subplanId ? `Подплан ID ${plan.subplanId}` : 'Основной подплан')}</div>
-                          <div>Форма: {plan.formName ?? 'не определена'} · Уровень: {plan.levelName ?? 'не определён'}</div>
-                        </div>
-                      ))}
-                    </div>
-                  </details>
-                ) : null}
-              </div>
+              <EducationContextCard context={loadedDetail?.educationContext} />
               <label className={`text-sm font-medium text-[#334155] md:col-span-2 ${isModal ? 'flex min-h-0 flex-1 flex-col' : 'block'}`}>
                 Описание
                 <textarea
@@ -1405,17 +1336,10 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                                   </label>
                                 </td>
                                 <td className="px-3 py-2">
-                                  {usedInAudiences.length > 0 ? (
-                                    <span
-                                      className="inline-flex cursor-help rounded-full bg-[#fff4cc] px-2.5 py-1 text-xs font-semibold text-[#8a5a00]"
-                                      title={`Составы:\n${usedInAudiences.map((item) => `• ${item.name}`).join('\n')}`}
-                                    >
-                                      Участвует в {usedInAudiences.length}{' '}
-                                      {pluralCount(usedInAudiences.length, 'составе', 'составах', 'составах')}
-                                    </span>
-                                  ) : (
-                                    <span className="text-xs text-[#94a3b8]">Не используется</span>
-                                  )}
+                                  <AudienceUsagePopover
+                                      groupName={group.groupName}
+                                      items={usedInAudiences}
+                                    />
                                 </td>
                               </tr>
                             )
