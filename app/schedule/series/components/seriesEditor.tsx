@@ -880,8 +880,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
           ),
           prepods: data.series.prepods || prev.prepods,
           prepodIds: data.series.prepodIds || prev.prepodIds,
-          auditoriya: loadedCommonRoom?.name ?? '',
-          auditoriyaRoomId: loadedCommonRoom?.roomId ?? null,
+          auditoriya: loadedCommonRoom?.name ?? data.series.defaultRoomName ?? '',
+          auditoriyaRoomId: loadedCommonRoom?.roomId ?? data.series.defaultRoomId ?? null,
           ...(data.series.audiences?.length
             ? deriveLegacyGroupsFromAudiences(data.series.audiences)
             : {
@@ -1732,7 +1732,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       : recordsToSave
     const templatePayload = buildTemplatePayload()
 
-    const isUnplacedTemplateSave = !isEditMode && templatePayload.slots.length === 0
+    const isUnplacedTemplateSave = templatePayload.slots.length === 0 && lessonRecords.length === 0
     if (recordsForSave.length === 0 && !isUnplacedTemplateSave && (!isEditMode || options.applyTemplateFields)) {
       setOperationMessage('Нет занятий для сохранения')
       return 'failed'
@@ -1780,6 +1780,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
             startDate: templatePayload.startDate,
             endDate: templatePayload.endDate,
             bellScheduleId: selectedBellSchedule,
+            defaultRoomId: templatePayload.defaultRoomId,
+            defaultRoomName: templatePayload.defaultRoomName,
             startWeek: templatePayload.startWeek,
             skipWeeks: templatePayload.skipWeeks,
             prepods: [...formData.prepods],
@@ -1959,7 +1961,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       setValidationState(null)
       const { series: newSeries, records } = buildLessonsFromTemplate(lessonRecords, weekTemplate, templateApplyMode)
       const templatePayload = buildTemplatePayload()
-      const isUnplacedTemplateSave = !isEditMode && templatePayload.slots.length === 0
+      const isUnplacedTemplateSave = templatePayload.slots.length === 0 && lessonRecords.length === 0
       if (!records.length && !isUnplacedTemplateSave) {
         setValidationState({ isValid: false, errors: ['Выбранный шаблон недель не даёт ни одного занятия'] })
         return
@@ -2240,6 +2242,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       startDate: termDates?.success ? termDates.startDate : null,
       endDate: termDates?.success ? termDates.endDate : null,
       bellScheduleId: selectedBellSchedule,
+      defaultRoomId: formData.auditoriyaRoomId,
+      defaultRoomName: formData.auditoriya,
       startWeek: formData.startWeek,
       skipWeeks: formData.skipWeeks,
       slots,

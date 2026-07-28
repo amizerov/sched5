@@ -401,6 +401,8 @@ export interface SeriesTemplateData {
   startDate?: string | null
   endDate?: string | null
   bellScheduleId?: number | null
+  defaultRoomId?: number | null
+  defaultRoomName?: string | null
   startWeek?: number | null
   skipWeeks?: number | null
   weekParity?: SeriesWeekParity | null
@@ -861,6 +863,10 @@ export async function syncSeriesTemplate(
   const bellScheduleId = Number.isFinite(Number(template.bellScheduleId)) && Number(template.bellScheduleId) > 0
     ? Math.trunc(Number(template.bellScheduleId))
     : 1
+  const defaultRoomId = Number.isFinite(Number(template.defaultRoomId)) && Number(template.defaultRoomId) > 0
+    ? Math.trunc(Number(template.defaultRoomId))
+    : null
+  const defaultRoomName = String(template.defaultRoomName ?? '').trim() || null
   const weekPattern: SeriesWeekPattern = {
     startWeek: normalizeStartWeek(template.startWeek),
     skipWeeks: normalizeSkipWeeks(template.skipWeeks)
@@ -883,6 +889,8 @@ export async function syncSeriesTemplate(
     .input('start_date', sql.Date, startDate)
     .input('end_date', sql.Date, endDate)
     .input('bellSchema_id', sql.Int, bellScheduleId)
+    .input('default_room_id', sql.Int, defaultRoomId)
+    .input('default_room_name', sql.NVarChar(200), defaultRoomName)
     .input('start_week', sql.Int, weekPattern.startWeek)
     .input('skip_weeks', sql.TinyInt, weekPattern.skipWeeks)
     .input('week_parity', sql.TinyInt, toWeekParityDbValue(weekParity))
@@ -912,11 +920,21 @@ export async function syncSeriesTemplate(
           SET @sql += N', week_parity = @week_parity'
         END
 
+        IF COL_LENGTH(N'msu_sched.dbo.Series', N'room_id') IS NOT NULL
+        BEGIN
+          SET @sql += N', room_id = @default_room_id'
+        END
+
+        IF COL_LENGTH(N'msu_sched.dbo.Series', N'room_name') IS NOT NULL
+        BEGIN
+          SET @sql += N', room_name = @default_room_name'
+        END
+
         SET @sql += N' WHERE id = @series_id;'
 
         EXEC sp_executesql
           @sql,
-          N'@series_id INT, @weeks_count INT, @start_date DATE, @end_date DATE, @bellSchema_id INT, @start_week INT, @skip_weeks TINYINT, @week_parity TINYINT',
+          N'@series_id INT, @weeks_count INT, @start_date DATE, @end_date DATE, @bellSchema_id INT, @start_week INT, @skip_weeks TINYINT, @week_parity TINYINT, @default_room_id INT, @default_room_name NVARCHAR(200)',
           @series_id = @series_id,
           @weeks_count = @weeks_count,
           @start_date = @start_date,
@@ -924,7 +942,9 @@ export async function syncSeriesTemplate(
           @bellSchema_id = @bellSchema_id,
           @start_week = @start_week,
           @skip_weeks = @skip_weeks,
-          @week_parity = @week_parity;
+          @week_parity = @week_parity,
+          @default_room_id = @default_room_id,
+          @default_room_name = @default_room_name;
       END
     `)
 

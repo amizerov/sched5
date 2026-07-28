@@ -120,6 +120,7 @@ export default function ScheduleBoardUnassignedPanel({
                   <div className="flex gap-1"><dt className="shrink-0">Подплан:</dt><dd className="truncate text-[#334155]" title={item.subPlanName}>{item.subPlanName}</dd></div>
                   <div className="flex gap-1"><dt className="shrink-0">Состав:</dt><dd className="truncate text-[#334155]" title={item.audienceName ?? ''}>{item.audienceName ?? 'не выбран'}</dd></div>
                   <div className="flex gap-1"><dt className="shrink-0">Преподаватель:</dt><dd className="truncate text-[#334155]" title={item.teacherName ?? ''}>{item.teacherName ?? 'не выбран'}</dd></div>
+                  <div className="flex gap-1"><dt className="shrink-0">Аудитория:</dt><dd className="truncate text-[#334155]" title={item.roomName ?? ''}>{item.roomName ?? (item.roomId ? `Аудитория #${item.roomId}` : 'будет выбрана при размещении')}</dd></div>
                 </dl>
 
                 <p className="mt-2 text-[11px] text-[#64748b]">

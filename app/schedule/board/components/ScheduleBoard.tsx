@@ -345,8 +345,8 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
         pairNumber: target.pairNumber,
         startTime: target.startTime,
         endTime: target.endTime,
-        roomId: target.column.roomId,
-        roomName: target.column.roomName,
+        roomId: target.column.roomId ?? item.roomId,
+        roomName: target.column.roomName ?? item.roomName,
         audienceId: target.column.audienceId,
         teacherId: target.column.teacherId
       }
@@ -396,9 +396,16 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
     item: ScheduleBoardData['unassignedItems'][number],
     target: BoardPlacementTarget
   ) => {
-    const roomId = Number(target.column.roomId)
+    const roomId = Number(target.column.roomId ?? item.roomId)
     if (Number.isSafeInteger(roomId) && roomId > 0) {
-      return executePlaceSeries(item, target, view)
+      return executePlaceSeries(item, {
+        ...target,
+        column: {
+          ...target.column,
+          roomId,
+          roomName: target.column.roomName ?? item.roomName
+        }
+      }, view)
     }
     setPendingRoomPlacement({ item, target, view })
   }

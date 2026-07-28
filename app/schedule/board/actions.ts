@@ -474,6 +474,8 @@ type UnplacedSeriesPlacementContext = {
   startWeek: number
   skipWeeks: number
   bellSchemaId: number
+  defaultRoomId: number | null
+  defaultRoomName: string | null
 }
 
 type RequestProvider = {
@@ -532,7 +534,9 @@ async function loadUnplacedSeriesPlacementContext(
     endDate: isoDateValue(metadata.end_date),
     startWeek: positiveInteger(metadata.start_week) ?? 1,
     skipWeeks: Math.max(0, Math.trunc(Number(metadata.skip_weeks) || 0)),
-    bellSchemaId: positiveInteger(metadata.bellSchema_id) ?? 1
+    bellSchemaId: positiveInteger(metadata.bellSchema_id) ?? 1,
+    defaultRoomId: positiveInteger(metadata.room_id),
+    defaultRoomName: String(metadata.room_name ?? '').trim() || null
   }
 }
 
@@ -1415,8 +1419,10 @@ async function checkUnassignedSeriesOccurrences(
   context: UnplacedSeriesPlacementContext,
   occurrences: ScheduleBoardUnassignedOccurrence[]
 ): Promise<string[]> {
-  const roomId = positiveInteger(input.target.roomId)
-  const roomName = String(input.target.roomName ?? '').trim() || null
+  const roomId = positiveInteger(input.target.roomId) ?? context.defaultRoomId
+  const roomName = positiveInteger(input.target.roomId)
+    ? String(input.target.roomName ?? '').trim() || null
+    : context.defaultRoomName
   const messages: string[] = []
 
   for (const occurrence of occurrences) {
@@ -1513,7 +1519,7 @@ export async function previewScheduleBoardUnassignedSeries(
     }
 
     const messages = await checkUnassignedSeriesOccurrences(pool, input, context, occurrences)
-    const roomSelected = Boolean(positiveInteger(input.target.roomId))
+    const roomSelected = Boolean(positiveInteger(input.target.roomId) ?? context.defaultRoomId)
     return {
       allowed: messages.length === 0,
       message: messages.length
@@ -1585,8 +1591,10 @@ export async function placeScheduleBoardUnassignedSeries(
     }
     const targetIssue = unassignedSeriesTargetIssue(input, context)
     if (targetIssue) throw new Error(targetIssue)
-    const selectedRoomId = positiveInteger(input.target.roomId)
-    const selectedRoomName = String(input.target.roomName ?? '').trim() || null
+    const selectedRoomId = positiveInteger(input.target.roomId) ?? context.defaultRoomId
+    const selectedRoomName = positiveInteger(input.target.roomId)
+      ? String(input.target.roomName ?? '').trim() || null
+      : context.defaultRoomName
     if (!selectedRoomId) {
       throw new Error('Перед размещением серии выберите аудиторию.')
     }

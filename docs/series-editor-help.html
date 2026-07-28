@@ -88,9 +88,9 @@
       <tr><td>Верхняя строка параметров</td><td>Три поля в одной строке задают преподавателей, составы слушателей и общую аудиторию шаблона. Компактная кнопка <strong>«...»</strong> справа от каждого поля открывает соответствующий справочник.</td><td>Общие параметры серии и значения, проецируемые в слоты и фактические занятия.</td></tr>
       <tr><td>Преподаватели</td><td>Можно выбрать несколько. Первый является главным, остальные дополнительными.</td><td><code>Series.prepod_id</code> и все преподаватели в <code>x_Prepod_Series</code>.</td></tr>
       <tr><td>Группы слушателей</td><td>Выбирается один или несколько канонических составов <code>Audience</code>. Для плановой нагрузки каждый состав обязан соответствовать подплану и дисциплине. При редактировании сохранённые связи серии восстанавливаются из базы, поэтому устаревший <code>sessionStorage</code> не вызывает ложное требование повторно выбрать уже видимый состав.</td><td><code>x_Series_PlanLoad.audience_id</code>, затем проекция в <code>x_Series_Audience</code>.</td></tr>
-      <tr><td>Общая аудитория</td><td>Выбор в верхней строке заменяет аудиторию во всех уже отмеченных ячейках шаблона и становится значением по умолчанию для новых ячеек. Если у ячеек разные аудитории, поле показывает «Разные аудитории»; индивидуальное значение меняется в окне конкретной ячейки.</td><td><code>SeriesSlot.room_id</code> и аудитория создаваемых <code>Schedule</code>. Отдельного нового поля в <code>Series</code> не добавляется.</td></tr>
+      <tr><td>Общая аудитория</td><td>Выбор в верхней строке сохраняется даже без отмеченной ячейки и становится аудиторией серии по умолчанию. Он заменяет аудиторию во всех уже отмеченных ячейках шаблона и применяется к новым ячейкам. Если у ячеек разные аудитории, поле показывает «Разные аудитории»; индивидуальное значение меняется в окне конкретной ячейки.</td><td><code>Series.room_id</code>/<code>room_name</code> хранят аудиторию по умолчанию без слота; <code>SeriesSlot.room_id</code> хранит аудиторию конкретного размещения; созданные <code>Schedule</code> получают фактическую аудиторию.</td></tr>
       <tr><td>Схема звонков</td><td>Задаёт время начала и окончания каждой пары.</td><td><code>Series.bellSchema_id</code>, <code>SeriesSlot.paraNum_id</code>, время слота.</td></tr>
-      <tr><td>Ячейка сетки</td><td>Выбирает день и номер пары. Выбранное размещение отмечается тонкой нейтральной рамкой; нажатие на его содержимое открывает параметры, а небольшой серый крестик удаляет слот. В окне размещения задаются аудитория, начальная/конечная неделя, пропуск недель и комментарий. Если ни одна ячейка не выбрана, серия сохраняется как подготовленная, но не размещённая.</td><td>Для выбранной ячейки — одна строка <code>SeriesSlot</code> и несколько сгенерированных <code>Schedule</code>. Без выбранных ячеек сохраняются только <code>Series</code> и связи серии.</td></tr>
+      <tr><td>Ячейка сетки</td><td>Выбирает день и номер пары. Выбранное размещение отмечается тонкой нейтральной рамкой; нажатие на его содержимое открывает параметры, а небольшой серый крестик удаляет слот. В окне размещения задаются аудитория, начальная/конечная неделя, пропуск недель и комментарий. Если ни одна ячейка не выбрана и у серии нет занятий, как новая, так и существующая серия сохраняется как подготовленная, но не размещённая.</td><td>Для выбранной ячейки — одна строка <code>SeriesSlot</code> и несколько сгенерированных <code>Schedule</code>. Без выбранных ячеек и занятий сохраняются только <code>Series</code>, её аудитория по умолчанию и связи серии.</td></tr>
       <tr><td>Размещено / По плану</td><td>Сравнивает сумму академических часов выбранных слотов с нормативом нагрузки.</td><td>Это вычисляемые значения UI, отдельными полями не сохраняются.</td></tr>
     </table>
   </section>
@@ -250,6 +250,24 @@ FROM msu_sched.dbo.Schedule AS scheduleRow
 WHERE scheduleRow.series_id = @series_id
 ORDER BY scheduleRow.startDt;</pre>
 
+    <h3>Проверка аудитории неразмещённой серии</h3><pre>DECLARE @series_id int = 1204;
+
+SELECT
+    series.id,
+    series.room_id,
+    series.room_name,
+    room.[Number] AS room_number,
+    CASE WHEN EXISTS (
+        SELECT 1
+        FROM msu_sched.dbo.SeriesSlot AS slot
+        WHERE slot.series_id = series.id
+          AND slot.is_active = 1
+    ) THEN 1 ELSE 0 END AS has_active_slot
+FROM msu_sched.dbo.Series AS series
+LEFT JOIN msu_sched.dbo.Room AS room
+    ON room.id = series.room_id
+WHERE series.id = @series_id;</pre>
+
     <h3>Фактические часы и состояния появлений</h3><pre>DECLARE @series_id int = 1159;
 
 SELECT scheduleRow.series_id,
@@ -323,7 +341,8 @@ ORDER BY event_row.occurred_at DESC, event_row.id DESC;</pre>
   </section>
 
   <section id="diagram" class="card"><h2>10. Диаграмма таблиц и связей</h2>
-    <div class="schema"><div class="node"><strong>Timetable</strong>id, факультет, период, row_version</div><div class="arrow">1 → N</div><div class="node"><strong>Series</strong>шаблон, предмет, главный преподаватель, row_version</div><div class="arrow">1 → N</div><div class="node"><strong>SeriesSlot</strong>день, пара, недели, аудитория</div></div>
+    <p class="warning">Перед первым сохранением аудитории серии без слота примените идемпотентный скрипт <code>sql/update_series_default_room.sql</code> к базе <code>msu_sched</code>. Он добавляет nullable-поля <code>Series.room_id</code>/<code>room_name</code> и внешний ключ на <code>Room</code>; существующие серии не изменяются.</p>
+    <div class="schema"><div class="node"><strong>Timetable</strong>id, факультет, период, row_version</div><div class="arrow">1 → N</div><div class="node"><strong>Series</strong>шаблон, предмет, главный преподаватель, аудитория по умолчанию, row_version</div><div class="arrow">1 → N</div><div class="node"><strong>SeriesSlot</strong>день, пара, недели, аудитория размещения</div></div>
     <div class="schema"><div class="node"><strong>SeriesSlot</strong>устойчивое положение шаблона</div><div class="arrow">1 → N</div><div class="node"><strong>Schedule</strong>series_slot_id, occurrence_no, is_cancelled, manual override, row_version</div><div class="arrow">N ↔ N</div><div class="node"><strong>x_Schedule_Prepod</strong></div><div class="arrow">N → 1</div><div class="node"><strong>Prepod</strong></div></div>
     <div class="schema"><div class="node"><strong>Comp_Term</strong>норматив нагрузки</div><div class="arrow">логическая ссылка</div><div class="node"><strong>x_Series_PlanLoad</strong>точная нагрузка и audience_id</div><div class="arrow">N → 1</div><div class="node"><strong>Series</strong></div></div>
     <div class="schema"><div class="node"><strong>Series</strong></div><div class="arrow">N ↔ N</div><div class="node"><strong>x_Series_Audience</strong></div><div class="arrow">N → 1</div><div class="node"><strong>Audience</strong></div><div class="arrow">1 → N</div><div class="node"><strong>AudienceMember / AudiencePart</strong></div></div>
@@ -331,7 +350,7 @@ ORDER BY event_row.occurred_at DESC, event_row.id DESC;</pre>
     <div class="schema"><div class="node"><strong>Timetable / Series / Schedule</strong>предметные изменения</div><div class="arrow">→ append-only</div><div class="node"><strong>ScheduleAuditEvent</strong>автор, время, операция, причина, before_json, after_json</div></div>
   </section>
 
-  <section id="files" class="card"><h2>11. Маршруты и исходные файлы</h2><table><tr><th>Назначение</th><th>Маршрут или файл</th></tr><tr><td>Создание серии</td><td><code>/schedule/series/new</code></td></tr><tr><td>Редактирование серии</td><td><code>/schedule/series/[id]</code></td></tr><tr><td>Исходный экран плановых нагрузок</td><td><code>/schedule/timetable/[id]/flows</code></td></tr><tr><td>Клиентская логика, сетка и формулы</td><td><code>app/schedule/series/components/seriesEditor.tsx</code></td></tr><tr><td>Создание Series, SeriesSlot и Schedule</td><td><code>app/schedule/series/new/actions.ts</code></td></tr><tr><td>Безопасное редактирование серии</td><td><code>app/schedule/series/[id]/actions.ts</code></td></tr><tr><td>Расчёт дат семестра</td><td><code>sql/get_term_dates_from_graph.sql</code></td></tr><tr><td>Процедура создания шаблона</td><td><code>sql/create_SaveSeriesTemplate.sql</code></td></tr><tr><td>Связь с нагрузкой</td><td><code>sql/upsert_series_plan_load_link.sql</code></td></tr><tr><td>Модель слотов серии</td><td><code>sql/create_series_template_tables.sql</code></td></tr><tr><td>Флаги ручных изменений</td><td><code>sql/update_schedule_manual_overrides.sql</code></td></tr><tr><td>Идентичность, дополнительные и отменённые появления</td><td><code>sql/update_schedule_occurrence_identity.sql</code></td></tr><tr><td>Роли и области доступа</td><td><code>sql/update_authorization_roles.sql</code>, <code>sql/check_authorization.sql</code></td></tr></table>
+  <section id="files" class="card"><h2>11. Маршруты и исходные файлы</h2><table><tr><th>Назначение</th><th>Маршрут или файл</th></tr><tr><td>Создание серии</td><td><code>/schedule/series/new</code></td></tr><tr><td>Редактирование серии</td><td><code>/schedule/series/[id]</code></td></tr><tr><td>Исходный экран плановых нагрузок</td><td><code>/schedule/timetable/[id]/flows</code></td></tr><tr><td>Клиентская логика, сетка и формулы</td><td><code>app/schedule/series/components/seriesEditor.tsx</code></td></tr><tr><td>Создание Series, SeriesSlot и Schedule</td><td><code>app/schedule/series/new/actions.ts</code></td></tr><tr><td>Безопасное редактирование серии</td><td><code>app/schedule/series/[id]/actions.ts</code></td></tr><tr><td>Расчёт дат семестра</td><td><code>sql/get_term_dates_from_graph.sql</code></td></tr><tr><td>Процедура создания шаблона</td><td><code>sql/create_SaveSeriesTemplate.sql</code></td></tr><tr><td>Связь с нагрузкой</td><td><code>sql/upsert_series_plan_load_link.sql</code></td></tr><tr><td>Модель слотов серии</td><td><code>sql/create_series_template_tables.sql</code></td></tr><tr><td>Аудитория серии без слота</td><td><code>sql/update_series_default_room.sql</code></td></tr><tr><td>Флаги ручных изменений</td><td><code>sql/update_schedule_manual_overrides.sql</code></td></tr><tr><td>Идентичность, дополнительные и отменённые появления</td><td><code>sql/update_schedule_occurrence_identity.sql</code></td></tr><tr><td>Роли и области доступа</td><td><code>sql/update_authorization_roles.sql</code>, <code>sql/check_authorization.sql</code></td></tr></table>
     <p class="small">Документ описывает фактическую реализацию экрана на момент сборки. Миграция версий строк: <code>sql/update_schedule_rowversion.sql</code>. При изменении формул, таблиц или порядка транзакции справку следует обновлять вместе с кодом.</p>
   </section>
 </main></div></body></html>

@@ -77,8 +77,48 @@ export function getTimetableAuditSnapshot(executor: SqlExecutor, timetableId: nu
   return readSnapshot(executor, 'get_timetable_audit_snapshot.sql', timetableId)
 }
 
-export function getSeriesAuditSnapshot(executor: SqlExecutor, seriesId: number) {
-  return readSnapshot(executor, 'get_series_audit_snapshot.sql', seriesId)
+export async function getSeriesAuditSnapshot(executor: SqlExecutor, seriesId: number) {
+  const snapshot = await readSnapshot(executor, 'get_series_audit_snapshot.sql', seriesId)
+  if (!snapshot) return snapshot
+
+  const roomResult = await executor
+    .request()
+    .input('series_id', sql.Int, seriesId)
+    .query<{ room_id: number | null; room_name: string | null }>(`
+      IF COL_LENGTH(N'msu_sched.dbo.Series', N'room_id') IS NOT NULL
+      BEGIN
+        DECLARE @room_sql NVARCHAR(MAX) = N'
+          SELECT room_id, '
+          + CASE
+              WHEN COL_LENGTH(N'msu_sched.dbo.Series', N'room_name') IS NOT NULL THEN N'room_name'
+              ELSE N'CAST(NULL AS NVARCHAR(200)) AS room_name'
+            END
+          + N'
+          FROM msu_sched.dbo.Series
+          WHERE id = @series_id';
+
+        EXEC sp_executesql
+          @room_sql,
+          N'@series_id INT',
+          @series_id = @series_id;
+      END
+      ELSE
+      BEGIN
+        SELECT
+          CAST(NULL AS INT) AS room_id,
+          CAST(NULL AS NVARCHAR(200)) AS room_name;
+      END
+    `)
+  const room = roomResult.recordset?.[0]
+
+  try {
+    const parsed = JSON.parse(snapshot) as Record<string, unknown>
+    parsed.room_id = room?.room_id ?? null
+    parsed.room_name = room?.room_name ?? null
+    return JSON.stringify(parsed)
+  } catch {
+    return snapshot
+  }
 }
 
 export async function appendScheduleAuditEvent(

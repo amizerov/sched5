@@ -53,6 +53,14 @@ BEGIN
             ' + CASE
                     WHEN COL_LENGTH(N'dbo.Series', N'skip_weeks') IS NOT NULL THEN N'skip_weeks'
                     ELSE N'CAST(NULL AS tinyint) AS skip_weeks'
+                END + N',
+            ' + CASE
+                    WHEN COL_LENGTH(N'dbo.Series', N'room_id') IS NOT NULL THEN N'room_id'
+                    ELSE N'CAST(NULL AS int) AS room_id'
+                END + N',
+            ' + CASE
+                    WHEN COL_LENGTH(N'dbo.Series', N'room_name') IS NOT NULL THEN N'room_name'
+                    ELSE N'CAST(NULL AS nvarchar(200)) AS room_name'
                 END + N'
         FROM dbo.Series
         WHERE id = @series_id;';
@@ -70,7 +78,9 @@ BEGIN
         CAST(NULL AS date) AS end_date,
         CAST(NULL AS int) AS bellSchema_id,
         CAST(NULL AS int) AS start_week,
-        CAST(NULL AS tinyint) AS skip_weeks;
+        CAST(NULL AS tinyint) AS skip_weeks,
+        CAST(NULL AS int) AS room_id,
+        CAST(NULL AS nvarchar(200)) AS room_name;
 END;
 
 SELECT DISTINCT teacher_source.prepod_id

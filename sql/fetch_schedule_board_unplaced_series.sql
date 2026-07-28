@@ -26,7 +26,9 @@ CREATE TABLE #CandidateSeries
     subplan_name nvarchar(500) NULL,
     prepod_id int NULL,
     hoursLoad decimal(10, 2) NULL,
-    weeks_count int NULL
+    weeks_count int NULL,
+    room_id int NULL,
+    room_name nvarchar(200) NULL
 );
 
 IF @effective_timetable_id IS NOT NULL
@@ -42,7 +44,9 @@ BEGIN
         subplan_name,
         prepod_id,
         hoursLoad,
-        weeks_count
+        weeks_count,
+        room_id,
+        room_name
     )
     SELECT
         series.id,
@@ -65,7 +69,9 @@ BEGIN
         END,
         series.prepod_id,
         CONVERT(decimal(10, 2), ISNULL(series.hoursLoad, 0)),
-        ISNULL(series.weeks_count, 0)
+        ISNULL(series.weeks_count, 0),
+        NULL,
+        NULL
     FROM dbo.Series AS series
     LEFT JOIN dbo.Subject AS subject
         ON subject.id = series.subject_id
@@ -84,6 +90,23 @@ BEGIN
           WHERE schedule.series_id = series.id
             AND ISNULL(schedule.is_cancelled, 0) = 0
       );
+
+    IF COL_LENGTH(N'dbo.Series', N'room_id') IS NOT NULL
+    BEGIN
+        DECLARE @room_sql nvarchar(max) = N'
+            UPDATE candidate
+            SET room_id = series.room_id'
+            + CASE
+                WHEN COL_LENGTH(N'dbo.Series', N'room_name') IS NOT NULL
+                    THEN N', room_name = series.room_name'
+                ELSE N''
+              END + N'
+            FROM #CandidateSeries AS candidate
+            INNER JOIN dbo.Series AS series
+                ON series.id = candidate.series_id;';
+
+        EXEC sp_executesql @room_sql;
+    END;
 END;
 
 CREATE TABLE #AudienceStudent
@@ -135,8 +158,8 @@ SELECT
     audience_list.audience_ids,
     audience_list.audience_names,
     ISNULL(audience_counts.student_count, 0) AS student_count,
-    CAST(NULL AS int) AS room_id,
-    CAST(NULL AS nvarchar(200)) AS room_name,
+    candidate.room_id,
+    candidate.room_name,
     candidate.hoursLoad AS hours_load,
     candidate.weeks_count,
     CONVERT(decimal(10, 2), candidate.hoursLoad * candidate.weeks_count) AS total_hours,

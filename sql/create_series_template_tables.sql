@@ -61,6 +61,26 @@ BEGIN
 END
 GO
 
+IF COL_LENGTH(N'dbo.Series', N'room_id') IS NULL
+BEGIN
+    ALTER TABLE dbo.Series ADD room_id INT NULL;
+END
+GO
+
+IF COL_LENGTH(N'dbo.Series', N'room_name') IS NULL
+BEGIN
+    ALTER TABLE dbo.Series ADD room_name NVARCHAR(200) NULL;
+END
+GO
+
+IF OBJECT_ID(N'dbo.Room', N'U') IS NOT NULL
+   AND OBJECT_ID(N'dbo.FK_Series_Room', N'F') IS NULL
+BEGIN
+    ALTER TABLE dbo.Series WITH CHECK
+    ADD CONSTRAINT FK_Series_Room FOREIGN KEY (room_id) REFERENCES dbo.Room(id);
+END
+GO
+
 IF COL_LENGTH(N'dbo.Series', N'bellSchema_id') IS NULL
 BEGIN
     ALTER TABLE dbo.Series ADD bellSchema_id INT NULL;

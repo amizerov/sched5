@@ -68,6 +68,8 @@ export interface SeriesEditorData {
     startDate?: string | null
     endDate?: string | null
     bellScheduleId?: number | null
+    defaultRoomId?: number | null
+    defaultRoomName?: string | null
     startWeek?: number | null
     skipWeeks?: number | null
     weekParity?: SeriesWeekParity | null
@@ -439,6 +441,8 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
           ${metadataColumns.typeBusinessId ? 's.type_business_id AS type_business_id,' : 'CAST(NULL AS INT) AS type_business_id,'}
           ${metadataColumns.formEducId ? 's.form_educ_id AS form_educ_id,' : 'CAST(NULL AS INT) AS form_educ_id,'}
           ${metadataColumns.educYearStart ? 's.educ_year_start  AS educ_year_start,' : 'CAST(NULL AS INT) AS educ_year_start,'}
+          ${metadataColumns.roomId ? 's.room_id       AS default_room_id,' : 'CAST(NULL AS INT) AS default_room_id,'}
+          ${metadataColumns.roomName ? 's.room_name     AS default_room_name,' : 'CAST(NULL AS NVARCHAR(200)) AS default_room_name,'}
           t.facultet_id  AS facultet_id,
           t.[Name]        AS timetable_name,
           t.academic_year AS academic_year,
@@ -938,6 +942,10 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         startDate: metaRow?.start_date ? toIsoDate(metaRow.start_date) : null,
         endDate: metaRow?.end_date ? toIsoDate(metaRow.end_date) : null,
         bellScheduleId: metaRow?.bellSchema_id == null ? null : Number(metaRow.bellSchema_id),
+        defaultRoomId: row.default_room_id == null ? null : Number(row.default_room_id),
+        defaultRoomName: typeof row.default_room_name === 'string' && row.default_room_name.trim()
+          ? row.default_room_name.trim()
+          : null,
         startWeek: parsedStartWeek ?? (hasExplicitWeekPattern ? 1 : legacyWeekPattern?.startWeek ?? null),
         skipWeeks: parsedSkipWeeks ?? (hasExplicitWeekPattern ? 0 : legacyWeekPattern?.skipWeeks ?? null),
         weekParity: parsedWeekParity,
@@ -1291,12 +1299,14 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
 
     await syncSeriesTemplate(tx, {
       seriesId: idNum,
-      template: data.templateSlots || data.series.groups || data.series.weeksCount || data.series.startDate || data.series.endDate || data.series.bellScheduleId || data.series.startWeek != null || data.series.skipWeeks != null
+      template: data.templateSlots || data.series.groups || data.series.weeksCount || data.series.startDate || data.series.endDate || data.series.bellScheduleId || data.series.defaultRoomId != null || data.series.defaultRoomName || data.series.startWeek != null || data.series.skipWeeks != null
         ? {
             weeksCount: data.series.weeksCount ?? data.lessons.length,
             startDate: data.series.startDate ?? null,
             endDate: data.series.endDate ?? null,
             bellScheduleId: data.series.bellScheduleId ?? null,
+            defaultRoomId: data.series.defaultRoomId ?? null,
+            defaultRoomName: data.series.defaultRoomName ?? null,
             startWeek: data.series.startWeek ?? 1,
             skipWeeks: data.series.skipWeeks ?? 0,
             weekParity: data.series.weekParity ?? 'all',
