@@ -59,11 +59,7 @@ function resolveStatus(
 }
 
 function compactPlanLabel(plan: AudienceEducationContextPlan): string {
-  const pieces = [
-    plan.planName ?? `план ID ${plan.planId}`,
-    plan.subplanName ? `подплан ${plan.subplanName}` : plan.subplanId ? `подплан ID ${plan.subplanId}` : null
-  ].filter(Boolean)
-  return pieces.join(', ')
+  return plan.planName ?? `план ID ${plan.planId}`
 }
 
 function statusWarnings(
@@ -73,12 +69,12 @@ function statusWarnings(
   kind: 'form' | 'level'
 ): string[] {
   if (plans.length === 0) {
-    return ['Не удалось определить учебный контекст состава: нет связей с учебными планами, подпланами, группами или дочерними составами.']
+    return ['Не удалось определить учебный контекст состава: нет связей с учебными планами.']
   }
 
   const title = kind === 'form' ? 'форма обучения' : 'уровень образования'
   if (status === 'mixed') {
-    return [`Состав смешанный: ${title} имеет несколько значений (${values.map((value) => value.name).join(', ')}). В кэше состава будет NULL.`]
+    return [`Состав включает учебные планы с разными значениями: ${title} (${values.map((value) => value.name).join(', ')}). В кэше состава будет NULL.`]
   }
   if (status === 'unknown') {
     const unresolved = plans
@@ -86,8 +82,8 @@ function statusWarnings(
       .slice(0, 5)
       .map(compactPlanLabel)
     return [
-      `Не удалось однозначно определить ${title} по учебным планам. В кэше состава будет NULL.`,
-      ...unresolved.map((label) => `Не распознан контекст: ${label}.`)
+      `Не удалось определить ${title} по учебному плану. В кэше состава будет NULL.`,
+      ...unresolved.map((label) => `В учебном плане не распознан контекст: ${label}.`)
     ]
   }
   return []
@@ -105,39 +101,34 @@ export function buildDerivedAudienceEducationContext(rows: AudienceEducationCont
     levelId: positiveId(row.education_level_id)
   }))
 
+  // Единственный источник формы и уровня образования — строка самого учебного плана.
+  // Значения подпланов и групп намеренно игнорируются.
   const planContext = new Map<string, {
     formId: number | null
     formName: string | null
     levelId: number | null
     levelName: string | null
+    planName: string | null
+    audienceId: number
+    nfirm: number
+    planId: number
   }>()
 
   for (const item of normalizedRows) {
-    if (!item.nfirm || !item.planId) continue
+    if (item.row.source_type !== 'plan') continue
+    if (!item.audienceId || !item.nfirm || !item.planId) continue
+
     const key = `${item.nfirm}:${item.planId}`
-    const current = planContext.get(key) ?? {
-      formId: null,
-      formName: null,
-      levelId: null,
-      levelName: null
-    }
-
-    if (item.formId) {
-      if (current.formId && current.formId !== item.formId) current.formId = null
-      else {
-        current.formId = item.formId
-        current.formName = trimmed(item.row.education_form_name)
-      }
-    }
-    if (item.levelId) {
-      if (current.levelId && current.levelId !== item.levelId) current.levelId = null
-      else {
-        current.levelId = item.levelId
-        current.levelName = trimmed(item.row.education_level_name)
-      }
-    }
-
-    planContext.set(key, current)
+    planContext.set(key, {
+      formId: item.formId,
+      formName: trimmed(item.row.education_form_name),
+      levelId: item.levelId,
+      levelName: trimmed(item.row.education_level_name),
+      planName: trimmed(item.row.plan_name),
+      audienceId: item.audienceId,
+      nfirm: item.nfirm,
+      planId: item.planId
+    })
   }
 
   const seen = new Set<string>()
@@ -148,19 +139,17 @@ export function buildDerivedAudienceEducationContext(rows: AudienceEducationCont
     if (!audienceId || !nfirm || !planId) continue
 
     const inherited = planContext.get(`${nfirm}:${planId}`)
-    const formId = item.formId ?? inherited?.formId ?? null
-    const levelId = item.levelId ?? inherited?.levelId ?? null
-    const formName = trimmed(row.education_form_name) ?? inherited?.formName ?? null
-    const levelName = trimmed(row.education_level_name) ?? inherited?.levelName ?? null
+    const formId = inherited?.formId ?? null
+    const levelId = inherited?.levelId ?? null
+    const formName = inherited?.formName ?? null
+    const levelName = inherited?.levelName ?? null
     const key = [
       row.source_type,
       sourceId ?? 0,
       audienceId,
       nfirm,
       planId,
-      subplanId ?? 0,
-      formId ?? 0,
-      levelId ?? 0
+      subplanId ?? 0
     ].join(':')
     if (seen.has(key)) continue
     seen.add(key)
@@ -171,7 +160,7 @@ export function buildDerivedAudienceEducationContext(rows: AudienceEducationCont
       audienceId,
       nfirm,
       planId,
-      planName: trimmed(row.plan_name),
+      planName: inherited?.planName ?? trimmed(row.plan_name),
       subplanId,
       subplanName: trimmed(row.subplan_name),
       formId,
@@ -181,15 +170,30 @@ export function buildDerivedAudienceEducationContext(rows: AudienceEducationCont
     })
   }
 
-  const forms = uniqueValues(plans, 'formId', 'formName')
-  const levels = uniqueValues(plans, 'levelId', 'levelName')
-  const formStatus = resolveStatus(plans, forms, 'formId')
-  const levelStatus = resolveStatus(plans, levels, 'levelId')
+  const distinctPlans = Array.from(planContext.values()).map((plan) => ({
+    sourceType: 'plan' as const,
+    sourceId: plan.planId,
+    audienceId: plan.audienceId,
+    nfirm: plan.nfirm,
+    planId: plan.planId,
+    planName: plan.planName,
+    subplanId: null,
+    subplanName: null,
+    formId: plan.formId,
+    formName: plan.formName,
+    levelId: plan.levelId,
+    levelName: plan.levelName
+  }))
+
+  const forms = uniqueValues(distinctPlans, 'formId', 'formName')
+  const levels = uniqueValues(distinctPlans, 'levelId', 'levelName')
+  const formStatus = resolveStatus(distinctPlans, forms, 'formId')
+  const levelStatus = resolveStatus(distinctPlans, levels, 'levelId')
   const educationFormId = formStatus === 'single' ? forms[0]?.id ?? null : null
   const educationLevelId = levelStatus === 'single' ? levels[0]?.id ?? null : null
   const warnings = [
-    ...statusWarnings(plans, formStatus, forms, 'form'),
-    ...statusWarnings(plans, levelStatus, levels, 'level')
+    ...statusWarnings(distinctPlans, formStatus, forms, 'form'),
+    ...statusWarnings(distinctPlans, levelStatus, levels, 'level')
   ]
 
   return {
