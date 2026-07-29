@@ -63,6 +63,7 @@ export default function EducationContextCard({ audienceId, context }: EducationC
   const [showAllOverlaps, setShowAllOverlaps] = useState(false)
   const requestInFlightRef = useRef(false)
   const requestedAudienceIdRef = useRef<number | null>(null)
+  const activeRequestAudienceIdRef = useRef<number | null>(null)
   const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
     defaultState: { x: 160, y: 120, width: 620, height: 520 },
     minWidth: 520,
@@ -78,6 +79,7 @@ export default function EducationContextCard({ audienceId, context }: EducationC
     setRelationsLoading(false)
     requestInFlightRef.current = false
     requestedAudienceIdRef.current = null
+    activeRequestAudienceIdRef.current = null
   }, [audienceId])
 
   const loadRelations = useCallback(() => {
@@ -87,24 +89,31 @@ export default function EducationContextCard({ audienceId, context }: EducationC
 
     requestInFlightRef.current = true
     requestedAudienceIdRef.current = normalizedAudienceId
+    activeRequestAudienceIdRef.current = normalizedAudienceId
     setRelationsLoading(true)
     setRelationsError(null)
 
     getAudienceRelationsAction(normalizedAudienceId)
       .then((nextRelations) => {
-        if (requestedAudienceIdRef.current !== normalizedAudienceId) return
+        if (activeRequestAudienceIdRef.current !== normalizedAudienceId) return
         setRelations(nextRelations)
       })
       .catch(() => {
-        if (requestedAudienceIdRef.current !== normalizedAudienceId) return
+        if (activeRequestAudienceIdRef.current !== normalizedAudienceId) return
+        requestedAudienceIdRef.current = null
         setRelationsError('Не удалось загрузить связи состава.')
       })
       .finally(() => {
-        if (requestedAudienceIdRef.current !== normalizedAudienceId) return
+        if (activeRequestAudienceIdRef.current !== normalizedAudienceId) return
+        activeRequestAudienceIdRef.current = null
         requestInFlightRef.current = false
         setRelationsLoading(false)
       })
   }, [audienceId, relations])
+
+  useEffect(() => {
+    loadRelations()
+  }, [loadRelations])
 
   const openDetails = useCallback(() => {
     setDetailsOpen(true)
