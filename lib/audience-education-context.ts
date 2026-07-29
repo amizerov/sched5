@@ -94,22 +94,66 @@ function statusWarnings(
 }
 
 export function buildDerivedAudienceEducationContext(rows: AudienceEducationContextRow[]): DerivedAudienceEducationContext {
+  const normalizedRows = rows.map((row) => ({
+    row,
+    audienceId: positiveId(row.audience_id),
+    nfirm: positiveId(row.nfirm),
+    planId: positiveId(row.plan_id),
+    sourceId: positiveId(row.source_id),
+    subplanId: positiveId(row.subplan_id),
+    formId: positiveId(row.education_form_id),
+    levelId: positiveId(row.education_level_id)
+  }))
+
+  const planContext = new Map<string, {
+    formId: number | null
+    formName: string | null
+    levelId: number | null
+    levelName: string | null
+  }>()
+
+  for (const item of normalizedRows) {
+    if (!item.nfirm || !item.planId) continue
+    const key = `${item.nfirm}:${item.planId}`
+    const current = planContext.get(key) ?? {
+      formId: null,
+      formName: null,
+      levelId: null,
+      levelName: null
+    }
+
+    if (item.formId) {
+      if (current.formId && current.formId !== item.formId) current.formId = null
+      else {
+        current.formId = item.formId
+        current.formName = trimmed(item.row.education_form_name)
+      }
+    }
+    if (item.levelId) {
+      if (current.levelId && current.levelId !== item.levelId) current.levelId = null
+      else {
+        current.levelId = item.levelId
+        current.levelName = trimmed(item.row.education_level_name)
+      }
+    }
+
+    planContext.set(key, current)
+  }
+
   const seen = new Set<string>()
   const plans: AudienceEducationContextPlan[] = []
 
-  for (const row of rows) {
-    const sourceType = row.source_type
-    const audienceId = positiveId(row.audience_id)
-    const nfirm = positiveId(row.nfirm)
-    const planId = positiveId(row.plan_id)
+  for (const item of normalizedRows) {
+    const { row, audienceId, nfirm, planId, sourceId, subplanId } = item
     if (!audienceId || !nfirm || !planId) continue
 
-    const sourceId = positiveId(row.source_id)
-    const subplanId = positiveId(row.subplan_id)
-    const formId = positiveId(row.education_form_id)
-    const levelId = positiveId(row.education_level_id)
+    const inherited = planContext.get(`${nfirm}:${planId}`)
+    const formId = item.formId ?? inherited?.formId ?? null
+    const levelId = item.levelId ?? inherited?.levelId ?? null
+    const formName = trimmed(row.education_form_name) ?? inherited?.formName ?? null
+    const levelName = trimmed(row.education_level_name) ?? inherited?.levelName ?? null
     const key = [
-      sourceType,
+      row.source_type,
       sourceId ?? 0,
       audienceId,
       nfirm,
@@ -122,7 +166,7 @@ export function buildDerivedAudienceEducationContext(rows: AudienceEducationCont
     seen.add(key)
 
     plans.push({
-      sourceType,
+      sourceType: row.source_type,
       sourceId,
       audienceId,
       nfirm,
@@ -131,9 +175,9 @@ export function buildDerivedAudienceEducationContext(rows: AudienceEducationCont
       subplanId,
       subplanName: trimmed(row.subplan_name),
       formId,
-      formName: trimmed(row.education_form_name),
+      formName,
       levelId,
-      levelName: trimmed(row.education_level_name)
+      levelName
     })
   }
 
