@@ -48,6 +48,10 @@ export default function EducationContextCard({ context }: EducationContextCardPr
     return Array.from(plans.values()).sort((left, right) => left.planName.localeCompare(right.planName, 'ru'))
   }, [context?.plans])
 
+  const warnings = useMemo(
+    () => Array.from(new Set((context?.warnings ?? []).map((warning) => warning.trim()).filter(Boolean))),
+    [context?.warnings]
+  )
   const subplanCount = groupedPlans.reduce((total, plan) => total + plan.subplans.length, 0)
   const singleLevel = context?.levelStatus === 'single' ? context.levels[0]?.name : null
   const singleForm = context?.formStatus === 'single' ? context.forms[0]?.name : null
@@ -87,12 +91,17 @@ export default function EducationContextCard({ context }: EducationContextCardPr
         </div>
       ) : null}
 
-      {context?.warnings?.length ? (
-        <ul className="mt-3 space-y-1 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-          {context.warnings.map((warning, index) => (
-            <li key={`${warning}-${index}`}>{warning}</li>
-          ))}
-        </ul>
+      {warnings.length ? (
+        <details className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <summary className="cursor-pointer font-semibold">
+            Есть замечания к определению учебного контекста ({warnings.length})
+          </summary>
+          <ul className="mt-2 max-h-32 space-y-1 overflow-auto border-t border-amber-200 pt-2">
+            {warnings.map((warning) => (
+              <li key={warning}>• {warning}</li>
+            ))}
+          </ul>
+        </details>
       ) : null}
 
       {groupedPlans.length ? (
