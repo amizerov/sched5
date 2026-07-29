@@ -95,20 +95,29 @@ export interface DerivedAudienceEducationContext {
 
 export type AudienceOverlapKind = 'exact' | 'strong' | 'partial'
 
+export interface AudienceSeriesUsageSummary {
+  seriesId: number
+  name: string
+  subjectName: string | null
+  lessonType: string
+  timetableId: number | null
+  timetableName: string | null
+}
+
 export interface AudienceOverlapSummary {
   audienceId: number
   name: string
   type: AudienceType
   isActive: boolean
   commonMemberCount: number
-  otherMemberCount: number
   currentMemberCount: number
+  otherMemberCount: number
   overlapPercent: number
   kind: AudienceOverlapKind
 }
 
 export interface AudienceRelationsSummary {
-  seriesCount: number
+  series: AudienceSeriesUsageSummary[]
   overlaps: AudienceOverlapSummary[]
 }
 

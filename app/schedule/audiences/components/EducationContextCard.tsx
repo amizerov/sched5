@@ -1,7 +1,10 @@
 'use client'
 
-import { useMemo, useState } from 'react'
-import type { AudienceDetail } from '@/lib/audienceTypes'
+import Link from 'next/link'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ResizeHandles, useWindowChrome } from '@/components/modals/windowChrome'
+import { getAudienceRelationsAction } from '../actions'
+import type { AudienceDetail, AudienceRelationsSummary } from '@/lib/audienceTypes'
 
 function educationContextText(
   context: AudienceDetail['educationContext'] | null | undefined,
@@ -16,6 +19,7 @@ function educationContextText(
 }
 
 type EducationContextCardProps = {
+  audienceId?: number | null
   context: AudienceDetail['educationContext'] | null | undefined
 }
 
@@ -37,8 +41,75 @@ function pluralizeSubplans(count: number): string {
   return 'подпланов'
 }
 
-export default function EducationContextCard({ context }: EducationContextCardProps) {
+function audienceTypeLabel(type: AudienceRelationsSummary['overlaps'][number]['type']): string {
+  if (type === 'group') return 'Учебная группа'
+  if (type === 'subgroup') return 'Подгруппа'
+  if (type === 'stream') return 'Поток'
+  return 'Индивидуальный состав'
+}
+
+function overlapKindLabel(kind: AudienceRelationsSummary['overlaps'][number]['kind']): string {
+  if (kind === 'exact') return 'Полное совпадение'
+  if (kind === 'strong') return 'Сильное пересечение'
+  return 'Частичное пересечение'
+}
+
+export default function EducationContextCard({ audienceId, context }: EducationContextCardProps) {
   const [detailsOpen, setDetailsOpen] = useState(false)
+  const [relations, setRelations] = useState<AudienceRelationsSummary | null>(null)
+  const [relationsLoading, setRelationsLoading] = useState(false)
+  const [relationsError, setRelationsError] = useState<string | null>(null)
+  const [showAllSeries, setShowAllSeries] = useState(false)
+  const [showAllOverlaps, setShowAllOverlaps] = useState(false)
+  const requestInFlightRef = useRef(false)
+  const requestedAudienceIdRef = useRef<number | null>(null)
+  const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
+    defaultState: { x: 160, y: 120, width: 620, height: 520 },
+    minWidth: 520,
+    minHeight: 360,
+    storageKey: 'audienceEducationContextDialog'
+  })
+
+  useEffect(() => {
+    setRelations(null)
+    setRelationsError(null)
+    setShowAllSeries(false)
+    setShowAllOverlaps(false)
+    setRelationsLoading(false)
+    requestInFlightRef.current = false
+    requestedAudienceIdRef.current = null
+  }, [audienceId])
+
+  const loadRelations = useCallback(() => {
+    const normalizedAudienceId = Number(audienceId)
+    if (!Number.isFinite(normalizedAudienceId) || normalizedAudienceId <= 0) return
+    if (relations || requestInFlightRef.current || requestedAudienceIdRef.current === normalizedAudienceId) return
+
+    requestInFlightRef.current = true
+    requestedAudienceIdRef.current = normalizedAudienceId
+    setRelationsLoading(true)
+    setRelationsError(null)
+
+    getAudienceRelationsAction(normalizedAudienceId)
+      .then((nextRelations) => {
+        if (requestedAudienceIdRef.current !== normalizedAudienceId) return
+        setRelations(nextRelations)
+      })
+      .catch(() => {
+        if (requestedAudienceIdRef.current !== normalizedAudienceId) return
+        setRelationsError('Не удалось загрузить связи состава.')
+      })
+      .finally(() => {
+        if (requestedAudienceIdRef.current !== normalizedAudienceId) return
+        requestInFlightRef.current = false
+        setRelationsLoading(false)
+      })
+  }, [audienceId, relations])
+
+  const openDetails = useCallback(() => {
+    setDetailsOpen(true)
+    loadRelations()
+  }, [loadRelations])
 
   const groupedPlans = useMemo<GroupedPlan[]>(() => {
     const plans = new Map<number, GroupedPlan>()
@@ -66,6 +137,11 @@ export default function EducationContextCard({ context }: EducationContextCardPr
   const subplanCount = groupedPlans.reduce((total, plan) => total + plan.subplans.length, 0)
   const singleLevel = context?.levelStatus === 'single' ? context.levels[0]?.name : null
   const singleForm = context?.formStatus === 'single' ? context.forms[0]?.name : null
+  const hasPersistedAudience = Number.isFinite(Number(audienceId)) && Number(audienceId) > 0
+  const seriesLabel = hasPersistedAudience && relations ? String(relations.series.length) : '—'
+  const overlapsLabel = hasPersistedAudience && relations ? String(relations.overlaps.length) : '—'
+  const visibleSeries = (relations?.series ?? []).slice(0, showAllSeries ? undefined : 5)
+  const visibleOverlaps = (relations?.overlaps ?? []).slice(0, showAllOverlaps ? undefined : 5)
 
   return (
     <>
@@ -94,12 +170,14 @@ export default function EducationContextCard({ context }: EducationContextCardPr
           <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
             <span><span className="font-semibold text-[#0b2d55]">Планов:</span> {context ? groupedPlans.length : '—'}</span>
             <span><span className="font-semibold text-[#0b2d55]">Подпланов:</span> {context ? subplanCount : '—'}</span>
+            <span><span className="font-semibold text-[#0b2d55]">Серий:</span> {seriesLabel}</span>
+            <span><span className="font-semibold text-[#0b2d55]">Пересечений:</span> {overlapsLabel}</span>
           </div>
           <button
             type="button"
-            aria-label="Показать учебные планы и подпланы состава"
-            title="Учебные планы и подпланы"
-            onClick={() => setDetailsOpen(true)}
+            aria-label="Показать учебный контекст состава"
+            title="Учебный контекст состава"
+            onClick={openDetails}
             className="ml-3 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[#8fb3d1] bg-white text-[11px] font-bold leading-none text-[#1f6597] transition hover:border-[#2f6f9f] hover:bg-[#eef6fc] focus:outline-none focus:ring-2 focus:ring-[#8fc5e8]"
           >
             i
@@ -109,7 +187,7 @@ export default function EducationContextCard({ context }: EducationContextCardPr
 
       {detailsOpen ? (
         <div
-          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/20 p-4"
+          className="fixed inset-0 z-[160]"
           role="presentation"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) setDetailsOpen(false)
@@ -119,15 +197,19 @@ export default function EducationContextCard({ context }: EducationContextCardPr
             role="dialog"
             aria-modal="true"
             aria-labelledby="education-context-dialog-title"
-            className="max-h-[80vh] w-full max-w-lg overflow-hidden rounded-xl border border-[#d7e2ee] bg-white shadow-2xl"
+            className="relative z-10 flex flex-col overflow-hidden rounded-xl border border-[#d7e2ee] bg-white shadow-2xl"
+            style={windowStyle}
           >
-            <div className="flex items-start justify-between border-b border-[#e5edf5] px-4 py-3">
+            <div
+              className="flex cursor-default select-none items-start justify-between border-b border-[#e5edf5] bg-[#f8f5e7] px-4 py-3"
+              onMouseDown={handleHeaderMouseDown}
+            >
               <div>
                 <h3 id="education-context-dialog-title" className="font-semibold text-[#0b2d55]">
-                  Учебные планы и подпланы состава
+                  Учебный контекст состава
                 </h3>
                 <div className="mt-1 text-xs text-[#6b7d95]">
-                  Планов: {groupedPlans.length} · Подпланов: {subplanCount}
+                  Планов: {groupedPlans.length} · Подпланов: {subplanCount} · Серий: {seriesLabel} · Пересечений: {overlapsLabel}
                 </div>
               </div>
               <button
@@ -140,7 +222,7 @@ export default function EducationContextCard({ context }: EducationContextCardPr
               </button>
             </div>
 
-            <div className="max-h-[calc(80vh-7rem)] overflow-y-auto p-4 text-sm text-[#334155]">
+            <div className="min-h-0 flex-1 overflow-y-auto p-4 text-sm text-[#334155]">
               {!context ? (
                 <div className="rounded-md border border-[#dbe7f3] bg-[#f8fbff] px-3 py-2 text-[#52657d]">
                   Контекст состава будет рассчитан после первого сохранения.
@@ -185,9 +267,113 @@ export default function EducationContextCard({ context }: EducationContextCardPr
                   Связанные учебные планы не найдены.
                 </div>
               ) : null}
+
+              {relationsLoading ? (
+                <div className="mt-3 rounded-md border border-[#dbe7f3] bg-[#f8fbff] px-3 py-2 text-[#52657d]">
+                  Загрузка связей состава...
+                </div>
+              ) : null}
+
+              {relationsError ? (
+                <div className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-red-800">
+                  {relationsError}
+                </div>
+              ) : null}
+
+              <section className="mt-4">
+                <div className="flex items-center justify-between gap-3">
+                  <h4 className="text-sm font-semibold text-[#0b2d55]">
+                    Используется в сериях: {relations ? relations.series.length : '—'}
+                  </h4>
+                  {relations && relations.series.length > 5 ? (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllSeries((value) => !value)}
+                      className="text-xs font-semibold text-[#1f6597] hover:text-[#0b2d55]"
+                    >
+                      {showAllSeries ? 'Свернуть' : 'Показать все'}
+                    </button>
+                  ) : null}
+                </div>
+
+                {relations && relations.series.length === 0 ? (
+                  <div className="mt-2 rounded-md border border-[#dbe7f3] bg-[#f8fbff] px-3 py-2 text-[#52657d]">
+                    Состав пока не используется в сериях.
+                  </div>
+                ) : null}
+
+                {visibleSeries.length ? (
+                  <div className="mt-2 grid gap-2">
+                    {visibleSeries.map((series) => (
+                      <div key={series.seriesId} className="rounded-md border border-[#dbe7f3] bg-white px-3 py-2">
+                        <Link
+                          href={`/schedule/series/${series.seriesId}`}
+                          className="font-semibold text-[#1f6597] hover:text-[#0b2d55] hover:underline"
+                        >
+                          {series.subjectName || series.name} — {series.lessonType}
+                        </Link>
+                        <div className="mt-1 text-xs text-[#6b7d95]">
+                          {series.timetableName ?? 'Расписание не указано'}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </section>
+
+              <section className="mt-4">
+                <div className="flex items-center justify-between gap-3">
+                  <h4 className="text-sm font-semibold text-[#0b2d55]">
+                    Пересекается с составами: {relations ? relations.overlaps.length : '—'}
+                  </h4>
+                  {relations && relations.overlaps.length > 5 ? (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllOverlaps((value) => !value)}
+                      className="text-xs font-semibold text-[#1f6597] hover:text-[#0b2d55]"
+                    >
+                      {showAllOverlaps ? 'Свернуть' : 'Показать все'}
+                    </button>
+                  ) : null}
+                </div>
+
+                {relations && relations.overlaps.length === 0 ? (
+                  <div className="mt-2 rounded-md border border-[#dbe7f3] bg-[#f8fbff] px-3 py-2 text-[#52657d]">
+                    Пересечений по участникам не найдено.
+                  </div>
+                ) : null}
+
+                {visibleOverlaps.length ? (
+                  <div className="mt-2 grid gap-2">
+                    {visibleOverlaps.map((overlap) => (
+                      <div key={overlap.audienceId} className="rounded-md border border-[#dbe7f3] bg-white px-3 py-2">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <Link
+                              href={`/schedule/audiences?audienceId=${overlap.audienceId}`}
+                              className="font-semibold text-[#1f6597] hover:text-[#0b2d55] hover:underline"
+                            >
+                              {overlap.name}
+                            </Link>
+                            <div className="mt-1 text-xs text-[#52657d]">
+                              {overlap.commonMemberCount} общих студентов из {overlap.currentMemberCount} · {overlap.overlapPercent}%
+                            </div>
+                            <div className="mt-1 text-xs text-[#6b7d95]">
+                              {audienceTypeLabel(overlap.type)}
+                            </div>
+                          </div>
+                          <span className="rounded-full bg-[#edf5fb] px-2 py-1 text-[11px] font-semibold text-[#1f6597]">
+                            {overlapKindLabel(overlap.kind)}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </section>
             </div>
 
-            <div className="flex justify-end border-t border-[#e5edf5] px-4 py-3">
+            <div className="flex shrink-0 justify-end border-t border-[#e5edf5] bg-[#f8f5e7] px-4 py-3">
               <button
                 type="button"
                 onClick={() => setDetailsOpen(false)}
@@ -196,6 +382,7 @@ export default function EducationContextCard({ context }: EducationContextCardPr
                 Закрыть
               </button>
             </div>
+            <ResizeHandles onResizeMouseDown={handleResizeMouseDown} />
           </div>
         </div>
       ) : null}

@@ -16,8 +16,10 @@ import type {
   AudienceMemberSummary,
   AudienceOption,
   AudiencePartSummary,
+  AudienceRelationsSummary,
   AudienceSeverity,
   AudienceScopeType,
+  AudienceSeriesUsageSummary,
   AudienceSplitKind,
   AudienceSourceSummary,
   AudienceSummary,
@@ -230,6 +232,152 @@ async function getAudienceMemberCount(executor: DbExecutor, audienceId: number):
 
   const value = Number(result.recordset?.[0]?.member_count)
   return Number.isFinite(value) ? value : 0
+}
+
+function classifyAudienceOverlap(currentCount: number, otherCount: number, commonCount: number): AudienceRelationsSummary['overlaps'][number]['kind'] {
+  if (commonCount > 0 && commonCount === currentCount && commonCount === otherCount) return 'exact'
+  const smallerCount = Math.min(currentCount, otherCount)
+  if (smallerCount > 0 && commonCount / smallerCount >= 0.5) return 'strong'
+  return 'partial'
+}
+
+function roundOneDecimal(value: number): number {
+  return Math.round(value * 10) / 10
+}
+
+export async function getAudienceRelations(audienceId: number): Promise<AudienceRelationsSummary> {
+  const normalizedAudienceId = Number(audienceId)
+  if (!Number.isFinite(normalizedAudienceId) || normalizedAudienceId <= 0) {
+    return { series: [], overlaps: [] }
+  }
+  if (!(await hasAudienceTables())) return { series: [], overlaps: [] }
+
+  const pool = await getDbPool()
+  const seriesResult = await pool.request()
+    .input('audience_id', sql.Int, Math.trunc(normalizedAudienceId))
+    .query(`
+      SELECT DISTINCT
+        series.id AS series_id,
+        series.[Name] AS series_name,
+        NULLIF(LTRIM(RTRIM(subject.[Name])), N'') AS subject_name,
+        CASE series.classType_id
+          WHEN 1 THEN N'Лекция'
+          WHEN 2 THEN N'Семинар'
+          WHEN 3 THEN N'Лабораторная работа'
+          WHEN 4 THEN N'Практикум'
+          WHEN 5 THEN N'Зачёт'
+          WHEN 6 THEN N'Экзамен'
+          ELSE N'Занятие'
+        END AS lesson_type,
+        timetable.id AS timetable_id,
+        NULLIF(LTRIM(RTRIM(timetable.[name])), N'') AS timetable_name
+      FROM ${SERIES_AUDIENCE_TABLE} AS link
+      INNER JOIN ${MSU_SCHED}.Series AS series ON series.id = link.series_id
+      LEFT JOIN ${MSU_SCHED}.Subject AS subject ON subject.id = series.subject_id
+      LEFT JOIN ${MSU_SCHED}.Timetable AS timetable ON timetable.id = series.timetable_id
+      WHERE link.audience_id = @audience_id
+      ORDER BY
+        timetable_name,
+        subject_name,
+        lesson_type,
+        series_id
+    `)
+
+  const series: AudienceSeriesUsageSummary[] = (seriesResult.recordset || []).map((row: any) => ({
+    seriesId: Number(row.series_id),
+    name: String(row.series_name ?? `Серия #${row.series_id}`).trim() || `Серия #${row.series_id}`,
+    subjectName: typeof row.subject_name === 'string' && row.subject_name.trim() ? row.subject_name.trim() : null,
+    lessonType: String(row.lesson_type ?? 'Занятие').trim() || 'Занятие',
+    timetableId: Number.isFinite(Number(row.timetable_id)) ? Number(row.timetable_id) : null,
+    timetableName: typeof row.timetable_name === 'string' && row.timetable_name.trim() ? row.timetable_name.trim() : null
+  }))
+
+  const overlapResult = await pool.request()
+    .input('audience_id', sql.Int, Math.trunc(normalizedAudienceId))
+    .query(`
+      WITH current_members AS (
+        SELECT am.student_id
+        FROM ${MSU_SCHED}.AudienceMember AS am
+        WHERE am.audience_id = @audience_id
+
+        UNION
+
+        SELECT am.student_id
+        FROM ${MSU_SCHED}.AudiencePart AS part
+        INNER JOIN ${MSU_SCHED}.AudienceMember AS am ON am.audience_id = part.child_audience_id
+        WHERE part.parent_audience_id = @audience_id
+      ),
+      other_members AS (
+        SELECT audience.id AS audience_id, am.student_id
+        FROM ${MSU_SCHED}.Audience AS audience
+        INNER JOIN ${MSU_SCHED}.AudienceMember AS am ON am.audience_id = audience.id
+        WHERE audience.id <> @audience_id
+
+        UNION
+
+        SELECT audience.id AS audience_id, am.student_id
+        FROM ${MSU_SCHED}.Audience AS audience
+        INNER JOIN ${MSU_SCHED}.AudiencePart AS part ON part.parent_audience_id = audience.id
+        INNER JOIN ${MSU_SCHED}.AudienceMember AS am ON am.audience_id = part.child_audience_id
+        WHERE audience.id <> @audience_id
+      ),
+      current_count AS (
+        SELECT COUNT(DISTINCT student_id) AS member_count
+        FROM current_members
+      ),
+      other_counts AS (
+        SELECT audience_id, COUNT(DISTINCT student_id) AS member_count
+        FROM other_members
+        GROUP BY audience_id
+      ),
+      common_counts AS (
+        SELECT other_members.audience_id, COUNT(DISTINCT other_members.student_id) AS member_count
+        FROM other_members
+        INNER JOIN current_members ON current_members.student_id = other_members.student_id
+        GROUP BY other_members.audience_id
+      )
+      SELECT TOP (20)
+        audience.id AS audience_id,
+        audience.[Name] AS audience_name,
+        audience.[AudienceType] AS audience_type,
+        audience.is_active,
+        common_counts.member_count AS common_member_count,
+        current_count.member_count AS current_member_count,
+        other_counts.member_count AS other_member_count
+      FROM common_counts
+      INNER JOIN ${MSU_SCHED}.Audience AS audience ON audience.id = common_counts.audience_id
+      INNER JOIN other_counts ON other_counts.audience_id = common_counts.audience_id
+      CROSS JOIN current_count
+      WHERE common_counts.member_count > 0
+      ORDER BY
+        common_counts.member_count DESC,
+        CASE
+          WHEN current_count.member_count = 0 THEN 0
+          ELSE CONVERT(decimal(10, 4), common_counts.member_count) / current_count.member_count
+        END DESC,
+        audience.[Name] ASC
+    `)
+
+  const overlaps = (overlapResult.recordset || []).map((row: any) => {
+    const commonMemberCount = Number(row.common_member_count) || 0
+    const currentMemberCount = Number(row.current_member_count) || 0
+    const otherMemberCount = Number(row.other_member_count) || 0
+    const overlapPercent = currentMemberCount > 0 ? roundOneDecimal((commonMemberCount / currentMemberCount) * 100) : 0
+
+    return {
+      audienceId: Number(row.audience_id),
+      name: String(row.audience_name ?? `Состав #${row.audience_id}`).trim() || `Состав #${row.audience_id}`,
+      type: normalizeAudienceType(row.audience_type),
+      isActive: Boolean(row.is_active),
+      commonMemberCount,
+      currentMemberCount,
+      otherMemberCount,
+      overlapPercent,
+      kind: classifyAudienceOverlap(currentMemberCount, otherMemberCount, commonMemberCount)
+    }
+  })
+
+  return { series, overlaps }
 }
 
 async function getAudienceGroupBindings(executor: DbExecutor, audienceId: number): Promise<AudienceGroupBinding[]> {

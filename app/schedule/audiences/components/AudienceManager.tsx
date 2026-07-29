@@ -1193,7 +1193,10 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                   {editableTypeOptions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
                 </select>
               </label>
-              <EducationContextCard context={loadedDetail?.educationContext} />
+              <EducationContextCard
+                audienceId={loadedDetail?.id}
+                context={loadedDetail?.educationContext}
+              />
               <label className={`text-sm font-medium text-[#334155] md:col-span-2 ${isModal ? 'flex min-h-0 flex-1 flex-col' : 'block'}`}>
                 Описание
                 <textarea
@@ -1527,6 +1530,5 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   if (isModal) return <div className="h-full min-h-0 [&_[data-audience-registry-header]]:hidden [&_[data-audience-active-field]]:hidden [&_[data-audience-editor-title]]:hidden [&_[data-audience-expected-field]]:hidden [&_[data-audience-name-field]]:hidden">{content}</div>
   return <AppShell mainClassName="px-4 py-8">{content}</AppShell>
 }
-
 
 

@@ -11,6 +11,7 @@ import {
   ensureGroupAudience,
   getAvailableGroupsForAudience,
   getAudienceById,
+  getAudienceRelations,
   getIndividualStudentsForAudience,
   getSeriesAudiences,
   getSourceGroupStudents,
@@ -29,6 +30,7 @@ import type {
   AudienceDetail,
   AudienceOption,
   AudiencePlanSuggestion,
+  AudienceRelationsSummary,
   AudienceSummary,
   AudienceUpsertInput,
   CreateAudienceFromGroupInput,
@@ -51,6 +53,10 @@ export async function listAudienceSummariesAction(args?: {
 
 export async function getAudienceDetailAction(audienceId: number): Promise<AudienceDetail | null> {
   return getAudienceById(audienceId)
+}
+
+export async function getAudienceRelationsAction(audienceId: number): Promise<AudienceRelationsSummary> {
+  return getAudienceRelations(audienceId)
 }
 
 export async function saveAudienceAction(input: AudienceUpsertInput): Promise<AudienceDetail> {
