@@ -61,6 +61,9 @@ export default function EducationContextCard({ audienceId, context }: EducationC
   const [relationsError, setRelationsError] = useState<string | null>(null)
   const [showAllSeries, setShowAllSeries] = useState(false)
   const [showAllOverlaps, setShowAllOverlaps] = useState(false)
+
+  const [loadingFrame, setLoadingFrame] = useState(0)
+
   const requestInFlightRef = useRef(false)
   const requestedAudienceIdRef = useRef<number | null>(null)
   const activeRequestAudienceIdRef = useRef<number | null>(null)
@@ -81,6 +84,19 @@ export default function EducationContextCard({ audienceId, context }: EducationC
     requestedAudienceIdRef.current = null
     activeRequestAudienceIdRef.current = null
   }, [audienceId])
+
+  useEffect(() => {
+    if (!relationsLoading) {
+      setLoadingFrame(0)
+      return
+    }
+
+    const timer = window.setInterval(() => {
+      setLoadingFrame((current) => (current + 1) % 4)
+    }, 120)
+
+    return () => window.clearInterval(timer)
+  }, [relationsLoading])
 
   const loadRelations = useCallback(() => {
     const normalizedAudienceId = Number(audienceId)
@@ -147,8 +163,21 @@ export default function EducationContextCard({ audienceId, context }: EducationC
   const singleLevel = context?.levelStatus === 'single' ? context.levels[0]?.name : null
   const singleForm = context?.formStatus === 'single' ? context.forms[0]?.name : null
   const hasPersistedAudience = Number.isFinite(Number(audienceId)) && Number(audienceId) > 0
-  const seriesLabel = hasPersistedAudience && relations ? String(relations.series.length) : '—'
-  const overlapsLabel = hasPersistedAudience && relations ? String(relations.overlaps.length) : '—'
+  
+  const loadingFrames = ['--', '/', '|', '\\']
+  const loadingSymbol = loadingFrames[loadingFrame]
+  const seriesLabel = hasPersistedAudience && relations
+      ? String(relations.series.length)
+      : relationsLoading
+        ? loadingSymbol
+        : '—'
+
+  const overlapsLabel = hasPersistedAudience && relations
+      ? String(relations.overlaps.length)
+      : relationsLoading
+        ? loadingSymbol
+        : '—'
+
   const visibleSeries = (relations?.series ?? []).slice(0, showAllSeries ? undefined : 5)
   const visibleOverlaps = (relations?.overlaps ?? []).slice(0, showAllOverlaps ? undefined : 5)
 
