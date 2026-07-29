@@ -44,6 +44,7 @@ const AUDIENCE_SCOPE_TYPES: AudienceScopeType[] = ['faculty', 'plan', 'subject',
 
 let fetchIndividualStudentsForAudienceSql: string | null = null
 let fetchSeriesAudienceSelectionsSql: string | null = null
+let fetchAudienceRelationsSql: string | null = null
 
 function getFetchIndividualStudentsForAudienceSql(): string {
   if (!fetchIndividualStudentsForAudienceSql) {
@@ -63,6 +64,16 @@ function getFetchSeriesAudienceSelectionsSql(): string {
     )
   }
   return fetchSeriesAudienceSelectionsSql
+}
+
+function getFetchAudienceRelationsSql(): string {
+  if (!fetchAudienceRelationsSql) {
+    fetchAudienceRelationsSql = readFileSync(
+      path.join(process.cwd(), 'sql', 'fetch_audience_relations.sql'),
+      'utf8'
+    )
+  }
+  return fetchAudienceRelationsSql
 }
 
 type Pool = Awaited<ReturnType<typeof getDbPool>>
@@ -234,150 +245,106 @@ async function getAudienceMemberCount(executor: DbExecutor, audienceId: number):
   return Number.isFinite(value) ? value : 0
 }
 
-function classifyAudienceOverlap(currentCount: number, otherCount: number, commonCount: number): AudienceRelationsSummary['overlaps'][number]['kind'] {
-  if (commonCount > 0 && commonCount === currentCount && commonCount === otherCount) return 'exact'
-  const smallerCount = Math.min(currentCount, otherCount)
-  if (smallerCount > 0 && commonCount / smallerCount >= 0.5) return 'strong'
-  return 'partial'
-}
-
-function roundOneDecimal(value: number): number {
-  return Math.round(value * 10) / 10
-}
-
 export async function getAudienceRelations(audienceId: number): Promise<AudienceRelationsSummary> {
+  const startedAt = Date.now()
   const normalizedAudienceId = Number(audienceId)
   if (!Number.isFinite(normalizedAudienceId) || normalizedAudienceId <= 0) {
+    console.warn('[audience-relations] skip invalid audienceId', { audienceId, elapsedMs: Date.now() - startedAt })
     return { series: [], overlaps: [] }
   }
-  if (!(await hasAudienceTables())) return { series: [], overlaps: [] }
 
-  const pool = await getDbPool()
-  const seriesResult = await pool.request()
-    .input('audience_id', sql.Int, Math.trunc(normalizedAudienceId))
-    .query(`
-      SELECT DISTINCT
-        series.id AS series_id,
-        series.[Name] AS series_name,
-        NULLIF(LTRIM(RTRIM(subject.[Name])), N'') AS subject_name,
-        CASE series.classType_id
-          WHEN 1 THEN N'Лекция'
-          WHEN 2 THEN N'Семинар'
-          WHEN 3 THEN N'Лабораторная работа'
-          WHEN 4 THEN N'Практикум'
-          WHEN 5 THEN N'Зачёт'
-          WHEN 6 THEN N'Экзамен'
-          ELSE N'Занятие'
-        END AS lesson_type,
-        timetable.id AS timetable_id,
-        NULLIF(LTRIM(RTRIM(timetable.[name])), N'') AS timetable_name
-      FROM ${SERIES_AUDIENCE_TABLE} AS link
-      INNER JOIN ${MSU_SCHED}.Series AS series ON series.id = link.series_id
-      LEFT JOIN ${MSU_SCHED}.Subject AS subject ON subject.id = series.subject_id
-      LEFT JOIN ${MSU_SCHED}.Timetable AS timetable ON timetable.id = series.timetable_id
-      WHERE link.audience_id = @audience_id
-      ORDER BY
-        timetable_name,
-        subject_name,
-        lesson_type,
-        series_id
-    `)
+  const safeAudienceId = Math.trunc(normalizedAudienceId)
+  console.info('[audience-relations] start', { audienceId: safeAudienceId })
 
-  const series: AudienceSeriesUsageSummary[] = (seriesResult.recordset || []).map((row: any) => ({
-    seriesId: Number(row.series_id),
-    name: String(row.series_name ?? `Серия #${row.series_id}`).trim() || `Серия #${row.series_id}`,
-    subjectName: typeof row.subject_name === 'string' && row.subject_name.trim() ? row.subject_name.trim() : null,
-    lessonType: String(row.lesson_type ?? 'Занятие').trim() || 'Занятие',
-    timetableId: Number.isFinite(Number(row.timetable_id)) ? Number(row.timetable_id) : null,
-    timetableName: typeof row.timetable_name === 'string' && row.timetable_name.trim() ? row.timetable_name.trim() : null
-  }))
+  try {
+    const tablesStartedAt = Date.now()
+    const audienceTablesAvailable = await hasAudienceTables()
+    console.info('[audience-relations] tables checked', {
+      audienceId: safeAudienceId,
+      available: audienceTablesAvailable,
+      elapsedMs: Date.now() - tablesStartedAt,
+      totalMs: Date.now() - startedAt
+    })
+    if (!audienceTablesAvailable) return { series: [], overlaps: [] }
 
-  const overlapResult = await pool.request()
-    .input('audience_id', sql.Int, Math.trunc(normalizedAudienceId))
-    .query(`
-      WITH current_members AS (
-        SELECT am.student_id
-        FROM ${MSU_SCHED}.AudienceMember AS am
-        WHERE am.audience_id = @audience_id
+    const poolStartedAt = Date.now()
+    const pool = await getDbPool()
+    console.info('[audience-relations] db pool ready', {
+      audienceId: safeAudienceId,
+      elapsedMs: Date.now() - poolStartedAt,
+      totalMs: Date.now() - startedAt
+    })
 
-        UNION
+    const sqlStartedAt = Date.now()
+    const relationsSql = getFetchAudienceRelationsSql()
+    console.info('[audience-relations] sql loaded', {
+      audienceId: safeAudienceId,
+      elapsedMs: Date.now() - sqlStartedAt,
+      sqlLength: relationsSql.length,
+      totalMs: Date.now() - startedAt
+    })
 
-        SELECT am.student_id
-        FROM ${MSU_SCHED}.AudiencePart AS part
-        INNER JOIN ${MSU_SCHED}.AudienceMember AS am ON am.audience_id = part.child_audience_id
-        WHERE part.parent_audience_id = @audience_id
-      ),
-      other_members AS (
-        SELECT audience.id AS audience_id, am.student_id
-        FROM ${MSU_SCHED}.Audience AS audience
-        INNER JOIN ${MSU_SCHED}.AudienceMember AS am ON am.audience_id = audience.id
-        WHERE audience.id <> @audience_id
+    const queryStartedAt = Date.now()
+    const result = await pool.request()
+      .input('audience_id', sql.Int, safeAudienceId)
+      .query(relationsSql)
 
-        UNION
+    const recordsets = Array.isArray(result.recordsets) ? result.recordsets : []
+    const seriesRows = recordsets[0] || []
+    const overlapRows = recordsets[1] || []
+    console.info('[audience-relations] sql finished', {
+      audienceId: safeAudienceId,
+      elapsedMs: Date.now() - queryStartedAt,
+      recordsetCount: recordsets.length,
+      seriesRows: seriesRows.length,
+      overlapRows: overlapRows.length,
+      totalMs: Date.now() - startedAt
+    })
 
-        SELECT audience.id AS audience_id, am.student_id
-        FROM ${MSU_SCHED}.Audience AS audience
-        INNER JOIN ${MSU_SCHED}.AudiencePart AS part ON part.parent_audience_id = audience.id
-        INNER JOIN ${MSU_SCHED}.AudienceMember AS am ON am.audience_id = part.child_audience_id
-        WHERE audience.id <> @audience_id
-      ),
-      current_count AS (
-        SELECT COUNT(DISTINCT student_id) AS member_count
-        FROM current_members
-      ),
-      other_counts AS (
-        SELECT audience_id, COUNT(DISTINCT student_id) AS member_count
-        FROM other_members
-        GROUP BY audience_id
-      ),
-      common_counts AS (
-        SELECT other_members.audience_id, COUNT(DISTINCT other_members.student_id) AS member_count
-        FROM other_members
-        INNER JOIN current_members ON current_members.student_id = other_members.student_id
-        GROUP BY other_members.audience_id
-      )
-      SELECT TOP (20)
-        audience.id AS audience_id,
-        audience.[Name] AS audience_name,
-        audience.[AudienceType] AS audience_type,
-        audience.is_active,
-        common_counts.member_count AS common_member_count,
-        current_count.member_count AS current_member_count,
-        other_counts.member_count AS other_member_count
-      FROM common_counts
-      INNER JOIN ${MSU_SCHED}.Audience AS audience ON audience.id = common_counts.audience_id
-      INNER JOIN other_counts ON other_counts.audience_id = common_counts.audience_id
-      CROSS JOIN current_count
-      WHERE common_counts.member_count > 0
-      ORDER BY
-        common_counts.member_count DESC,
-        CASE
-          WHEN current_count.member_count = 0 THEN 0
-          ELSE CONVERT(decimal(10, 4), common_counts.member_count) / current_count.member_count
-        END DESC,
-        audience.[Name] ASC
-    `)
+    const mapStartedAt = Date.now()
+    const series: AudienceSeriesUsageSummary[] = seriesRows.map((row: any) => ({
+      seriesId: Number(row.series_id),
+      name: String(row.series_name ?? `Серия #${row.series_id}`).trim() || `Серия #${row.series_id}`,
+      subjectName: typeof row.subject_name === 'string' && row.subject_name.trim() ? row.subject_name.trim() : null,
+      lessonType: String(row.lesson_type ?? 'Занятие').trim() || 'Занятие',
+      timetableId: Number.isFinite(Number(row.timetable_id)) ? Number(row.timetable_id) : null,
+      timetableName: typeof row.timetable_name === 'string' && row.timetable_name.trim() ? row.timetable_name.trim() : null
+    }))
 
-  const overlaps = (overlapResult.recordset || []).map((row: any) => {
-    const commonMemberCount = Number(row.common_member_count) || 0
-    const currentMemberCount = Number(row.current_member_count) || 0
-    const otherMemberCount = Number(row.other_member_count) || 0
-    const overlapPercent = currentMemberCount > 0 ? roundOneDecimal((commonMemberCount / currentMemberCount) * 100) : 0
-
-    return {
+    const overlaps = overlapRows.map((row: any) => ({
       audienceId: Number(row.audience_id),
       name: String(row.audience_name ?? `Состав #${row.audience_id}`).trim() || `Состав #${row.audience_id}`,
       type: normalizeAudienceType(row.audience_type),
       isActive: Boolean(row.is_active),
-      commonMemberCount,
-      currentMemberCount,
-      otherMemberCount,
-      overlapPercent,
-      kind: classifyAudienceOverlap(currentMemberCount, otherMemberCount, commonMemberCount)
-    }
-  })
+      commonMemberCount: Number(row.common_member_count) || 0,
+      currentMemberCount: Number(row.current_member_count) || 0,
+      otherMemberCount: Number(row.other_member_count) || 0,
+      overlapPercent: Number(row.overlap_percent) || 0,
+      kind: String(row.overlap_kind ?? 'partial') as AudienceRelationsSummary['overlaps'][number]['kind']
+    }))
 
-  return { series, overlaps }
+    console.info('[audience-relations] mapped result', {
+      audienceId: safeAudienceId,
+      elapsedMs: Date.now() - mapStartedAt,
+      seriesCount: series.length,
+      overlapCount: overlaps.length,
+      totalMs: Date.now() - startedAt
+    })
+
+    return { series, overlaps }
+  } catch (error) {
+    console.error('[audience-relations] failed', {
+      audienceId: safeAudienceId,
+      elapsedMs: Date.now() - startedAt,
+      error
+    })
+    throw error
+  } finally {
+    console.info('[audience-relations] finish', {
+      audienceId: safeAudienceId,
+      totalMs: Date.now() - startedAt
+    })
+  }
 }
 
 async function getAudienceGroupBindings(executor: DbExecutor, audienceId: number): Promise<AudienceGroupBinding[]> {
@@ -482,10 +449,21 @@ async function mapAudienceSummary(executor: DbExecutor, row: any): Promise<Audie
   }
 }
 
+function logListAudiencesTiming(stage: string, startedAt: number, details?: Record<string, unknown>): void {
+  if (process.env.NODE_ENV !== 'development') return
+
+  console.log(
+    `[listAudiences] ${stage}: ${(performance.now() - startedAt).toFixed(1)} ms`,
+    details ?? ''
+  )
+}
+
 async function getAudienceSummaryRows(executor: DbExecutor, filtersSql: string, bind: (request: ReturnType<DbExecutor['request']>) => void): Promise<AudienceSummary[]> {
+  const totalStartedAt = performance.now()
   const request = requestOf(executor)
   bind(request)
 
+  const mainStartedAt = performance.now()
   const result = await request.query(`
     SELECT
       a.id,
@@ -527,11 +505,176 @@ async function getAudienceSummaryRows(executor: DbExecutor, filtersSql: string, 
     ${filtersSql}
     ORDER BY a.[Name]
   `)
+  const rows = result.recordset || []
+  logListAudiencesTiming('main SQL', mainStartedAt, { rows: rows.length })
 
-  const items: AudienceSummary[] = []
-  for (const row of result.recordset || []) {
-    items.push(await mapAudienceSummary(executor, row))
+  const audienceIds = parseNumericArray(rows.map((row: any) => row.id))
+  if (!audienceIds.length) {
+    logListAudiencesTiming('total', totalStartedAt, { rows: 0, result: 0 })
+    return []
   }
+
+  const desiredValues = numericValuesSql(audienceIds)
+
+  const groupsStartedAt = performance.now()
+  const groupsPromise = requestOf(executor).query(`
+    WITH desired(audience_id) AS (
+      SELECT audience_id FROM (VALUES ${desiredValues}) AS ids(audience_id)
+    ),
+    all_groups AS (
+      SELECT
+        d.audience_id,
+        link.group_id,
+        COALESCE(gs.Group_Name, CAST(link.group_id AS NVARCHAR(30))) AS group_name,
+        link.nfirm AS faculty_id
+      FROM desired AS d
+      INNER JOIN ${MSU_SCHED}.AudienceGroup AS link ON link.audience_id = d.audience_id
+      LEFT JOIN dbo.Group_Stud AS gs
+        ON gs.PrK_Group_Stud = link.group_id
+       AND gs.Nfirm = link.nfirm
+    ),
+    latest_status AS (
+      SELECT
+        s.FK_Entrant,
+        s.NFirm,
+        s.FK_Status_Type,
+        ROW_NUMBER() OVER (
+          PARTITION BY s.FK_Entrant
+          ORDER BY s.Status_Date DESC, s.PrK_Status DESC
+        ) AS rn
+      FROM dbo.Status s
+      WHERE EXISTS (
+        SELECT 1
+        FROM all_groups ag
+        WHERE ag.faculty_id = s.NFirm
+      )
+    )
+    SELECT
+      ag.audience_id,
+      ag.group_id,
+      ag.group_name,
+      COUNT(CASE WHEN ls.FK_Status_Type IN (1,2,3,4,5,9) THEN 1 END) AS student_count
+    FROM all_groups ag
+    LEFT JOIN dbo.Entrant en
+      ON en.FK_Group_Stud = ag.group_id
+     AND en.NFirm = ag.faculty_id
+    LEFT JOIN latest_status ls
+      ON ls.FK_Entrant = en.PrK_Entrant
+     AND ls.NFirm = en.NFirm
+     AND ls.rn = 1
+    GROUP BY ag.audience_id, ag.group_id, ag.group_name
+    ORDER BY ag.audience_id, ag.group_name
+  `).finally(() => logListAudiencesTiming('groups batch SQL', groupsStartedAt, { audienceCount: audienceIds.length }))
+
+  const sourcesStartedAt = performance.now()
+  const sourcesPromise = requestOf(executor).query(`
+    WITH desired(audience_id) AS (
+      SELECT audience_id FROM (VALUES ${desiredValues}) AS ids(audience_id)
+    )
+    SELECT
+      src.id,
+      src.audience_id,
+      src.source_system,
+      src.source_entity,
+      src.source_key,
+      src.last_sync_at,
+      src.sync_hash
+    FROM ${MSU_SCHED}.AudienceSource src
+    INNER JOIN desired d ON d.audience_id = src.audience_id
+    ORDER BY src.audience_id, src.id
+  `).finally(() => logListAudiencesTiming('sources batch SQL', sourcesStartedAt, { audienceCount: audienceIds.length }))
+
+  const countsStartedAt = performance.now()
+  const countsPromise = requestOf(executor).query(`
+    WITH desired(audience_id) AS (
+      SELECT audience_id FROM (VALUES ${desiredValues}) AS ids(audience_id)
+    ),
+    all_members AS (
+      SELECT
+        d.audience_id,
+        am.student_id
+      FROM desired d
+      INNER JOIN ${MSU_SCHED}.AudienceMember am ON am.audience_id = d.audience_id
+
+      UNION ALL
+
+      SELECT
+        d.audience_id,
+        am.student_id
+      FROM desired d
+      INNER JOIN ${MSU_SCHED}.AudiencePart ap ON ap.parent_audience_id = d.audience_id
+      INNER JOIN ${MSU_SCHED}.AudienceMember am ON am.audience_id = ap.child_audience_id
+    )
+    SELECT
+      d.audience_id,
+      COUNT(DISTINCT members.student_id) AS member_count
+    FROM desired d
+    LEFT JOIN all_members members ON members.audience_id = d.audience_id
+    GROUP BY d.audience_id
+  `).finally(() => logListAudiencesTiming('counts batch SQL', countsStartedAt, { audienceCount: audienceIds.length }))
+
+  const [groupsResult, sourcesResult, countsResult] = await Promise.all([
+    groupsPromise,
+    sourcesPromise,
+    countsPromise
+  ])
+
+  const groupsByAudienceId = new Map<number, AudienceGroupBinding[]>()
+  for (const row of groupsResult.recordset || []) {
+    const audienceId = Number(row.audience_id)
+    const groupId = Number(row.group_id)
+    const groupName = String(row.group_name ?? '').trim()
+    if (!Number.isFinite(audienceId) || audienceId <= 0 || !Number.isFinite(groupId) || groupId <= 0 || !groupName) continue
+
+    const groups = groupsByAudienceId.get(audienceId) ?? []
+    groups.push({
+      groupId,
+      groupName,
+      studentCount: row.student_count == null ? null : Number(row.student_count)
+    })
+    groupsByAudienceId.set(audienceId, groups)
+  }
+
+  const sourcesByAudienceId = new Map<number, AudienceSourceSummary[]>()
+  for (const row of sourcesResult.recordset || []) {
+    const audienceId = Number(row.audience_id)
+    if (!Number.isFinite(audienceId) || audienceId <= 0) continue
+
+    const sources = sourcesByAudienceId.get(audienceId) ?? []
+    sources.push({
+      id: Number(row.id),
+      audienceId,
+      sourceSystem: String(row.source_system ?? '').trim(),
+      sourceEntity: String(row.source_entity ?? '').trim(),
+      sourceKey: String(row.source_key ?? '').trim(),
+      lastSyncAt: toIsoDateTime(row.last_sync_at),
+      syncHash: typeof row.sync_hash === 'string' && row.sync_hash.trim() ? row.sync_hash.trim() : null
+    })
+    sourcesByAudienceId.set(audienceId, sources)
+  }
+
+  const memberCountByAudienceId = new Map<number, number>()
+  for (const row of countsResult.recordset || []) {
+    const audienceId = Number(row.audience_id)
+    const memberCount = Number(row.member_count)
+    if (!Number.isFinite(audienceId) || audienceId <= 0) continue
+    memberCountByAudienceId.set(audienceId, Number.isFinite(memberCount) ? memberCount : 0)
+  }
+
+  const items = rows.map((row: any) => mapAudienceSummaryFromBatch(
+    row,
+    groupsByAudienceId,
+    sourcesByAudienceId,
+    memberCountByAudienceId
+  ))
+  logListAudiencesTiming('total', totalStartedAt, {
+    rows: rows.length,
+    result: items.length,
+    groups: groupsResult.recordset?.length ?? 0,
+    sources: sourcesResult.recordset?.length ?? 0,
+    counts: countsResult.recordset?.length ?? 0
+  })
+
   return items
 }
 
