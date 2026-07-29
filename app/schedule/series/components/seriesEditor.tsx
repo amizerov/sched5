@@ -2977,9 +2977,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         hiddenAudienceIds={activePlanFlow
           ? seriesCtx.planFlow?.unavailableAudienceIds
           : undefined}
-        hiddenGroupIds={activePlanFlow
-          ? seriesCtx.planFlow?.unavailableGroupIds
-          : undefined}
+        hiddenGroupIds={undefined}
         flowGroups={activePlanFlow ? seriesCtx.planFlow?.groups : undefined}
         onSelect={(audience) => {
           applyAudienceSelection([audience])
