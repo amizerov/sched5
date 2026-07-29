@@ -92,16 +92,24 @@ export default function EducationContextCard({ context }: EducationContextCardPr
       ) : null}
 
       {warnings.length ? (
-        <details className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-          <summary className="cursor-pointer font-semibold">
-            Есть замечания к определению учебного контекста ({warnings.length})
-          </summary>
-          <ul className="mt-2 max-h-32 space-y-1 overflow-auto border-t border-amber-200 pt-2">
-            {warnings.map((warning) => (
-              <li key={warning}>• {warning}</li>
-            ))}
-          </ul>
-        </details>
+        <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          <div className="font-semibold">
+            Не удалось определить уровень образования автоматически.
+          </div>
+          <div className="mt-1 text-amber-800">
+            Проверьте настройки одного или нескольких учебных планов и подпланов.
+          </div>
+          <details className="mt-2">
+            <summary className="cursor-pointer font-semibold text-amber-800">
+              Показать подробности
+            </summary>
+            <ul className="mt-2 max-h-32 space-y-1 overflow-auto border-t border-amber-200 pt-2">
+              {warnings.map((warning) => (
+                <li key={warning}>• {warning}</li>
+              ))}
+            </ul>
+          </details>
+        </div>
       ) : null}
 
       {groupedPlans.length ? (
