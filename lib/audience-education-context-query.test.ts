@@ -72,7 +72,7 @@ test('уровень образования берётся из связанны
       source_id: 201,
       subplan_id: 201,
       subplan_name: 'Магистерский подплан 1',
-      education_level_id: 4,
+      education_level_id: 3,
       education_level_name: 'Магистратура'
     }),
     row({
@@ -80,7 +80,7 @@ test('уровень образования берётся из связанны
       source_id: 202,
       subplan_id: 202,
       subplan_name: 'Магистерский подплан 2',
-      education_level_id: 4,
+      education_level_id: 3,
       education_level_name: 'Магистратура'
     })
   ])
@@ -88,8 +88,8 @@ test('уровень образования берётся из связанны
   assert.equal(context.formStatus, 'single')
   assert.equal(context.educationFormId, 1)
   assert.equal(context.levelStatus, 'single')
-  assert.equal(context.educationLevelId, 4)
-  assert.deepEqual(context.levels, [{ id: 4, name: 'Магистратура' }])
+  assert.equal(context.educationLevelId, 3)
+  assert.deepEqual(context.levels, [{ id: 3, name: 'Магистратура' }])
 })
 
 test('разные уровни связанных подпланов дают mixed', () => {
@@ -115,7 +115,7 @@ test('разные уровни связанных подпланов дают m
       source_id: 202,
       subplan_id: 202,
       subplan_name: 'Магистерский подплан',
-      education_level_id: 4,
+      education_level_id: 3,
       education_level_name: 'Магистратура'
     })
   ])
@@ -138,9 +138,25 @@ test('SQL пересчёта кэша готов к ручному запуск�
   assert.match(source, /LevelSourcePreference/i)
   assert.match(source, /source_type\s*=\s*N'subplan'/i)
   assert.match(source, /source_type\s*=\s*N'group'/i)
+  assert.match(source, /educ_plan\.FK_Type\s+AS\s+plan_type_id/i)
+  assert.match(source, /raw_context\.plan_type_id\s+IN\s*\(\s*1\s*,\s*3\s*\)[\s\S]*specialty\.FK_Type_Spec\s*=\s*1[\s\S]*THEN\s+1/i)
+  assert.match(source, /raw_context\.plan_type_id\s*=\s*2[\s\S]*specialty\.FK_Type_Spec\s*=\s*2[\s\S]*THEN\s+3/i)
   assert.match(source, /OPTION\s*\(\s*MAXRECURSION\s+50\s*\)/i)
+  assert.doesNotMatch(source, /level_by_code/i)
+  assert.doesNotMatch(source, /level_by_id/i)
   assert.doesNotMatch(source, /\bTRY_CONVERT\b/i)
   assert.doesNotMatch(source, /\bAS\s+plan\b/i)
   assert.doesNotMatch(source, /\bMIN\s*\(/i)
   assert.doesNotMatch(source, /\bMAX\s*\(/i)
+})
+
+test('runtime SQL вычисляет уровень через Educ_Plan.FK_Type и Spec.FK_Type_Spec', () => {
+  const source = readFileSync('lib/audiences.ts', 'utf8')
+
+  assert.match(source, /educ_plan\.FK_Type\s+AS\s+plan_type_id/i)
+  assert.match(source, /raw_context\.plan_type_id\s+IN\s*\(\s*1\s*,\s*3\s*\)[\s\S]*specialty\.FK_Type_Spec\s*=\s*1[\s\S]*THEN\s+1/i)
+  assert.match(source, /raw_context\.plan_type_id\s*=\s*2[\s\S]*specialty\.FK_Type_Spec\s*=\s*2[\s\S]*THEN\s+3/i)
+  assert.doesNotMatch(source, /level_by_code/i)
+  assert.doesNotMatch(source, /level_by_id/i)
+  assert.doesNotMatch(source, /code_1c\s*=\s*type_spec/i)
 })

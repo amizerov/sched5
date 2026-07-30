@@ -71,6 +71,7 @@ CREATE TABLE #AudienceContextRows
   nfirm INT NOT NULL,
   plan_id INT NOT NULL,
   plan_name NVARCHAR(500) NULL,
+  plan_type_id INT NULL,
   subplan_id INT NULL,
   subplan_name NVARCHAR(500) NULL,
   education_form_id INT NULL,
@@ -89,6 +90,7 @@ CREATE TABLE #AudienceContextRows
     link.nfirm,
     educ_plan.PrK_Plan AS plan_id,
     educ_plan.Name_Plan AS plan_name,
+    educ_plan.FK_Type AS plan_type_id,
     main_subplan.PrK_Sub_Plan AS subplan_id,
     main_subplan.Sub_Plan_Name AS subplan_name,
     educ_plan.Fk_Form_Educ AS form_source_id
@@ -113,6 +115,7 @@ SubplanLinks AS
     link.nfirm,
     educ_plan.PrK_Plan AS plan_id,
     educ_plan.Name_Plan AS plan_name,
+    educ_plan.FK_Type AS plan_type_id,
     subplan.PrK_Sub_Plan AS subplan_id,
     subplan.Sub_Plan_Name AS subplan_name,
     educ_plan.Fk_Form_Educ AS form_source_id
@@ -136,6 +139,7 @@ GroupLinks AS
     link.nfirm,
     educ_plan.PrK_Plan AS plan_id,
     educ_plan.Name_Plan AS plan_name,
+    educ_plan.FK_Type AS plan_type_id,
     COALESCE(group_subplan.PrK_Sub_Plan, main_subplan.PrK_Sub_Plan) AS subplan_id,
     COALESCE(group_subplan.Sub_Plan_Name, main_subplan.Sub_Plan_Name) AS subplan_name,
     educ_plan.Fk_Form_Educ AS form_source_id
@@ -176,6 +180,7 @@ INSERT INTO #AudienceContextRows
   nfirm,
   plan_id,
   plan_name,
+  plan_type_id,
   subplan_id,
   subplan_name,
   education_form_id,
@@ -191,12 +196,13 @@ SELECT DISTINCT
   raw_context.nfirm,
   raw_context.plan_id,
   raw_context.plan_name,
+  raw_context.plan_type_id,
   raw_context.subplan_id,
   raw_context.subplan_name,
   form_dictionary.id AS education_form_id,
   COALESCE(form_dictionary.[name], form_source.Name_Form_Educ) AS education_form_name,
-  COALESCE(level_by_code.id, level_by_id.id) AS education_level_id,
-  COALESCE(level_by_code.[name], level_by_id.[name], type_spec.name_type_spec) AS education_level_name
+  education_level.id AS education_level_id,
+  education_level.[name] AS education_level_name
 FROM RawContext AS raw_context
 LEFT JOIN dbo.Form_Education AS form_source
   ON form_source.PrK_Form_Educ = raw_context.form_source_id
@@ -207,18 +213,17 @@ LEFT JOIN dbo.Sub_Plan_Spec AS subplan_spec
  AND subplan_spec.FK_Sub_Plan = raw_context.subplan_id
 LEFT JOIN dbo.Spec AS specialty
   ON specialty.PrK_Spec = subplan_spec.FK_Spec
-LEFT JOIN dbo.Type_Spec AS type_spec
-  ON type_spec.Prk_type_spec = specialty.FK_type_spec
-LEFT JOIN msu_sched.dbo.Educ_Level AS level_by_code
-  ON level_by_code.code_1c = type_spec.Prk_type_spec
-LEFT JOIN msu_sched.dbo.Educ_Level AS level_by_id
-  ON level_by_id.id = type_spec.Prk_type_spec
- AND NOT EXISTS
- (
-   SELECT 1
-   FROM msu_sched.dbo.Educ_Level AS coded_level
-   WHERE coded_level.code_1c IS NOT NULL
- );
+LEFT JOIN msu_sched.dbo.Educ_Level AS education_level
+  ON education_level.id =
+    CASE
+      WHEN raw_context.plan_type_id IN (1, 3)
+       AND specialty.FK_Type_Spec = 1 THEN 1
+      WHEN raw_context.plan_type_id IN (1, 3)
+       AND specialty.FK_Type_Spec = 2 THEN 2
+      WHEN raw_context.plan_type_id = 2
+       AND specialty.FK_Type_Spec = 2 THEN 3
+      ELSE NULL
+    END;
 
 ;WITH FormStats AS
 (
