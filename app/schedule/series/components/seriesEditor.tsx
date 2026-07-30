@@ -604,6 +604,10 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   const currentPlanFlowSeriesId = isEditMode && Number.isFinite(Number(editSeriesId))
     ? Number(editSeriesId)
     : seriesCtx.planFlow?.seriesId ?? null
+  const isMainPlanFlowLoad = activePlanFlow && seriesCtx.planFlow?.loads.some((load) => (
+    shouldIncludePlanLoadInEditor(load, currentPlanFlowSeriesId)
+    && load.subPlanNum === 0
+  )) === true
 
   useEffect(() => {
     if (!activePlanFlow || !seriesCtx.planFlow) {
@@ -2978,6 +2982,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         allowedAudienceIds={activePlanFlow
           ? seriesCtx.planFlow?.loads.map((load) => load.audienceId).filter((id): id is number => id != null)
           : undefined}
+        allowAnySubPlanInPlan={isMainPlanFlowLoad}
         hiddenAudienceIds={activePlanFlow
           ? seriesCtx.planFlow?.unavailableAudienceIds
           : undefined}

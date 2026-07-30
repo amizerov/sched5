@@ -148,6 +148,11 @@ function parseNumericArray(values: Array<number | string | null | undefined> | n
   )
 }
 
+function parseNumericCsv(value: unknown): number[] {
+  if (value == null) return []
+  return parseNumericArray(String(value).split(','))
+}
+
 function normalizeAudienceName(value: unknown): string {
   return String(value ?? '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('ru-RU')
 }
@@ -461,6 +466,7 @@ async function mapAudienceSummary(executor: DbExecutor, row: any): Promise<Audie
     timetableId: normalizeOptionalId(row.timetable_id),
     educPlanId: normalizeOptionalId(row.educplan_id),
     subPlanId: normalizeOptionalId(row.subplan_id),
+    subPlanIds: parseNumericCsv(row.subplan_ids).concat(normalizeOptionalId(row.subplan_id) ?? []).filter((value, index, values) => values.indexOf(value) === index),
     subjectId: normalizeOptionalId(row.subject_id),
     numTerm: normalizeOptionalId(row.num_term),
     yearEnter: normalizeOptionalId(row.year_enter),
@@ -893,6 +899,13 @@ async function getAudienceByIdFromExecutor(executor: DbExecutor, audienceId: num
           FROM ${MSU_SCHED}.AudienceSubplan AS link
           WHERE link.audience_id = a.id
         ) AS subplan_id,
+        STUFF((
+          SELECT N',' + CAST(link.subplan_id AS NVARCHAR(20))
+          FROM ${MSU_SCHED}.AudienceSubplan AS link
+          WHERE link.audience_id = a.id
+          ORDER BY link.subplan_id
+          FOR XML PATH(N''), TYPE
+        ).value(N'.', N'NVARCHAR(MAX)'), 1, 1, N'') AS subplan_ids,
         a.subject_id,
         a.num_term,
         a.year_enter,
@@ -1515,6 +1528,13 @@ export async function listAudienceRegistry(args: {
           FROM ${MSU_SCHED}.AudienceSubplan AS link
           WHERE link.audience_id = a.id
         ) AS subplan_id,
+        STUFF((
+          SELECT N',' + CAST(link.subplan_id AS NVARCHAR(20))
+          FROM ${MSU_SCHED}.AudienceSubplan AS link
+          WHERE link.audience_id = a.id
+          ORDER BY link.subplan_id
+          FOR XML PATH(N''), TYPE
+        ).value(N'.', N'NVARCHAR(MAX)'), 1, 1, N'') AS subplan_ids,
         a.subject_id,
         a.num_term,
         a.year_enter,
@@ -1694,6 +1714,13 @@ export async function listCompatibleAudiencesForSeries(args: {
           FROM ${MSU_SCHED}.AudienceSubplan AS link
           WHERE link.audience_id = a.id
         ) AS subplan_id,
+        STUFF((
+          SELECT N',' + CAST(link.subplan_id AS NVARCHAR(20))
+          FROM ${MSU_SCHED}.AudienceSubplan AS link
+          WHERE link.audience_id = a.id
+          ORDER BY link.subplan_id
+          FOR XML PATH(N''), TYPE
+        ).value(N'.', N'NVARCHAR(MAX)'), 1, 1, N'') AS subplan_ids,
         a.subject_id,
         a.num_term,
         a.year_enter,
@@ -3000,6 +3027,7 @@ function mapAudienceSummaryFromBatch(
     timetableId: normalizeOptionalId(row.timetable_id),
     educPlanId: normalizeOptionalId(row.educplan_id),
     subPlanId: normalizeOptionalId(row.subplan_id),
+    subPlanIds: parseNumericCsv(row.subplan_ids).concat(normalizeOptionalId(row.subplan_id) ?? []).filter((value, index, values) => values.indexOf(value) === index),
     subjectId: normalizeOptionalId(row.subject_id),
     numTerm: normalizeOptionalId(row.num_term),
     yearEnter: normalizeOptionalId(row.year_enter),
@@ -3260,6 +3288,7 @@ export async function searchAudienceOptions(args: {
         timetableId: null,
         educPlanId: suggestion.planId,
         subPlanId: suggestion.subPlanId,
+        subPlanIds: suggestion.subPlanId ? [suggestion.subPlanId] : [],
         subjectId: null,
         numTerm: suggestion.numTerm,
         yearEnter: suggestion.yearEnter,

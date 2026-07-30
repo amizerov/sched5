@@ -59,6 +59,7 @@ type AudiencePickerProps = {
     name: string
   }>
   allowedAudienceIds?: number[]
+  allowAnySubPlanInPlan?: boolean
   hiddenAudienceIds?: number[]
   hiddenGroupIds?: number[]
   unavailableAudienceIds?: number[]
@@ -190,6 +191,7 @@ function getAudienceCompatibility(
     educationFormId?: number | null
     educationFormName?: string | null
     selectedAudienceIds?: number[]
+    allowAnySubPlanInPlan?: boolean
   }
 ): { compatible: boolean; label: string } {
   const reasons: string[] = []
@@ -202,6 +204,15 @@ function getAudienceCompatibility(
     audienceForm: { id: audience.educationFormId, name: audience.educationFormName },
     isSelected
   })
+  const audienceSubPlanIds = new Set([
+    audience.subPlanId,
+    ...(audience.subPlanIds ?? [])
+  ].filter((id): id is number => Number.isFinite(Number(id)) && Number(id) > 0))
+  const hasTargetSubPlan = context.subPlanId ? audienceSubPlanIds.has(context.subPlanId) : true
+  if (context.allowAnySubPlanInPlan) context.subPlanId = null
+  if (!context.allowAnySubPlanInPlan && context.subPlanId && audienceSubPlanIds.size > 1 && !hasTargetSubPlan) {
+    reasons.push('другой подплан')
+  }
 
   if (audience.educPlanId && context.planId && audience.educPlanId !== context.planId) reasons.push('другой учебный план')
   if (audience.subPlanId && context.subPlanId && audience.subPlanId !== context.subPlanId) reasons.push('другой подплан')
@@ -265,6 +276,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     allowedSubPlanIds,
     allowedSubPlans,
     allowedAudienceIds,
+    allowAnySubPlanInPlan,
     hiddenAudienceIds,
     hiddenGroupIds,
     unavailableAudienceIds,
@@ -366,6 +378,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   const singleAllowedSubPlan = normalizedAllowedSubPlans.length === 1 ? normalizedAllowedSubPlans[0] : null
   const effectiveSubPlanId = normalizeGroupId(Number(subPlanId)) ?? singleAllowedSubPlan?.id ?? null
   const effectiveSubPlanName = String(subPlanName ?? '').trim() || singleAllowedSubPlan?.name || null
+  const exactSubPlanId = allowAnySubPlanInPlan ? null : effectiveSubPlanId
   const allowedAudienceKey = useMemo(
     () => Array.from(new Set((allowedAudienceIds ?? []).filter((id) => Number.isFinite(id) && id > 0))).sort((a, b) => a - b).join(','),
     [allowedAudienceIds]
@@ -619,7 +632,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
       facultyId,
       timetableId: timetableId ?? null,
       planId: planId ?? null,
-      subPlanId: effectiveSubPlanId,
+      subPlanId: exactSubPlanId,
       yearEnter: yearEnter ?? null,
       numTerm: numTerm ?? null,
       subjectId: subjectId ?? null,
@@ -664,7 +677,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     return () => {
       cancelled = true
     }
-  }, [activeTab, allowedAudienceKey, allowedSubPlanKey, effectiveSubPlanId, educationFormId, educationFormName, educationLevelId, educationLevelName, facultyId, flowGroupsKey, isOpen, isPlanFlowContext, isTabReady, normalizedFlowGroups, numTerm, planId, primarySelectedAudienceId, savedAudiencesRevision, selectedAudienceKey, subjectId, timetableId, unavailableAudienceKey, yearEnter])
+  }, [activeTab, allowedAudienceKey, allowedSubPlanKey, exactSubPlanId, educationFormId, educationFormName, educationLevelId, educationLevelName, facultyId, flowGroupsKey, isOpen, isPlanFlowContext, isTabReady, normalizedFlowGroups, numTerm, planId, primarySelectedAudienceId, savedAudiencesRevision, selectedAudienceKey, subjectId, timetableId, unavailableAudienceKey, yearEnter])
 
   const unavailableGroupIds = useMemo(() => {
     const result = new Set(explicitUnavailableGroupIdSet)
@@ -755,14 +768,15 @@ export default function AudiencePicker(props: AudiencePickerProps) {
         audience,
         compatibility: getAudienceCompatibility(audience, {
           planId,
-          subPlanId: effectiveSubPlanId,
+          subPlanId: exactSubPlanId,
           yearEnter,
           numTerm,
           educationLevelId,
           educationLevelName,
           educationFormId,
           educationFormName,
-          selectedAudienceIds: normalizedSelectedAudienceIds
+          selectedAudienceIds: normalizedSelectedAudienceIds,
+          allowAnySubPlanInPlan
         })
       }))
       .sort((left, right) => {
@@ -770,7 +784,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
         if (compatibleDelta !== 0) return compatibleDelta
         return left.audience.name.localeCompare(right.audience.name, 'ru')
       })
-  }, [effectiveSubPlanId, educationFormId, educationFormName, educationLevelId, educationLevelName, hiddenSavedAudienceIdSet, normalizedSelectedAudienceIds, numTerm, planId, savedAudiences, yearEnter])
+  }, [allowAnySubPlanInPlan, educationFormId, educationFormName, educationLevelId, educationLevelName, exactSubPlanId, hiddenSavedAudienceIdSet, normalizedSelectedAudienceIds, numTerm, planId, savedAudiences, yearEnter])
   const selectedSavedAudience = savedAudiences.find((audience) => audience.id === selectedSavedAudienceId) ?? null
   const savedCompatibilityById = useMemo(
     () => new Map(renderedSavedAudiences.map((item) => [item.audience.id, item.compatibility])),
