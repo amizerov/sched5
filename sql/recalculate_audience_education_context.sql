@@ -208,22 +208,8 @@ LEFT JOIN dbo.Form_Education AS form_source
   ON form_source.PrK_Form_Educ = raw_context.form_source_id
 LEFT JOIN msu_sched.dbo.Educ_Form AS form_dictionary
   ON form_dictionary.id = raw_context.form_source_id
-LEFT JOIN dbo.Sub_Plan_Spec AS subplan_spec
-  ON subplan_spec.NFirm = raw_context.nfirm
- AND subplan_spec.FK_Sub_Plan = raw_context.subplan_id
-LEFT JOIN dbo.Spec AS specialty
-  ON specialty.PrK_Spec = subplan_spec.FK_Spec
 LEFT JOIN msu_sched.dbo.Educ_Level AS education_level
-  ON education_level.id =
-    CASE
-      WHEN raw_context.plan_type_id IN (1, 3)
-       AND specialty.FK_Type_Spec = 1 THEN 1
-      WHEN raw_context.plan_type_id IN (1, 3)
-       AND specialty.FK_Type_Spec = 2 THEN 2
-      WHEN raw_context.plan_type_id = 2
-       AND specialty.FK_Type_Spec = 2 THEN 3
-      ELSE NULL
-    END;
+  ON education_level.code_1c = raw_context.plan_type_id;
 
 ;WITH FormStats AS
 (

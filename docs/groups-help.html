@@ -65,7 +65,7 @@
     <section id="derived-cache" class="card">
       <h2>Уровень образования и форма обучения</h2>
       <p><code>Audience.education_form_id</code> и <code>Audience.education_level_id</code> — это не ручные атрибуты, а кэш однозначно вычисленного результата. Сервер игнорирует значения этих полей, если они пришли из браузера, и после сохранения связей пересчитывает их сам.</p>
-      <p>Форма обучения наследуется от связанного <code>Educ_Plan</code>. Уровень образования определяется по фактическим подпланам состава: сначала по явным связям <code>AudienceSubplan</code>, затем по подпланам связанных академических групп, и только если таких данных нет — по основному подплану учебного плана. Для каждого подплана уровень вычисляется той же формулой, что и в списке активных учебных планов: комбинацией <code>Educ_Plan.FK_Type</code> и <code>Spec.FK_Type_Spec</code>. <code>Type_Spec</code> сам по себе не является справочником уровней образования.</p>
+      <p>Форма обучения наследуется от связанного <code>Educ_Plan</code>. Уровень образования определяется на уровне уникального учебного плана <code>NFirm + FK_Plan</code>, а не отдельно для каждого подплана: <code>Educ_Plan.FK_Type</code> сопоставляется с <code>Educ_Level.code_1c</code>. Фактические подпланы состава по-прежнему выбираются сначала по явным связям <code>AudienceSubplan</code>, затем по подпланам связанных академических групп, и только если таких данных нет — по основному подплану учебного плана. <code>Sub_Plan_Spec</code> может использоваться для диагностики, но отсутствие собственной специальности у отдельного подплана не делает уровень неизвестным. Если разные планы состава дают разные уровни, кэш уровня становится <code>NULL</code>.</p>
       <div class="grid">
         <div class="box"><b>Однозначный состав</b><br>Все планы, подпланы, группы и дочерние составы указывают на одну форму и один уровень. В <code>Audience</code> сохраняются эти два id.</div>
         <div class="box"><b>Смешанный состав</b><br>Если найдено несколько форм или уровней, соответствующая колонка кэша становится <code>NULL</code>. Это честнее, чем записывать одно случайное значение.</div>
@@ -123,6 +123,257 @@ DECLARE @apply_changes BIT = 0;  -- 0 = только диагностика, 1 =
 -- Полный запрос находится в sql/recalculate_audience_education_context.sql.
 -- Он строит дерево AudiencePart, собирает источники из AudiencePlan,
 -- AudienceSubplan и AudienceGroup, затем вычисляет single/mixed/unknown.</pre>
+      <p>Точный запрос для определения уровня образования состава. Он не использует <code>Sub_Plan_Spec</code> как обязательный источник уровня: уровень берётся на уровне уникального учебного плана через <code>Educ_Plan.FK_Type → Educ_Level.code_1c</code>.</p>
+      <pre>USE [msu_sched];
+GO
+
+DECLARE @audience_id INT = 158;
+
+IF OBJECT_ID('tempdb..#AudienceTree') IS NOT NULL DROP TABLE #AudienceTree;
+IF OBJECT_ID('tempdb..#AudienceEducationSources') IS NOT NULL DROP TABLE #AudienceEducationSources;
+
+CREATE TABLE #AudienceTree
+(
+  root_audience_id INT NOT NULL,
+  audience_id INT NOT NULL,
+  visited_path NVARCHAR(MAX) NOT NULL
+);
+
+;WITH AudienceTree AS
+(
+  SELECT
+    audience.id AS root_audience_id,
+    audience.id AS audience_id,
+    CAST(N',' + CAST(audience.id AS NVARCHAR(20)) + N',' AS NVARCHAR(MAX)) AS visited_path
+  FROM dbo.Audience AS audience
+  WHERE audience.id = @audience_id
+
+  UNION ALL
+
+  SELECT
+    tree.root_audience_id,
+    part.child_audience_id AS audience_id,
+    CAST(tree.visited_path + CAST(part.child_audience_id AS NVARCHAR(20)) + N',' AS NVARCHAR(MAX)) AS visited_path
+  FROM AudienceTree AS tree
+  INNER JOIN dbo.AudiencePart AS part
+    ON part.parent_audience_id = tree.audience_id
+  WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS NVARCHAR(20)) + N',', tree.visited_path) = 0
+)
+INSERT INTO #AudienceTree (root_audience_id, audience_id, visited_path)
+SELECT DISTINCT root_audience_id, audience_id, visited_path
+FROM AudienceTree
+OPTION (MAXRECURSION 50);
+
+CREATE TABLE #AudienceEducationSources
+(
+  source_type NVARCHAR(20) NOT NULL,
+  source_id INT NULL,
+  source_audience_id INT NOT NULL,
+  nfirm INT NOT NULL,
+  plan_id INT NOT NULL,
+  plan_name NVARCHAR(500) NULL,
+  plan_type_id INT NULL,
+  subplan_id INT NULL,
+  subplan_name NVARCHAR(500) NULL,
+  education_form_id INT NULL,
+  education_form_name NVARCHAR(255) NULL,
+  education_level_id INT NULL,
+  education_level_name NVARCHAR(255) NULL
+);
+
+;WITH PlanLinks AS
+(
+  SELECT
+    N'plan' AS source_type,
+    link.id AS source_id,
+    tree.audience_id AS source_audience_id,
+    link.nfirm,
+    educ_plan.PrK_Plan AS plan_id,
+    educ_plan.Name_Plan AS plan_name,
+    educ_plan.FK_Type AS plan_type_id,
+    main_subplan.PrK_Sub_Plan AS subplan_id,
+    main_subplan.Sub_Plan_Name AS subplan_name,
+    educ_plan.Fk_Form_Educ AS form_source_id
+  FROM #AudienceTree AS tree
+  INNER JOIN dbo.AudiencePlan AS link
+    ON link.audience_id = tree.audience_id
+  INNER JOIN NewStud.dbo.Educ_Plan AS educ_plan
+    ON educ_plan.Nfirm = link.nfirm
+   AND educ_plan.PrK_Plan = link.plan_id
+  LEFT JOIN NewStud.dbo.Sub_Plan AS main_subplan
+    ON main_subplan.NFirm = educ_plan.Nfirm
+   AND main_subplan.FK_Plan = educ_plan.PrK_Plan
+   AND main_subplan.Sub_Plan_Num = 0
+),
+SubplanLinks AS
+(
+  SELECT
+    N'subplan' AS source_type,
+    link.id AS source_id,
+    tree.audience_id AS source_audience_id,
+    link.nfirm,
+    educ_plan.PrK_Plan AS plan_id,
+    educ_plan.Name_Plan AS plan_name,
+    educ_plan.FK_Type AS plan_type_id,
+    subplan.PrK_Sub_Plan AS subplan_id,
+    subplan.Sub_Plan_Name AS subplan_name,
+    educ_plan.Fk_Form_Educ AS form_source_id
+  FROM #AudienceTree AS tree
+  INNER JOIN dbo.AudienceSubplan AS link
+    ON link.audience_id = tree.audience_id
+  INNER JOIN NewStud.dbo.Sub_Plan AS subplan
+    ON subplan.NFirm = link.nfirm
+   AND subplan.PrK_Sub_Plan = link.subplan_id
+  INNER JOIN NewStud.dbo.Educ_Plan AS educ_plan
+    ON educ_plan.Nfirm = subplan.NFirm
+   AND educ_plan.PrK_Plan = subplan.FK_Plan
+),
+GroupLinks AS
+(
+  SELECT
+    N'group' AS source_type,
+    link.id AS source_id,
+    tree.audience_id AS source_audience_id,
+    link.nfirm,
+    educ_plan.PrK_Plan AS plan_id,
+    educ_plan.Name_Plan AS plan_name,
+    educ_plan.FK_Type AS plan_type_id,
+    COALESCE(group_subplan.PrK_Sub_Plan, main_subplan.PrK_Sub_Plan) AS subplan_id,
+    COALESCE(group_subplan.Sub_Plan_Name, main_subplan.Sub_Plan_Name) AS subplan_name,
+    educ_plan.Fk_Form_Educ AS form_source_id
+  FROM #AudienceTree AS tree
+  INNER JOIN dbo.AudienceGroup AS link
+    ON link.audience_id = tree.audience_id
+  INNER JOIN NewStud.dbo.Group_Stud AS student_group
+    ON student_group.Nfirm = link.nfirm
+   AND student_group.PrK_Group_Stud = link.group_id
+  INNER JOIN NewStud.dbo.Plan_Year_Enter AS plan_year
+    ON plan_year.Nfirm = student_group.Nfirm
+   AND plan_year.PrK_Plan_Year = student_group.FK_Plan_Year
+  INNER JOIN NewStud.dbo.Educ_Plan AS educ_plan
+    ON educ_plan.Nfirm = plan_year.Nfirm
+   AND educ_plan.PrK_Plan = plan_year.FK_Plan
+  LEFT JOIN NewStud.dbo.Sub_Plan AS group_subplan
+    ON group_subplan.NFirm = student_group.Nfirm
+   AND group_subplan.PrK_Sub_Plan = student_group.FK_Sub_Plan
+  LEFT JOIN NewStud.dbo.Sub_Plan AS main_subplan
+    ON main_subplan.NFirm = educ_plan.Nfirm
+   AND main_subplan.FK_Plan = educ_plan.PrK_Plan
+   AND main_subplan.Sub_Plan_Num = 0
+),
+RawContext AS
+(
+  SELECT * FROM PlanLinks
+  UNION ALL
+  SELECT * FROM SubplanLinks
+  UNION ALL
+  SELECT * FROM GroupLinks
+)
+INSERT INTO #AudienceEducationSources
+(
+  source_type,
+  source_id,
+  source_audience_id,
+  nfirm,
+  plan_id,
+  plan_name,
+  plan_type_id,
+  subplan_id,
+  subplan_name,
+  education_form_id,
+  education_form_name,
+  education_level_id,
+  education_level_name
+)
+SELECT DISTINCT
+  raw_context.source_type,
+  raw_context.source_id,
+  raw_context.source_audience_id,
+  raw_context.nfirm,
+  raw_context.plan_id,
+  raw_context.plan_name,
+  raw_context.plan_type_id,
+  raw_context.subplan_id,
+  raw_context.subplan_name,
+  form_dictionary.id AS education_form_id,
+  COALESCE(form_dictionary.[name], form_source.Name_Form_Educ) AS education_form_name,
+  education_level.id AS education_level_id,
+  education_level.[name] AS education_level_name
+FROM RawContext AS raw_context
+LEFT JOIN NewStud.dbo.Form_Education AS form_source
+  ON form_source.PrK_Form_Educ = raw_context.form_source_id
+LEFT JOIN dbo.Educ_Form AS form_dictionary
+  ON form_dictionary.id = raw_context.form_source_id
+LEFT JOIN dbo.Educ_Level AS education_level
+  ON education_level.code_1c = raw_context.plan_type_id;
+
+SELECT
+  source_type,
+  source_id,
+  source_audience_id,
+  nfirm,
+  plan_id,
+  plan_name,
+  plan_type_id,
+  subplan_id,
+  subplan_name,
+  education_form_id,
+  education_form_name,
+  education_level_id,
+  education_level_name
+FROM #AudienceEducationSources
+ORDER BY plan_name, subplan_name, source_type, source_id;
+
+;WITH UniquePlans AS
+(
+  SELECT DISTINCT
+    nfirm,
+    plan_id,
+    plan_name,
+    education_level_id,
+    education_level_name,
+    education_form_id,
+    education_form_name
+  FROM #AudienceEducationSources
+)
+SELECT
+  @audience_id AS audience_id,
+  CASE
+    WHEN COUNT(*) = 0 THEN N'unknown'
+    WHEN COUNT(DISTINCT education_level_id) = 1
+     AND COUNT(*) = COUNT(education_level_id) THEN N'single'
+    WHEN COUNT(DISTINCT education_level_id) > 1 THEN N'mixed'
+    ELSE N'unknown'
+  END AS level_status,
+  CASE
+    WHEN COUNT(DISTINCT education_level_id) = 1
+     AND COUNT(*) = COUNT(education_level_id) THEN MAX(education_level_id)
+    ELSE NULL
+  END AS computed_education_level_id,
+  CASE
+    WHEN COUNT(DISTINCT education_level_id) = 1
+     AND COUNT(*) = COUNT(education_level_id) THEN MAX(education_level_name)
+    ELSE NULL
+  END AS computed_education_level_name,
+  CASE
+    WHEN COUNT(*) = 0 THEN N'unknown'
+    WHEN COUNT(DISTINCT education_form_id) = 1
+     AND COUNT(*) = COUNT(education_form_id) THEN N'single'
+    WHEN COUNT(DISTINCT education_form_id) > 1 THEN N'mixed'
+    ELSE N'unknown'
+  END AS form_status,
+  CASE
+    WHEN COUNT(DISTINCT education_form_id) = 1
+     AND COUNT(*) = COUNT(education_form_id) THEN MAX(education_form_id)
+    ELSE NULL
+  END AS computed_education_form_id,
+  CASE
+    WHEN COUNT(DISTINCT education_form_id) = 1
+     AND COUNT(*) = COUNT(education_form_id) THEN MAX(education_form_name)
+    ELSE NULL
+  END AS computed_education_form_name,
+  COUNT(*) AS distinct_plan_count
+FROM UniquePlans;</pre>
       <p>Быстрая проверка текущего кэша одного состава:</p>
       <pre>USE [msu_sched];
 GO

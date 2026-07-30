@@ -1136,7 +1136,10 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
               {isModal ? (
                 <>
                   <label className="min-w-0 flex-1 text-sm font-medium text-[#334155]">
-                    Название
+                    <span className="flex items-center gap-1">
+                      Название
+                      {editor.id ? <span className="font-normal text-[#64748b]">(ID {editor.id})</span> : null}
+                    </span>
                     <input
                       value={editor.name}
                       onChange={(event) => setEditor((current) => ({ ...current, name: event.target.value }))}
@@ -1176,7 +1179,10 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
 
             <div className={isModal ? 'flex min-h-0 flex-1 flex-col gap-4' : 'grid gap-4 md:grid-cols-2'}>
               <label data-audience-name-field className="block text-sm font-medium text-[#334155]">
-                Название
+                <span className="flex items-center gap-1">
+                  Название
+                  {editor.id ? <span className="font-normal text-[#64748b]">(ID {editor.id})</span> : null}
+                </span>
                 <input
                   value={editor.name}
                   onChange={(event) => setEditor((current) => ({ ...current, name: event.target.value }))}

@@ -57,7 +57,7 @@ test('неопределённый контекст не заполняет кэ
   assert.match(context.warnings.join('\n'), /Не удалось определить учебный контекст/)
 })
 
-test('уровень образования берётся из связанных подпланов, а не из основного подплана плана', () => {
+test('несколько подпланов одного распознанного плана дают уровень этого плана', () => {
   const context = buildDerivedAudienceEducationContext([
     row({
       source_type: 'plan',
@@ -65,41 +65,41 @@ test('уровень образования берётся из связанны
       subplan_id: 100,
       subplan_name: 'Основной подплан',
       education_level_id: 1,
-      education_level_name: 'Бакалавриат'
+      education_level_name: 'Специалитет'
     }),
     row({
       source_type: 'subplan',
       source_id: 201,
       subplan_id: 201,
-      subplan_name: 'Магистерский подплан 1',
-      education_level_id: 3,
-      education_level_name: 'Магистратура'
+      subplan_name: 'Дополнительный подплан 1',
+      education_level_id: 1,
+      education_level_name: 'Специалитет'
     }),
     row({
       source_type: 'subplan',
       source_id: 202,
       subplan_id: 202,
-      subplan_name: 'Магистерский подплан 2',
-      education_level_id: 3,
-      education_level_name: 'Магистратура'
+      subplan_name: 'Дополнительный подплан 2',
+      education_level_id: 1,
+      education_level_name: 'Специалитет'
     })
   ])
 
   assert.equal(context.formStatus, 'single')
   assert.equal(context.educationFormId, 1)
   assert.equal(context.levelStatus, 'single')
-  assert.equal(context.educationLevelId, 3)
-  assert.deepEqual(context.levels, [{ id: 3, name: 'Магистратура' }])
+  assert.equal(context.educationLevelId, 1)
+  assert.deepEqual(context.levels, [{ id: 1, name: 'Специалитет' }])
 })
 
-test('разные уровни связанных подпланов дают mixed', () => {
+test('разные уровни разных учебных планов дают mixed', () => {
   const context = buildDerivedAudienceEducationContext([
     row({
       source_type: 'plan',
       source_id: 866,
       subplan_id: 100,
       subplan_name: 'Основной подплан',
-      education_level_id: 1,
+      education_level_id: 2,
       education_level_name: 'Бакалавриат'
     }),
     row({
@@ -107,12 +107,14 @@ test('разные уровни связанных подпланов дают m
       source_id: 201,
       subplan_id: 201,
       subplan_name: 'Бакалаврский подплан',
-      education_level_id: 1,
+      education_level_id: 2,
       education_level_name: 'Бакалавриат'
     }),
     row({
       source_type: 'subplan',
       source_id: 202,
+      plan_id: 999,
+      plan_name: 'Другой учебный план',
       subplan_id: 202,
       subplan_name: 'Магистерский подплан',
       education_level_id: 3,
@@ -139,24 +141,24 @@ test('SQL пересчёта кэша готов к ручному запуск�
   assert.match(source, /source_type\s*=\s*N'subplan'/i)
   assert.match(source, /source_type\s*=\s*N'group'/i)
   assert.match(source, /educ_plan\.FK_Type\s+AS\s+plan_type_id/i)
-  assert.match(source, /raw_context\.plan_type_id\s+IN\s*\(\s*1\s*,\s*3\s*\)[\s\S]*specialty\.FK_Type_Spec\s*=\s*1[\s\S]*THEN\s+1/i)
-  assert.match(source, /raw_context\.plan_type_id\s*=\s*2[\s\S]*specialty\.FK_Type_Spec\s*=\s*2[\s\S]*THEN\s+3/i)
+  assert.match(source, /education_level\.code_1c\s*=\s*raw_context\.plan_type_id/i)
   assert.match(source, /OPTION\s*\(\s*MAXRECURSION\s+50\s*\)/i)
   assert.doesNotMatch(source, /level_by_code/i)
   assert.doesNotMatch(source, /level_by_id/i)
+  assert.doesNotMatch(source, /specialty\.FK_Type_Spec/i)
   assert.doesNotMatch(source, /\bTRY_CONVERT\b/i)
   assert.doesNotMatch(source, /\bAS\s+plan\b/i)
   assert.doesNotMatch(source, /\bMIN\s*\(/i)
   assert.doesNotMatch(source, /\bMAX\s*\(/i)
 })
 
-test('runtime SQL вычисляет уровень через Educ_Plan.FK_Type и Spec.FK_Type_Spec', () => {
+test('runtime SQL вычисляет уровень плана через Educ_Plan.FK_Type и Educ_Level.code_1c', () => {
   const source = readFileSync('lib/audiences.ts', 'utf8')
 
   assert.match(source, /educ_plan\.FK_Type\s+AS\s+plan_type_id/i)
-  assert.match(source, /raw_context\.plan_type_id\s+IN\s*\(\s*1\s*,\s*3\s*\)[\s\S]*specialty\.FK_Type_Spec\s*=\s*1[\s\S]*THEN\s+1/i)
-  assert.match(source, /raw_context\.plan_type_id\s*=\s*2[\s\S]*specialty\.FK_Type_Spec\s*=\s*2[\s\S]*THEN\s+3/i)
+  assert.match(source, /education_level\.code_1c\s*=\s*raw_context\.plan_type_id/i)
   assert.doesNotMatch(source, /level_by_code/i)
   assert.doesNotMatch(source, /level_by_id/i)
   assert.doesNotMatch(source, /code_1c\s*=\s*type_spec/i)
+  assert.doesNotMatch(source, /specialty\.FK_Type_Spec/i)
 })
