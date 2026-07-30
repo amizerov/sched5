@@ -393,7 +393,7 @@ export default function EducationContextCard({ audienceId, timetableId, context 
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div>
                             <Link
-                              href={`/schedule/audiences?audienceId=${overlap.audienceId}`}
+                              href={`/groups/${overlap.audienceId}`}
                               className="font-semibold text-[#1f6597] hover:text-[#0b2d55] hover:underline"
                             >
                               {overlap.name}

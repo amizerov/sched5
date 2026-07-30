@@ -14,6 +14,16 @@ function audienceStudentCount(audience: AudienceRegistryItem): number {
   return Math.max(0, Number(audience.actualMemberCount ?? 0) || 0)
 }
 
+function audienceCourseLabel(audience: AudienceRegistryItem): string {
+  const course = Number(audience.courseNo)
+  if (Number.isFinite(course) && course > 0) return String(course)
+
+  const term = Number(audience.numTerm)
+  if (Number.isFinite(term) && term > 0) return String(Math.ceil(term / 2))
+
+  return '—'
+}
+
 function audienceTypeLabel(type: AudienceRegistryItem['type']): string {
   if (type === 'group') return 'Учебная группа'
   if (type === 'subgroup') return 'Подгруппа'
@@ -49,15 +59,16 @@ export default function TableGroups({ groups, totalCount, loading, selectedFac, 
         </div>
       ) : (
         <div className="max-h-[calc(100vh-380px)] overflow-auto">
-          <table className="w-full min-w-[900px] border-collapse text-sm">
+          <table className="w-full min-w-[1060px] border-collapse text-sm">
             <thead className="sticky top-0 z-10 bg-[#f8fafc] text-left text-xs font-bold uppercase tracking-wide text-[#667a96] shadow-[0_1px_0_#e2e8f0]">
               <tr>
                 <th className="px-5 py-2.5">Название</th>
                 <th className="w-40 px-4 py-2.5">Тип</th>
-                <th className="w-24 px-4 py-2.5 text-right">Планы</th>
-                <th className="w-28 px-4 py-2.5 text-right">Подпланы</th>
-                <th className="w-24 px-4 py-2.5 text-right">Группы</th>
-                <th className="w-28 px-4 py-2.5 text-right">Студенты</th>
+                <th className="w-20 px-4 py-2.5 text-right">Курс</th>
+                <th className="w-32 px-4 py-2.5">Уровень обр.</th>
+                <th className="w-32 px-4 py-2.5">Форма обуч.</th>
+                <th className="w-28 px-4 py-2.5 text-right">Планы/пп</th>
+                <th className="w-32 px-4 py-2.5 text-right">Студенты</th>
                 <th className="w-24 px-4 py-2.5 text-right">Серии</th>
               </tr>
             </thead>
@@ -87,10 +98,11 @@ export default function TableGroups({ groups, totalCount, loading, selectedFac, 
                       </div>
                     </td>
                     <td className="px-4 py-3 text-[#334155]">{audienceTypeLabel(audience.type)}</td>
-                    <td className="px-4 py-3 text-right font-semibold text-[#0b2b50]">{audience.planCount}</td>
-                    <td className="px-4 py-3 text-right font-semibold text-[#0b2b50]">{audience.subPlanCount}</td>
-                    <td className="px-4 py-3 text-right font-semibold text-[#0b2b50]">{audience.groupCount}</td>
-                    <td className="px-4 py-3 text-right font-semibold text-[#0b2b50]">{count}</td>
+                    <td className="px-4 py-3 text-right font-semibold text-[#0b2b50]">{audienceCourseLabel(audience)}</td>
+                    <td className="px-4 py-3 text-[#334155]">{audience.educationLevelName ?? '—'}</td>
+                    <td className="px-4 py-3 text-[#334155]">{audience.educationFormName ?? '—'}</td>
+                    <td className="px-4 py-3 text-right font-semibold text-[#0b2b50]">{audience.planCount}/{audience.subPlanCount}</td>
+                    <td className="px-4 py-3 text-right font-semibold text-[#0b2b50]">{count}/{audience.groupCount}гр</td>
                     <td className="px-4 py-3 text-right font-semibold text-[#0b2b50]">{audience.usageCount}</td>
                   </tr>
                 )

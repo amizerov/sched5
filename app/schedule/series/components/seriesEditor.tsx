@@ -2577,7 +2577,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
                         Изменить
                       </button>
                       <a
-                        href="/schedule/audiences"
+                        href="/groups"
                         target="_blank"
                         className="inline-flex cursor-pointer items-center rounded-md border border-[#cbd5e1] bg-white px-3 py-1.5 text-sm font-semibold text-[#020817] hover:bg-[#f8fafc]"
                       >

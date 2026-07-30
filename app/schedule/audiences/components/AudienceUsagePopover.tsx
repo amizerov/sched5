@@ -71,7 +71,7 @@ export default function AudienceUsagePopover({
   const resolveHref = (item: AudienceUsageItem) => {
     if (getHref) return getHref(item)
     if (item.href) return item.href
-    return `/schedule/audiences?audienceId=${item.id}`
+    return `/groups/${item.id}`
   }
 
   return (
