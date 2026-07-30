@@ -4,7 +4,9 @@ import { readFileSync } from 'fs'
 import path from 'path'
 import { getDbPool, sql } from './db'
 import { getGroupsBySubject, getStudentGroupsForSubplan } from './groups'
+import { evaluateSeriesAudienceEducationCompatibility } from './audience-compatibility'
 import { buildDerivedAudienceEducationContext, type AudienceEducationContextRow } from './audience-education-context'
+import { getSeriesMetadataColumns } from './seriesMetadata'
 import type {
   AudienceCheckSummary,
   AudienceGroupSeed,
@@ -117,6 +119,11 @@ function normalizeOptionalId(value: unknown): number | null {
 function normalizeExpectedCount(value: unknown): number | null {
   const normalized = Number(value)
   return Number.isFinite(normalized) && normalized > 0 ? Math.trunc(normalized) : null
+}
+
+function normalizeOptionalText(value: unknown): string | null {
+  const text = String(value ?? '').trim()
+  return text ? text : null
 }
 
 function toIsoDateTime(value: unknown): string | null {
@@ -420,8 +427,8 @@ async function mapAudienceSummary(executor: DbExecutor, row: any): Promise<Audie
   const expectedCount = normalizeExpectedCount(row.expected_count)
   const effectiveMemberCount = actualMemberCount > 0 ? actualMemberCount : (expectedCount ?? 0)
   const sourceGroup = groups[0] ?? null
-  const sourceSystem = typeof row.source_system === 'string' && row.source_system.trim() ? row.source_system.trim() : null
-  const comment = typeof row.comment === 'string' && row.comment.trim() ? row.comment.trim() : null
+  const sourceSystem = normalizeOptionalText(row.source_system)
+  const comment = normalizeOptionalText(row.comment)
 
   return {
     id,
@@ -432,7 +439,9 @@ async function mapAudienceSummary(executor: DbExecutor, row: any): Promise<Audie
     facultyId: row.faculty_id == null ? null : Number(row.faculty_id),
     courseNo: row.course_no == null ? null : Number(row.course_no),
     educationFormId: row.education_form_id == null ? null : Number(row.education_form_id),
+    educationFormName: normalizeOptionalText(row.education_form_name),
     educationLevelId: row.education_level_id == null ? null : Number(row.education_level_id),
+    educationLevelName: normalizeOptionalText(row.education_level_name),
     sourceSystem,
     externalId: typeof row.external_id === 'string' && row.external_id.trim() ? row.external_id.trim() : null,
     isActive: row.is_active == null ? true : Boolean(row.is_active),
@@ -1605,6 +1614,10 @@ export async function listCompatibleAudiencesForSeries(args: {
   yearEnter?: number | null
   numTerm?: number | null
   subjectId?: number | null
+  educationLevelId?: number | null
+  educationLevelName?: string | null
+  educationFormId?: number | null
+  educationFormName?: string | null
   selectedAudienceId?: number | null
   includeAllFaculty?: boolean | null
 }): Promise<AudienceSummary[]> {
@@ -1620,6 +1633,8 @@ export async function listCompatibleAudiencesForSeries(args: {
     const subPlanId = normalizeOptionalId(args.subPlanId)
     const yearEnter = normalizeOptionalId(args.yearEnter)
     const numTerm = normalizeOptionalId(args.numTerm)
+    const educationLevelId = normalizeOptionalId(args.educationLevelId)
+    const educationFormId = normalizeOptionalId(args.educationFormId)
     const selectedAudienceId = normalizeOptionalId(args.selectedAudienceId)
     const includeAllFaculty = Boolean(args.includeAllFaculty)
     const pool = await getDbPool()
@@ -1637,6 +1652,8 @@ export async function listCompatibleAudiencesForSeries(args: {
       )`)
       if (yearEnter) compatibilityFilters.push('a.year_enter = @year_enter')
       if (numTerm) compatibilityFilters.push('a.num_term = @num_term')
+      if (educationLevelId) compatibilityFilters.push('a.education_level_id = @education_level_id')
+      if (educationFormId) compatibilityFilters.push('a.education_form_id = @education_form_id')
     }
 
     const mainStartedAt = performance.now()
@@ -1646,6 +1663,8 @@ export async function listCompatibleAudiencesForSeries(args: {
     if (subPlanId) mainRequest.input('subplan_id', sql.Int, subPlanId)
     if (yearEnter) mainRequest.input('year_enter', sql.Int, yearEnter)
     if (numTerm) mainRequest.input('num_term', sql.Int, numTerm)
+    if (educationLevelId) mainRequest.input('education_level_id', sql.Int, educationLevelId)
+    if (educationFormId) mainRequest.input('education_form_id', sql.Int, educationFormId)
     if (selectedAudienceId) mainRequest.input('selected_audience_id', sql.Int, selectedAudienceId)
 
     const mainResult = await mainRequest.query(`
@@ -1658,7 +1677,9 @@ export async function listCompatibleAudiencesForSeries(args: {
         a.faculty_id,
         a.course_no,
         a.education_form_id,
+        education_form.[name] AS education_form_name,
         a.education_level_id,
+        education_level.[name] AS education_level_name,
         (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.group_id) END FROM ${MSU_SCHED}.AudienceGroup AS link WHERE link.audience_id = a.id) AS base_group_id,
         a.expected_count,
         a.scope_type,
@@ -1686,6 +1707,10 @@ export async function listCompatibleAudiencesForSeries(args: {
         a.created_at,
         a.updated_at
       FROM ${MSU_SCHED}.Audience a
+      LEFT JOIN ${MSU_SCHED}.Educ_Form AS education_form
+        ON education_form.id = a.education_form_id
+      LEFT JOIN ${MSU_SCHED}.Educ_Level AS education_level
+        ON education_level.id = a.education_level_id
       WHERE (
         (
           a.faculty_id = @faculty_id
@@ -2908,8 +2933,8 @@ function mapAudienceSummaryFromBatch(
   const expectedCount = normalizeExpectedCount(row.expected_count)
   const effectiveMemberCount = actualMemberCount > 0 ? actualMemberCount : (expectedCount ?? 0)
   const sourceGroup = groups[0] ?? null
-  const sourceSystem = typeof row.source_system === 'string' && row.source_system.trim() ? row.source_system.trim() : null
-  const comment = typeof row.comment === 'string' && row.comment.trim() ? row.comment.trim() : null
+  const sourceSystem = normalizeOptionalText(row.source_system)
+  const comment = normalizeOptionalText(row.comment)
 
   return {
     id,
@@ -2920,7 +2945,9 @@ function mapAudienceSummaryFromBatch(
     facultyId: row.faculty_id == null ? null : Number(row.faculty_id),
     courseNo: row.course_no == null ? null : Number(row.course_no),
     educationFormId: row.education_form_id == null ? null : Number(row.education_form_id),
+    educationFormName: normalizeOptionalText(row.education_form_name),
     educationLevelId: row.education_level_id == null ? null : Number(row.education_level_id),
+    educationLevelName: normalizeOptionalText(row.education_level_name),
     sourceSystem,
     externalId: typeof row.external_id === 'string' && row.external_id.trim() ? row.external_id.trim() : null,
     isActive: row.is_active == null ? true : Boolean(row.is_active),
@@ -3179,7 +3206,9 @@ export async function searchAudienceOptions(args: {
         facultyId,
         courseNo: null,
         educationFormId: null,
+        educationFormName: null,
         educationLevelId: null,
+        educationLevelName: null,
         sourceSystem: 'newstud',
         externalId: String(suggestion.groupId),
         isActive: true,
@@ -3298,6 +3327,67 @@ export async function getSeriesAudienceSelections(seriesId: number): Promise<Aud
   ))
 }
 
+async function validateSeriesAudienceEducationCompatibility(
+  executor: DbExecutor,
+  seriesId: number,
+  audienceIds: number[]
+): Promise<void> {
+  const ids = parseNumericArray(audienceIds)
+  if (!ids.length) return
+
+  const metadataColumns = await getSeriesMetadataColumns()
+  if (!metadataColumns.typeBusinessId && !metadataColumns.formEducId) return
+
+  const desiredValues = numericValuesSql(ids)
+  const result = await requestOf(executor)
+    .input('series_id', sql.Int, seriesId)
+    .query(`
+      WITH desired(audience_id) AS (
+        SELECT audience_id FROM (VALUES ${desiredValues}) AS ids(audience_id)
+      )
+      SELECT
+        s.id AS series_id,
+        ${metadataColumns.typeBusinessId ? 's.type_business_id' : 'CAST(NULL AS INT)'} AS series_level_id,
+        series_level.[name] AS series_level_name,
+        ${metadataColumns.formEducId ? 's.form_educ_id' : 'CAST(NULL AS INT)'} AS series_form_id,
+        series_form.[name] AS series_form_name,
+        audience.id AS audience_id,
+        audience.[Name] AS audience_name,
+        audience.education_level_id AS audience_level_id,
+        audience_level.[name] AS audience_level_name,
+        audience.education_form_id AS audience_form_id,
+        audience_form.[name] AS audience_form_name
+      FROM desired
+      INNER JOIN ${MSU_SCHED}.Series AS s
+        ON s.id = @series_id
+      INNER JOIN ${MSU_SCHED}.Audience AS audience
+        ON audience.id = desired.audience_id
+      LEFT JOIN ${MSU_SCHED}.Educ_Level AS series_level
+        ON series_level.id = ${metadataColumns.typeBusinessId ? 's.type_business_id' : 'NULL'}
+      LEFT JOIN ${MSU_SCHED}.Educ_Form AS series_form
+        ON series_form.id = ${metadataColumns.formEducId ? 's.form_educ_id' : 'NULL'}
+      LEFT JOIN ${MSU_SCHED}.Educ_Level AS audience_level
+        ON audience_level.id = audience.education_level_id
+      LEFT JOIN ${MSU_SCHED}.Educ_Form AS audience_form
+        ON audience_form.id = audience.education_form_id
+      ORDER BY audience.[Name]
+    `)
+
+  for (const row of result.recordset || []) {
+    const compatibility = evaluateSeriesAudienceEducationCompatibility({
+      seriesLevel: { id: row.series_level_id == null ? null : Number(row.series_level_id), name: normalizeOptionalText(row.series_level_name) },
+      seriesForm: { id: row.series_form_id == null ? null : Number(row.series_form_id), name: normalizeOptionalText(row.series_form_name) },
+      audienceLevel: { id: row.audience_level_id == null ? null : Number(row.audience_level_id), name: normalizeOptionalText(row.audience_level_name) },
+      audienceForm: { id: row.audience_form_id == null ? null : Number(row.audience_form_id), name: normalizeOptionalText(row.audience_form_name) }
+    })
+
+    if (!compatibility.compatible) {
+      const audienceName = normalizeOptionalText(row.audience_name) ?? `ID ${row.audience_id}`
+      throw new Error(`Несовместимый состав "${audienceName}": ${compatibility.label}`)
+    }
+  }
+}
+
 export async function syncSeriesAudiences(executor: DbExecutor, args: SyncSeriesAudienceArgs): Promise<void> {
   if (!(await hasAudienceTables())) return
 
@@ -3318,6 +3408,8 @@ export async function syncSeriesAudiences(executor: DbExecutor, args: SyncSeries
       resolvedAudienceIds.push(ensured.id)
     }
   }
+
+  await validateSeriesAudienceEducationCompatibility(executor, seriesId, resolvedAudienceIds)
 
   await requestOf(executor)
     .input('series_id', sql.Int, seriesId)
@@ -3432,4 +3524,17 @@ export async function syncSeriesAudiencesFromPlanLoads(
         THROW 51001, N'x_Series_Audience is not synchronized with canonical PlanLoad compositions.', 1;
       END;
     `)
+
+  const linkedAudiences = await requestOf(executor)
+    .input('series_id', sql.Int, seriesId)
+    .query(`
+      SELECT audience_id
+      FROM ${SERIES_AUDIENCE_TABLE}
+      WHERE series_id = @series_id
+    `)
+  await validateSeriesAudienceEducationCompatibility(
+    executor,
+    seriesId,
+    parseNumericArray((linkedAudiences.recordset || []).map((row: any) => row.audience_id))
+  )
 }

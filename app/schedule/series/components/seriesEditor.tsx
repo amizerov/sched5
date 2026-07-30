@@ -2961,6 +2961,10 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         subjectId={formData.subjectId ?? seriesCtx.subjectId ?? null}
         timetableId={seriesCtx.timetableId ?? null}
         subjectName={formData.subject}
+        educationLevelId={seriesCtx.typeBusinessId ?? null}
+        educationLevelName={seriesCtx.typeBusinessName ?? null}
+        educationFormId={seriesCtx.formEducId ?? null}
+        educationFormName={seriesCtx.formEducName ?? null}
         plannedStudentCount={formData.expectedStudentCount ?? null}
         allowedSubPlanIds={activePlanFlow
           ? seriesCtx.planFlow?.loads.map((load) => load.subPlanId)

@@ -232,6 +232,18 @@ LEFT JOIN msu_sched.dbo.Educ_Level AS level_by_id
     ON context_row.root_audience_id = target.audience_id
   GROUP BY target.audience_id
 ),
+LevelSourcePreference AS
+(
+  SELECT
+    context_row.root_audience_id AS audience_id,
+    CASE
+      WHEN SUM(CASE WHEN context_row.source_type = N'subplan' THEN 1 ELSE 0 END) > 0 THEN N'subplan'
+      WHEN SUM(CASE WHEN context_row.source_type = N'group' THEN 1 ELSE 0 END) > 0 THEN N'group'
+      ELSE N'plan'
+    END AS preferred_source_type
+  FROM #AudienceContextRows AS context_row
+  GROUP BY context_row.root_audience_id
+),
 LevelStats AS
 (
   SELECT
@@ -240,8 +252,11 @@ LevelStats AS
     COUNT(DISTINCT context_row.education_level_id) AS distinct_value_count,
     SUM(CASE WHEN context_row.root_audience_id IS NOT NULL AND context_row.education_level_id IS NULL THEN 1 ELSE 0 END) AS unknown_count
   FROM #TargetAudiences AS target
+  LEFT JOIN LevelSourcePreference AS preference
+    ON preference.audience_id = target.audience_id
   LEFT JOIN #AudienceContextRows AS context_row
     ON context_row.root_audience_id = target.audience_id
+   AND context_row.source_type = preference.preferred_source_type
   GROUP BY target.audience_id
 ),
 SingleForm AS
@@ -259,6 +274,9 @@ SingleLevel AS
 (
   SELECT DISTINCT context_row.root_audience_id AS audience_id, context_row.education_level_id
   FROM #AudienceContextRows AS context_row
+  INNER JOIN LevelSourcePreference AS preference
+    ON preference.audience_id = context_row.root_audience_id
+   AND preference.preferred_source_type = context_row.source_type
   INNER JOIN LevelStats AS stats
     ON stats.audience_id = context_row.root_audience_id
    AND stats.source_count > 0

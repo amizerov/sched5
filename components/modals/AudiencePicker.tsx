@@ -11,6 +11,7 @@ import {
   searchSeriesSourceGroupsAction,
   searchSeriesStudentsAction
 } from '@/app/schedule/audiences/actions'
+import { evaluateSeriesAudienceEducationCompatibility } from '@/lib/audience-compatibility'
 import type { AudienceSplitKind, AudienceSummary, SourceGroupSummary, SourceStudentSummary } from '@/lib/audienceTypes'
 import {
   oneCFooterClassName,
@@ -47,6 +48,10 @@ type AudiencePickerProps = {
   subjectId?: number | null
   timetableId?: number | null
   subjectName?: string | null
+  educationLevelId?: number | null
+  educationLevelName?: string | null
+  educationFormId?: number | null
+  educationFormName?: string | null
   plannedStudentCount?: number | null
   allowedSubPlanIds?: number[]
   allowedSubPlans?: Array<{
@@ -180,15 +185,23 @@ function getAudienceCompatibility(
     subPlanId?: number | null
     yearEnter?: number | null
     numTerm?: number | null
+    educationLevelId?: number | null
+    educationLevelName?: string | null
+    educationFormId?: number | null
+    educationFormName?: string | null
     selectedAudienceIds?: number[]
   }
 ): { compatible: boolean; label: string } {
-  if ((context.selectedAudienceIds ?? []).includes(audience.id)) {
-    return { compatible: true, label: 'текущий выбранный состав' }
-  }
-
   const reasons: string[] = []
   const missingContext: string[] = []
+  const isSelected = (context.selectedAudienceIds ?? []).includes(audience.id)
+  const educationCompatibility = evaluateSeriesAudienceEducationCompatibility({
+    seriesLevel: { id: context.educationLevelId, name: context.educationLevelName },
+    seriesForm: { id: context.educationFormId, name: context.educationFormName },
+    audienceLevel: { id: audience.educationLevelId, name: audience.educationLevelName },
+    audienceForm: { id: audience.educationFormId, name: audience.educationFormName },
+    isSelected
+  })
 
   if (audience.educPlanId && context.planId && audience.educPlanId !== context.planId) reasons.push('другой учебный план')
   if (audience.subPlanId && context.subPlanId && audience.subPlanId !== context.subPlanId) reasons.push('другой подплан')
@@ -201,19 +214,23 @@ function getAudienceCompatibility(
   if (context.numTerm && !audience.numTerm) missingContext.push('семестру')
 
   if (reasons.length > 0) {
-    return { compatible: false, label: reasons.join(', ') }
+    const label = reasons.join(', ')
+    return { compatible: false, label: isSelected ? `текущий состав несовместим: ${label}` : label }
   }
 
+  if (!educationCompatibility.compatible) return educationCompatibility
+
   if (missingContext.length > 0) {
+    const label = missingContext.length >= 3 ? 'старый состав без контекста' : `нет привязки к ${missingContext.join(', ')}`
     return {
       compatible: false,
-      label: missingContext.length >= 3 ? 'старый состав без контекста' : `нет привязки к ${missingContext.join(', ')}`
+      label: isSelected ? `текущий состав несовместим: ${label}` : label
     }
   }
 
   return {
     compatible: true,
-    label: 'совместим с текущей серией'
+    label: isSelected ? 'текущий выбранный состав' : 'совместим с текущей серией'
   }
 }
 
@@ -240,6 +257,10 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     subjectId,
     timetableId,
     subjectName,
+    educationLevelId,
+    educationLevelName,
+    educationFormId,
+    educationFormName,
     plannedStudentCount,
     allowedSubPlanIds,
     allowedSubPlans,
@@ -585,6 +606,10 @@ export default function AudiencePicker(props: AudiencePickerProps) {
         yearEnter: yearEnter ?? null,
         numTerm: numTerm ?? null,
         subjectId: subjectId ?? null,
+        educationLevelId: educationLevelId ?? null,
+        educationLevelName: educationLevelName ?? null,
+        educationFormId: educationFormId ?? null,
+        educationFormName: educationFormName ?? null,
         selectedAudienceId: primarySelectedAudienceId,
         includeAllFaculty: false
       })
@@ -598,6 +623,10 @@ export default function AudiencePicker(props: AudiencePickerProps) {
       yearEnter: yearEnter ?? null,
       numTerm: numTerm ?? null,
       subjectId: subjectId ?? null,
+      educationLevelId: educationLevelId ?? null,
+      educationLevelName: educationLevelName ?? null,
+      educationFormId: educationFormId ?? null,
+      educationFormName: educationFormName ?? null,
       selectedAudienceId: primarySelectedAudienceId,
       includeAllFaculty: false
     })
@@ -635,7 +664,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     return () => {
       cancelled = true
     }
-  }, [activeTab, allowedAudienceKey, allowedSubPlanKey, effectiveSubPlanId, facultyId, flowGroupsKey, isOpen, isPlanFlowContext, isTabReady, normalizedFlowGroups, numTerm, planId, primarySelectedAudienceId, savedAudiencesRevision, selectedAudienceKey, subjectId, timetableId, unavailableAudienceKey, yearEnter])
+  }, [activeTab, allowedAudienceKey, allowedSubPlanKey, effectiveSubPlanId, educationFormId, educationFormName, educationLevelId, educationLevelName, facultyId, flowGroupsKey, isOpen, isPlanFlowContext, isTabReady, normalizedFlowGroups, numTerm, planId, primarySelectedAudienceId, savedAudiencesRevision, selectedAudienceKey, subjectId, timetableId, unavailableAudienceKey, yearEnter])
 
   const unavailableGroupIds = useMemo(() => {
     const result = new Set(explicitUnavailableGroupIdSet)
@@ -729,6 +758,10 @@ export default function AudiencePicker(props: AudiencePickerProps) {
           subPlanId: effectiveSubPlanId,
           yearEnter,
           numTerm,
+          educationLevelId,
+          educationLevelName,
+          educationFormId,
+          educationFormName,
           selectedAudienceIds: normalizedSelectedAudienceIds
         })
       }))
@@ -737,15 +770,20 @@ export default function AudiencePicker(props: AudiencePickerProps) {
         if (compatibleDelta !== 0) return compatibleDelta
         return left.audience.name.localeCompare(right.audience.name, 'ru')
       })
-  }, [effectiveSubPlanId, hiddenSavedAudienceIdSet, normalizedSelectedAudienceIds, numTerm, planId, savedAudiences, yearEnter])
+  }, [effectiveSubPlanId, educationFormId, educationFormName, educationLevelId, educationLevelName, hiddenSavedAudienceIdSet, normalizedSelectedAudienceIds, numTerm, planId, savedAudiences, yearEnter])
   const selectedSavedAudience = savedAudiences.find((audience) => audience.id === selectedSavedAudienceId) ?? null
+  const savedCompatibilityById = useMemo(
+    () => new Map(renderedSavedAudiences.map((item) => [item.audience.id, item.compatibility])),
+    [renderedSavedAudiences]
+  )
   const selectedSavedAudiences = useMemo(
     () => savedAudiences.filter((audience) => (
       selectedSavedAudienceIds.has(audience.id)
       && !hiddenSavedAudienceIdSet.has(audience.id)
       && !unavailableSavedAudienceIdSet.has(audience.id)
+      && savedCompatibilityById.get(audience.id)?.compatible === true
     )),
-    [hiddenSavedAudienceIdSet, savedAudiences, selectedSavedAudienceIds, unavailableSavedAudienceIdSet]
+    [hiddenSavedAudienceIdSet, savedAudiences, savedCompatibilityById, selectedSavedAudienceIds, unavailableSavedAudienceIdSet]
   )
   const splitBaseName = splitNameDraft.trim() || (subjectName ? `${subjectName}: расписочные группы` : 'Расписочные группы')
   const sortedStudents = useMemo(
@@ -838,6 +876,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
       !selectedSavedAudience
       || hiddenSavedAudienceIdSet.has(selectedSavedAudience.id)
       || unavailableSavedAudienceIdSet.has(selectedSavedAudience.id)
+      || savedCompatibilityById.get(selectedSavedAudience.id)?.compatible !== true
     ) return
     onSelect(selectedSavedAudience)
     onClose()
@@ -845,6 +884,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
 
   const toggleSavedAudience = (audienceId: number, checked: boolean) => {
     if (hiddenSavedAudienceIdSet.has(audienceId) || unavailableSavedAudienceIdSet.has(audienceId)) return
+    if (checked && savedCompatibilityById.get(audienceId)?.compatible !== true) return
     setSelectedSavedAudienceIds((current) => {
       const next = new Set(current)
       if (checked) {
@@ -1338,6 +1378,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                             }}
                             onDoubleClick={() => {
                               if (unavailable) return
+                              if (!compatibility.compatible) return
                               onSelect(audience)
                               onClose()
                             }}
@@ -1347,10 +1388,12 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                                 ? 'cursor-not-allowed border-[#d8dee8] bg-[#eef1f5] text-[#64748b] opacity-80'
                                 :
                               selected
-                                ? 'border-[#3b7fb3] bg-[#e7f1fb] ring-1 ring-[#3b7fb3]'
+                                ? compatibility.compatible
+                                  ? 'border-[#3b7fb3] bg-[#e7f1fb] ring-1 ring-[#3b7fb3]'
+                                  : 'border-[#ef4444] bg-[#fff1f2] ring-1 ring-[#ef4444]'
                                 : compatibility.compatible
                                   ? 'border-[#dbe4ee] bg-white hover:bg-[#fff8d9]'
-                                  : 'border-[#e2e8f0] bg-[#f8fafc] opacity-75 hover:opacity-100'
+                                  : 'border-[#fecdd3] bg-[#fff7f7] opacity-90 hover:opacity-100'
                             }`}
                           >
                             <div className="flex items-start justify-between gap-4">
@@ -1359,7 +1402,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                                   <input
                                     type="checkbox"
                                     checked={selectedSavedAudienceIds.has(audience.id)}
-                                    disabled={unavailable}
+                                    disabled={unavailable || (!compatibility.compatible && !selected)}
                                     onChange={(event) => {
                                       event.stopPropagation()
                                       toggleSavedAudience(audience.id, event.target.checked)
@@ -1382,7 +1425,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                                   {audienceCompositionLabel(audience)}
                                 </div>
                               </div>
-                              <div className={`shrink-0 rounded-full px-2 py-1 text-xs font-semibold ${unavailable ? 'bg-[#dfe5ec] text-[#64748b]' : compatibility.compatible ? 'bg-[#e7f1fb] text-[#2f6f9f]' : 'bg-[#f1f5f9] text-[#64748b]'}`}>
+                              <div className={`shrink-0 rounded-full px-2 py-1 text-xs font-semibold ${unavailable ? 'bg-[#dfe5ec] text-[#64748b]' : compatibility.compatible ? 'bg-[#e7f1fb] text-[#2f6f9f]' : 'bg-[#fee2e2] text-[#b91c1c]'}`}>
                                 {unavailable
                                   ? unavailableAudienceIdSet.has(audience.id)
                                     ? `уже используется${subjectName ? `: ${subjectName}` : ' в серии'}`
@@ -1478,6 +1521,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                         !selectedSavedAudience
                         || hiddenSavedAudienceIdSet.has(selectedSavedAudience.id)
                         || unavailableSavedAudienceIdSet.has(selectedSavedAudience.id)
+                        || savedCompatibilityById.get(selectedSavedAudience.id)?.compatible !== true
                       )}
                       className="inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:bg-[#7fb0d4] disabled:opacity-70"
                     >

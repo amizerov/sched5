@@ -96,6 +96,10 @@ export async function listCompatibleAudiencesForSeriesAction(args: {
   yearEnter?: number | null
   numTerm?: number | null
   subjectId?: number | null
+  educationLevelId?: number | null
+  educationLevelName?: string | null
+  educationFormId?: number | null
+  educationFormName?: string | null
   selectedAudienceId?: number | null
   includeAllFaculty?: boolean | null
 }): Promise<AudienceSummary[]> {

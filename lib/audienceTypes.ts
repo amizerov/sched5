@@ -130,7 +130,9 @@ export interface AudienceSummary {
   facultyId: number | null
   courseNo: number | null
   educationFormId: number | null
+  educationFormName: string | null
   educationLevelId: number | null
+  educationLevelName: string | null
   sourceSystem: string | null
   externalId: string | null
   isActive: boolean

@@ -74,7 +74,7 @@ function statusWarnings(
 
   const title = kind === 'form' ? 'форма обучения' : 'уровень образования'
   if (status === 'mixed') {
-    return [`Состав включает учебные планы с разными значениями: ${title} (${values.map((value) => value.name).join(', ')}). В кэше состава будет NULL.`]
+    return [`Состав смешанный: ${title} определяется несколькими значениями (${values.map((value) => value.name).join(', ')}). В кэше состава будет NULL.`]
   }
   if (status === 'unknown') {
     const unresolved = plans
@@ -89,6 +89,16 @@ function statusWarnings(
   return []
 }
 
+function levelSourcePlans(plans: AudienceEducationContextPlan[]): AudienceEducationContextPlan[] {
+  const explicitSubplans = plans.filter((plan) => plan.sourceType === 'subplan')
+  if (explicitSubplans.length) return explicitSubplans
+
+  const groupSubplans = plans.filter((plan) => plan.sourceType === 'group')
+  if (groupSubplans.length) return groupSubplans
+
+  return plans.filter((plan) => plan.sourceType === 'plan')
+}
+
 export function buildDerivedAudienceEducationContext(rows: AudienceEducationContextRow[]): DerivedAudienceEducationContext {
   const normalizedRows = rows.map((row) => ({
     row,
@@ -101,8 +111,9 @@ export function buildDerivedAudienceEducationContext(rows: AudienceEducationCont
     levelId: positiveId(row.education_level_id)
   }))
 
-  // Единственный источник формы и уровня образования — строка самого учебного плана.
-  // Значения подпланов и групп намеренно игнорируются.
+  // Форма наследуется от учебного плана, а уровень образования должен отражать
+  // фактические подпланы состава: явные AudienceSubplan, затем подпланы групп,
+  // и только затем основной подплан плана как fallback.
   const planContext = new Map<string, {
     formId: number | null
     formName: string | null
@@ -139,10 +150,12 @@ export function buildDerivedAudienceEducationContext(rows: AudienceEducationCont
     if (!audienceId || !nfirm || !planId) continue
 
     const inherited = planContext.get(`${nfirm}:${planId}`)
-    const formId = inherited?.formId ?? null
-    const levelId = inherited?.levelId ?? null
-    const formName = inherited?.formName ?? null
-    const levelName = inherited?.levelName ?? null
+    const formId = inherited?.formId ?? item.formId ?? null
+    const levelId = row.source_type === 'plan' ? inherited?.levelId ?? item.levelId : item.levelId
+    const formName = inherited?.formName ?? trimmed(row.education_form_name)
+    const levelName = row.source_type === 'plan'
+      ? inherited?.levelName ?? trimmed(row.education_level_name)
+      : trimmed(row.education_level_name)
     const key = [
       row.source_type,
       sourceId ?? 0,
@@ -170,30 +183,17 @@ export function buildDerivedAudienceEducationContext(rows: AudienceEducationCont
     })
   }
 
-  const distinctPlans = Array.from(planContext.values()).map((plan) => ({
-    sourceType: 'plan' as const,
-    sourceId: plan.planId,
-    audienceId: plan.audienceId,
-    nfirm: plan.nfirm,
-    planId: plan.planId,
-    planName: plan.planName,
-    subplanId: null,
-    subplanName: null,
-    formId: plan.formId,
-    formName: plan.formName,
-    levelId: plan.levelId,
-    levelName: plan.levelName
-  }))
-
-  const forms = uniqueValues(distinctPlans, 'formId', 'formName')
-  const levels = uniqueValues(distinctPlans, 'levelId', 'levelName')
-  const formStatus = resolveStatus(distinctPlans, forms, 'formId')
-  const levelStatus = resolveStatus(distinctPlans, levels, 'levelId')
+  const formSources = plans
+  const levelSources = levelSourcePlans(plans)
+  const forms = uniqueValues(formSources, 'formId', 'formName')
+  const levels = uniqueValues(levelSources, 'levelId', 'levelName')
+  const formStatus = resolveStatus(formSources, forms, 'formId')
+  const levelStatus = resolveStatus(levelSources, levels, 'levelId')
   const educationFormId = formStatus === 'single' ? forms[0]?.id ?? null : null
   const educationLevelId = levelStatus === 'single' ? levels[0]?.id ?? null : null
   const warnings = [
-    ...statusWarnings(distinctPlans, formStatus, forms, 'form'),
-    ...statusWarnings(distinctPlans, levelStatus, levels, 'level')
+    ...statusWarnings(formSources, formStatus, forms, 'form'),
+    ...statusWarnings(levelSources, levelStatus, levels, 'level')
   ]
 
   return {

@@ -57,6 +57,77 @@ test('неопределённый контекст не заполняет кэ
   assert.match(context.warnings.join('\n'), /Не удалось определить учебный контекст/)
 })
 
+test('уровень образования берётся из связанных подпланов, а не из основного подплана плана', () => {
+  const context = buildDerivedAudienceEducationContext([
+    row({
+      source_type: 'plan',
+      source_id: 866,
+      subplan_id: 100,
+      subplan_name: 'Основной подплан',
+      education_level_id: 1,
+      education_level_name: 'Бакалавриат'
+    }),
+    row({
+      source_type: 'subplan',
+      source_id: 201,
+      subplan_id: 201,
+      subplan_name: 'Магистерский подплан 1',
+      education_level_id: 4,
+      education_level_name: 'Магистратура'
+    }),
+    row({
+      source_type: 'subplan',
+      source_id: 202,
+      subplan_id: 202,
+      subplan_name: 'Магистерский подплан 2',
+      education_level_id: 4,
+      education_level_name: 'Магистратура'
+    })
+  ])
+
+  assert.equal(context.formStatus, 'single')
+  assert.equal(context.educationFormId, 1)
+  assert.equal(context.levelStatus, 'single')
+  assert.equal(context.educationLevelId, 4)
+  assert.deepEqual(context.levels, [{ id: 4, name: 'Магистратура' }])
+})
+
+test('разные уровни связанных подпланов дают mixed', () => {
+  const context = buildDerivedAudienceEducationContext([
+    row({
+      source_type: 'plan',
+      source_id: 866,
+      subplan_id: 100,
+      subplan_name: 'Основной подплан',
+      education_level_id: 1,
+      education_level_name: 'Бакалавриат'
+    }),
+    row({
+      source_type: 'subplan',
+      source_id: 201,
+      subplan_id: 201,
+      subplan_name: 'Бакалаврский подплан',
+      education_level_id: 1,
+      education_level_name: 'Бакалавриат'
+    }),
+    row({
+      source_type: 'subplan',
+      source_id: 202,
+      subplan_id: 202,
+      subplan_name: 'Магистерский подплан',
+      education_level_id: 4,
+      education_level_name: 'Магистратура'
+    })
+  ])
+
+  assert.equal(context.levelStatus, 'mixed')
+  assert.equal(context.educationLevelId, null)
+  assert.deepEqual(context.levels.map((level) => level.name).sort((left, right) => left.localeCompare(right, 'ru')), [
+    'Бакалавриат',
+    'Магистратура'
+  ])
+})
+
 test('SQL пересчёта кэша готов к ручному запуску в SSMS', () => {
   const source = readFileSync('sql/recalculate_audience_education_context.sql', 'utf8')
 
@@ -64,6 +135,9 @@ test('SQL пересчёта кэша готов к ручному запуск�
   assert.match(source, /DECLARE\s+@apply_changes\s+BIT\s*=\s*0/i)
   assert.match(source, /education_form_id\s*=\s*result\.computed_education_form_id/i)
   assert.match(source, /education_level_id\s*=\s*result\.computed_education_level_id/i)
+  assert.match(source, /LevelSourcePreference/i)
+  assert.match(source, /source_type\s*=\s*N'subplan'/i)
+  assert.match(source, /source_type\s*=\s*N'group'/i)
   assert.match(source, /OPTION\s*\(\s*MAXRECURSION\s+50\s*\)/i)
   assert.doesNotMatch(source, /\bTRY_CONVERT\b/i)
   assert.doesNotMatch(source, /\bAS\s+plan\b/i)
