@@ -7,7 +7,12 @@ type TableGroupsProps = {
   totalCount: number
   loading: boolean
   selectedFac: number | null
+  query?: string | null
   onOpen: (audienceId: number) => void
+  onQueryChange: (value: string) => void
+  onCreate: () => void
+  createDisabled?: boolean
+  createDisabledReason?: string
 }
 
 function audienceStudentCount(audience: AudienceRegistryItem): number {
@@ -31,7 +36,9 @@ function audienceTypeLabel(type: AudienceRegistryItem['type']): string {
   return 'Индивидуальный состав'
 }
 
-export default function TableGroups({ groups, totalCount, loading, selectedFac, onOpen }: TableGroupsProps) {
+export default function TableGroups({ groups, totalCount, loading, selectedFac, query, onOpen, onQueryChange, onCreate, createDisabled = false, createDisabledReason }: TableGroupsProps) {
+  const safeQuery = query ?? ''
+
   if (loading) {
     return (
       <div className="rounded-lg border border-[var(--app-border)] bg-white/92 py-12 text-center shadow-[var(--app-shadow-lg)]">
@@ -47,9 +54,26 @@ export default function TableGroups({ groups, totalCount, loading, selectedFac, 
 
   return (
     <section className="overflow-hidden rounded-lg border border-[var(--app-border)] bg-white/92 shadow-[var(--app-shadow-lg)]">
-      <div className="flex items-center justify-between border-b border-[#e8edf3] px-5 py-3">
-        <h3 className="text-lg font-bold text-[#0b2b50]">Сохранённые составы</h3>
-        <span className="rounded-full bg-[var(--app-gold-soft)] px-3 py-1 text-sm font-bold text-[#a06c00]">Всего: {totalCount}</span>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e8edf3] px-5 py-3">
+        <h3 className="text-lg font-bold text-[#0b2b50]">Сохранённые составы</h3> Всего: {totalCount}
+        <div className="flex min-w-0 flex-1 items-center justify-end gap-3">
+          <input
+            value={safeQuery}
+            onChange={(event) => onQueryChange(event.target.value)}
+            placeholder="Поиск по названию"
+            aria-label="Поиск по названию состава"
+            className="h-9 w-full max-w-md rounded-md border border-[#d7dee8] bg-white px-3 text-sm text-[#0b2b50] outline-none focus:border-[#3b7fb3] focus:ring-2 focus:ring-[#3b7fb3]/20"
+          />
+          <button
+            type="button"
+            onClick={onCreate}
+            disabled={createDisabled}
+            title={createDisabledReason}
+            className="inline-flex h-9 shrink-0 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            + Новый состав
+          </button>
+        </div>
       </div>
 
       {groups.length === 0 ? (

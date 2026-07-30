@@ -382,7 +382,7 @@ export default function GroupsPage() {
 
   return (
     <AppShell mainClassName="px-6 py-6">
-      <div className="mb-3 flex items-center justify-between gap-4">
+      <div className="mb-3">
         <div>
           <h1 className="text-2xl font-bold text-[#0b2b50]">Составы слушателей</h1>
           <p className="mt-0.5 text-sm text-[#667a96]">
@@ -397,15 +397,6 @@ export default function GroupsPage() {
             Количество студентов: <span className="font-semibold text-[#0b2b50]">{plannedStudentCount ?? '—'}</span>
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setCreateOpen(true)}
-          disabled={!selectedFaculty?.id || typeof timetableId !== 'number'}
-          title={typeof timetableId !== 'number' ? 'Сначала выберите расписание' : undefined}
-          className="inline-flex h-10 shrink-0 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-5 text-sm font-semibold text-white shadow-sm hover:bg-[#326f9d] disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          + Новый состав
-        </button>
       </div>
 
       <section className="mb-3 rounded-lg border border-[var(--app-border)] bg-white/92 p-3 shadow-sm">
@@ -468,10 +459,8 @@ export default function GroupsPage() {
       </section>
 
       <AudienceRegistryFilters
-        query={query}
         type={typeFilter}
         status={statusFilter}
-        onQueryChange={setQuery}
         onTypeChange={setTypeFilter}
         onStatusChange={setStatusFilter}
       />
@@ -491,7 +480,12 @@ export default function GroupsPage() {
         totalCount={registryTotal}
         loading={registryLoading}
         selectedFac={selectedFaculty?.id ?? null}
+        query={query}
         onOpen={setEditingAudienceId}
+        onQueryChange={setQuery}
+        onCreate={() => setCreateOpen(true)}
+        createDisabled={!selectedFaculty?.id || typeof timetableId !== 'number'}
+        createDisabledReason={typeof timetableId !== 'number' ? 'Сначала выберите расписание' : undefined}
       />
       {registryTotal > 50 ? (
         <div className="mt-3 flex items-center justify-end gap-3 text-sm text-[#64748b]">
