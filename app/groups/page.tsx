@@ -50,12 +50,12 @@ function loadStoredContext(): StoredContext {
 
   try {
     const ownContext = window.sessionStorage.getItem(CONTEXT_STORAGE_KEY)
-    if (ownContext) return JSON.parse(ownContext) as StoredContext
-
+    const ownParsed = ownContext ? JSON.parse(ownContext) as StoredContext : {}
     const scheduleContext = window.sessionStorage.getItem('sched5.seriesContext.v1')
-    if (!scheduleContext) return {}
+    if (!scheduleContext) return { ...ownParsed, timetableId: 'all' }
     const parsed = JSON.parse(scheduleContext) as Record<string, unknown>
     return {
+      ...ownParsed,
       timetableId: positiveNumber(parsed.scheduleId as number) ?? positiveNumber(parsed.timetableId as number) ?? 'all',
       academicYearStart: positiveNumber(parsed.academicYearStart as number) ?? undefined,
       course: positiveNumber(parsed.kurs as number) ?? undefined,
@@ -79,7 +79,6 @@ export default function GroupsPage() {
   const [academicYearStart, setAcademicYearStart] = useState(initialAcademicYear)
   const [timetableId, setTimetableId] = useState<number | 'all' | 'unbound'>('all')
   const [timetables, setTimetables] = useState<TimetableListItem[]>([])
-  const [timetablesLoading, setTimetablesLoading] = useState(false)
   const [course, setCourse] = useState(1)
   const [semester, setSemester] = useState<SemesterOption>(1)
   const [educLevelId, setEducLevelId] = useState('')
@@ -164,8 +163,9 @@ export default function GroupsPage() {
     setContextReady(true)
 
     const handleFacultyChanged = () => {
+      const stored = loadStoredContext()
       setSelectedFaculty(loadFacultyFromSession())
-      setTimetableId('all')
+      setTimetableId(stored.timetableId ?? 'all')
       setTimetables([])
       setPlanId(null)
       setSubPlanId(null)
@@ -185,15 +185,13 @@ export default function GroupsPage() {
     }
 
     let cancelled = false
-    setTimetablesLoading(true)
     getTimetablesByFaculty(selectedFaculty.id)
       .then((result) => {
         if (cancelled) return
         setTimetables(result)
         setTimetableId((current) => {
-          if (current === 'unbound') return current
           if (typeof current === 'number' && result.some((item) => item.id === current)) return current
-          return result[0]?.id ?? 'all'
+          return 'all'
         })
       })
       .catch(() => {
@@ -201,7 +199,6 @@ export default function GroupsPage() {
         setTimetables([])
         setTimetableId('all')
       })
-      .finally(() => { if (!cancelled) setTimetablesLoading(false) })
     return () => { cancelled = true }
   }, [contextReady, selectedFaculty?.id])
 
@@ -319,7 +316,6 @@ export default function GroupsPage() {
     try {
       window.sessionStorage.setItem(CONTEXT_STORAGE_KEY, JSON.stringify({
         academicYearStart,
-        timetableId,
         course,
         semester,
         educLevelId,
@@ -401,24 +397,6 @@ export default function GroupsPage() {
       </div>
 
       <section className="mb-3 rounded-lg border border-[var(--app-border)] bg-white/92 p-3 shadow-sm">
-        <label className="mb-3 block text-xs font-bold uppercase tracking-wide text-[#667a96]">
-          Расписание
-          <select
-            className={`${selectClassName} mt-1`}
-            value={timetableId}
-            disabled={timetablesLoading || !selectedFaculty?.id}
-            onChange={(event) => {
-              const value = event.target.value
-              setTimetableId(value === 'all' || value === 'unbound' ? value : Number(value))
-            }}
-          >
-            <option value="all">Все расписания</option>
-            <option value="unbound">Без расписания — требуется привязка</option>
-            {timetables.map((item) => (
-              <option key={item.id} value={item.id}>{item.name} (ID: {item.id})</option>
-            ))}
-          </select>
-        </label>
         <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-[7rem_calc(3rem+5px)_7rem_9rem_9rem_minmax(20rem,1fr)]">
           <label className="text-xs font-bold uppercase tracking-wide text-[#667a96]">
             Учебный год

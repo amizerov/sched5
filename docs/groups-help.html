@@ -52,10 +52,10 @@
 
     <section id="context" class="card">
       <h2>Контекст и фильтры</h2>
-      <p>Расписание задаёт учебный год и семестр. Курс вычисляет год поступления и номер семестра. Фильтры реестра не меняют базу: они только ограничивают список уже сохранённых составов.</p>
+      <p>Рабочее расписание выбирается только в разделе «Расписание» и хранится в общем контексте приложения. На странице составов это поле не редактируется: выбранное расписание задаёт учебный год, семестр и контейнер <code>Timetable</code>. Курс вычисляет год поступления и номер семестра. Фильтры реестра не меняют базу: они только ограничивают список уже сохранённых составов.</p>
       <table>
         <tr><th>Поле</th><th>Поведение</th></tr>
-        <tr><td>Расписание</td><td>Ограничивает составы рабочим контейнером <code>Timetable</code>. Режим «без расписания» показывает записи, которым ещё нужна привязка.</td></tr>
+        <tr><td>Расписание</td><td>Берётся из общего контекста приложения и на этой странице не выбирается. Ограничивает составы рабочим контейнером <code>Timetable</code>.</td></tr>
         <tr><td>Уровень образования</td><td>Фильтрует по вычисленному <code>Audience.education_level_id</code>. Смешанные и неизвестные составы имеют <code>NULL</code> и не попадают в точный фильтр.</td></tr>
         <tr><td>Форма обучения</td><td>Фильтрует по вычисленному <code>Audience.education_form_id</code>. Значение не вводится пользователем в редакторе.</td></tr>
         <tr><td>План и подплан</td><td>Фильтруют по связям <code>AudiencePlan</code> и <code>AudienceSubplan</code>. Один состав может иметь несколько таких связей.</td></tr>
@@ -65,7 +65,7 @@
     <section id="derived-cache" class="card">
       <h2>Уровень образования и форма обучения</h2>
       <p><code>Audience.education_form_id</code> и <code>Audience.education_level_id</code> — это не ручные атрибуты, а кэш однозначно вычисленного результата. Сервер игнорирует значения этих полей, если они пришли из браузера, и после сохранения связей пересчитывает их сам.</p>
-      <p>Форма обучения наследуется от связанного <code>Educ_Plan</code>. Уровень образования определяется на уровне уникального учебного плана <code>NFirm + FK_Plan</code>, а не отдельно для каждого подплана: <code>Educ_Plan.FK_Type</code> сопоставляется с <code>Educ_Level.code_1c</code>. Фактические подпланы состава по-прежнему выбираются сначала по явным связям <code>AudienceSubplan</code>, затем по подпланам связанных академических групп, и только если таких данных нет — по основному подплану учебного плана. <code>Sub_Plan_Spec</code> может использоваться для диагностики, но отсутствие собственной специальности у отдельного подплана не делает уровень неизвестным. Если разные планы состава дают разные уровни, кэш уровня становится <code>NULL</code>.</p>
+      <p>Форма обучения наследуется от связанного <code>Educ_Plan</code>. Уровень образования определяется на уровне уникального учебного плана <code>NFirm + FK_Plan</code>, а не отдельно для каждого подплана. Сначала сервер уточняет уровень по имеющимся строкам <code>Sub_Plan_Spec → Spec.FK_Type_Spec</code> и формуле <code>Educ_Plan.FK_Type + Spec.FK_Type_Spec</code>. Если у плана нет ни одного распознанного уточнения, используется fallback <code>Educ_Plan.FK_Type → Educ_Level.code_1c</code>. Фактические подпланы состава выбираются сначала по явным связям <code>AudienceSubplan</code>, затем по подпланам связанных академических групп, и только если таких данных нет — по основному подплану учебного плана. Отсутствие собственной специальности у отдельного подплана не делает уровень неизвестным. Если разные планы состава дают разные уровни, кэш уровня становится <code>NULL</code>.</p>
       <div class="grid">
         <div class="box"><b>Однозначный состав</b><br>Все планы, подпланы, группы и дочерние составы указывают на одну форму и один уровень. В <code>Audience</code> сохраняются эти два id.</div>
         <div class="box"><b>Смешанный состав</b><br>Если найдено несколько форм или уровней, соответствующая колонка кэша становится <code>NULL</code>. Это честнее, чем записывать одно случайное значение.</div>
@@ -123,7 +123,7 @@ DECLARE @apply_changes BIT = 0;  -- 0 = только диагностика, 1 =
 -- Полный запрос находится в sql/recalculate_audience_education_context.sql.
 -- Он строит дерево AudiencePart, собирает источники из AudiencePlan,
 -- AudienceSubplan и AudienceGroup, затем вычисляет single/mixed/unknown.</pre>
-      <p>Точный запрос для определения уровня образования состава. Он не использует <code>Sub_Plan_Spec</code> как обязательный источник уровня: уровень берётся на уровне уникального учебного плана через <code>Educ_Plan.FK_Type → Educ_Level.code_1c</code>.</p>
+      <p>Точный запрос для определения уровня образования состава. <code>Sub_Plan_Spec</code> не обязателен у каждого подплана, но имеющиеся строки используются для уточнения уровня плана через <code>Educ_Plan.FK_Type + Spec.FK_Type_Spec</code>; fallback <code>Educ_Plan.FK_Type → Educ_Level.code_1c</code> применяется только если по плану нет распознанных уточнений.</p>
       <pre>USE [msu_sched];
 GO
 
@@ -268,6 +268,38 @@ RawContext AS
   SELECT * FROM SubplanLinks
   UNION ALL
   SELECT * FROM GroupLinks
+),
+PlanLevelCandidates AS
+(
+  SELECT DISTINCT
+    raw_context.nfirm,
+    raw_context.plan_id,
+    raw_context.plan_type_id,
+    CASE
+      WHEN raw_context.plan_type_id IN (1, 3)
+       AND specialty.FK_Type_Spec = 1 THEN 1
+      WHEN raw_context.plan_type_id IN (1, 3)
+       AND specialty.FK_Type_Spec = 2 THEN 2
+      WHEN raw_context.plan_type_id = 2
+       AND specialty.FK_Type_Spec = 2 THEN 3
+      ELSE NULL
+    END AS refined_level_id
+  FROM RawContext AS raw_context
+  LEFT JOIN NewStud.dbo.Sub_Plan_Spec AS subplan_specialty
+    ON subplan_specialty.NFirm = raw_context.nfirm
+   AND subplan_specialty.FK_Sub_Plan = raw_context.subplan_id
+  LEFT JOIN NewStud.dbo.Spec AS specialty
+    ON specialty.PrK_Spec = subplan_specialty.FK_Spec
+),
+ResolvedPlanLevels AS
+(
+  SELECT
+    candidate.nfirm,
+    candidate.plan_id,
+    COUNT(DISTINCT candidate.refined_level_id) AS refined_level_count,
+    MAX(candidate.refined_level_id) AS refined_level_id
+  FROM PlanLevelCandidates AS candidate
+  GROUP BY candidate.nfirm, candidate.plan_id
 )
 INSERT INTO #AudienceEducationSources
 (
@@ -297,15 +329,27 @@ SELECT DISTINCT
   raw_context.subplan_name,
   form_dictionary.id AS education_form_id,
   COALESCE(form_dictionary.[name], form_source.Name_Form_Educ) AS education_form_name,
-  education_level.id AS education_level_id,
-  education_level.[name] AS education_level_name
+  CASE
+    WHEN resolved_level.refined_level_count > 1 THEN NULL
+    ELSE COALESCE(refined_level.id, fallback_level.id)
+  END AS education_level_id,
+  CASE
+    WHEN resolved_level.refined_level_count > 1 THEN NULL
+    ELSE COALESCE(refined_level.[name], fallback_level.[name])
+  END AS education_level_name
 FROM RawContext AS raw_context
 LEFT JOIN NewStud.dbo.Form_Education AS form_source
   ON form_source.PrK_Form_Educ = raw_context.form_source_id
 LEFT JOIN dbo.Educ_Form AS form_dictionary
   ON form_dictionary.id = raw_context.form_source_id
-LEFT JOIN dbo.Educ_Level AS education_level
-  ON education_level.code_1c = raw_context.plan_type_id;
+LEFT JOIN ResolvedPlanLevels AS resolved_level
+  ON resolved_level.nfirm = raw_context.nfirm
+ AND resolved_level.plan_id = raw_context.plan_id
+LEFT JOIN dbo.Educ_Level AS refined_level
+  ON refined_level.id = resolved_level.refined_level_id
+ AND resolved_level.refined_level_count = 1
+LEFT JOIN dbo.Educ_Level AS fallback_level
+  ON fallback_level.code_1c = raw_context.plan_type_id;
 
 SELECT
   source_type,
@@ -423,7 +467,7 @@ ORDER BY audience.[Name], audience.id;</pre>
     <section id="technical" class="card">
       <h2>Технический поток</h2>
       <ol>
-        <li><code>/groups</code> загружает расписания факультета, активные планы и справочники уровней/форм для фильтров реестра.</li>
+        <li><code>/groups</code> читает выбранное расписание из общего контекста, загружает его параметры, активные планы и справочники уровней/форм для фильтров реестра. Собственный выбор расписания на странице не хранится.</li>
         <li><code>AudienceManager</code> больше не показывает ручные поля уровня и формы. Вместо них он показывает readonly-блок вычисленного учебного контекста.</li>
         <li><code>saveAudienceAction</code> передаёт данные в <code>saveAudience</code>; значения уровня/формы из браузера не используются как источник истины.</li>
         <li><code>saveAudience</code> сохраняет <code>Audience</code>, участников, группы, дочерние составы, планы и подпланы.</li>

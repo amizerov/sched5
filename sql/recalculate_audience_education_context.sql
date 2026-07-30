@@ -170,6 +170,38 @@ RawContext AS
   SELECT * FROM SubplanLinks
   UNION ALL
   SELECT * FROM GroupLinks
+),
+PlanLevelCandidates AS
+(
+  SELECT DISTINCT
+    raw_context.nfirm,
+    raw_context.plan_id,
+    raw_context.plan_type_id,
+    CASE
+      WHEN raw_context.plan_type_id IN (1, 3)
+       AND specialty.FK_Type_Spec = 1 THEN 1
+      WHEN raw_context.plan_type_id IN (1, 3)
+       AND specialty.FK_Type_Spec = 2 THEN 2
+      WHEN raw_context.plan_type_id = 2
+       AND specialty.FK_Type_Spec = 2 THEN 3
+      ELSE NULL
+    END AS refined_level_id
+  FROM RawContext AS raw_context
+  LEFT JOIN dbo.Sub_Plan_Spec AS subplan_specialty
+    ON subplan_specialty.NFirm = raw_context.nfirm
+   AND subplan_specialty.FK_Sub_Plan = raw_context.subplan_id
+  LEFT JOIN dbo.Spec AS specialty
+    ON specialty.PrK_Spec = subplan_specialty.FK_Spec
+),
+ResolvedPlanLevels AS
+(
+  SELECT
+    candidate.nfirm,
+    candidate.plan_id,
+    COUNT(DISTINCT candidate.refined_level_id) AS refined_level_count,
+    MAX(candidate.refined_level_id) AS refined_level_id
+  FROM PlanLevelCandidates AS candidate
+  GROUP BY candidate.nfirm, candidate.plan_id
 )
 INSERT INTO #AudienceContextRows
 (
@@ -201,15 +233,27 @@ SELECT DISTINCT
   raw_context.subplan_name,
   form_dictionary.id AS education_form_id,
   COALESCE(form_dictionary.[name], form_source.Name_Form_Educ) AS education_form_name,
-  education_level.id AS education_level_id,
-  education_level.[name] AS education_level_name
+  CASE
+    WHEN resolved_level.refined_level_count > 1 THEN NULL
+    ELSE COALESCE(refined_level.id, fallback_level.id)
+  END AS education_level_id,
+  CASE
+    WHEN resolved_level.refined_level_count > 1 THEN NULL
+    ELSE COALESCE(refined_level.[name], fallback_level.[name])
+  END AS education_level_name
 FROM RawContext AS raw_context
 LEFT JOIN dbo.Form_Education AS form_source
   ON form_source.PrK_Form_Educ = raw_context.form_source_id
 LEFT JOIN msu_sched.dbo.Educ_Form AS form_dictionary
   ON form_dictionary.id = raw_context.form_source_id
-LEFT JOIN msu_sched.dbo.Educ_Level AS education_level
-  ON education_level.code_1c = raw_context.plan_type_id;
+LEFT JOIN ResolvedPlanLevels AS resolved_level
+  ON resolved_level.nfirm = raw_context.nfirm
+ AND resolved_level.plan_id = raw_context.plan_id
+LEFT JOIN msu_sched.dbo.Educ_Level AS refined_level
+  ON refined_level.id = resolved_level.refined_level_id
+ AND resolved_level.refined_level_count = 1
+LEFT JOIN msu_sched.dbo.Educ_Level AS fallback_level
+  ON fallback_level.code_1c = raw_context.plan_type_id;
 
 ;WITH FormStats AS
 (
