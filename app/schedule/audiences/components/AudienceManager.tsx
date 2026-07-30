@@ -1195,6 +1195,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
               </label>
               <EducationContextCard
                 audienceId={loadedDetail?.id}
+                timetableId={loadedDetail?.timetableId ?? createContext?.timetableId}
                 context={loadedDetail?.educationContext}
               />
               <label className={`text-sm font-medium text-[#334155] md:col-span-2 ${isModal ? 'flex min-h-0 flex-1 flex-col' : 'block'}`}>

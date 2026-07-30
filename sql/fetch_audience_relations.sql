@@ -1,6 +1,6 @@
 SET NOCOUNT ON;
 
-IF @audience_id IS NULL OR @audience_id <= 0
+IF @audience_id IS NULL OR @audience_id <= 0 OR @timetable_id IS NULL OR @timetable_id <= 0
 BEGIN
   SELECT
     CAST(NULL AS int) AS series_id,
@@ -53,6 +53,7 @@ LEFT JOIN msu_sched.dbo.Subject AS subject
 LEFT JOIN msu_sched.dbo.Timetable AS timetable
   ON timetable.id = series.timetable_id
 WHERE link.audience_id = @audience_id
+  AND series.timetable_id = @timetable_id
 ORDER BY
   timetable_name,
   subject_name,
@@ -95,6 +96,30 @@ DECLARE @current_member_count int =
 );
 
 /*
+  Only active audiences actually used by at least one series of the current timetable
+  can be overlap candidates. Audiences from other timetables are intentionally ignored.
+*/
+DROP TABLE IF EXISTS #EligibleAudience;
+
+SELECT DISTINCT
+  audience.id AS audience_id
+INTO #EligibleAudience
+FROM msu_sched.dbo.Audience AS audience
+WHERE audience.id <> @audience_id
+  AND audience.is_active = 1
+  AND EXISTS (
+    SELECT 1
+    FROM msu_sched.dbo.x_Series_Audience AS xsa
+    INNER JOIN msu_sched.dbo.Series AS s
+      ON s.id = xsa.series_id
+    WHERE xsa.audience_id = audience.id
+      AND s.timetable_id = @timetable_id
+  );
+
+CREATE UNIQUE CLUSTERED INDEX IX_EligibleAudience_Audience
+  ON #EligibleAudience (audience_id);
+
+/*
   Find only audiences that actually share at least one current student.
   This is the key optimization: candidate lookup starts from #CurrentMember
   and uses AudienceMember(student_id, audience_id).
@@ -132,7 +157,9 @@ FROM
   INNER JOIN msu_sched.dbo.AudiencePart AS part
     ON part.child_audience_id = am.audience_id
   WHERE part.parent_audience_id <> @audience_id
-) AS candidate;
+) AS candidate
+INNER JOIN #EligibleAudience AS eligible
+  ON eligible.audience_id = candidate.audience_id;
 
 DROP TABLE IF EXISTS #CandidateAudience;
 
@@ -232,6 +259,14 @@ INNER JOIN #CandidateCount AS candidate_count
 INNER JOIN msu_sched.dbo.Audience AS audience
   ON audience.id = candidate.audience_id
 WHERE candidate.common_member_count > 0
+  AND audience.is_active = 1
+  AND EXISTS (
+    SELECT 1
+    FROM msu_sched.dbo.x_Series_Audience xsa
+    JOIN msu_sched.dbo.Series s ON s.id = xsa.series_id
+    WHERE xsa.audience_id = audience.id
+      AND s.timetable_id = @timetable_id
+  )
 ORDER BY
   candidate.common_member_count DESC,
   CASE
@@ -244,4 +279,5 @@ DROP TABLE IF EXISTS #CandidateCount;
 DROP TABLE IF EXISTS #CandidateMember;
 DROP TABLE IF EXISTS #CandidateAudience;
 DROP TABLE IF EXISTS #CommonMember;
+DROP TABLE IF EXISTS #EligibleAudience;
 DROP TABLE IF EXISTS #CurrentMember;

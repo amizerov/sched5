@@ -55,8 +55,8 @@ export async function getAudienceDetailAction(audienceId: number): Promise<Audie
   return getAudienceById(audienceId)
 }
 
-export async function getAudienceRelationsAction(audienceId: number): Promise<AudienceRelationsSummary> {
-  return getAudienceRelations(audienceId)
+export async function getAudienceRelationsAction(audienceId: number, timetableId: number): Promise<AudienceRelationsSummary> {
+  return getAudienceRelations(audienceId, timetableId)
 }
 
 export async function saveAudienceAction(input: AudienceUpsertInput): Promise<AudienceDetail> {

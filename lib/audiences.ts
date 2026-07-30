@@ -245,22 +245,29 @@ async function getAudienceMemberCount(executor: DbExecutor, audienceId: number):
   return Number.isFinite(value) ? value : 0
 }
 
-export async function getAudienceRelations(audienceId: number): Promise<AudienceRelationsSummary> {
+export async function getAudienceRelations(audienceId: number, timetableId: number): Promise<AudienceRelationsSummary> {
   const startedAt = Date.now()
   const normalizedAudienceId = Number(audienceId)
+  const normalizedTimetableId = Number(timetableId)
   if (!Number.isFinite(normalizedAudienceId) || normalizedAudienceId <= 0) {
     console.warn('[audience-relations] skip invalid audienceId', { audienceId, elapsedMs: Date.now() - startedAt })
     return { series: [], overlaps: [] }
   }
+  if (!Number.isFinite(normalizedTimetableId) || normalizedTimetableId <= 0) {
+    console.warn('[audience-relations] skip invalid timetableId', { audienceId, timetableId, elapsedMs: Date.now() - startedAt })
+    return { series: [], overlaps: [] }
+  }
 
   const safeAudienceId = Math.trunc(normalizedAudienceId)
-  console.info('[audience-relations] start', { audienceId: safeAudienceId })
+  const safeTimetableId = Math.trunc(normalizedTimetableId)
+  console.info('[audience-relations] start', { audienceId: safeAudienceId, timetableId: safeTimetableId })
 
   try {
     const tablesStartedAt = Date.now()
     const audienceTablesAvailable = await hasAudienceTables()
     console.info('[audience-relations] tables checked', {
       audienceId: safeAudienceId,
+      timetableId: safeTimetableId,
       available: audienceTablesAvailable,
       elapsedMs: Date.now() - tablesStartedAt,
       totalMs: Date.now() - startedAt
@@ -271,6 +278,7 @@ export async function getAudienceRelations(audienceId: number): Promise<Audience
     const pool = await getDbPool()
     console.info('[audience-relations] db pool ready', {
       audienceId: safeAudienceId,
+      timetableId: safeTimetableId,
       elapsedMs: Date.now() - poolStartedAt,
       totalMs: Date.now() - startedAt
     })
@@ -279,6 +287,7 @@ export async function getAudienceRelations(audienceId: number): Promise<Audience
     const relationsSql = getFetchAudienceRelationsSql()
     console.info('[audience-relations] sql loaded', {
       audienceId: safeAudienceId,
+      timetableId: safeTimetableId,
       elapsedMs: Date.now() - sqlStartedAt,
       sqlLength: relationsSql.length,
       totalMs: Date.now() - startedAt
@@ -287,6 +296,7 @@ export async function getAudienceRelations(audienceId: number): Promise<Audience
     const queryStartedAt = Date.now()
     const result = await pool.request()
       .input('audience_id', sql.Int, safeAudienceId)
+      .input('timetable_id', sql.Int, safeTimetableId)
       .query(relationsSql)
 
     const recordsets = Array.isArray(result.recordsets) ? result.recordsets : []
@@ -294,6 +304,7 @@ export async function getAudienceRelations(audienceId: number): Promise<Audience
     const overlapRows = recordsets[1] || []
     console.info('[audience-relations] sql finished', {
       audienceId: safeAudienceId,
+      timetableId: safeTimetableId,
       elapsedMs: Date.now() - queryStartedAt,
       recordsetCount: recordsets.length,
       seriesRows: seriesRows.length,
@@ -325,6 +336,7 @@ export async function getAudienceRelations(audienceId: number): Promise<Audience
 
     console.info('[audience-relations] mapped result', {
       audienceId: safeAudienceId,
+      timetableId: safeTimetableId,
       elapsedMs: Date.now() - mapStartedAt,
       seriesCount: series.length,
       overlapCount: overlaps.length,
@@ -335,6 +347,7 @@ export async function getAudienceRelations(audienceId: number): Promise<Audience
   } catch (error) {
     console.error('[audience-relations] failed', {
       audienceId: safeAudienceId,
+      timetableId: safeTimetableId,
       elapsedMs: Date.now() - startedAt,
       error
     })
@@ -342,6 +355,7 @@ export async function getAudienceRelations(audienceId: number): Promise<Audience
   } finally {
     console.info('[audience-relations] finish', {
       audienceId: safeAudienceId,
+      timetableId: safeTimetableId,
       totalMs: Date.now() - startedAt
     })
   }

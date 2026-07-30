@@ -20,6 +20,7 @@ function educationContextText(
 
 type EducationContextCardProps = {
   audienceId?: number | null
+  timetableId?: number | null
   context: AudienceDetail['educationContext'] | null | undefined
 }
 
@@ -54,7 +55,7 @@ function overlapKindLabel(kind: AudienceRelationsSummary['overlaps'][number]['ki
   return 'Частичное пересечение'
 }
 
-export default function EducationContextCard({ audienceId, context }: EducationContextCardProps) {
+export default function EducationContextCard({ audienceId, timetableId, context }: EducationContextCardProps) {
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [relations, setRelations] = useState<AudienceRelationsSummary | null>(null)
   const [relationsLoading, setRelationsLoading] = useState(false)
@@ -65,8 +66,8 @@ export default function EducationContextCard({ audienceId, context }: EducationC
   const [loadingFrame, setLoadingFrame] = useState(0)
 
   const requestInFlightRef = useRef(false)
-  const requestedAudienceIdRef = useRef<number | null>(null)
-  const activeRequestAudienceIdRef = useRef<number | null>(null)
+  const requestedRelationsKeyRef = useRef<string | null>(null)
+  const activeRequestRelationsKeyRef = useRef<string | null>(null)
   const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
     defaultState: { x: 160, y: 120, width: 620, height: 520 },
     minWidth: 520,
@@ -81,9 +82,9 @@ export default function EducationContextCard({ audienceId, context }: EducationC
     setShowAllOverlaps(false)
     setRelationsLoading(false)
     requestInFlightRef.current = false
-    requestedAudienceIdRef.current = null
-    activeRequestAudienceIdRef.current = null
-  }, [audienceId])
+    requestedRelationsKeyRef.current = null
+    activeRequestRelationsKeyRef.current = null
+  }, [audienceId, timetableId])
 
   useEffect(() => {
     if (!relationsLoading) {
@@ -100,32 +101,36 @@ export default function EducationContextCard({ audienceId, context }: EducationC
 
   const loadRelations = useCallback(() => {
     const normalizedAudienceId = Number(audienceId)
+    const normalizedTimetableId = Number(timetableId)
     if (!Number.isFinite(normalizedAudienceId) || normalizedAudienceId <= 0) return
-    if (relations || requestInFlightRef.current || requestedAudienceIdRef.current === normalizedAudienceId) return
+    if (!Number.isFinite(normalizedTimetableId) || normalizedTimetableId <= 0) return
+
+    const relationsKey = `${Math.trunc(normalizedAudienceId)}:${Math.trunc(normalizedTimetableId)}`
+    if (relations || requestInFlightRef.current || requestedRelationsKeyRef.current === relationsKey) return
 
     requestInFlightRef.current = true
-    requestedAudienceIdRef.current = normalizedAudienceId
-    activeRequestAudienceIdRef.current = normalizedAudienceId
+    requestedRelationsKeyRef.current = relationsKey
+    activeRequestRelationsKeyRef.current = relationsKey
     setRelationsLoading(true)
     setRelationsError(null)
 
-    getAudienceRelationsAction(normalizedAudienceId)
+    getAudienceRelationsAction(Math.trunc(normalizedAudienceId), Math.trunc(normalizedTimetableId))
       .then((nextRelations) => {
-        if (activeRequestAudienceIdRef.current !== normalizedAudienceId) return
+        if (activeRequestRelationsKeyRef.current !== relationsKey) return
         setRelations(nextRelations)
       })
       .catch(() => {
-        if (activeRequestAudienceIdRef.current !== normalizedAudienceId) return
-        requestedAudienceIdRef.current = null
+        if (activeRequestRelationsKeyRef.current !== relationsKey) return
+        requestedRelationsKeyRef.current = null
         setRelationsError('Не удалось загрузить связи состава.')
       })
       .finally(() => {
-        if (activeRequestAudienceIdRef.current !== normalizedAudienceId) return
-        activeRequestAudienceIdRef.current = null
+        if (activeRequestRelationsKeyRef.current !== relationsKey) return
+        activeRequestRelationsKeyRef.current = null
         requestInFlightRef.current = false
         setRelationsLoading(false)
       })
-  }, [audienceId, relations])
+  }, [audienceId, relations, timetableId])
 
   useEffect(() => {
     loadRelations()
@@ -162,7 +167,7 @@ export default function EducationContextCard({ audienceId, context }: EducationC
   const subplanCount = groupedPlans.reduce((total, plan) => total + plan.subplans.length, 0)
   const singleLevel = context?.levelStatus === 'single' ? context.levels[0]?.name : null
   const singleForm = context?.formStatus === 'single' ? context.forms[0]?.name : null
-  const hasPersistedAudience = Number.isFinite(Number(audienceId)) && Number(audienceId) > 0
+  const hasPersistedAudience = Number.isFinite(Number(audienceId)) && Number(audienceId) > 0 && Number.isFinite(Number(timetableId)) && Number(timetableId) > 0
   
   const loadingFrames = ['--', '/', '|', '\\']
   const loadingSymbol = loadingFrames[loadingFrame]
