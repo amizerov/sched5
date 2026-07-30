@@ -424,9 +424,9 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
         name: String(row.series_name ?? '').trim(),
         teacherName: row.prepod_name == null ? null : String(row.prepod_name).trim() || null,
         studentCount: Math.max(0, Number(row.student_count) || 0),
-        audienceNames: (audiencesBySeriesId.get(seriesId) ?? []).map((audience) => (
-          audience.groupCount > 0 ? `${audience.name} · ${formatGroupCount(audience.groupCount)}` : audience.name
-        )),
+        audienceNames: (audiencesBySeriesId.get(seriesId) ?? []).map(
+          (audience) => audience.name
+        ),
         audiences: audiencesBySeriesId.get(seriesId) ?? [],
         plannedHours: Math.max(0, valueNumber(row.planned_hours)),
         lessonsCount: Math.max(0, Math.trunc(valueNumber(row.lessons_count))),

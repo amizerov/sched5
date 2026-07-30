@@ -548,7 +548,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                                   <tr>
                                     <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Серия</th>
                                     <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Преподаватель</th>
-                                    <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Группы</th>
+                                    <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Состав сл.</th>
                                     <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Покрытие</th>
                                     <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Занятий</th>
                                   </tr>
@@ -579,10 +579,22 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                                             : 'День, пара и аудитория не указаны'}
                                         </td>
                                         <td className="px-4 py-3 text-sm text-[#475569]">{series.teacherName || 'Преподаватель не указан'}</td>
+                                        
                                         <td className="px-4 py-3 text-sm text-[#475569]">
-                                          <div className="font-medium text-[#020817]">{series.audienceNames.length ? series.audienceNames.map((name) => <div key={`${series.id}-${name}`}>{name}</div>) : 'Группа не выбрана'}</div>
-                                          <div className="mt-1 text-xs text-[#64748b]">{peopleLabel(series.studentCount)}</div>
+                                          <div className="font-medium text-[#020817]">
+                                            {series.audienceNames.length
+                                              ? series.audienceNames.join(', ')
+                                              : 'Группа не выбрана'}
+                                          </div>
+
+                                          <div className="mt-0.5 whitespace-nowrap text-xs text-[#64748b]">
+                                            {series.audiences.reduce(
+                                              (count, audience) => count + audience.groupIds.length,
+                                              0
+                                            )} гр. · {series.studentCount} студ.
+                                          </div>
                                         </td>
+
                                         <td className="px-4 py-3 text-sm text-[#475569]">
                                           <div className={hasExcessHours ? 'font-semibold text-[#9a5b00]' : undefined}>
                                             {formatHours(series.plannedHours)} ч.
