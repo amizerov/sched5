@@ -1,6 +1,10 @@
 'use client'
 
+import { useMemo, useState } from 'react'
 import type { AudienceRegistryItem } from '@/lib/audienceTypes'
+
+type SortKey = 'name' | 'type' | 'course' | 'level' | 'form' | 'plans' | 'students' | 'series'
+type SortDirection = 'asc' | 'desc'
 
 type TableGroupsProps = {
   groups: AudienceRegistryItem[]
@@ -36,8 +40,58 @@ function audienceTypeLabel(type: AudienceRegistryItem['type']): string {
   return 'Индивидуальный состав'
 }
 
+function compareText(left: string | null | undefined, right: string | null | undefined): number {
+  return (left || '').localeCompare(right || '', 'ru', { numeric: true, sensitivity: 'base' })
+}
+
+function compareNumber(left: number | null | undefined, right: number | null | undefined): number {
+  return (Number(left ?? 0) || 0) - (Number(right ?? 0) || 0)
+}
+
+function compareAudience(left: AudienceRegistryItem, right: AudienceRegistryItem, sortKey: SortKey): number {
+  if (sortKey === 'name') return compareText(left.name, right.name)
+  if (sortKey === 'type') return compareText(audienceTypeLabel(left.type), audienceTypeLabel(right.type))
+  if (sortKey === 'course') return compareNumber(Number(audienceCourseLabel(left)), Number(audienceCourseLabel(right)))
+  if (sortKey === 'level') return compareText(left.educationLevelName, right.educationLevelName)
+  if (sortKey === 'form') return compareText(left.educationFormName, right.educationFormName)
+  if (sortKey === 'plans') return compareNumber(left.planCount, right.planCount) || compareNumber(left.subPlanCount, right.subPlanCount)
+  if (sortKey === 'students') return compareNumber(audienceStudentCount(left), audienceStudentCount(right)) || compareNumber(left.groupCount, right.groupCount)
+  return compareNumber(left.usageCount, right.usageCount)
+}
+
 export default function TableGroups({ groups, totalCount, loading, selectedFac, query, onOpen, onQueryChange, onCreate, createDisabled = false, createDisabledReason }: TableGroupsProps) {
   const safeQuery = query ?? ''
+  const [sortKey, setSortKey] = useState<SortKey>('name')
+  const [sortDirection, setSortDirection] = useState<SortDirection>('asc')
+  const sortedGroups = useMemo(() => {
+    const direction = sortDirection === 'asc' ? 1 : -1
+    return [...groups].sort((left, right) => {
+      const result = compareAudience(left, right, sortKey)
+      return (result || compareText(left.name, right.name) || compareNumber(left.id, right.id)) * direction
+    })
+  }, [groups, sortDirection, sortKey])
+
+  const setSort = (nextKey: SortKey) => {
+    if (nextKey === sortKey) {
+      setSortDirection((direction) => direction === 'asc' ? 'desc' : 'asc')
+      return
+    }
+    setSortKey(nextKey)
+    setSortDirection('asc')
+  }
+
+  const sortMark = (key: SortKey) => sortKey === key ? (sortDirection === 'asc' ? '↑' : '↓') : '↕'
+  const sortButton = (key: SortKey, label: string, align: 'left' | 'right' = 'left') => (
+    <button
+      type="button"
+      onClick={() => setSort(key)}
+      className={`flex w-full items-center gap-1 text-xs font-bold uppercase tracking-wide text-[#667a96] hover:text-[#0b2b50] ${align === 'right' ? 'justify-end text-right' : 'justify-start text-left'}`}
+      aria-label={`Сортировать по колонке ${label}`}
+    >
+      <span className="truncate">{label}</span>
+      <span className="shrink-0 text-[11px] text-[#94a3b8]">{sortMark(key)}</span>
+    </button>
+  )
 
   if (loading) {
     return (
@@ -82,22 +136,22 @@ export default function TableGroups({ groups, totalCount, loading, selectedFac, 
           <p className="mt-2 text-sm text-[#667a96]">Измените фильтры или создайте новый состав.</p>
         </div>
       ) : (
-        <div className="max-h-[calc(100vh-380px)] overflow-auto">
-          <table className="w-full min-w-[1060px] border-collapse text-sm">
+        <div className="max-h-[calc(100vh-380px)] overflow-x-hidden overflow-y-auto">
+          <table className="w-full table-fixed border-collapse text-sm">
             <thead className="sticky top-0 z-10 bg-[#f8fafc] text-left text-xs font-bold uppercase tracking-wide text-[#667a96] shadow-[0_1px_0_#e2e8f0]">
               <tr>
-                <th className="px-5 py-2.5">Название</th>
-                <th className="w-40 px-4 py-2.5">Тип</th>
-                <th className="w-20 px-4 py-2.5 text-right">Курс</th>
-                <th className="w-32 px-4 py-2.5">Уровень обр.</th>
-                <th className="w-32 px-4 py-2.5">Форма обуч.</th>
-                <th className="w-28 px-4 py-2.5 text-right">Планы/пп</th>
-                <th className="w-32 px-4 py-2.5 text-right">Студенты</th>
-                <th className="w-24 px-4 py-2.5 text-right">Серии</th>
+                <th className="w-[23%] px-5 py-2.5">{sortButton('name', 'Название')}</th>
+                <th className="w-[11%] px-3 py-2.5">{sortButton('type', 'Тип')}</th>
+                <th className="w-[7%] px-3 py-2.5">{sortButton('course', 'Курс', 'right')}</th>
+                <th className="w-[13%] px-3 py-2.5">{sortButton('level', 'Уровень обр.')}</th>
+                <th className="w-[12%] px-3 py-2.5">{sortButton('form', 'Форма обуч.')}</th>
+                <th className="w-[11%] px-3 py-2.5">{sortButton('plans', 'Планы/пп', 'right')}</th>
+                <th className="w-[14%] px-3 py-2.5">{sortButton('students', 'Студенты', 'right')}</th>
+                <th className="w-[9%] px-3 py-2.5">{sortButton('series', 'Серии', 'right')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#edf0f4]">
-              {groups.map((audience) => {
+              {sortedGroups.map((audience) => {
                 const count = audienceStudentCount(audience)
                 return (
                   <tr
@@ -121,13 +175,13 @@ export default function TableGroups({ groups, totalCount, loading, selectedFac, 
                         {audience.type === 'stream' && audience.subPlanCount > 1 ? <span className="rounded bg-[#e7f2fb] px-1.5 py-0.5 text-[11px] font-semibold text-[#2f6f9f]">осн. пп</span> : null}
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-[#334155]">{audienceTypeLabel(audience.type)}</td>
-                    <td className="px-4 py-3 text-right font-semibold text-[#0b2b50]">{audienceCourseLabel(audience)}</td>
-                    <td className="px-4 py-3 text-[#334155]">{audience.educationLevelName ?? '—'}</td>
-                    <td className="px-4 py-3 text-[#334155]">{audience.educationFormName ?? '—'}</td>
-                    <td className="px-4 py-3 text-right font-semibold text-[#0b2b50]">{audience.planCount}/{audience.subPlanCount}</td>
-                    <td className="px-4 py-3 text-right font-semibold text-[#0b2b50]">{count}/{audience.groupCount}гр</td>
-                    <td className="px-4 py-3 text-right font-semibold text-[#0b2b50]">{audience.usageCount}</td>
+                    <td className="truncate px-3 py-3 text-[#334155]">{audienceTypeLabel(audience.type)}</td>
+                    <td className="px-3 py-3 text-right font-semibold text-[#0b2b50]">{audienceCourseLabel(audience)}</td>
+                    <td className="truncate px-3 py-3 text-[#334155]">{audience.educationLevelName ?? '—'}</td>
+                    <td className="truncate px-3 py-3 text-[#334155]">{audience.educationFormName ?? '—'}</td>
+                    <td className="px-3 py-3 text-right font-semibold text-[#0b2b50]">{audience.planCount}/{audience.subPlanCount}</td>
+                    <td className="px-3 py-3 text-right font-semibold text-[#0b2b50]">{count}/{audience.groupCount}гр</td>
+                    <td className="px-3 py-3 text-right font-semibold text-[#0b2b50]">{audience.usageCount}</td>
                   </tr>
                 )
               })}

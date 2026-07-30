@@ -14,13 +14,12 @@ import AppShell from '@/components/AppShell'
 import { ErrorCloud } from '@/components/InfoCloud'
 import HelpDocumentDialog from '@/components/modals/HelpDocumentDialog'
 import { getTimetablesByFaculty, type TimetableListItem } from '@/app/schedule/series/actions'
-import type { AudienceRegistryItem, AudienceType } from '@/lib/audienceTypes'
+import type { AudienceRegistryItem } from '@/lib/audienceTypes'
 import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
 import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
 import { listAudienceRegistryAction } from './actions'
 import TableGroups from './TableGroups'
 import AudienceEditorModal from './components/AudienceEditorModal'
-import AudienceRegistryFilters from './components/AudienceRegistryFilters'
 
 const CONTEXT_STORAGE_KEY = 'sched5.groups.editorContext.v1'
 
@@ -96,8 +95,6 @@ export default function GroupsPage() {
   const [registryError, setRegistryError] = useState('')
   const [registryTotal, setRegistryTotal] = useState(0)
   const [registryOffset, setRegistryOffset] = useState(0)
-  const [statusFilter, setStatusFilter] = useState<'all' | 'used' | 'unused' | 'empty'>('all')
-  const [typeFilter, setTypeFilter] = useState<AudienceType | 'all'>('all')
   const [query, setQuery] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
   const [editingAudienceId, setEditingAudienceId] = useState<number | null>(null)
@@ -351,8 +348,8 @@ export default function GroupsPage() {
         subPlanId,
         course,
         numTerm,
-        status: statusFilter,
-        type: typeFilter,
+        status: 'all',
+        type: 'all',
         limit: 50,
         offset: registryOffset
       })
@@ -374,17 +371,16 @@ export default function GroupsPage() {
       cancelled = true
       window.clearTimeout(timeoutId)
     }
-  }, [contextReady, course, educLevelId, formEducId, numTerm, planId, query, registryOffset, registryRevision, selectedFaculty?.id, statusFilter, subPlanId, timetableId, typeFilter, yearEnter])
+  }, [contextReady, course, educLevelId, formEducId, numTerm, planId, query, registryOffset, registryRevision, selectedFaculty?.id, subPlanId, timetableId, yearEnter])
 
   useEffect(() => {
     setRegistryOffset(0)
-  }, [course, educLevelId, formEducId, numTerm, planId, query, statusFilter, subPlanId, timetableId, typeFilter, yearEnter])
+  }, [course, educLevelId, formEducId, numTerm, planId, query, subPlanId, timetableId, yearEnter])
 
   return (
     <AppShell mainClassName="px-6 py-6">
       <div className="mb-3">
         <div>
-          <h1 className="text-2xl font-bold text-[#0b2b50]">Составы слушателей</h1>
           <p className="mt-0.5 text-sm text-[#667a96]">
             Учебный год: <span className="font-semibold text-[#0b2b50]">{academicYearLabel}</span>
             {' · '}
@@ -457,13 +453,6 @@ export default function GroupsPage() {
           </label>
         </div>
       </section>
-
-      <AudienceRegistryFilters
-        type={typeFilter}
-        status={statusFilter}
-        onTypeChange={setTypeFilter}
-        onStatusChange={setStatusFilter}
-      />
 
       <ErrorCloud
         isVisible={Boolean(registryError)}
