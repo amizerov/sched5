@@ -409,7 +409,7 @@ export default function GroupsPage() {
       </div>
 
       <section className="mb-3 rounded-lg border border-[var(--app-border)] bg-white/92 p-3 shadow-sm">
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-[7rem_9rem_9rem_minmax(16rem,1fr)_minmax(16rem,1fr)]">
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-[5rem_9rem_9rem_minmax(16rem,1fr)_minmax(16rem,1fr)]">
           <label className="text-xs font-bold uppercase tracking-wide text-[#667a96]">
             Курс
             <select className={`${selectClassName} mt-1`} value={course} onChange={(event) => setCourse(Number(event.target.value))}>
