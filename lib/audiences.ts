@@ -503,7 +503,9 @@ async function getAudienceSummaryRows(executor: DbExecutor, filtersSql: string, 
       a.faculty_id,
       a.course_no,
       a.education_form_id,
+      education_form.[name] AS education_form_name,
       a.education_level_id,
+      education_level.[name] AS education_level_name,
       (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.group_id) END FROM ${MSU_SCHED}.AudienceGroup AS link WHERE link.audience_id = a.id) AS base_group_id,
       a.expected_count,
       a.scope_type,
@@ -531,6 +533,10 @@ async function getAudienceSummaryRows(executor: DbExecutor, filtersSql: string, 
       a.created_at,
       a.updated_at
     FROM ${MSU_SCHED}.Audience a
+    LEFT JOIN ${MSU_SCHED}.Educ_Form AS education_form
+      ON education_form.id = a.education_form_id
+    LEFT JOIN ${MSU_SCHED}.Educ_Level AS education_level
+      ON education_level.id = a.education_level_id
     ${filtersSql}
     ORDER BY a.[Name]
   `)
@@ -884,7 +890,9 @@ async function getAudienceByIdFromExecutor(executor: DbExecutor, audienceId: num
         a.faculty_id,
         a.course_no,
         a.education_form_id,
+        education_form.[name] AS education_form_name,
         a.education_level_id,
+        education_level.[name] AS education_level_name,
         (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.group_id) END FROM ${MSU_SCHED}.AudienceGroup AS link WHERE link.audience_id = a.id) AS base_group_id,
         a.expected_count,
         a.scope_type,
@@ -919,6 +927,10 @@ async function getAudienceByIdFromExecutor(executor: DbExecutor, audienceId: num
         a.created_at,
         a.updated_at
       FROM ${MSU_SCHED}.Audience a
+      LEFT JOIN ${MSU_SCHED}.Educ_Form AS education_form
+        ON education_form.id = a.education_form_id
+      LEFT JOIN ${MSU_SCHED}.Educ_Level AS education_level
+        ON education_level.id = a.education_level_id
       WHERE a.id = @audience_id
     `)
 
@@ -1513,7 +1525,9 @@ export async function listAudienceRegistry(args: {
         a.faculty_id,
         a.course_no,
         a.education_form_id,
+        education_form.[name] AS education_form_name,
         a.education_level_id,
+        education_level.[name] AS education_level_name,
         (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.group_id) END FROM ${MSU_SCHED}.AudienceGroup AS link WHERE link.audience_id = a.id) AS base_group_id,
         a.expected_count,
         a.scope_type,
@@ -1554,6 +1568,10 @@ export async function listAudienceRegistry(args: {
         COALESCE(sc.usage_count, 0) AS usage_count,
         COUNT(*) OVER() AS total_count
       FROM ${MSU_SCHED}.Audience a
+      LEFT JOIN ${MSU_SCHED}.Educ_Form AS education_form
+        ON education_form.id = a.education_form_id
+      LEFT JOIN ${MSU_SCHED}.Educ_Level AS education_level
+        ON education_level.id = a.education_level_id
       LEFT JOIN member_counts mc ON mc.audience_id = a.id
       LEFT JOIN group_counts gc ON gc.audience_id = a.id
       LEFT JOIN plan_counts pc ON pc.audience_id = a.id

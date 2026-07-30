@@ -143,6 +143,8 @@ export default function GroupsPage() {
     [timetableId, timetables]
   )
   const selectedSubPlan = useMemo(() => subPlans.find((subPlan) => subPlan.subPlanId === subPlanId) ?? null, [subPlanId, subPlans])
+  const academicYearLabel = `${academicYearStart}-${academicYearStart + 1}`
+  const semesterLabel = semester === 2 ? 'Весенний' : 'Осенний'
   const plannedStudentCount = plansLoading
     ? null
     : selectedSubPlan?.activeStudents
@@ -383,7 +385,17 @@ export default function GroupsPage() {
       <div className="mb-3 flex items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-[#0b2b50]">Составы слушателей</h1>
-          <p className="mt-0.5 text-sm text-[#667a96]">Реестр учебных групп, подгрупп, потоков и индивидуальных составов</p>
+          <p className="mt-0.5 text-sm text-[#667a96]">
+            Учебный год: <span className="font-semibold text-[#0b2b50]">{academicYearLabel}</span>
+            {' · '}
+            Семестр: <span className="font-semibold text-[#0b2b50]">{semesterLabel}</span>
+            {' · '}
+            Год поступления: <span className="font-semibold text-[#0b2b50]">{yearEnter}</span>
+            {' · '}
+            Семестр обучения: <span className="font-semibold text-[#0b2b50]">{numTerm}</span>
+            {' · '}
+            Количество студентов: <span className="font-semibold text-[#0b2b50]">{plannedStudentCount ?? '—'}</span>
+          </p>
         </div>
         <button
           type="button"
@@ -397,24 +409,11 @@ export default function GroupsPage() {
       </div>
 
       <section className="mb-3 rounded-lg border border-[var(--app-border)] bg-white/92 p-3 shadow-sm">
-        <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-[7rem_calc(3rem+5px)_7rem_9rem_9rem_minmax(20rem,1fr)]">
-          <label className="text-xs font-bold uppercase tracking-wide text-[#667a96]">
-            Учебный год
-            <select className={`${selectClassName} mt-1`} value={academicYearStart} disabled={Boolean(selectedTimetable)} onChange={(event) => setAcademicYearStart(Number(event.target.value))}>
-              {Array.from({ length: 7 }, (_, index) => initialAcademicYear + 1 - index).map((year) => <option key={year} value={year}>{year}-{year + 1}</option>)}
-            </select>
-          </label>
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-[7rem_9rem_9rem_minmax(16rem,1fr)_minmax(16rem,1fr)]">
           <label className="text-xs font-bold uppercase tracking-wide text-[#667a96]">
             Курс
             <select className={`${selectClassName} mt-1`} value={course} onChange={(event) => setCourse(Number(event.target.value))}>
               {[1, 2, 3, 4, 5, 6].map((value) => <option key={value} value={value}>{value}</option>)}
-            </select>
-          </label>
-          <label className="text-xs font-bold uppercase tracking-wide text-[#667a96]">
-            Семестр
-            <select className={`${selectClassName} mt-1`} value={semester} disabled={Boolean(selectedTimetable)} onChange={(event) => setSemester(Number(event.target.value) === 2 ? 2 : 1)}>
-              <option value={1}>Осенний</option>
-              <option value={2}>Весенний</option>
             </select>
           </label>
           <label className="text-xs font-bold uppercase tracking-wide text-[#667a96]">
@@ -447,18 +446,6 @@ export default function GroupsPage() {
               ))}
             </select>
           </label>
-          <div className="rounded-md bg-[#f8fafc] px-3 py-2 text-xs text-[#64748b]">
-            <div className="flex items-center justify-between gap-4 whitespace-nowrap">
-              <span>
-                Год поступления: <strong className="text-[#0b2b50]">{yearEnter}</strong>
-                {' · '}Семестр: <strong className="text-[#0b2b50]">{numTerm}</strong>
-              </span>
-              <span>Студентов на курсе: <strong className="text-[#0b2b50]">{plannedStudentCount ?? '—'}</strong></span>
-            </div>
-          </div>
-        </div>
-
-        <div className="mt-3 grid gap-3 lg:grid-cols-2">
           <label className="text-xs font-bold uppercase tracking-wide text-[#667a96]">
             Учебный план
             <select className={`${selectClassName} mt-1`} value={planId ?? ''} disabled={plansLoading} onChange={(event) => { setPlanId(positiveNumber(event.target.value)); setSubPlanId(null) }}>
