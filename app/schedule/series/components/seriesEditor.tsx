@@ -4,7 +4,7 @@ import { useState, useTransition, useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import AppShell from '@/components/AppShell'
-import { validateScheduleData, saveSeriesToDatabase, SeriesData, getSubjectHours, getTermDates, getTeacherRegularBusySlots, type SeriesTemplateSlot, type SubjectHoursData, type TeacherRegularBusySlot, type TermDatesResult } from '../new/actions'
+import { validateScheduleData, saveSeriesToDatabase, SeriesData, getSubjectHours, getTermDates, getRoomRegularBusySlots, getStudentRegularBusySlots, getTeacherRegularBusySlots, type RoomRegularBusySlot, type SeriesTemplateSlot, type StudentRegularBusySlot, type SubjectHoursData, type TeacherRegularBusySlot, type TermDatesResult } from '../new/actions'
 import { getSubPlanSummaryById } from '../actions'
 import type { SubPlanRow } from '@/app/educplans/actions'
 import { checkLessonPlacementAction, deleteSeries, loadSeriesForEdit, saveSeriesEdits } from '../[id]/actions'
@@ -1132,6 +1132,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
   // Шаблонная неделя расписания
   const [weekTemplate, setWeekTemplate] = useState<ScheduleSlot[][]>(() => createEmptyWeekTemplate())
   const [teacherBusySlots, setTeacherBusySlots] = useState<TeacherRegularBusySlot[]>([])
+  const [roomBusySlots, setRoomBusySlots] = useState<RoomRegularBusySlot[]>([])
+  const [studentBusySlots, setStudentBusySlots] = useState<StudentRegularBusySlot[]>([])
 
   useEffect(() => {
     const timetableId = Number(seriesCtx.timetableId)
@@ -1158,6 +1160,61 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
       cancelled = true
     }
   }, [editSeriesId, formData.prepodIds, isEditMode, seriesCtx.timetableId])
+
+  useEffect(() => {
+    const timetableId = Number(seriesCtx.timetableId)
+    const roomId = Number(formData.auditoriyaRoomId)
+
+    if (
+      !Number.isSafeInteger(timetableId)
+      || timetableId <= 0
+      || !Number.isSafeInteger(roomId)
+      || roomId <= 0
+    ) {
+      setRoomBusySlots([])
+      return
+    }
+
+    let cancelled = false
+    void getRoomRegularBusySlots({
+      timetableId,
+      roomId,
+      excludeSeriesId: isEditMode ? Number(editSeriesId) : null
+    }).then((result) => {
+      if (cancelled) return
+      setRoomBusySlots(result.success ? result.slots : [])
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [editSeriesId, formData.auditoriyaRoomId, isEditMode, seriesCtx.timetableId])
+
+  useEffect(() => {
+    const timetableId = Number(seriesCtx.timetableId)
+    const audienceIds = formData.audiences
+      .map((audience) => Number(audience.id))
+      .filter((value) => Number.isSafeInteger(value) && value > 0)
+
+    if (!Number.isSafeInteger(timetableId) || timetableId <= 0 || audienceIds.length === 0) {
+      setStudentBusySlots([])
+      return
+    }
+
+    let cancelled = false
+    void getStudentRegularBusySlots({
+      timetableId,
+      audienceIds,
+      excludeSeriesId: isEditMode ? Number(editSeriesId) : null
+    }).then((result) => {
+      if (cancelled) return
+      setStudentBusySlots(result.success ? result.slots : [])
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [editSeriesId, formData.audiences, isEditMode, seriesCtx.timetableId])
 
   // Серии занятий для формирования в таблицу Timetable
   const [seriesLessons, setSeriesLessons] = useState<SeriesLesson[]>([])
@@ -2690,6 +2747,8 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
               weekTemplate={weekTemplate}
               timeSlots={getCurrentTimeSlots()}
               teacherBusySlots={teacherBusySlots}
+              roomBusySlots={roomBusySlots}
+              studentBusySlots={studentBusySlots}
               onToggleSlot={toggleSlot}
               onOpenAuditoriumModal={openAuditoriumModal}
             />

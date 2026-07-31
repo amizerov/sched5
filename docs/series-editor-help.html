@@ -87,10 +87,10 @@
       <tr><td>Шапка контекста</td><td>Показывает год, семестр, курс, уровень, форму, план, предмет, тип и норматив.</td><td>Связи Series с Timetable, EducPlan и плановой нагрузкой.</td></tr>
       <tr><td>Верхняя строка параметров</td><td>Три поля в одной строке задают преподавателей, составы слушателей и общую аудиторию шаблона. Компактная кнопка <strong>«...»</strong> справа от каждого поля открывает соответствующий справочник.</td><td>Общие параметры серии и значения, проецируемые в слоты и фактические занятия.</td></tr>
       <tr><td>Преподаватели</td><td>Можно выбрать несколько. Первый является главным, остальные дополнительными. После выбора сетка подсвечивает красным клетки, в которых хотя бы один выбранный преподаватель уже занят регулярной серией текущего рабочего расписания. Надпись «препод занят» является предупреждением и не блокирует открытие клетки.</td><td><code>Series.prepod_id</code> и все преподаватели в <code>x_Prepod_Series</code>. Подсветка читается из активных <code>SeriesSlot</code>; при редактировании собственные слоты текущей серии исключаются.</td></tr>
-      <tr><td>Группы слушателей</td><td>Выбирается один или несколько канонических составов <code>Audience</code>. Для обычной плановой нагрузки состав должен соответствовать подплану, дисциплине, уровню образования и форме обучения серии. Для нагрузки основного подплана (<code>Sub_Plan_Num = 0</code>, бейдж «осн. пп») состав проверяется на принадлежность к тому же учебному плану, уровню и форме: дисциплина основного подплана считается общей для студентов всех подпланов плана, поэтому прямая связь состава с самим основным подпланом не требуется. При редактировании сохранённые связи серии восстанавливаются из базы: несовместимый уже выбранный состав показывается в справочнике с ошибкой, но подтвердить такой выбор нельзя.</td><td><code>x_Series_PlanLoad.audience_id</code>, затем проекция в <code>x_Series_Audience</code>. Сервер повторно валидирует уровень и форму перед записью связей.</td></tr>
-      <tr><td>Общая аудитория</td><td>Выбор в верхней строке сохраняется даже без отмеченной ячейки и становится аудиторией серии по умолчанию. Он заменяет аудиторию во всех уже отмеченных ячейках шаблона и применяется к новым ячейкам. Если у ячеек разные аудитории, поле показывает «Разные аудитории»; индивидуальное значение меняется в окне конкретной ячейки.</td><td><code>Series.room_id</code>/<code>room_name</code> хранят аудиторию по умолчанию без слота; <code>SeriesSlot.room_id</code> хранит аудиторию конкретного размещения; созданные <code>Schedule</code> получают фактическую аудиторию.</td></tr>
+      <tr><td>Группы слушателей</td><td>Выбирается один или несколько канонических составов <code>Audience</code>. После выбора редактор получает всех студентов выбранных и вложенных составов, находит другие регулярные серии этих студентов в текущем расписании и помечает их клетки надписью «студенты заняты: N». При наведении подсказка показывает конкретных студентов, конфликтующие серии и составы. Для обычной плановой нагрузки состав должен соответствовать подплану, дисциплине, уровню образования и форме обучения серии. Для нагрузки основного подплана (<code>Sub_Plan_Num = 0</code>, бейдж «осн. пп») состав проверяется на принадлежность к тому же учебному плану, уровню и форме: дисциплина основного подплана считается общей для студентов всех подпланов плана, поэтому прямая связь состава с самим основным подпланом не требуется. При редактировании сохранённые связи серии восстанавливаются из базы: несовместимый уже выбранный состав показывается в справочнике с ошибкой, но подтвердить такой выбор нельзя.</td><td><code>x_Series_PlanLoad.audience_id</code>, затем проекция в <code>x_Series_Audience</code>. Регулярная занятость читается через <code>AudienceMember</code>, <code>AudiencePart</code>, <code>x_Series_Audience</code> и активные <code>SeriesSlot</code>; текущая редактируемая серия исключается. Сервер повторно валидирует уровень и форму перед записью связей.</td></tr>
+      <tr><td>Общая аудитория</td><td>Выбор в верхней строке сохраняется даже без отмеченной ячейки и становится аудиторией серии по умолчанию. Он заменяет аудиторию во всех уже отмеченных ячейках шаблона и применяется к новым ячейкам. После выбора сетка подсвечивает красным активные регулярные клетки, в которых эта аудитория уже занята, и показывает надпись «аудитория занята». Если у ячеек разные аудитории, поле показывает «Разные аудитории»; индивидуальное значение меняется в окне конкретной ячейки.</td><td><code>Series.room_id</code>/<code>room_name</code> хранят аудиторию по умолчанию без слота; <code>SeriesSlot.room_id</code> хранит аудиторию конкретного размещения; созданные <code>Schedule</code> получают фактическую аудиторию. При редактировании собственные слоты текущей серии исключаются из подсветки.</td></tr>
       <tr><td>Схема звонков</td><td>Задаёт время начала и окончания каждой пары.</td><td><code>Series.bellSchema_id</code>, <code>SeriesSlot.paraNum_id</code>, время слота.</td></tr>
-      <tr><td>Ячейка сетки</td><td>Выбирает день и номер пары. Красная клетка с надписью «препод занят» означает регулярную занятость выбранного преподавателя; подсказка при наведении показывает конфликтующую серию. Выбранное размещение отмечается тонкой нейтральной рамкой; нажатие на его содержимое открывает параметры, а небольшой серый крестик удаляет слот. В окне размещения задаются аудитория, начальная/конечная неделя, пропуск недель и комментарий. Если ни одна ячейка не выбрана и у серии нет занятий, как новая, так и существующая серия сохраняется как подготовленная, но не размещённая.</td><td>Для выбранной ячейки — одна строка <code>SeriesSlot</code> и несколько сгенерированных <code>Schedule</code>. Подсветка занятости не создаёт записей и не учитывает фактические <code>Schedule</code>. Без выбранных ячеек и занятий сохраняются только <code>Series</code>, её аудитория по умолчанию и связи серии.</td></tr>
+      <tr><td>Ячейка сетки</td><td>Выбирает день и номер пары. Красная клетка с надписью «препод занят», «аудитория занята» или «студенты заняты: N» означает регулярную занятость выбранного ресурса; при нескольких причинах показываются все сообщения. Подсказка при наведении показывает конфликтующую серию, а для студентов — также имена и конфликтующий состав. Выбранное размещение отмечается тонкой нейтральной рамкой; нажатие на его содержимое открывает параметры, а небольшой серый крестик удаляет слот. В окне размещения задаются аудитория, начальная/конечная неделя, пропуск недель и комментарий. Если ни одна ячейка не выбрана и у серии нет занятий, как новая, так и существующая серия сохраняется как подготовленная, но не размещённая.</td><td>Для выбранной ячейки — одна строка <code>SeriesSlot</code> и несколько сгенерированных <code>Schedule</code>. Подсветка занятости не создаёт записей и не учитывает фактические <code>Schedule</code>. Без выбранных ячеек и занятий сохраняются только <code>Series</code>, её аудитория по умолчанию и связи серии.</td></tr>
       <tr><td>Размещено / По плану</td><td>Сравнивает сумму академических часов выбранных слотов с нормативом нагрузки.</td><td>Это вычисляемые значения UI, отдельными полями не сохраняются.</td></tr>
     </table>
   </section>
@@ -166,6 +166,59 @@ ORDER BY
     ss.day_of_week,
     ss.slot_index;</pre>
     <p>Приложение выполняет пакетный вариант этого запроса из <code>sql/fetch_teacher_regular_busy_slots.sql</code>: выбранные ID преподавателей передаются одним XML-параметром. Для подсветки учитываются только активные регулярные <code>SeriesSlot</code> выбранного <code>Timetable</code>.</p>
+
+    <h3>Регулярные клетки, занятые аудиторией</h3><pre>DECLARE @timetable_id int = 2204;
+DECLARE @room_id int = 359;
+DECLARE @exclude_series_id int = NULL;
+
+SELECT DISTINCT
+    ss.day_of_week,
+    ss.slot_index,
+    ss.para_num,
+    ss.start_time,
+    ss.end_time,
+    s.id AS series_id,
+    s.Name AS series_name,
+    r.id AS room_id,
+    r.Name AS room_name,
+    r.Number AS room_number
+FROM dbo.Series AS s
+INNER JOIN dbo.SeriesSlot AS ss
+    ON ss.series_id = s.id
+LEFT JOIN dbo.Room AS r
+    ON r.id = ss.room_id
+WHERE s.timetable_id = @timetable_id
+  AND ss.room_id = @room_id
+  AND ss.is_active = 1
+  AND (
+        @exclude_series_id IS NULL
+        OR s.id &lt;&gt; @exclude_series_id
+      )
+ORDER BY
+    ss.day_of_week,
+    ss.slot_index;</pre>
+    <p>Редактор выполняет этот запрос из <code>sql/fetch_room_regular_busy_slots.sql</code> сразу после выбора общей аудитории. Проверка ограничена текущим рабочим расписанием и не читает фактические <code>Schedule</code>.</p>
+
+    <h3>Регулярные клетки, занятые студентами состава</h3><pre>DECLARE @timetable_id int = 2204;
+DECLARE @audience_ids_xml nvarchar(max) =
+    N'&lt;ids&gt;&lt;audience id="123" /&gt;&lt;/ids&gt;';
+DECLARE @exclude_series_id int = NULL;
+
+/*
+  Полный исполняемый запрос:
+  sql/fetch_student_regular_busy_slots.sql
+
+  1. XML разбирается в список выбранных Audience.
+  2. Рекурсивно раскрываются дочерние AudiencePart.
+  3. Через AudienceMember с учётом valid_from/valid_to
+     формируется #SelectedStudents.
+  4. Для серий текущего Timetable раскрываются их составы.
+  5. Пересечение студентов связывается с активными SeriesSlot.
+  6. Первый result set возвращает занятые клетки и счётчики.
+  7. Второй result set возвращает student_id, student_name,
+     series_id, series_name и conflicting_audience_name.
+*/</pre>
+    <p>Запрос принимает несколько составов одним XML-параметром и объединяет их студентов без дублей. Для тяжёлых промежуточных наборов используются временные таблицы <code>#SelectedStudents</code> и <code>#StudentConflicts</code>. Ручные изменения и отмены отдельных <code>Schedule</code> в этой регулярной подсветке не участвуют.</p>
 
     <h3>Даты семестра из учебного графика</h3><pre>DECLARE @PlanID int = 866;
 DECLARE @Year_Study int = 2025;
@@ -377,7 +430,7 @@ ORDER BY event_row.occurred_at DESC, event_row.id DESC;</pre>
     <div class="schema"><div class="node"><strong>Timetable / Series / Schedule</strong>предметные изменения</div><div class="arrow">→ append-only</div><div class="node"><strong>ScheduleAuditEvent</strong>автор, время, операция, причина, before_json, after_json</div></div>
   </section>
 
-  <section id="files" class="card"><h2>11. Маршруты и исходные файлы</h2><table><tr><th>Назначение</th><th>Маршрут или файл</th></tr><tr><td>Создание серии</td><td><code>/schedule/series/new</code></td></tr><tr><td>Редактирование серии</td><td><code>/schedule/series/[id]</code></td></tr><tr><td>Исходный экран плановых нагрузок</td><td><code>/schedule/timetable/[id]/flows</code></td></tr><tr><td>Клиентская логика, сетка и формулы</td><td><code>app/schedule/series/components/seriesEditor.tsx</code></td></tr><tr><td>Создание Series, SeriesSlot и Schedule</td><td><code>app/schedule/series/new/actions.ts</code></td></tr><tr><td>Регулярная занятость преподавателей</td><td><code>sql/fetch_teacher_regular_busy_slots.sql</code></td></tr><tr><td>Безопасное редактирование серии</td><td><code>app/schedule/series/[id]/actions.ts</code></td></tr><tr><td>Расчёт дат семестра</td><td><code>sql/get_term_dates_from_graph.sql</code></td></tr><tr><td>Процедура создания шаблона</td><td><code>sql/create_SaveSeriesTemplate.sql</code></td></tr><tr><td>Связь с нагрузкой</td><td><code>sql/upsert_series_plan_load_link.sql</code></td></tr><tr><td>Модель слотов серии</td><td><code>sql/create_series_template_tables.sql</code></td></tr><tr><td>Аудитория серии без слота</td><td><code>sql/update_series_default_room.sql</code></td></tr><tr><td>Флаги ручных изменений</td><td><code>sql/update_schedule_manual_overrides.sql</code></td></tr><tr><td>Идентичность, дополнительные и отменённые появления</td><td><code>sql/update_schedule_occurrence_identity.sql</code></td></tr><tr><td>Роли и области доступа</td><td><code>sql/update_authorization_roles.sql</code>, <code>sql/check_authorization.sql</code></td></tr></table>
+  <section id="files" class="card"><h2>11. Маршруты и исходные файлы</h2><table><tr><th>Назначение</th><th>Маршрут или файл</th></tr><tr><td>Создание серии</td><td><code>/schedule/series/new</code></td></tr><tr><td>Редактирование серии</td><td><code>/schedule/series/[id]</code></td></tr><tr><td>Исходный экран плановых нагрузок</td><td><code>/schedule/timetable/[id]/flows</code></td></tr><tr><td>Клиентская логика, сетка и формулы</td><td><code>app/schedule/series/components/seriesEditor.tsx</code></td></tr><tr><td>Создание Series, SeriesSlot и Schedule</td><td><code>app/schedule/series/new/actions.ts</code></td></tr><tr><td>Регулярная занятость преподавателей</td><td><code>sql/fetch_teacher_regular_busy_slots.sql</code></td></tr><tr><td>Регулярная занятость аудиторий</td><td><code>sql/fetch_room_regular_busy_slots.sql</code></td></tr><tr><td>Регулярная занятость студентов</td><td><code>sql/fetch_student_regular_busy_slots.sql</code></td></tr><tr><td>Безопасное редактирование серии</td><td><code>app/schedule/series/[id]/actions.ts</code></td></tr><tr><td>Расчёт дат семестра</td><td><code>sql/get_term_dates_from_graph.sql</code></td></tr><tr><td>Процедура создания шаблона</td><td><code>sql/create_SaveSeriesTemplate.sql</code></td></tr><tr><td>Связь с нагрузкой</td><td><code>sql/upsert_series_plan_load_link.sql</code></td></tr><tr><td>Модель слотов серии</td><td><code>sql/create_series_template_tables.sql</code></td></tr><tr><td>Аудитория серии без слота</td><td><code>sql/update_series_default_room.sql</code></td></tr><tr><td>Флаги ручных изменений</td><td><code>sql/update_schedule_manual_overrides.sql</code></td></tr><tr><td>Идентичность, дополнительные и отменённые появления</td><td><code>sql/update_schedule_occurrence_identity.sql</code></td></tr><tr><td>Роли и области доступа</td><td><code>sql/update_authorization_roles.sql</code>, <code>sql/check_authorization.sql</code></td></tr></table>
     <p class="small">Документ описывает фактическую реализацию экрана на момент сборки. Миграция версий строк: <code>sql/update_schedule_rowversion.sql</code>. При изменении формул, таблиц или порядка транзакции справку следует обновлять вместе с кодом.</p>
   </section>
 </main></div></body></html>

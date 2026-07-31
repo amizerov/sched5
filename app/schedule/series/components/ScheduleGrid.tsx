@@ -22,6 +22,8 @@ interface ScheduleGridProps {
   weekTemplate: ScheduleSlot[][]
   timeSlots: TimeSlot[]
   teacherBusySlots?: TeacherBusySlot[]
+  roomBusySlots?: RoomBusySlot[]
+  studentBusySlots?: StudentBusySlot[]
   onToggleSlot: (day: number, slot: number, auditoriya?: string, roomId?: number | null) => void
   onOpenAuditoriumModal: (day: number, slot: number) => void
 }
@@ -32,6 +34,35 @@ export interface TeacherBusySlot {
   slot: number
   seriesId: number
   seriesName: string
+}
+
+export interface RoomBusySlot {
+  roomId: number
+  roomName: string
+  roomNumber: string
+  day: number
+  slot: number
+  seriesId: number
+  seriesName: string
+}
+
+export interface StudentBusyConflict {
+  studentId: number
+  studentName: string
+  seriesId: number
+  seriesName: string
+  audienceId: number
+  audienceName: string
+}
+
+export interface StudentBusySlot {
+  day: number
+  slot: number
+  busyStudentCount: number
+  selectedStudentCount: number
+  conflictingSeriesCount: number
+  conflictingAudienceCount: number
+  conflicts: StudentBusyConflict[]
 }
 
 const DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб']
@@ -51,10 +82,27 @@ function formatSlotSummary(slot: ScheduleSlot): string {
   return `${room} · ${weeks} · ${formatWeekPattern(slot.skipWeeks)}`
 }
 
+function formatStudentBusyTitle(slot: StudentBusySlot): string {
+  const details = slot.conflicts.slice(0, 12).map((conflict) => {
+    const student = conflict.studentName || `Студент #${conflict.studentId}`
+    const series = conflict.seriesName || `Серия #${conflict.seriesId}`
+    const audience = conflict.audienceName ? `, ${conflict.audienceName}` : ''
+    return `${student} — ${series}${audience}`
+  })
+  const remaining = Math.max(0, slot.conflicts.length - details.length)
+  return [
+    `Студенты заняты: ${slot.busyStudentCount} из ${slot.selectedStudentCount}`,
+    ...details,
+    ...(remaining > 0 ? [`Ещё конфликтов: ${remaining}`] : [])
+  ].join('\n')
+}
+
 export default function ScheduleGrid({
   weekTemplate,
   timeSlots,
   teacherBusySlots = [],
+  roomBusySlots = [],
+  studentBusySlots = [],
   onToggleSlot,
   onOpenAuditoriumModal
 }: ScheduleGridProps) {
@@ -64,6 +112,19 @@ export default function ScheduleGrid({
     const current = teacherBusyByCell.get(key) ?? []
     current.push(busySlot)
     teacherBusyByCell.set(key, current)
+  }
+
+  const roomBusyByCell = new Map<string, RoomBusySlot[]>()
+  for (const busySlot of roomBusySlots) {
+    const key = `${busySlot.day}:${busySlot.slot}`
+    const current = roomBusyByCell.get(key) ?? []
+    current.push(busySlot)
+    roomBusyByCell.set(key, current)
+  }
+
+  const studentBusyByCell = new Map<string, StudentBusySlot>()
+  for (const busySlot of studentBusySlots) {
+    studentBusyByCell.set(`${busySlot.day}:${busySlot.slot}`, busySlot)
   }
 
   return (
@@ -93,15 +154,23 @@ export default function ScheduleGrid({
             {DAYS.map((day, dayIndex) => {
               const slotData = weekTemplate[dayIndex][slotIndex]
               const teacherBusy = teacherBusyByCell.get(`${dayIndex}:${slotIndex}`) ?? []
-              const busyTitle = teacherBusy.length > 0
+              const roomBusy = roomBusyByCell.get(`${dayIndex}:${slotIndex}`) ?? []
+              const studentBusy = studentBusyByCell.get(`${dayIndex}:${slotIndex}`) ?? null
+              const teacherBusyTitle = teacherBusy.length > 0
                 ? `Преподаватель занят: ${Array.from(new Set(teacherBusy.map((item) => item.seriesName || `Серия #${item.seriesId}`))).join(', ')}`
-                : undefined
+                : null
+              const roomBusyTitle = roomBusy.length > 0
+                ? `Аудитория занята: ${Array.from(new Set(roomBusy.map((item) => item.seriesName || `Серия #${item.seriesId}`))).join(', ')}`
+                : null
+              const studentBusyTitle = studentBusy ? formatStudentBusyTitle(studentBusy) : null
+              const busyTitle = [teacherBusyTitle, roomBusyTitle, studentBusyTitle].filter(Boolean).join('\n') || undefined
+              const isBusy = teacherBusy.length > 0 || roomBusy.length > 0 || studentBusy !== null
               return (
                 <div
                   key={`${dayIndex}-${slotIndex}`}
                   title={busyTitle}
                   className={`h-[47px] rounded-md border p-1 transition-colors ${
-                    teacherBusy.length > 0
+                    isBusy
                       ? 'border-[#f3a6a6] bg-[#fff1f1] shadow-[0_1px_2px_rgba(180,35,24,0.08)] hover:border-[#e98b8b] hover:bg-[#ffe8e8]'
                       : slotData.isSelected
                         ? 'border-[#94a3b8] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
@@ -113,13 +182,16 @@ export default function ScheduleGrid({
                       type="button"
                       onClick={() => onOpenAuditoriumModal(dayIndex, slotIndex)}
                       className={`flex h-full w-full cursor-pointer items-center justify-center ${
-                        teacherBusy.length > 0
-                          ? 'text-[11px] font-semibold text-[#b42318]'
+                        isBusy
+                          ? 'flex-col text-[10px] font-semibold leading-3 text-[#b42318]'
                           : 'text-[#94a3b8] hover:text-[#64748b]'
                       }`}
                       aria-label={busyTitle ?? `Добавить размещение: ${day}, ${slot} пара`}
                     >
-                      {teacherBusy.length > 0 ? 'препод занят' : '+'}
+                      {teacherBusy.length > 0 ? <span>препод занят</span> : null}
+                      {roomBusy.length > 0 ? <span>аудитория занята</span> : null}
+                      {studentBusy ? <span>студенты заняты: {studentBusy.busyStudentCount}</span> : null}
+                      {!isBusy ? '+' : null}
                     </button>
                   ) : (
                     <div className="relative h-full">
@@ -144,7 +216,7 @@ export default function ScheduleGrid({
                           onOpenAuditoriumModal(dayIndex, slotIndex)
                         }}
                         className={`flex h-full w-full cursor-pointer items-center justify-center rounded-[3px] bg-transparent px-1 pr-4 hover:bg-[#f8fafc] focus:outline-none focus:ring-1 focus:ring-[#3b82b6] ${
-                          teacherBusy.length > 0 ? 'text-[#b42318]' : 'text-[#020817]'
+                          isBusy ? 'text-[#b42318]' : 'text-[#020817]'
                         }`}
                         title={busyTitle ?? formatSlotSummary(slotData)}
                       >

@@ -19,6 +19,8 @@ import { appendScheduleAuditEvent, getSeriesAuditSnapshot } from '@/lib/schedule
 let getTermDatesSql: string | null = null
 let checkCompTermVariableDisciplineSql: string | null = null
 let fetchTeacherRegularBusySlotsSql: string | null = null
+let fetchRoomRegularBusySlotsSql: string | null = null
+let fetchStudentRegularBusySlotsSql: string | null = null
 
 function getAppQuery(sqlFile: string, fileName: string): string {
   const queryMarker = '-- APP_QUERY_BEGIN'
@@ -71,6 +73,36 @@ async function getTeacherRegularBusySlotsSqlText(): Promise<string> {
   return fetchTeacherRegularBusySlotsSql
 }
 
+async function getRoomRegularBusySlotsSqlText(): Promise<string> {
+  const fileName = 'fetch_room_regular_busy_slots.sql'
+  if (process.env.NODE_ENV !== 'production') {
+    const sqlFile = await readFile(path.join(process.cwd(), 'sql', fileName), 'utf8')
+    return getAppQuery(sqlFile, fileName)
+  }
+
+  if (!fetchRoomRegularBusySlotsSql) {
+    const sqlFile = await readFile(path.join(process.cwd(), 'sql', fileName), 'utf8')
+    fetchRoomRegularBusySlotsSql = getAppQuery(sqlFile, fileName)
+  }
+
+  return fetchRoomRegularBusySlotsSql
+}
+
+async function getStudentRegularBusySlotsSqlText(): Promise<string> {
+  const fileName = 'fetch_student_regular_busy_slots.sql'
+  if (process.env.NODE_ENV !== 'production') {
+    const sqlFile = await readFile(path.join(process.cwd(), 'sql', fileName), 'utf8')
+    return getAppQuery(sqlFile, fileName)
+  }
+
+  if (!fetchStudentRegularBusySlotsSql) {
+    const sqlFile = await readFile(path.join(process.cwd(), 'sql', fileName), 'utf8')
+    fetchStudentRegularBusySlotsSql = getAppQuery(sqlFile, fileName)
+  }
+
+  return fetchStudentRegularBusySlotsSql
+}
+
 export interface TeacherRegularBusySlot {
   prepodId: number
   day: number
@@ -84,6 +116,45 @@ export type TeacherRegularBusySlotsResult =
   | { success: true; slots: TeacherRegularBusySlot[] }
   | { success: false; message: string; slots: [] }
 
+export interface RoomRegularBusySlot {
+  roomId: number
+  roomName: string
+  roomNumber: string
+  day: number
+  slot: number
+  paraNum: number | null
+  seriesId: number
+  seriesName: string
+}
+
+export type RoomRegularBusySlotsResult =
+  | { success: true; slots: RoomRegularBusySlot[] }
+  | { success: false; message: string; slots: [] }
+
+export interface StudentRegularConflict {
+  studentId: number
+  studentName: string
+  seriesId: number
+  seriesName: string
+  audienceId: number
+  audienceName: string
+}
+
+export interface StudentRegularBusySlot {
+  day: number
+  slot: number
+  paraNum: number | null
+  busyStudentCount: number
+  selectedStudentCount: number
+  conflictingSeriesCount: number
+  conflictingAudienceCount: number
+  conflicts: StudentRegularConflict[]
+}
+
+export type StudentRegularBusySlotsResult =
+  | { success: true; slots: StudentRegularBusySlot[] }
+  | { success: false; message: string; slots: [] }
+
 function positiveIds(values: Array<number | string | null | undefined>): number[] {
   return Array.from(new Set(values
     .map((value) => Number(value))
@@ -92,6 +163,10 @@ function positiveIds(values: Array<number | string | null | undefined>): number[
 
 function prepodIdsXml(values: number[]): string {
   return `<ids>${values.map((value) => `<prepod id="${value}" />`).join('')}</ids>`
+}
+
+function audienceIdsXml(values: number[]): string {
+  return `<ids>${values.map((value) => `<audience id="${value}" />`).join('')}</ids>`
 }
 
 export async function getTeacherRegularBusySlots(input: {
@@ -150,6 +225,157 @@ export async function getTeacherRegularBusySlots(input: {
     return {
       success: false,
       message: error instanceof Error ? error.message : 'Не удалось проверить занятость преподавателя',
+      slots: []
+    }
+  }
+}
+
+export async function getRoomRegularBusySlots(input: {
+  timetableId: number
+  roomId: number | null
+  excludeSeriesId?: number | null
+}): Promise<RoomRegularBusySlotsResult> {
+  try {
+    const timetableId = Number(input.timetableId)
+    const roomId = Number(input.roomId)
+    const excludeSeriesId = Number(input.excludeSeriesId)
+    const normalizedExcludeSeriesId = Number.isSafeInteger(excludeSeriesId) && excludeSeriesId > 0
+      ? excludeSeriesId
+      : null
+
+    if (
+      !Number.isSafeInteger(timetableId)
+      || timetableId <= 0
+      || !Number.isSafeInteger(roomId)
+      || roomId <= 0
+    ) {
+      return { success: true, slots: [] }
+    }
+
+    await authorize({
+      permission: 'schedule.edit',
+      resource: { type: 'timetable', id: timetableId }
+    })
+
+    const pool = await getMsuSchedDbPool()
+    const result = await pool.request()
+      .input('timetable_id', sql.Int, timetableId)
+      .input('room_id', sql.Int, roomId)
+      .input('exclude_series_id', sql.Int, normalizedExcludeSeriesId)
+      .query(await getRoomRegularBusySlotsSqlText())
+
+    return {
+      success: true,
+      slots: (result.recordset ?? []).map((row: any) => ({
+        roomId: Number(row.room_id),
+        roomName: String(row.room_name ?? '').trim(),
+        roomNumber: String(row.room_number ?? '').trim(),
+        day: Number(row.day_of_week),
+        slot: Number(row.slot_index),
+        paraNum: row.para_num == null ? null : Number(row.para_num),
+        seriesId: Number(row.series_id),
+        seriesName: String(row.series_name ?? '').trim()
+      })).filter((slot) => (
+        Number.isInteger(slot.roomId)
+        && slot.roomId > 0
+        && Number.isInteger(slot.day)
+        && slot.day >= 0
+        && slot.day <= 5
+        && Number.isInteger(slot.slot)
+        && slot.slot >= 0
+        && slot.slot <= 5
+        && Number.isInteger(slot.seriesId)
+        && slot.seriesId > 0
+      ))
+    }
+  } catch (error) {
+    console.error('Ошибка загрузки занятых клеток аудитории:', error)
+    return {
+      success: false,
+      message: error instanceof Error ? error.message : 'Не удалось проверить занятость аудитории',
+      slots: []
+    }
+  }
+}
+
+export async function getStudentRegularBusySlots(input: {
+  timetableId: number
+  audienceIds: number[]
+  excludeSeriesId?: number | null
+}): Promise<StudentRegularBusySlotsResult> {
+  try {
+    const timetableId = Number(input.timetableId)
+    const audienceIds = positiveIds(input.audienceIds)
+    const excludeSeriesId = Number(input.excludeSeriesId)
+    const normalizedExcludeSeriesId = Number.isSafeInteger(excludeSeriesId) && excludeSeriesId > 0
+      ? excludeSeriesId
+      : null
+
+    if (!Number.isSafeInteger(timetableId) || timetableId <= 0 || audienceIds.length === 0) {
+      return { success: true, slots: [] }
+    }
+
+    await authorize({
+      permission: 'schedule.edit',
+      resource: { type: 'timetable', id: timetableId }
+    })
+
+    const pool = await getMsuSchedDbPool()
+    const result = await pool.request()
+      .input('timetable_id', sql.Int, timetableId)
+      .input('audience_ids_xml', sql.NVarChar(sql.MAX), audienceIdsXml(audienceIds))
+      .input('exclude_series_id', sql.Int, normalizedExcludeSeriesId)
+      .query(await getStudentRegularBusySlotsSqlText())
+
+    const recordsets = result.recordsets as unknown as any[][]
+    const conflictsByCell = new Map<string, StudentRegularConflict[]>()
+
+    for (const row of recordsets[1] ?? []) {
+      const day = Number(row.day_of_week)
+      const slot = Number(row.slot_index)
+      const key = `${day}:${slot}`
+      const conflicts = conflictsByCell.get(key) ?? []
+      conflicts.push({
+        studentId: Number(row.student_id),
+        studentName: String(row.student_name ?? '').trim(),
+        seriesId: Number(row.series_id),
+        seriesName: String(row.series_name ?? '').trim(),
+        audienceId: Number(row.root_audience_id),
+        audienceName: String(row.conflicting_audience_name ?? '').trim()
+      })
+      conflictsByCell.set(key, conflicts)
+    }
+
+    return {
+      success: true,
+      slots: (recordsets[0] ?? []).map((row: any) => {
+        const day = Number(row.day_of_week)
+        const slot = Number(row.slot_index)
+        return {
+          day,
+          slot,
+          paraNum: row.para_num == null ? null : Number(row.para_num),
+          busyStudentCount: Number(row.busy_student_count) || 0,
+          selectedStudentCount: Number(row.selected_student_count) || 0,
+          conflictingSeriesCount: Number(row.conflicting_series_count) || 0,
+          conflictingAudienceCount: Number(row.conflicting_audience_count) || 0,
+          conflicts: conflictsByCell.get(`${day}:${slot}`) ?? []
+        }
+      }).filter((slot) => (
+        Number.isInteger(slot.day)
+        && slot.day >= 0
+        && slot.day <= 5
+        && Number.isInteger(slot.slot)
+        && slot.slot >= 0
+        && slot.slot <= 5
+        && slot.busyStudentCount > 0
+      ))
+    }
+  } catch (error) {
+    console.error('Ошибка загрузки занятых клеток студентов:', error)
+    return {
+      success: false,
+      message: error instanceof Error ? error.message : 'Не удалось проверить занятость студентов',
       slots: []
     }
   }
