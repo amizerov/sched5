@@ -24,6 +24,6 @@ test('редактор серии загружает и показывает р�
   assert.match(editor, /excludeSeriesId: isEditMode/)
   assert.match(editor, /teacherBusySlots=\{teacherBusySlots\}/)
   assert.match(grid, /teacherBusy\.length > 0/)
-  assert.match(grid, /занято/)
+  assert.match(grid, /препод занят/)
   assert.match(actions, /getTeacherRegularBusySlots[\s\S]*?getMsuSchedDbPool\(\)/)
 })

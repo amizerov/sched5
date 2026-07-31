@@ -119,7 +119,7 @@ export default function ScheduleGrid({
                       }`}
                       aria-label={busyTitle ?? `Добавить размещение: ${day}, ${slot} пара`}
                     >
-                      {teacherBusy.length > 0 ? 'занято' : '+'}
+                      {teacherBusy.length > 0 ? 'препод занят' : '+'}
                     </button>
                   ) : (
                     <div className="relative h-full">
