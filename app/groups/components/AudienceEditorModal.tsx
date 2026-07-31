@@ -1,7 +1,9 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import AudienceManager from '@/app/schedule/audiences/components/AudienceManager'
+import HelpIconButton from '@/components/HelpIconButton'
+import HelpDocumentDialog from '@/components/modals/HelpDocumentDialog'
 import { ResizeHandles, useWindowChrome } from '@/components/modals/windowChrome'
 
 const DEFAULT_WIDTH = 1050
@@ -24,6 +26,8 @@ type AudienceManagerProps = Parameters<typeof AudienceManager>[0]
 export default function AudienceEditorModal({ open, mode = 'edit', audienceId, defaultContext, onClose, onSaved, onDeleted }: AudienceEditorModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const openerRef = useRef<HTMLElement | null>(null)
+  const helpOpenRef = useRef(false)
+  const [helpOpen, setHelpOpen] = useState(false)
   const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
     defaultState: { x: 80, y: 40, width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT },
     minWidth: MIN_WIDTH,
@@ -40,6 +44,11 @@ export default function AudienceEditorModal({ open, mode = 'edit', audienceId, d
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault()
+        if (helpOpenRef.current) {
+          helpOpenRef.current = false
+          setHelpOpen(false)
+          return
+        }
         onClose()
         return
       }
@@ -86,7 +95,16 @@ export default function AudienceEditorModal({ open, mode = 'edit', audienceId, d
             <h2 className="text-lg font-bold text-[#0b2b50]">Редактор состава</h2>
             <p className="text-xs text-[#64748b]">{mode === 'create' ? 'Новый состав слушателей' : 'Редактирование сохранённого состава'}</p>
           </div>
-          <button type="button" onClick={onClose} aria-label="Закрыть" className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-xl text-[#64748b] hover:bg-white">×</button>
+          <div className="flex items-center gap-1">
+            <HelpIconButton
+              onClick={() => {
+                helpOpenRef.current = true
+                setHelpOpen(true)
+              }}
+              title="Справка по редактору состава"
+            />
+            <button type="button" onClick={onClose} aria-label="Закрыть" className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-xl text-[#64748b] hover:bg-white">×</button>
+          </div>
         </header>
         <div className="min-h-0 flex-1 overflow-hidden p-4">
           <AudienceManager
@@ -101,6 +119,17 @@ export default function AudienceEditorModal({ open, mode = 'edit', audienceId, d
         </div>
         <ResizeHandles onResizeMouseDown={handleResizeMouseDown} />
       </div>
+      <HelpDocumentDialog
+        open={helpOpen}
+        onClose={() => {
+          helpOpenRef.current = false
+          setHelpOpen(false)
+        }}
+        title="Справка: редактор состава слушателей"
+        summary="Участники, учебные планы, подпланы, уровень, форма и проверки перед сохранением"
+        slug="audience-editor"
+        frameTitle="Справка по редактору состава слушателей"
+      />
     </div>
   )
 }

@@ -10,6 +10,7 @@ const HELP_FILES: Record<string, string> = {
   'series-editor': 'series-editor-help.html',
   'schedule-board': 'schedule-board-help.html',
   'groups': 'groups-help.html',
+  'audience-editor': 'audience-editor-help.html',
   'teacher-picker': 'teacher-picker-help.html'
 }
 
@@ -55,6 +56,14 @@ export async function GET(_request: Request, context: { params: Promise<{ slug: 
       html = html
         .replace('<!-- FETCH_TEACHERS_SQL -->', escapeHtml(teacherQuery))
         .replace('<!-- SIMILAR_SUBJECTS_SQL -->', escapeHtml(similarSubjectsQuery))
+    }
+
+    if (slug === 'audience-editor') {
+      const previewQuery = await readFile(
+        path.join(process.cwd(), 'sql', 'preview_audience_structure.sql'),
+        'utf8'
+      )
+      html = html.replace('<!-- PREVIEW_AUDIENCE_STRUCTURE_SQL -->', escapeHtml(previewQuery))
     }
 
     return new NextResponse(html, {
