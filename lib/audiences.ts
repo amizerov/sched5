@@ -398,10 +398,8 @@ async function previewAudienceStructureFromExecutor(
   const facultyId = normalizeOptionalId(input.facultyId)
   const timetableId = normalizeOptionalId(input.timetableId)
   const educPlanId = normalizeOptionalId(input.educPlanId)
-  const expectedFormId = normalizeOptionalId(input.educationFormId)
-  const expectedLevelId = normalizeOptionalId(input.educationLevelId)
-  if (!facultyId || !timetableId || !educPlanId || !expectedFormId || !expectedLevelId) {
-    throw new Error('Не удалось определить учебный план, уровень или форму обучения текущей серии')
+  if (!facultyId || !timetableId || !educPlanId) {
+    throw new Error('Не удалось определить текущий учебный план серии')
   }
 
   const result = await requestOf(executor)
@@ -416,6 +414,19 @@ async function previewAudienceStructureFromExecutor(
   const recordsets = Array.isArray(result.recordsets) ? result.recordsets : []
   const canonicalRow = recordsets[0]?.[0]
   if (!canonicalRow) throw new Error('Текущий учебный план серии не найден')
+  const canonicalPlanName = String(canonicalRow.plan_name ?? `план ID ${educPlanId}`).trim()
+  const canonicalFormId = normalizeOptionalId(canonicalRow.form_id)
+  const canonicalLevelId = normalizeOptionalId(canonicalRow.level_id)
+  const canonicalFormName = String(canonicalRow.form_name ?? '').trim()
+  const canonicalLevelName = String(canonicalRow.level_name ?? '').trim()
+  if (!canonicalLevelId) {
+    throw new Error(
+      `У текущего учебного плана «${canonicalPlanName}» не определён канонический уровень образования по специальностям основного подплана`
+    )
+  }
+  if (!canonicalFormId) {
+    throw new Error(`У текущего учебного плана «${canonicalPlanName}» не определена форма обучения`)
+  }
 
   const planRows = recordsets[1] ?? []
   const subplanRows = recordsets[2] ?? []
@@ -424,7 +435,7 @@ async function previewAudienceStructureFromExecutor(
   const overlapRows = recordsets[5] ?? []
 
   const mismatches = planRows.filter((row: any) => (
-    Number(row.form_id) !== expectedFormId || Number(row.level_id) !== expectedLevelId
+    Number(row.form_id) !== canonicalFormId || Number(row.level_id) !== canonicalLevelId
   ))
   const incompatibilityReason = mismatches.length
     ? `Планы участников несовместимы с текущим учебным планом: ${mismatches.map((row: any) => {
@@ -432,7 +443,7 @@ async function previewAudienceStructureFromExecutor(
         const level = String(row.level_name ?? 'уровень не определён').trim()
         const form = String(row.form_name ?? 'форма не определена').trim()
         return `«${name}» (${level}, ${form})`
-      }).join('; ')}. Требуется уровень «${input.educationLevelName ?? expectedLevelId}» и форма «${input.educationFormName ?? expectedFormId}».`
+      }).join('; ')}. Требуется уровень «${canonicalLevelName || canonicalLevelId}» и форма «${canonicalFormName || canonicalFormId}».`
     : null
 
   const subplansByPlan = new Map<string, any[]>()
@@ -496,12 +507,12 @@ async function previewAudienceStructureFromExecutor(
 
   return {
     educationContext: {
-      educationFormId: expectedFormId,
-      educationLevelId: expectedLevelId,
+      educationFormId: canonicalFormId,
+      educationLevelId: canonicalLevelId,
       formStatus: 'single',
       levelStatus: 'single',
-      forms: [{ id: expectedFormId, name: input.educationFormName ?? String(canonicalRow.form_name ?? expectedFormId) }],
-      levels: [{ id: expectedLevelId, name: input.educationLevelName ?? String(canonicalRow.level_name ?? expectedLevelId) }],
+      forms: [{ id: canonicalFormId, name: canonicalFormName || String(canonicalFormId) }],
+      levels: [{ id: canonicalLevelId, name: canonicalLevelName || String(canonicalLevelId) }],
       plans: contextPlans,
       warnings: incompatibilityReason ? [incompatibilityReason] : []
     },
@@ -2575,6 +2586,8 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
   const lockEducationToPlan = input.lockEducationToPlan === true
   const lockedEducationFormId = normalizeOptionalId(input.educationFormId)
   const lockedEducationLevelId = normalizeOptionalId(input.educationLevelId)
+  let educationFormIdForWrite = lockedEducationFormId
+  let educationLevelIdForWrite = lockedEducationLevelId
 
   if (type === 'group' && normalizedBaseGroupId == null) {
     throw new Error('Для академической группы нужно выбрать базовую группу')
@@ -2621,6 +2634,11 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
       if (!structure.isCompatible) {
         throw new Error(structure.incompatibilityReason ?? 'Планы участников несовместимы с текущим учебным планом серии')
       }
+      educationFormIdForWrite = normalizeOptionalId(structure.educationContext.educationFormId)
+      educationLevelIdForWrite = normalizeOptionalId(structure.educationContext.educationLevelId)
+      if (!educationFormIdForWrite || !educationLevelIdForWrite) {
+        throw new Error('Не удалось получить канонический уровень или форму обучения текущего учебного плана')
+      }
     }
 
     const comment = String(input.comment ?? input.note ?? '').trim() || null
@@ -2666,8 +2684,8 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
         .input('audience_type', sql.NVarChar(20), type)
         .input('faculty_id', sql.Int, normalizedFacultyId)
         .input('course_no', sql.Int, Number.isFinite(Number(input.courseNo)) ? Number(input.courseNo) : null)
-        .input('education_form_id', sql.Int, lockEducationToPlan ? lockedEducationFormId : null)
-        .input('education_level_id', sql.Int, lockEducationToPlan ? lockedEducationLevelId : null)
+        .input('education_form_id', sql.Int, lockEducationToPlan ? educationFormIdForWrite : null)
+        .input('education_level_id', sql.Int, lockEducationToPlan ? educationLevelIdForWrite : null)
         .input('expected_count', sql.Int, expectedCount)
         .input('scope_type', sql.NVarChar(30), scopeType)
         .input('timetable_id', sql.Int, timetableId)
@@ -2706,8 +2724,8 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
         .input('audience_type', sql.NVarChar(20), type)
         .input('faculty_id', sql.Int, normalizedFacultyId)
         .input('course_no', sql.Int, Number.isFinite(Number(input.courseNo)) ? Number(input.courseNo) : null)
-        .input('education_form_id', sql.Int, lockEducationToPlan ? lockedEducationFormId : null)
-        .input('education_level_id', sql.Int, lockEducationToPlan ? lockedEducationLevelId : null)
+        .input('education_form_id', sql.Int, lockEducationToPlan ? educationFormIdForWrite : null)
+        .input('education_level_id', sql.Int, lockEducationToPlan ? educationLevelIdForWrite : null)
         .input('expected_count', sql.Int, expectedCount)
         .input('scope_type', sql.NVarChar(30), scopeType)
         .input('timetable_id', sql.Int, timetableId)

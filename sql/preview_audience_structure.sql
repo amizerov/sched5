@@ -66,6 +66,158 @@ WHERE NOT EXISTS
     WHERE existing.student_id = member.student_id
 );
 
+CREATE TABLE #StudentPlanKeys
+(
+    nfirm int NOT NULL,
+    plan_id int NOT NULL,
+    PRIMARY KEY (nfirm, plan_id)
+);
+
+INSERT INTO #StudentPlanKeys (nfirm, plan_id)
+SELECT DISTINCT entrant.NFirm, planYear.FK_Plan
+FROM #SelectedStudents AS selected
+INNER JOIN dbo.Entrant AS entrant
+    ON entrant.NFirm = @nfirm
+   AND entrant.PrK_Entrant = selected.student_id
+INNER JOIN dbo.Group_Stud AS studentGroup
+    ON studentGroup.Nfirm = entrant.NFirm
+   AND studentGroup.PrK_Group_Stud = entrant.FK_Group_Stud
+   AND studentGroup.Owner = entrant.Owner_Group
+INNER JOIN dbo.Plan_Year_Enter AS planYear
+    ON planYear.NFirm = studentGroup.Nfirm
+   AND planYear.PrK_Plan_Year = studentGroup.FK_Plan_Year;
+
+INSERT INTO #StudentPlanKeys (nfirm, plan_id)
+SELECT DISTINCT entrantSubplan.Nfirm, subplan.FK_Plan
+FROM #SelectedStudents AS selected
+INNER JOIN dbo.Entrant_Subplan AS entrantSubplan
+    ON entrantSubplan.Nfirm = @nfirm
+   AND entrantSubplan.FK_Entrant = selected.student_id
+INNER JOIN dbo.Sub_Plan AS subplan
+    ON subplan.NFirm = entrantSubplan.Nfirm
+   AND subplan.PrK_Sub_Plan = entrantSubplan.FK_Sub_Plan
+WHERE NOT EXISTS
+(
+    SELECT 1
+    FROM #StudentPlanKeys AS existing
+    WHERE existing.nfirm = entrantSubplan.Nfirm
+      AND existing.plan_id = subplan.FK_Plan
+);
+
+CREATE TABLE #RelevantPlans
+(
+    nfirm int NOT NULL,
+    plan_id int NOT NULL,
+    PRIMARY KEY (nfirm, plan_id)
+);
+
+INSERT INTO #RelevantPlans (nfirm, plan_id)
+VALUES (@nfirm, @educ_plan_id);
+
+INSERT INTO #RelevantPlans (nfirm, plan_id)
+SELECT studentPlan.nfirm, studentPlan.plan_id
+FROM #StudentPlanKeys AS studentPlan
+WHERE NOT EXISTS
+(
+    SELECT 1
+    FROM #RelevantPlans AS existing
+    WHERE existing.nfirm = studentPlan.nfirm
+      AND existing.plan_id = studentPlan.plan_id
+);
+
+CREATE TABLE #PlanLevelCandidates
+(
+    nfirm int NOT NULL,
+    plan_id int NOT NULL,
+    education_level_id int NULL
+);
+
+INSERT INTO #PlanLevelCandidates (nfirm, plan_id, education_level_id)
+SELECT
+    relevant.nfirm,
+    relevant.plan_id,
+    CASE
+        WHEN eplan.FK_Type IN (1, 3)
+         AND spec.FK_Type_Spec = 1 THEN 1
+        WHEN eplan.FK_Type IN (1, 3)
+         AND spec.FK_Type_Spec = 2 THEN 2
+        WHEN eplan.FK_Type = 2
+         AND spec.FK_Type_Spec = 2 THEN 3
+        ELSE NULL
+    END
+FROM #RelevantPlans AS relevant
+INNER JOIN dbo.Educ_Plan AS eplan
+    ON eplan.Nfirm = relevant.nfirm
+   AND eplan.PrK_Plan = relevant.plan_id
+LEFT JOIN dbo.Sub_Plan AS mainSubplan
+    ON mainSubplan.NFirm = eplan.Nfirm
+   AND mainSubplan.FK_Plan = eplan.PrK_Plan
+   AND mainSubplan.Sub_Plan_Num = 0
+LEFT JOIN dbo.Sub_Plan_Spec AS subplanSpecialty
+    ON subplanSpecialty.NFirm = mainSubplan.NFirm
+   AND subplanSpecialty.FK_Sub_Plan = mainSubplan.PrK_Sub_Plan
+LEFT JOIN dbo.Spec AS spec
+    ON spec.PrK_Spec = subplanSpecialty.FK_Spec;
+
+CREATE TABLE #ResolvedPlanLevels
+(
+    nfirm int NOT NULL,
+    plan_id int NOT NULL,
+    education_level_id int NULL,
+    PRIMARY KEY (nfirm, plan_id)
+);
+
+INSERT INTO #ResolvedPlanLevels (nfirm, plan_id, education_level_id)
+SELECT
+    candidate.nfirm,
+    candidate.plan_id,
+    CASE
+        WHEN COUNT(*) = COUNT(candidate.education_level_id)
+         AND COUNT(DISTINCT candidate.education_level_id) = 1
+            THEN MAX(candidate.education_level_id)
+        ELSE NULL
+    END
+FROM #PlanLevelCandidates AS candidate
+GROUP BY candidate.nfirm, candidate.plan_id;
+
+CREATE TABLE #CanonicalPlans
+(
+    nfirm int NOT NULL,
+    plan_id int NOT NULL,
+    plan_name nvarchar(500) NULL,
+    form_id int NULL,
+    form_name nvarchar(200) NULL,
+    level_id int NULL,
+    level_name nvarchar(200) NULL,
+    PRIMARY KEY (nfirm, plan_id)
+);
+
+INSERT INTO #CanonicalPlans
+(
+    nfirm, plan_id, plan_name, form_id, form_name, level_id, level_name
+)
+SELECT
+    relevant.nfirm,
+    relevant.plan_id,
+    eplan.Name_Plan,
+    eplan.Fk_Form_Educ,
+    COALESCE(scheduleForm.[name], sourceForm.Name_Form_Educ),
+    resolvedLevel.education_level_id,
+    scheduleLevel.[name]
+FROM #RelevantPlans AS relevant
+INNER JOIN dbo.Educ_Plan AS eplan
+    ON eplan.Nfirm = relevant.nfirm
+   AND eplan.PrK_Plan = relevant.plan_id
+LEFT JOIN dbo.Form_Education AS sourceForm
+    ON sourceForm.PrK_Form_Educ = eplan.Fk_Form_Educ
+LEFT JOIN msu_sched.dbo.Educ_Form AS scheduleForm
+    ON scheduleForm.id = eplan.Fk_Form_Educ
+LEFT JOIN #ResolvedPlanLevels AS resolvedLevel
+    ON resolvedLevel.nfirm = relevant.nfirm
+   AND resolvedLevel.plan_id = relevant.plan_id
+LEFT JOIN msu_sched.dbo.Educ_Level AS scheduleLevel
+    ON scheduleLevel.id = resolvedLevel.education_level_id;
+
 CREATE TABLE #StudentPlans
 (
     nfirm int NOT NULL,
@@ -82,70 +234,18 @@ INSERT INTO #StudentPlans
 (
     nfirm, plan_id, plan_name, form_id, form_name, level_id, level_name
 )
-SELECT DISTINCT
-    entrant.NFirm,
-    eplan.PrK_Plan,
-    eplan.Name_Plan,
-    eplan.Fk_Form_Educ,
-    COALESCE(scheduleForm.[name], sourceForm.Name_Form_Educ),
-    scheduleLevel.id,
-    scheduleLevel.[name]
-FROM #SelectedStudents AS selected
-INNER JOIN dbo.Entrant AS entrant
-    ON entrant.NFirm = @nfirm
-   AND entrant.PrK_Entrant = selected.student_id
-INNER JOIN dbo.Group_Stud AS studentGroup
-    ON studentGroup.Nfirm = entrant.NFirm
-   AND studentGroup.PrK_Group_Stud = entrant.FK_Group_Stud
-   AND studentGroup.Owner = entrant.Owner_Group
-INNER JOIN dbo.Plan_Year_Enter AS planYear
-    ON planYear.NFirm = studentGroup.Nfirm
-   AND planYear.PrK_Plan_Year = studentGroup.FK_Plan_Year
-INNER JOIN dbo.Educ_Plan AS eplan
-    ON eplan.Nfirm = planYear.NFirm
-   AND eplan.PrK_Plan = planYear.FK_Plan
-LEFT JOIN dbo.Form_Education AS sourceForm
-    ON sourceForm.PrK_Form_Educ = eplan.Fk_Form_Educ
-LEFT JOIN msu_sched.dbo.Educ_Form AS scheduleForm
-    ON scheduleForm.id = eplan.Fk_Form_Educ
-LEFT JOIN msu_sched.dbo.Educ_Level AS scheduleLevel
-    ON scheduleLevel.code_1c = eplan.FK_Type;
-
-INSERT INTO #StudentPlans
-(
-    nfirm, plan_id, plan_name, form_id, form_name, level_id, level_name
-)
-SELECT DISTINCT
-    entrantSubplan.Nfirm,
-    eplan.PrK_Plan,
-    eplan.Name_Plan,
-    eplan.Fk_Form_Educ,
-    COALESCE(scheduleForm.[name], sourceForm.Name_Form_Educ),
-    scheduleLevel.id,
-    scheduleLevel.[name]
-FROM #SelectedStudents AS selected
-INNER JOIN dbo.Entrant_Subplan AS entrantSubplan
-    ON entrantSubplan.Nfirm = @nfirm
-   AND entrantSubplan.FK_Entrant = selected.student_id
-INNER JOIN dbo.Sub_Plan AS subplan
-    ON subplan.NFirm = entrantSubplan.Nfirm
-   AND subplan.PrK_Sub_Plan = entrantSubplan.FK_Sub_Plan
-INNER JOIN dbo.Educ_Plan AS eplan
-    ON eplan.Nfirm = subplan.NFirm
-   AND eplan.PrK_Plan = subplan.FK_Plan
-LEFT JOIN dbo.Form_Education AS sourceForm
-    ON sourceForm.PrK_Form_Educ = eplan.Fk_Form_Educ
-LEFT JOIN msu_sched.dbo.Educ_Form AS scheduleForm
-    ON scheduleForm.id = eplan.Fk_Form_Educ
-LEFT JOIN msu_sched.dbo.Educ_Level AS scheduleLevel
-    ON scheduleLevel.code_1c = eplan.FK_Type
-WHERE NOT EXISTS
-(
-    SELECT 1
-    FROM #StudentPlans AS existing
-    WHERE existing.nfirm = entrantSubplan.Nfirm
-      AND existing.plan_id = eplan.PrK_Plan
-);
+SELECT
+    canonical.nfirm,
+    canonical.plan_id,
+    canonical.plan_name,
+    canonical.form_id,
+    canonical.form_name,
+    canonical.level_id,
+    canonical.level_name
+FROM #CanonicalPlans AS canonical
+INNER JOIN #StudentPlanKeys AS studentPlan
+    ON studentPlan.nfirm = canonical.nfirm
+   AND studentPlan.plan_id = canonical.plan_id;
 
 CREATE TABLE #StudentSubplans
 (
@@ -204,24 +304,46 @@ WHERE NOT EXISTS
       AND existing.subplan_id = entrantSubplan.FK_Sub_Plan
 );
 
+/* Основной подплан является обязательной связью каждого найденного плана. */
+INSERT INTO #StudentSubplans
+(
+    nfirm,
+    subplan_id,
+    subplan_name,
+    plan_id,
+    plan_name
+)
+SELECT DISTINCT
+    studentPlan.nfirm,
+    mainSubplan.PrK_Sub_Plan,
+    mainSubplan.Sub_Plan_Name,
+    studentPlan.plan_id,
+    studentPlan.plan_name
+FROM #StudentPlans AS studentPlan
+INNER JOIN dbo.Sub_Plan AS mainSubplan
+    ON mainSubplan.NFirm = studentPlan.nfirm
+   AND mainSubplan.FK_Plan = studentPlan.plan_id
+   AND mainSubplan.Sub_Plan_Num = 0
+WHERE NOT EXISTS
+(
+    SELECT 1
+    FROM #StudentSubplans AS existing
+    WHERE existing.nfirm = studentPlan.nfirm
+      AND existing.subplan_id = mainSubplan.PrK_Sub_Plan
+);
+
 /* 1. Канонический контекст текущего учебного плана, без AudienceSubplan. */
 SELECT
-    eplan.Nfirm AS nfirm,
-    eplan.PrK_Plan AS plan_id,
-    eplan.Name_Plan AS plan_name,
-    eplan.Fk_Form_Educ AS form_id,
-    COALESCE(scheduleForm.[name], sourceForm.Name_Form_Educ) AS form_name,
-    scheduleLevel.id AS level_id,
-    scheduleLevel.[name] AS level_name
-FROM dbo.Educ_Plan AS eplan
-LEFT JOIN dbo.Form_Education AS sourceForm
-    ON sourceForm.PrK_Form_Educ = eplan.Fk_Form_Educ
-LEFT JOIN msu_sched.dbo.Educ_Form AS scheduleForm
-    ON scheduleForm.id = eplan.Fk_Form_Educ
-LEFT JOIN msu_sched.dbo.Educ_Level AS scheduleLevel
-    ON scheduleLevel.code_1c = eplan.FK_Type
-WHERE eplan.Nfirm = @nfirm
-  AND eplan.PrK_Plan = @educ_plan_id;
+    canonical.nfirm,
+    canonical.plan_id,
+    canonical.plan_name,
+    canonical.form_id,
+    canonical.form_name,
+    canonical.level_id,
+    canonical.level_name
+FROM #CanonicalPlans AS canonical
+WHERE canonical.nfirm = @nfirm
+  AND canonical.plan_id = @educ_plan_id;
 
 /* 2. Уникальные пары (nfirm, plan_id). */
 SELECT * FROM #StudentPlans ORDER BY plan_name, plan_id;
