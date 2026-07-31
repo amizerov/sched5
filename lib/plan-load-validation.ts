@@ -298,7 +298,8 @@ export async function validatePlanLoadAudienceAssignments(
       .query(getAudienceAssignmentsSql())
   } catch (error) {
     console.error('[series-save:sql] error validatePlanLoadAudienceAssignments', {
-      ...queryLog,
+      diagnosticId: queryLog.diagnosticId,
+      sqlFile: queryLog.sqlFile,
       elapsedMs: Date.now() - queryStartedAt,
       errorName: error instanceof Error ? error.name : null,
       errorMessage: error instanceof Error ? error.message : String(error)
@@ -307,7 +308,8 @@ export async function validatePlanLoadAudienceAssignments(
   }
 
   console.info('[series-save:sql] finish validatePlanLoadAudienceAssignments', {
-    ...queryLog,
+    diagnosticId: queryLog.diagnosticId,
+    sqlFile: queryLog.sqlFile,
     elapsedMs: Date.now() - queryStartedAt,
     rowCount: result.recordset?.length ?? 0
   })

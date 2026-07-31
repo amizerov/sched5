@@ -29,6 +29,7 @@ export async function resolvePlanLoadAudienceAssignments(
     timetableId: number
     educPlanId: number
     planLoads: CommonSeriesPlanLoadInput[]
+    diagnosticId?: string
   }
 ): Promise<CommonSeriesPlanLoadInput[]> {
   const timetableId = positiveId(input.timetableId)
@@ -91,7 +92,8 @@ export async function resolvePlanLoadAudienceAssignments(
   })
   const assignmentsError = await validatePlanLoadAudienceAssignments(executor, {
     educPlanId,
-    planLoads: expandedAssignments
+    planLoads: expandedAssignments,
+    diagnosticId: input.diagnosticId
   })
   if (assignmentsError) throw new Error(assignmentsError)
 

@@ -21,6 +21,10 @@ let checkCompTermVariableDisciplineSql: string | null = null
 let fetchTeacherRegularBusySlotsSql: string | null = null
 let fetchRoomRegularBusySlotsSql: string | null = null
 let fetchStudentRegularBusySlotsSql: string | null = null
+const tracedSeriesSaveStages = new Set([
+  'sql.resolvePlanLoadAudienceAssignments',
+  'sql.validatePlanLoadAudienceAssignments'
+])
 
 async function runSeriesSaveStage<T>(
   diagnosticId: string,
@@ -28,6 +32,8 @@ async function runSeriesSaveStage<T>(
   details: Record<string, unknown>,
   operation: () => Promise<T>
 ): Promise<T> {
+  if (!tracedSeriesSaveStages.has(stage)) return operation()
+
   const startedAt = Date.now()
   console.info('[series-save] start', { diagnosticId, stage, ...details })
   try {
@@ -1586,7 +1592,8 @@ export async function saveSeriesToDatabase(
           () => resolvePlanLoadAudienceAssignments(transaction, {
             timetableId: Number(seriesData.timetableId),
             educPlanId: Number(seriesData.educPlanId),
-            planLoads: seriesData.planLoads!
+            planLoads: seriesData.planLoads!,
+            diagnosticId
           })
         )
         if (!planLoadsForSave.length || !planLoadsForSave.some((load) => load.audienceId != null)) {
@@ -2098,8 +2105,7 @@ export async function saveSeriesToDatabase(
       diagnosticId,
       elapsedMs: Date.now() - saveStartedAt,
       errorName: error instanceof Error ? error.name : null,
-      errorMessage: error instanceof Error ? error.message : String(error),
-      error
+      errorMessage: error instanceof Error ? error.message : String(error)
     });
     return {
       success: false,
