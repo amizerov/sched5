@@ -712,23 +712,27 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       || !previewContext.educationFormId
     ) return
 
+    // React/TypeScript does not preserve property narrowing inside setTimeout.
+    // Capture the validated values in an immutable request before creating it.
+    const previewRequest = {
+      audienceId: editor.id,
+      facultyId: previewContext.facultyId,
+      timetableId: previewContext.timetableId,
+      educPlanId: previewContext.educPlanId,
+      educationLevelId: previewContext.educationLevelId,
+      educationLevelName: previewContext.educationLevelName,
+      educationFormId: previewContext.educationFormId,
+      educationFormName: previewContext.educationFormName,
+      memberIds: previewMemberIdsKey ? previewMemberIdsKey.split(',').map(Number) : [],
+      partAudienceIds: previewPartIdsKey ? previewPartIdsKey.split(',').map(Number) : []
+    }
+
     let cancelled = false
     const timeoutId = window.setTimeout(() => {
       structurePreviewStartedRef.current = true
       setStructurePreview(null)
       setStructurePreviewLoading(true)
-      previewAudienceStructureAction({
-        audienceId: editor.id,
-        facultyId: previewContext.facultyId,
-        timetableId: previewContext.timetableId,
-        educPlanId: previewContext.educPlanId,
-        educationLevelId: previewContext.educationLevelId,
-        educationLevelName: previewContext.educationLevelName,
-        educationFormId: previewContext.educationFormId,
-        educationFormName: previewContext.educationFormName,
-        memberIds: previewMemberIdsKey ? previewMemberIdsKey.split(',').map(Number) : [],
-        partAudienceIds: previewPartIdsKey ? previewPartIdsKey.split(',').map(Number) : []
-      })
+      previewAudienceStructureAction(previewRequest)
         .then((nextPreview) => {
           if (!cancelled) setStructurePreview(nextPreview)
         })
