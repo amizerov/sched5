@@ -258,6 +258,29 @@ DECLARE @p_part_audience_ids_xml xml = N'&lt;ids /&gt;';
 */</pre>
     <p>Прямые участники передаются первым XML-списком. Второй список рекурсивно раскрывается через <code>AudiencePart</code>, после чего студенты дочерних составов добавляются из <code>AudienceMember</code>. Планы определяются через <code>Entrant → Group_Stud → Plan_Year_Enter</code> и персональные связи <code>Entrant_Subplan</code>. Уровень и форма самого создаваемого состава остаются значениями текущего учебного плана серии.</p>
 
+    <h3>Проверка назначений плановых нагрузок на составы</h3><pre>DECLARE @educ_plan_id int = 866;
+DECLARE @plan_loads_xml nvarchar(max) = N'
+&lt;loads&gt;
+  &lt;load
+    rowNumber="0"
+    nfirm="5"
+    subPlanId="3252"
+    compTermId="125920"
+    yearEnter="2023"
+    audienceId="123"
+  /&gt;
+&lt;/loads&gt;';
+
+/*
+  Полный исполняемый запрос:
+  sql/validate_plan_load_audience_assignments.sql
+
+  Значения выше являются примером: подставьте фактический audienceId.
+  Для проверки нескольких нагрузок добавьте в XML отдельный load
+  для каждой пары «компонента — назначенный состав».
+*/</pre>
+    <p>Этот запрос вызывается внутри транзакции сохранения серии до создания <code>Series</code> и <code>Schedule</code>. Он проверяет активность состава, связи <code>AudiencePlan</code>/<code>AudienceSubplan</code>, наличие целевых студентов, пересечение состава с каждой нагрузкой и отсутствие посторонних участников. Приложение читает только часть файла после маркера <code>-- APP_QUERY_BEGIN</code>; блок <code>DECLARE</code> предназначен для самостоятельного запуска в SSMS.</p>
+
     <h3>Даты семестра из учебного графика</h3><pre>DECLARE @PlanID int = 866;
 DECLARE @Year_Study int = 2025;
 DECLARE @Term int = 5;
