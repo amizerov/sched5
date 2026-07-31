@@ -2166,7 +2166,10 @@ async function replaceNormalizedAudienceRelations(
     .input('plan_id', sql.Int, planId)
     .input('subplan_id', sql.Int, subplanId)
 
-  if (!structure) await relationRequest.query(`
+  // Базовая нормализация выполняется всегда. Предварительно рассчитанная structure
+  // только дополняет связи и не может заменить обязательные AudiencePlan и
+  // AudienceSubplan для основного подплана (Sub_Plan_Num = 0).
+  await relationRequest.query(`
     IF @plan_id IS NOT NULL
     BEGIN
       INSERT INTO ${MSU_SCHED}.AudiencePlan (audience_id, nfirm, plan_id)
