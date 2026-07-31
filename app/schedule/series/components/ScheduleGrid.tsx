@@ -21,8 +21,17 @@ export interface TimeSlot {
 interface ScheduleGridProps {
   weekTemplate: ScheduleSlot[][]
   timeSlots: TimeSlot[]
+  teacherBusySlots?: TeacherBusySlot[]
   onToggleSlot: (day: number, slot: number, auditoriya?: string, roomId?: number | null) => void
   onOpenAuditoriumModal: (day: number, slot: number) => void
+}
+
+export interface TeacherBusySlot {
+  prepodId: number
+  day: number
+  slot: number
+  seriesId: number
+  seriesName: string
 }
 
 const DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб']
@@ -45,9 +54,18 @@ function formatSlotSummary(slot: ScheduleSlot): string {
 export default function ScheduleGrid({
   weekTemplate,
   timeSlots,
+  teacherBusySlots = [],
   onToggleSlot,
   onOpenAuditoriumModal
 }: ScheduleGridProps) {
+  const teacherBusyByCell = new Map<string, TeacherBusySlot[]>()
+  for (const busySlot of teacherBusySlots) {
+    const key = `${busySlot.day}:${busySlot.slot}`
+    const current = teacherBusyByCell.get(key) ?? []
+    current.push(busySlot)
+    teacherBusyByCell.set(key, current)
+  }
+
   return (
     <div className="overflow-x-auto">
       <div className="min-w-full">
@@ -74,21 +92,34 @@ export default function ScheduleGrid({
             </div>
             {DAYS.map((day, dayIndex) => {
               const slotData = weekTemplate[dayIndex][slotIndex]
+              const teacherBusy = teacherBusyByCell.get(`${dayIndex}:${slotIndex}`) ?? []
+              const busyTitle = teacherBusy.length > 0
+                ? `Преподаватель занят: ${Array.from(new Set(teacherBusy.map((item) => item.seriesName || `Серия #${item.seriesId}`))).join(', ')}`
+                : undefined
               return (
                 <div
                   key={`${dayIndex}-${slotIndex}`}
+                  title={busyTitle}
                   className={`h-[47px] rounded-md border p-1 transition-colors ${
-                    slotData.isSelected
-                      ? 'border-[#94a3b8] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
+                    teacherBusy.length > 0
+                      ? 'border-[#f3a6a6] bg-[#fff1f1] shadow-[0_1px_2px_rgba(180,35,24,0.08)] hover:border-[#e98b8b] hover:bg-[#ffe8e8]'
+                      : slotData.isSelected
+                        ? 'border-[#94a3b8] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
                       : 'border-[#e2e8f0] bg-white hover:border-[#cbd5e1] hover:bg-[#f8fafc]'
                   }`}
                 >
                   {!slotData.isSelected ? (
                     <button
+                      type="button"
                       onClick={() => onOpenAuditoriumModal(dayIndex, slotIndex)}
-                      className="flex h-full w-full cursor-pointer items-center justify-center text-[#94a3b8] hover:text-[#64748b]"
+                      className={`flex h-full w-full cursor-pointer items-center justify-center ${
+                        teacherBusy.length > 0
+                          ? 'text-[11px] font-semibold text-[#b42318]'
+                          : 'text-[#94a3b8] hover:text-[#64748b]'
+                      }`}
+                      aria-label={busyTitle ?? `Добавить размещение: ${day}, ${slot} пара`}
                     >
-                      +
+                      {teacherBusy.length > 0 ? 'занято' : '+'}
                     </button>
                   ) : (
                     <div className="relative h-full">
@@ -112,8 +143,10 @@ export default function ScheduleGrid({
                           e.stopPropagation()
                           onOpenAuditoriumModal(dayIndex, slotIndex)
                         }}
-                        className="flex h-full w-full cursor-pointer items-center justify-center rounded-[3px] bg-transparent px-1 pr-4 text-[#020817] hover:bg-[#f8fafc] focus:outline-none focus:ring-1 focus:ring-[#3b82b6]"
-                        title={formatSlotSummary(slotData)}
+                        className={`flex h-full w-full cursor-pointer items-center justify-center rounded-[3px] bg-transparent px-1 pr-4 hover:bg-[#f8fafc] focus:outline-none focus:ring-1 focus:ring-[#3b82b6] ${
+                          teacherBusy.length > 0 ? 'text-[#b42318]' : 'text-[#020817]'
+                        }`}
+                        title={busyTitle ?? formatSlotSummary(slotData)}
                       >
                         <span className="line-clamp-2 text-center text-[11px] font-semibold leading-3">
                           {formatSlotSummary(slotData)}

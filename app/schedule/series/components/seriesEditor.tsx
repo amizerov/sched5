@@ -4,7 +4,7 @@ import { useState, useTransition, useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import AppShell from '@/components/AppShell'
-import { validateScheduleData, saveSeriesToDatabase, SeriesData, getSubjectHours, getTermDates, type SeriesTemplateSlot, type SubjectHoursData, type TermDatesResult } from '../new/actions'
+import { validateScheduleData, saveSeriesToDatabase, SeriesData, getSubjectHours, getTermDates, getTeacherRegularBusySlots, type SeriesTemplateSlot, type SubjectHoursData, type TeacherRegularBusySlot, type TermDatesResult } from '../new/actions'
 import { getSubPlanSummaryById } from '../actions'
 import type { SubPlanRow } from '@/app/educplans/actions'
 import { checkLessonPlacementAction, deleteSeries, loadSeriesForEdit, saveSeriesEdits } from '../[id]/actions'
@@ -1131,6 +1131,33 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
 
   // Шаблонная неделя расписания
   const [weekTemplate, setWeekTemplate] = useState<ScheduleSlot[][]>(() => createEmptyWeekTemplate())
+  const [teacherBusySlots, setTeacherBusySlots] = useState<TeacherRegularBusySlot[]>([])
+
+  useEffect(() => {
+    const timetableId = Number(seriesCtx.timetableId)
+    const prepodIds = formData.prepodIds
+      .map((value) => Number(value))
+      .filter((value) => Number.isSafeInteger(value) && value > 0)
+
+    if (!Number.isSafeInteger(timetableId) || timetableId <= 0 || prepodIds.length === 0) {
+      setTeacherBusySlots([])
+      return
+    }
+
+    let cancelled = false
+    void getTeacherRegularBusySlots({
+      timetableId,
+      prepodIds,
+      excludeSeriesId: isEditMode ? Number(editSeriesId) : null
+    }).then((result) => {
+      if (cancelled) return
+      setTeacherBusySlots(result.success ? result.slots : [])
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [editSeriesId, formData.prepodIds, isEditMode, seriesCtx.timetableId])
 
   // Серии занятий для формирования в таблицу Timetable
   const [seriesLessons, setSeriesLessons] = useState<SeriesLesson[]>([])
@@ -2662,6 +2689,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
             <ScheduleGrid
               weekTemplate={weekTemplate}
               timeSlots={getCurrentTimeSlots()}
+              teacherBusySlots={teacherBusySlots}
               onToggleSlot={toggleSlot}
               onOpenAuditoriumModal={openAuditoriumModal}
             />

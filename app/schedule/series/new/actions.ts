@@ -1,6 +1,6 @@
 'use server'
 
-import { getDbPool } from '@/lib/db';
+import { getDbPool, getMsuSchedDbPool } from '@/lib/db';
 import { syncSeriesAudiences } from '@/lib/audiences'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata';
 import { getSubjects } from '@/lib/subjects';
@@ -18,6 +18,16 @@ import { appendScheduleAuditEvent, getSeriesAuditSnapshot } from '@/lib/schedule
 
 let getTermDatesSql: string | null = null
 let checkCompTermVariableDisciplineSql: string | null = null
+let fetchTeacherRegularBusySlotsSql: string | null = null
+
+function getAppQuery(sqlFile: string, fileName: string): string {
+  const queryMarker = '-- APP_QUERY_BEGIN'
+  const markerIndex = sqlFile.indexOf(queryMarker)
+  if (markerIndex < 0) {
+    throw new Error(`В ${fileName} отсутствует маркер ${queryMarker}`)
+  }
+  return sqlFile.slice(markerIndex + queryMarker.length).trim()
+}
 
 async function getTermDatesSqlText(): Promise<string> {
   if (process.env.NODE_ENV !== 'production') {
@@ -44,6 +54,105 @@ async function getCheckCompTermVariableDisciplineSqlText(): Promise<string> {
   }
 
   return checkCompTermVariableDisciplineSql
+}
+
+async function getTeacherRegularBusySlotsSqlText(): Promise<string> {
+  const fileName = 'fetch_teacher_regular_busy_slots.sql'
+  if (process.env.NODE_ENV !== 'production') {
+    const sqlFile = await readFile(path.join(process.cwd(), 'sql', fileName), 'utf8')
+    return getAppQuery(sqlFile, fileName)
+  }
+
+  if (!fetchTeacherRegularBusySlotsSql) {
+    const sqlFile = await readFile(path.join(process.cwd(), 'sql', fileName), 'utf8')
+    fetchTeacherRegularBusySlotsSql = getAppQuery(sqlFile, fileName)
+  }
+
+  return fetchTeacherRegularBusySlotsSql
+}
+
+export interface TeacherRegularBusySlot {
+  prepodId: number
+  day: number
+  slot: number
+  paraNum: number | null
+  seriesId: number
+  seriesName: string
+}
+
+export type TeacherRegularBusySlotsResult =
+  | { success: true; slots: TeacherRegularBusySlot[] }
+  | { success: false; message: string; slots: [] }
+
+function positiveIds(values: Array<number | string | null | undefined>): number[] {
+  return Array.from(new Set(values
+    .map((value) => Number(value))
+    .filter((value) => Number.isSafeInteger(value) && value > 0)))
+}
+
+function prepodIdsXml(values: number[]): string {
+  return `<ids>${values.map((value) => `<prepod id="${value}" />`).join('')}</ids>`
+}
+
+export async function getTeacherRegularBusySlots(input: {
+  timetableId: number
+  prepodIds: Array<number | null>
+  excludeSeriesId?: number | null
+}): Promise<TeacherRegularBusySlotsResult> {
+  try {
+    const timetableId = Number(input.timetableId)
+    const prepodIds = positiveIds(input.prepodIds)
+    const excludeSeriesId = Number(input.excludeSeriesId)
+    const normalizedExcludeSeriesId = Number.isSafeInteger(excludeSeriesId) && excludeSeriesId > 0
+      ? excludeSeriesId
+      : null
+
+    if (!Number.isSafeInteger(timetableId) || timetableId <= 0 || prepodIds.length === 0) {
+      return { success: true, slots: [] }
+    }
+
+    await authorize({
+      permission: 'schedule.edit',
+      resource: { type: 'timetable', id: timetableId }
+    })
+
+    const pool = await getMsuSchedDbPool()
+    const result = await pool.request()
+      .input('timetable_id', sql.Int, timetableId)
+      .input('prepod_ids_xml', sql.NVarChar(sql.MAX), prepodIdsXml(prepodIds))
+      .input('exclude_series_id', sql.Int, normalizedExcludeSeriesId)
+      .query(await getTeacherRegularBusySlotsSqlText())
+
+    return {
+      success: true,
+      slots: (result.recordset ?? []).map((row: any) => ({
+        prepodId: Number(row.prepod_id),
+        day: Number(row.day_of_week),
+        slot: Number(row.slot_index),
+        paraNum: row.para_num == null ? null : Number(row.para_num),
+        seriesId: Number(row.series_id),
+        seriesName: String(row.series_name ?? '').trim()
+      })).filter((slot) => (
+        Number.isInteger(slot.prepodId)
+        && slot.prepodId > 0
+        && Number.isInteger(slot.day)
+        && slot.day >= 0
+        && slot.day <= 5
+        && Number.isInteger(slot.slot)
+        && slot.slot >= 0
+        && slot.slot <= 5
+        && Number.isInteger(slot.seriesId)
+        && slot.seriesId > 0
+      ))
+    }
+  } catch (error) {
+    console.error('Ошибка загрузки занятых клеток преподавателя:', error)
+    return {
+      success: false,
+      message: error instanceof Error ? error.message : 'Не удалось проверить занятость преподавателя',
+      slots: []
+    }
+  }
 }
 
 export type TermDatesResult =
