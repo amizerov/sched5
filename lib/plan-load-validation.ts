@@ -255,7 +255,7 @@ export async function validatePlanLoadsForScheduling(
  */
 export async function validatePlanLoadAudienceAssignments(
   executor: QueryExecutor,
-  input: { educPlanId: number; planLoads: PlanLoadValidationInput[] }
+  input: { educPlanId: number; planLoads: PlanLoadValidationInput[]; diagnosticId?: string }
 ): Promise<string | null> {
   const assignedLoads = input.planLoads.filter((load) => nullableId(load.audienceId) != null)
   if (!assignedLoads.length) return null
@@ -273,10 +273,44 @@ export async function validatePlanLoadAudienceAssignments(
       audienceId="${escapeXmlAttribute(nullableId(load.audienceId))}"
     />`).join('')}</loads>`
 
-  const result = await executor.request()
-    .input('educ_plan_id', sql.Int, educPlanId)
-    .input('plan_loads_xml', sql.NVarChar(sql.MAX), payload)
-    .query(getAudienceAssignmentsSql())
+  const queryStartedAt = Date.now()
+  const queryLog = {
+    diagnosticId: input.diagnosticId ?? null,
+    sqlFile: path.basename(audienceAssignmentsSqlPath),
+    educPlanId,
+    assignedLoadCount: assignedLoads.length,
+    assignments: assignedLoads.map((load, rowNumber) => ({
+      rowNumber,
+      nfirm: Number(load.nfirm),
+      subPlanId: Number(load.subPlanId),
+      compTermId: Number(load.compTermId),
+      yearEnter: Number(load.yearEnter),
+      audienceId: nullableId(load.audienceId)
+    }))
+  }
+  console.info('[series-save:sql] start validatePlanLoadAudienceAssignments', queryLog)
+
+  let result: sql.IResult<any>
+  try {
+    result = await executor.request()
+      .input('educ_plan_id', sql.Int, educPlanId)
+      .input('plan_loads_xml', sql.NVarChar(sql.MAX), payload)
+      .query(getAudienceAssignmentsSql())
+  } catch (error) {
+    console.error('[series-save:sql] error validatePlanLoadAudienceAssignments', {
+      ...queryLog,
+      elapsedMs: Date.now() - queryStartedAt,
+      errorName: error instanceof Error ? error.name : null,
+      errorMessage: error instanceof Error ? error.message : String(error)
+    })
+    throw error
+  }
+
+  console.info('[series-save:sql] finish validatePlanLoadAudienceAssignments', {
+    ...queryLog,
+    elapsedMs: Date.now() - queryStartedAt,
+    rowCount: result.recordset?.length ?? 0
+  })
 
   for (const row of result.recordset ?? []) {
     const compTermId = Number(row.comp_term_id)

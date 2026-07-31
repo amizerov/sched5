@@ -22,6 +22,36 @@ let fetchTeacherRegularBusySlotsSql: string | null = null
 let fetchRoomRegularBusySlotsSql: string | null = null
 let fetchStudentRegularBusySlotsSql: string | null = null
 
+async function runSeriesSaveStage<T>(
+  diagnosticId: string,
+  stage: string,
+  details: Record<string, unknown>,
+  operation: () => Promise<T>
+): Promise<T> {
+  const startedAt = Date.now()
+  console.info('[series-save] start', { diagnosticId, stage, ...details })
+  try {
+    const result = await operation()
+    console.info('[series-save] finish', {
+      diagnosticId,
+      stage,
+      elapsedMs: Date.now() - startedAt,
+      ...details
+    })
+    return result
+  } catch (error) {
+    console.error('[series-save] error', {
+      diagnosticId,
+      stage,
+      elapsedMs: Date.now() - startedAt,
+      ...details,
+      errorName: error instanceof Error ? error.name : null,
+      errorMessage: error instanceof Error ? error.message : String(error)
+    })
+    throw error
+  }
+}
+
 function getAppQuery(sqlFile: string, fileName: string): string {
   const queryMarker = '-- APP_QUERY_BEGIN'
   const markerIndex = sqlFile.indexOf(queryMarker)
@@ -1484,50 +1514,104 @@ export async function saveSeriesToDatabase(
   lessons: LessonRecord[],
   template?: SeriesTemplateData
 ): Promise<{ success: boolean; message: string; seriesId?: number }> {
+  const diagnosticId = `create-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+  const saveStartedAt = Date.now()
+  console.info('[series-save] begin', {
+    diagnosticId,
+    timetableId: Number(seriesData.timetableId) || null,
+    educPlanId: Number(seriesData.educPlanId) || null,
+    subjectId: Number(seriesData.subjectId) || null,
+    componentId: Number(seriesData.componentId) || null,
+    planLoadCount: seriesData.planLoads?.length ?? 0,
+    audienceIds: uniquePositiveIds(seriesData.audienceIds ?? []),
+    lessonCount: lessons.length,
+    templateSlotCount: template?.slots?.length ?? 0
+  })
   try {
     const timetableId = Number(seriesData.timetableId)
     if (!Number.isInteger(timetableId) || timetableId <= 0) {
       return { success: false, message: 'Не выбрано рабочее расписание для создаваемой серии.' }
     }
-    const actor = await authorize({
-      permission: 'schedule.edit',
-      resource: { type: 'timetable', id: timetableId }
-    })
+    const actor = await runSeriesSaveStage(
+      diagnosticId,
+      'authorize.schedule.edit',
+      { timetableId },
+      () => authorize({
+        permission: 'schedule.edit',
+        resource: { type: 'timetable', id: timetableId }
+      })
+    )
 
     const componentValidationError = seriesData.planLoads?.length
       ? null
-      : await validateSeriesComponentForCreation(seriesData)
+      : await runSeriesSaveStage(
+          diagnosticId,
+          'sql.validateSeriesComponentForCreation',
+          { componentId: Number(seriesData.componentId) || null },
+          () => validateSeriesComponentForCreation(seriesData)
+        )
     if (componentValidationError) {
       return { success: false, message: componentValidationError }
     }
 
-    const pool = await getDbPool();
-    const metadataColumns = await getSeriesMetadataColumns();
+    const pool = await runSeriesSaveStage(
+      diagnosticId,
+      'db.getPool',
+      {},
+      () => getDbPool()
+    );
+    const metadataColumns = await runSeriesSaveStage(
+      diagnosticId,
+      'sql.getSeriesMetadataColumns',
+      {},
+      () => getSeriesMetadataColumns()
+    );
     
     // Начинаем транзакцию
     const transaction = pool.transaction();
-    await transaction.begin();
+    await runSeriesSaveStage(
+      diagnosticId,
+      'transaction.begin',
+      {},
+      () => transaction.begin()
+    );
 
     try {
       let planLoadsForSave = seriesData.planLoads
       if (seriesData.planLoads?.length) {
-        planLoadsForSave = await resolvePlanLoadAudienceAssignments(transaction, {
-          timetableId: Number(seriesData.timetableId),
-          educPlanId: Number(seriesData.educPlanId),
-          planLoads: seriesData.planLoads
-        })
+        planLoadsForSave = await runSeriesSaveStage(
+          diagnosticId,
+          'sql.resolvePlanLoadAudienceAssignments',
+          { planLoadCount: seriesData.planLoads.length },
+          () => resolvePlanLoadAudienceAssignments(transaction, {
+            timetableId: Number(seriesData.timetableId),
+            educPlanId: Number(seriesData.educPlanId),
+            planLoads: seriesData.planLoads!
+          })
+        )
         if (!planLoadsForSave.length || !planLoadsForSave.some((load) => load.audienceId != null)) {
           throw new Error('Выбранный состав не содержит студентов ни одной из плановых нагрузок серии.')
         }
-        const planLoadsValidationError = await validatePlanLoadsForScheduling(transaction, {
-          educPlanId: Number(seriesData.educPlanId),
-          planLoads: planLoadsForSave
-        })
+        const planLoadsValidationError = await runSeriesSaveStage(
+          diagnosticId,
+          'sql.validatePlanLoadsForScheduling',
+          { planLoadCount: planLoadsForSave.length },
+          () => validatePlanLoadsForScheduling(transaction, {
+            educPlanId: Number(seriesData.educPlanId),
+            planLoads: planLoadsForSave!
+          })
+        )
         if (planLoadsValidationError) throw new Error(planLoadsValidationError)
-        const assignmentsValidationError = await validatePlanLoadAudienceAssignments(transaction, {
-          educPlanId: Number(seriesData.educPlanId),
-          planLoads: planLoadsForSave
-        })
+        const assignmentsValidationError = await runSeriesSaveStage(
+          diagnosticId,
+          'sql.validatePlanLoadAudienceAssignments',
+          { planLoadCount: planLoadsForSave.length },
+          () => validatePlanLoadAudienceAssignments(transaction, {
+            educPlanId: Number(seriesData.educPlanId),
+            planLoads: planLoadsForSave!,
+            diagnosticId
+          })
+        )
         if (assignmentsValidationError) throw new Error(assignmentsValidationError)
       }
 
@@ -1540,10 +1624,15 @@ export async function saveSeriesToDatabase(
       // Определяем ID типа занятия
       const classTypeId = getClassTypeId(seriesData.lessonType);
 
-      const resolvedTeachers = await ensureTeacherRefs(
-        transaction,
-        seriesData.prepods,
-        seriesData.prepodIds
+      const resolvedTeachers = await runSeriesSaveStage(
+        diagnosticId,
+        'sql.ensureTeacherRefs.series',
+        { teacherCount: seriesData.prepods?.length ?? 0 },
+        () => ensureTeacherRefs(
+          transaction,
+          seriesData.prepods,
+          seriesData.prepodIds
+        )
       )
       const lessonTeacherNames = Array.from(
         new Set(
@@ -1553,10 +1642,15 @@ export async function saveSeriesToDatabase(
             .filter(Boolean)
         )
       )
-      const resolvedLessonTeachers = await ensureTeacherRefs(
-        transaction,
-        lessonTeacherNames,
-        null
+      const resolvedLessonTeachers = await runSeriesSaveStage(
+        diagnosticId,
+        'sql.ensureTeacherRefs.lessons',
+        { teacherCount: lessonTeacherNames.length },
+        () => ensureTeacherRefs(
+          transaction,
+          lessonTeacherNames,
+          null
+        )
       )
       const teacherIdMap = new Map<string, number>([
         ...resolvedTeachers.teacherIdMap,
@@ -1599,20 +1693,25 @@ export async function saveSeriesToDatabase(
       seriesRequest.input('prepods_json', sql.NVarChar(sql.MAX), prepodsJson)
       seriesRequest.input('facultet_id', sql.Int, seriesData.facultetId || null)
       
-      const seriesResult = await seriesRequest.query(`
-        EXEC msu_sched..SaveSeriesTemplate
-          @Name = @Name,
-          @TypeBusiness = @TypeBusiness,
-          @Kurs = @Kurs,
-          @Educ_Year = @Educ_Year,
-          @subject_id = @subject_id,
-          @prepod_id = @prepod_id,
-          @classType_id = @classType_id,
-          @hoursLoad = @hoursLoad,
-          @prepod_ids_json = @prepod_ids_json,
-            @prepods_json = @prepods_json,
-            @facultet_id = @facultet_id
-      `);
+      const seriesResult = await runSeriesSaveStage(
+        diagnosticId,
+        'sql.SaveSeriesTemplate',
+        { subjectId: Number(seriesData.subjectId) || null, classTypeId },
+        () => seriesRequest.query(`
+          EXEC msu_sched..SaveSeriesTemplate
+            @Name = @Name,
+            @TypeBusiness = @TypeBusiness,
+            @Kurs = @Kurs,
+            @Educ_Year = @Educ_Year,
+            @subject_id = @subject_id,
+            @prepod_id = @prepod_id,
+            @classType_id = @classType_id,
+            @hoursLoad = @hoursLoad,
+            @prepod_ids_json = @prepod_ids_json,
+              @prepods_json = @prepods_json,
+              @facultet_id = @facultet_id
+        `)
+      );
 
       const seriesId = seriesResult.recordset[0].series_id;
       console.log('Серия создана с ID:', seriesId);
@@ -1661,55 +1760,87 @@ export async function saveSeriesToDatabase(
       }
 
       if (seriesAssignments.length) {
-        await seriesMetaReq.query(`
-          UPDATE msu_sched.dbo.Series
-          SET ${seriesAssignments.join(', ')}
-          WHERE id = @series_id
-        `)
+        await runSeriesSaveStage(
+          diagnosticId,
+          'sql.updateSeriesMetadata',
+          { seriesId, columns: seriesAssignments },
+          () => seriesMetaReq.query(`
+            UPDATE msu_sched.dbo.Series
+            SET ${seriesAssignments.join(', ')}
+            WHERE id = @series_id
+          `)
+        )
       }
 
-      await syncSeriesTemplate(transaction, {
-        seriesId,
-        template: templateWithResolvedRooms
-      })
+      await runSeriesSaveStage(
+        diagnosticId,
+        'sql.syncSeriesTemplate',
+        { seriesId, slotCount: templateWithResolvedRooms?.slots?.length ?? 0 },
+        () => syncSeriesTemplate(transaction, {
+          seriesId,
+          template: templateWithResolvedRooms
+        })
+      )
 
       if (!planLoadsForSave?.length) {
-        await syncSeriesAudiences(transaction, {
-          seriesId,
-          audienceIds: seriesData.audienceIds ?? [],
-          fallbackGroups: (seriesData.groups ?? []).map((groupName, index) => ({
-            facultyId: seriesData.facultetId,
-            groupId: Number(seriesData.groupIds?.[index] ?? 0),
-            groupName
-          })).filter((group) => Number.isFinite(group.groupId) && group.groupId > 0 && group.groupName)
-        })
+        await runSeriesSaveStage(
+          diagnosticId,
+          'sql.syncSeriesAudiences.direct',
+          { seriesId, audienceIds: uniquePositiveIds(seriesData.audienceIds ?? []) },
+          () => syncSeriesAudiences(transaction, {
+            seriesId,
+            audienceIds: seriesData.audienceIds ?? [],
+            fallbackGroups: (seriesData.groups ?? []).map((groupName, index) => ({
+              facultyId: seriesData.facultetId,
+              groupId: Number(seriesData.groupIds?.[index] ?? 0),
+              groupName
+            })).filter((group) => Number.isFinite(group.groupId) && group.groupId > 0 && group.groupName)
+          })
+        )
       }
 
       const componentId = Number(seriesData.componentId)
       if (planLoadsForSave?.length) {
-        for (const planLoad of planLoadsForSave) {
-          await upsertSeriesPlanLoadLink(transaction, {
-            seriesId,
-            facultyId: planLoad.nfirm,
-            educPlanId: Number(educPlanId),
-            subPlanId: planLoad.subPlanId,
-            compTermId: planLoad.compTermId,
-            subjectId: planLoad.subjectId,
-            classTypeId: planLoad.classTypeId,
-            yearEnter: planLoad.yearEnter,
-            numTerm: planLoad.numTerm,
-            hoursPerWeek: planLoad.hoursPerWeek,
-            weeksCount: planLoad.weeksCount,
-            audienceId: planLoad.audienceId
-          })
+        for (const [planLoadIndex, planLoad] of planLoadsForSave.entries()) {
+          await runSeriesSaveStage(
+            diagnosticId,
+            'sql.upsertSeriesPlanLoadLink',
+            {
+              seriesId,
+              planLoadIndex,
+              compTermId: planLoad.compTermId,
+              subPlanId: planLoad.subPlanId,
+              audienceId: planLoad.audienceId ?? null
+            },
+            () => upsertSeriesPlanLoadLink(transaction, {
+              seriesId,
+              facultyId: planLoad.nfirm,
+              educPlanId: Number(educPlanId),
+              subPlanId: planLoad.subPlanId,
+              compTermId: planLoad.compTermId,
+              subjectId: planLoad.subjectId,
+              classTypeId: planLoad.classTypeId,
+              yearEnter: planLoad.yearEnter,
+              numTerm: planLoad.numTerm,
+              hoursPerWeek: planLoad.hoursPerWeek,
+              weeksCount: planLoad.weeksCount,
+              audienceId: planLoad.audienceId
+            })
+          )
         }
-        await syncSeriesAudiences(transaction, {
-          seriesId,
-          audienceIds: uniquePositiveIds([
-            ...(seriesData.audienceIds ?? []),
-            ...(seriesData.planLoads?.flatMap((planLoad) => planLoad.sourceAudienceIds ?? []) ?? [])
-          ])
-        })
+        const audienceIdsForSync = uniquePositiveIds([
+          ...(seriesData.audienceIds ?? []),
+          ...(seriesData.planLoads?.flatMap((planLoad) => planLoad.sourceAudienceIds ?? []) ?? [])
+        ])
+        await runSeriesSaveStage(
+          diagnosticId,
+          'sql.syncSeriesAudiences.planLoads',
+          { seriesId, audienceIds: audienceIdsForSync },
+          () => syncSeriesAudiences(transaction, {
+            seriesId,
+            audienceIds: audienceIdsForSync
+          })
+        )
       } else if (
         Number.isFinite(componentId) && componentId > 0
         && Number.isFinite(Number(educPlanId)) && Number(educPlanId) > 0
@@ -1717,20 +1848,25 @@ export async function saveSeriesToDatabase(
         && Number.isFinite(Number(seriesData.subjectId)) && Number(seriesData.subjectId) > 0
       ) {
         const semesterNumber = /вес|spring|2/i.test(String(seriesData.semester)) ? 2 : 1
-        await upsertSeriesPlanLoadLink(transaction, {
-          seriesId,
-          facultyId: seriesData.facultetId,
-          educPlanId: Number(educPlanId),
-          subPlanId: Number(subPlanId),
-          compTermId: componentId,
-          subjectId: Number(seriesData.subjectId),
-          classTypeId,
-          yearEnter: educYear - kursNumber + 1,
-          numTerm: (kursNumber - 1) * 2 + semesterNumber,
-          hoursPerWeek: Number(seriesData.hours),
-          weeksCount: Number(seriesData.weeks),
-          audienceId: seriesData.audienceIds?.[0] ?? null
-        })
+        await runSeriesSaveStage(
+          diagnosticId,
+          'sql.upsertSeriesPlanLoadLink.fallback',
+          { seriesId, compTermId: componentId, subPlanId: Number(subPlanId) },
+          () => upsertSeriesPlanLoadLink(transaction, {
+            seriesId,
+            facultyId: seriesData.facultetId,
+            educPlanId: Number(educPlanId),
+            subPlanId: Number(subPlanId),
+            compTermId: componentId,
+            subjectId: Number(seriesData.subjectId),
+            classTypeId,
+            yearEnter: educYear - kursNumber + 1,
+            numTerm: (kursNumber - 1) * 2 + semesterNumber,
+            hoursPerWeek: Number(seriesData.hours),
+            weeksCount: Number(seriesData.weeks),
+            audienceId: seriesData.audienceIds?.[0] ?? null
+          })
+        )
       }
 
       // 2. Сохраняем занятия в таблицу Schedule (связанную с Series через series_id)
@@ -1772,30 +1908,42 @@ export async function saveSeriesToDatabase(
         scheduleReq.input('planned_slot', sql.Int, lesson.plannedSlotIndex ?? null);
         scheduleReq.input('is_cancelled', sql.Bit, Boolean(lesson.isCancelled));
 
-        const scheduleInsert = await scheduleReq.query(`
-          IF @series_slot_id IS NULL
-             AND @planned_day IS NOT NULL
-             AND @planned_slot IS NOT NULL
-          BEGIN
-            SELECT @series_slot_id = id
-            FROM msu_sched.dbo.SeriesSlot
-            WHERE series_id = @series_id
-              AND day_of_week = @planned_day
-              AND slot_index = @planned_slot;
-          END;
+        const scheduleInsert = await runSeriesSaveStage(
+          diagnosticId,
+          'sql.insertSchedule',
+          {
+            seriesId,
+            lessonIndex: i,
+            lessonDate: lesson.date,
+            startTime: lesson.startTime,
+            endTime: lesson.endTime,
+            roomId: resolvedRoomId
+          },
+          () => scheduleReq.query(`
+            IF @series_slot_id IS NULL
+               AND @planned_day IS NOT NULL
+               AND @planned_slot IS NOT NULL
+            BEGIN
+              SELECT @series_slot_id = id
+              FROM msu_sched.dbo.SeriesSlot
+              WHERE series_id = @series_id
+                AND day_of_week = @planned_day
+                AND slot_index = @planned_slot;
+            END;
 
-          INSERT INTO msu_sched.dbo.Schedule (
-            series_id, prepod_id, classType_id, room_id, room_name, paraNum,
-            startDt, endDt, series_slot_id, occurrence_no, is_cancelled,
-            [comment], lock_mask, updated_at
-          )
-          OUTPUT INSERTED.id AS schedule_id
-          VALUES (
-            @series_id, @prepod_id, @classType_id, @room_id, @room_name, @paraNum,
-            @startDt, @endDt, @series_slot_id, @occurrence_no, @is_cancelled,
-            @comment, @lock_mask, SYSUTCDATETIME()
-          )
-        `);
+            INSERT INTO msu_sched.dbo.Schedule (
+              series_id, prepod_id, classType_id, room_id, room_name, paraNum,
+              startDt, endDt, series_slot_id, occurrence_no, is_cancelled,
+              [comment], lock_mask, updated_at
+            )
+            OUTPUT INSERTED.id AS schedule_id
+            VALUES (
+              @series_id, @prepod_id, @classType_id, @room_id, @room_name, @paraNum,
+              @startDt, @endDt, @series_slot_id, @occurrence_no, @is_cancelled,
+              @comment, @lock_mask, SYSUTCDATETIME()
+            )
+          `)
+        );
 
         const scheduleId: number | null = scheduleInsert.recordset?.[0]?.schedule_id ?? null
 
@@ -1805,20 +1953,25 @@ export async function saveSeriesToDatabase(
           const linkPrepodsReq = transaction.request()
           linkPrepodsReq.input('schedule_id', sql.Int, scheduleId)
 
-          await linkPrepodsReq.query(`
-            IF OBJECT_ID(N'msu_sched.dbo.x_Schedule_Prepod', N'U') IS NOT NULL
-            BEGIN
-              INSERT INTO msu_sched.dbo.x_Schedule_Prepod (schedule_id, prepod_id)
-              SELECT DISTINCT @schedule_id, v.prepod_id
-              FROM (VALUES ${valuesSql}) AS v(prepod_id)
-              WHERE NOT EXISTS (
-                SELECT 1
-                FROM msu_sched.dbo.x_Schedule_Prepod x
-                WHERE x.schedule_id = @schedule_id
-                  AND x.prepod_id = v.prepod_id
-              );
-            END
-          `)
+          await runSeriesSaveStage(
+            diagnosticId,
+            'sql.linkScheduleTeachers',
+            { seriesId, scheduleId, lessonIndex: i, teacherIds: effectiveLessonTeacherIds },
+            () => linkPrepodsReq.query(`
+              IF OBJECT_ID(N'msu_sched.dbo.x_Schedule_Prepod', N'U') IS NOT NULL
+              BEGIN
+                INSERT INTO msu_sched.dbo.x_Schedule_Prepod (schedule_id, prepod_id)
+                SELECT DISTINCT @schedule_id, v.prepod_id
+                FROM (VALUES ${valuesSql}) AS v(prepod_id)
+                WHERE NOT EXISTS (
+                  SELECT 1
+                  FROM msu_sched.dbo.x_Schedule_Prepod x
+                  WHERE x.schedule_id = @schedule_id
+                    AND x.prepod_id = v.prepod_id
+                );
+              END
+            `)
+          )
         }
 
         const effectiveAudienceIds = uniquePositiveIds(
@@ -1826,33 +1979,52 @@ export async function saveSeriesToDatabase(
         )
         if (scheduleId && effectiveAudienceIds.length) {
           const audienceValuesSql = effectiveAudienceIds.map((id) => `(${id})`).join(',')
-          await transaction.request()
-            .input('schedule_id', sql.Int, scheduleId)
-            .query(`
-              INSERT INTO msu_sched.dbo.x_Schedule_Audience (
-                schedule_id,
-                audience_id,
-                role_type,
-                is_inherited
-              )
-              SELECT DISTINCT @schedule_id, v.audience_id, N'participant', 1
-              FROM (VALUES ${audienceValuesSql}) AS v(audience_id);
-            `)
+          await runSeriesSaveStage(
+            diagnosticId,
+            'sql.linkScheduleAudiences',
+            { seriesId, scheduleId, lessonIndex: i, audienceIds: effectiveAudienceIds },
+            () => transaction.request()
+              .input('schedule_id', sql.Int, scheduleId)
+              .query(`
+                INSERT INTO msu_sched.dbo.x_Schedule_Audience (
+                  schedule_id,
+                  audience_id,
+                  role_type,
+                  is_inherited
+                )
+                SELECT DISTINCT @schedule_id, v.audience_id, N'participant', 1
+                FROM (VALUES ${audienceValuesSql}) AS v(audience_id);
+              `)
+          )
         }
 
         if (scheduleId) {
-          const placementCheck = await checkPlacement({
-            scheduleId,
-            seriesId,
-            timetableId: seriesData.timetableId,
-            startDt: new Date(`${lesson.date}T${lesson.startTime}`),
-            endDt: new Date(`${lesson.date}T${lesson.endTime}`),
-            roomId: resolvedRoomId,
-            roomName: lesson.auditoriya,
-            teacherIds: effectiveLessonTeacherIds,
-            audienceIds: effectiveAudienceIds,
-            facultyId: seriesData.facultetId
-          }, transaction)
+          const placementCheck = await runSeriesSaveStage(
+            diagnosticId,
+            'sql.checkPlacement',
+            {
+              seriesId,
+              scheduleId,
+              lessonIndex: i,
+              lessonDate: lesson.date,
+              startTime: lesson.startTime,
+              roomId: resolvedRoomId,
+              teacherIds: effectiveLessonTeacherIds,
+              audienceIds: effectiveAudienceIds
+            },
+            () => checkPlacement({
+              scheduleId,
+              seriesId,
+              timetableId: seriesData.timetableId,
+              startDt: new Date(`${lesson.date}T${lesson.startTime}`),
+              endDt: new Date(`${lesson.date}T${lesson.endTime}`),
+              roomId: resolvedRoomId,
+              roomName: lesson.auditoriya,
+              teacherIds: effectiveLessonTeacherIds,
+              audienceIds: effectiveAudienceIds,
+              facultyId: seriesData.facultetId
+            }, transaction)
+          )
 
           if (!placementCheck.allowed) {
             throw new Error(placementCheck.violations
@@ -1864,21 +2036,43 @@ export async function saveSeriesToDatabase(
       }
 
       // Подтверждаем транзакцию
-      const afterJson = await getSeriesAuditSnapshot(transaction, seriesId)
-      await appendScheduleAuditEvent(transaction, {
-        actor,
-        timetableId,
-        entityType: 'Series',
-        entityId: seriesId,
-        operation: 'CREATE',
-        reason: lessons.length
-          ? 'Создание серии и фактических занятий'
-          : 'Создание серии без размещения',
-        beforeJson: null,
-        afterJson
-      })
+      const afterJson = await runSeriesSaveStage(
+        diagnosticId,
+        'sql.getSeriesAuditSnapshot',
+        { seriesId },
+        () => getSeriesAuditSnapshot(transaction, seriesId)
+      )
+      await runSeriesSaveStage(
+        diagnosticId,
+        'sql.appendScheduleAuditEvent',
+        { seriesId },
+        () => appendScheduleAuditEvent(transaction, {
+          actor,
+          timetableId,
+          entityType: 'Series',
+          entityId: seriesId,
+          operation: 'CREATE',
+          reason: lessons.length
+            ? 'Создание серии и фактических занятий'
+            : 'Создание серии без размещения',
+          beforeJson: null,
+          afterJson
+        })
+      )
 
-      await transaction.commit();
+      await runSeriesSaveStage(
+        diagnosticId,
+        'transaction.commit',
+        { seriesId },
+        () => transaction.commit()
+      );
+
+      console.info('[series-save] success', {
+        diagnosticId,
+        seriesId,
+        elapsedMs: Date.now() - saveStartedAt,
+        lessonCount: lessons.length
+      })
 
       return {
         success: true,
@@ -1890,12 +2084,23 @@ export async function saveSeriesToDatabase(
 
     } catch (error) {
       // Откатываем транзакцию при ошибке
-      await transaction.rollback();
+      await runSeriesSaveStage(
+        diagnosticId,
+        'transaction.rollback',
+        {},
+        () => transaction.rollback()
+      );
       throw error;
     }
 
   } catch (error) {
-    console.error('Ошибка сохранения серии:', error);
+    console.error('[series-save] failed', {
+      diagnosticId,
+      elapsedMs: Date.now() - saveStartedAt,
+      errorName: error instanceof Error ? error.name : null,
+      errorMessage: error instanceof Error ? error.message : String(error),
+      error
+    });
     return {
       success: false,
       message: `Ошибка сохранения серии: ${error instanceof Error ? error.message : 'Неизвестная ошибка'}`
