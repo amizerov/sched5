@@ -22,100 +22,479 @@ DECLARE @plan_loads_xml nvarchar(max) = N'
 -- APP_QUERY_BEGIN
 SET NOCOUNT ON;
 
-DECLARE @Incoming TABLE
+/*
+  Очистка нужна на случай повторного вызова валидатора в том же соединении:
+  локальные временные таблицы живут до конца SQL-сессии, если предыдущий batch
+  завершился ошибкой до явного DROP.
+*/
+DROP TABLE IF EXISTS #InvalidStudentIds;
+DROP TABLE IF EXISTS #InvalidCounts;
+DROP TABLE IF EXISTS #InvalidStudents;
+DROP TABLE IF EXISTS #AudienceTargetStudents;
+DROP TABLE IF EXISTS #IntersectionCounts;
+DROP TABLE IF EXISTS #AudienceCounts;
+DROP TABLE IF EXISTS #AudienceStudents;
+DROP TABLE IF EXISTS #AudienceIds;
+DROP TABLE IF EXISTS #TargetCounts;
+DROP TABLE IF EXISTS #TargetStudents;
+DROP TABLE IF EXISTS #LatestStatus;
+DROP TABLE IF EXISTS #CandidateStatusRows;
+DROP TABLE IF EXISTS #CandidateEntrants;
+DROP TABLE IF EXISTS #CandidateStudents;
+DROP TABLE IF EXISTS #TargetScopes;
+DROP TABLE IF EXISTS #Incoming;
+
+DECLARE @document xml = CONVERT(xml, @plan_loads_xml);
+DECLARE @validation_time datetime2(7) = SYSUTCDATETIME();
+
+CREATE TABLE #Incoming
 (
-  row_number INT NOT NULL PRIMARY KEY,
-  nfirm INT NOT NULL,
-  sub_plan_id INT NOT NULL,
-  comp_term_id INT NOT NULL,
-  year_enter INT NOT NULL,
-  audience_id INT NOT NULL
+  row_number int NOT NULL,
+  nfirm int NOT NULL,
+  sub_plan_id int NOT NULL,
+  comp_term_id int NOT NULL,
+  year_enter int NOT NULL,
+  audience_id int NOT NULL,
+  PRIMARY KEY CLUSTERED (row_number)
 );
 
-DECLARE @document XML = CONVERT(XML, @plan_loads_xml);
-INSERT INTO @Incoming (row_number, nfirm, sub_plan_id, comp_term_id, year_enter, audience_id)
+INSERT INTO #Incoming
+(
+  row_number,
+  nfirm,
+  sub_plan_id,
+  comp_term_id,
+  year_enter,
+  audience_id
+)
 SELECT
-  CONVERT(INT, node.value('(@rowNumber)[1]', 'NVARCHAR(20)')),
-  CONVERT(INT, node.value('(@nfirm)[1]', 'NVARCHAR(20)')),
-  CONVERT(INT, node.value('(@subPlanId)[1]', 'NVARCHAR(20)')),
-  CONVERT(INT, node.value('(@compTermId)[1]', 'NVARCHAR(20)')),
-  CONVERT(INT, node.value('(@yearEnter)[1]', 'NVARCHAR(20)')),
-  CONVERT(INT, node.value('(@audienceId)[1]', 'NVARCHAR(20)'))
+  CONVERT(int, node.value('(@rowNumber)[1]', 'nvarchar(20)')),
+  CONVERT(int, node.value('(@nfirm)[1]', 'nvarchar(20)')),
+  CONVERT(int, node.value('(@subPlanId)[1]', 'nvarchar(20)')),
+  CONVERT(int, node.value('(@compTermId)[1]', 'nvarchar(20)')),
+  CONVERT(int, node.value('(@yearEnter)[1]', 'nvarchar(20)')),
+  CONVERT(int, node.value('(@audienceId)[1]', 'nvarchar(20)'))
 FROM @document.nodes('/loads/load') AS payload(node);
 
-;WITH LastStatus AS
+CREATE NONCLUSTERED INDEX IX_Incoming_Audience
+  ON #Incoming (audience_id, row_number)
+  INCLUDE (nfirm, sub_plan_id, comp_term_id, year_enter);
+
+CREATE NONCLUSTERED INDEX IX_Incoming_TargetScope
+  ON #Incoming (nfirm, sub_plan_id, year_enter, row_number)
+  INCLUDE (audience_id, comp_term_id);
+
+/*
+  Одинаковая плановая нагрузка может быть развёрнута на несколько составов.
+  Для поиска студентов достаточно уникального набора
+  (факультет, подплан, год поступления), а не каждой строки назначения.
+*/
+CREATE TABLE #TargetScopes
+(
+  nfirm int NOT NULL,
+  sub_plan_id int NOT NULL,
+  year_enter int NOT NULL,
+  PRIMARY KEY CLUSTERED
+  (
+    nfirm,
+    sub_plan_id,
+    year_enter
+  )
+);
+
+INSERT INTO #TargetScopes (nfirm, sub_plan_id, year_enter)
+SELECT DISTINCT nfirm, sub_plan_id, year_enter
+FROM #Incoming;
+
+/*
+  Сначала отбираются только студенты нужного плана, года и подплана.
+  Таблица Status на этом этапе вообще не участвует.
+*/
+CREATE TABLE #CandidateStudents
+(
+  nfirm int NOT NULL,
+  sub_plan_id int NOT NULL,
+  year_enter int NOT NULL,
+  student_id int NOT NULL,
+  PRIMARY KEY CLUSTERED
+  (
+    nfirm,
+    sub_plan_id,
+    year_enter,
+    student_id
+  )
+);
+
+INSERT INTO #CandidateStudents
+(
+  nfirm,
+  sub_plan_id,
+  year_enter,
+  student_id
+)
+SELECT DISTINCT
+  scope.nfirm,
+  scope.sub_plan_id,
+  scope.year_enter,
+  entrant.PrK_Entrant
+FROM #TargetScopes AS scope
+INNER JOIN newstud.dbo.Sub_Plan AS subPlan
+  ON subPlan.NFirm = scope.nfirm
+ AND subPlan.PrK_Sub_Plan = scope.sub_plan_id
+ AND subPlan.FK_Plan = @educ_plan_id
+ AND ISNULL(subPlan.IsExt, 0) <> 55
+INNER JOIN newstud.dbo.Plan_Year_Enter AS planYear
+  ON planYear.NFirm = scope.nfirm
+ AND planYear.FK_Plan = @educ_plan_id
+ AND planYear.Year_Enter = scope.year_enter
+INNER JOIN newstud.dbo.Group_Stud AS studentGroup
+  ON studentGroup.NFirm = planYear.NFirm
+ AND studentGroup.FK_Plan_Year = planYear.PrK_Plan_Year
+INNER JOIN newstud.dbo.Entrant AS entrant
+  ON entrant.NFirm = studentGroup.NFirm
+ AND entrant.FK_Group_Stud = studentGroup.PrK_Group_Stud
+ AND entrant.Owner_Group = studentGroup.Owner
+WHERE subPlan.Sub_Plan_Num = 0
+   OR studentGroup.FK_Sub_Plan = scope.sub_plan_id
+   OR EXISTS
+   (
+     SELECT 1
+     FROM newstud.dbo.Entrant_Subplan AS entrantSubPlan
+     WHERE entrantSubPlan.Nfirm = scope.nfirm
+       AND entrantSubPlan.FK_Entrant = entrant.PrK_Entrant
+       AND entrantSubPlan.FK_Sub_Plan = scope.sub_plan_id
+   )
+OPTION (RECOMPILE);
+
+/*
+  Один студент может входить в несколько выбранных подпланов. Для Status он
+  должен проверяться только один раз.
+*/
+CREATE TABLE #CandidateEntrants
+(
+  nfirm int NOT NULL,
+  student_id int NOT NULL,
+  PRIMARY KEY CLUSTERED (nfirm, student_id)
+);
+
+INSERT INTO #CandidateEntrants (nfirm, student_id)
+SELECT DISTINCT nfirm, student_id
+FROM #CandidateStudents;
+
+/*
+  Критическое исправление: Status соединяется только с уже найденными
+  кандидатами. Старая версия размножала всю Status на каждую строку #Incoming.
+  HASH JOIN гарантирует один проход по Status даже при отсутствии полезного
+  индекса в legacy-базе.
+*/
+CREATE TABLE #CandidateStatusRows
+(
+  nfirm int NOT NULL,
+  student_id int NOT NULL,
+  status_type_id int NOT NULL,
+  status_date datetime NOT NULL,
+  status_id int NOT NULL
+);
+
+INSERT INTO #CandidateStatusRows
+(
+  nfirm,
+  student_id,
+  status_type_id,
+  status_date,
+  status_id
+)
+SELECT
+  statusRow.NFirm,
+  statusRow.FK_Entrant,
+  statusRow.FK_Status_Type,
+  statusRow.Status_Date,
+  statusRow.PrK_Status
+FROM #CandidateEntrants AS candidate
+INNER HASH JOIN newstud.dbo.Status AS statusRow
+  ON statusRow.NFirm = candidate.nfirm
+ AND statusRow.FK_Entrant = candidate.student_id
+OPTION (RECOMPILE);
+
+CREATE CLUSTERED INDEX IX_CandidateStatusRows_Last
+  ON #CandidateStatusRows
+  (
+    nfirm,
+    student_id,
+    status_date DESC,
+    status_id DESC
+  );
+
+CREATE TABLE #LatestStatus
+(
+  nfirm int NOT NULL,
+  student_id int NOT NULL,
+  status_type_id int NOT NULL,
+  PRIMARY KEY CLUSTERED (nfirm, student_id)
+);
+
+;WITH RankedStatus AS
 (
   SELECT
-    incoming.row_number,
-    statusRow.NFirm,
-    statusRow.FK_Entrant,
-    statusRow.FK_Status_Type,
+    statusRow.nfirm,
+    statusRow.student_id,
+    statusRow.status_type_id,
     ROW_NUMBER() OVER
     (
-      PARTITION BY incoming.row_number, statusRow.NFirm, statusRow.FK_Entrant
-      ORDER BY statusRow.Status_Date DESC, statusRow.PrK_Status DESC
+      PARTITION BY statusRow.nfirm, statusRow.student_id
+      ORDER BY statusRow.status_date DESC, statusRow.status_id DESC
     ) AS rn
-  FROM @Incoming AS incoming
-  INNER JOIN newstud.dbo.Status AS statusRow
-    ON statusRow.NFirm = incoming.nfirm
-),
-TargetStudents AS
-(
-  SELECT DISTINCT incoming.row_number, entrant.PrK_Entrant AS student_id
-  FROM @Incoming AS incoming
-  INNER JOIN newstud.dbo.Sub_Plan AS subPlan
-    ON subPlan.NFirm = incoming.nfirm
-   AND subPlan.PrK_Sub_Plan = incoming.sub_plan_id
-   AND subPlan.FK_Plan = @educ_plan_id
-   AND ISNULL(subPlan.IsExt, 0) <> 55
-  INNER JOIN newstud.dbo.Plan_Year_Enter AS planYear
-    ON planYear.NFirm = incoming.nfirm
-   AND planYear.FK_Plan = @educ_plan_id
-   AND planYear.Year_Enter = incoming.year_enter
-  INNER JOIN newstud.dbo.Group_Stud AS studentGroup
-    ON studentGroup.NFirm = planYear.NFirm
-   AND studentGroup.FK_Plan_Year = planYear.PrK_Plan_Year
-  INNER JOIN newstud.dbo.Entrant AS entrant
-    ON entrant.NFirm = studentGroup.NFirm
-   AND entrant.FK_Group_Stud = studentGroup.PrK_Group_Stud
-   AND entrant.Owner_Group = studentGroup.Owner
-  INNER JOIN LastStatus AS activeStatus
-    ON activeStatus.row_number = incoming.row_number
-   AND activeStatus.NFirm = entrant.NFirm
-   AND activeStatus.FK_Entrant = entrant.PrK_Entrant
-   AND activeStatus.rn = 1
-   AND activeStatus.FK_Status_Type IN (1, 2, 3, 4, 5, 9)
-  WHERE subPlan.Sub_Plan_Num = 0
-     OR studentGroup.FK_Sub_Plan = incoming.sub_plan_id
-     OR EXISTS
-     (
-       SELECT 1
-       FROM newstud.dbo.Entrant_Subplan AS entrantSubPlan
-       WHERE entrantSubPlan.Nfirm = incoming.nfirm
-         AND entrantSubPlan.FK_Entrant = entrant.PrK_Entrant
-         AND entrantSubPlan.FK_Sub_Plan = incoming.sub_plan_id
-     )
-),
-AudienceStudents AS
-(
-  SELECT DISTINCT incoming.row_number, member.student_id
-  FROM @Incoming AS incoming
-  INNER JOIN msu_sched.dbo.AudienceMember AS member
-    ON member.audience_id = incoming.audience_id
-   AND (member.valid_from IS NULL OR member.valid_from <= SYSUTCDATETIME())
-   AND (member.valid_to IS NULL OR member.valid_to >= SYSUTCDATETIME())
-
-  UNION
-
-  SELECT DISTINCT incoming.row_number, childMember.student_id
-  FROM @Incoming AS incoming
-  INNER JOIN msu_sched.dbo.AudiencePart AS part
-    ON part.parent_audience_id = incoming.audience_id
-  INNER JOIN msu_sched.dbo.AudienceMember AS childMember
-    ON childMember.audience_id = part.child_audience_id
-   AND (childMember.valid_from IS NULL OR childMember.valid_from <= SYSUTCDATETIME())
-   AND (childMember.valid_to IS NULL OR childMember.valid_to >= SYSUTCDATETIME())
+  FROM #CandidateStatusRows AS statusRow
 )
+INSERT INTO #LatestStatus (nfirm, student_id, status_type_id)
+SELECT nfirm, student_id, status_type_id
+FROM RankedStatus
+WHERE rn = 1;
+
+/* Активные целевые студенты каждого уникального подплана. */
+CREATE TABLE #TargetStudents
+(
+  nfirm int NOT NULL,
+  sub_plan_id int NOT NULL,
+  year_enter int NOT NULL,
+  student_id int NOT NULL,
+  PRIMARY KEY CLUSTERED
+  (
+    nfirm,
+    sub_plan_id,
+    year_enter,
+    student_id
+  )
+);
+
+INSERT INTO #TargetStudents
+(
+  nfirm,
+  sub_plan_id,
+  year_enter,
+  student_id
+)
+SELECT
+  candidate.nfirm,
+  candidate.sub_plan_id,
+  candidate.year_enter,
+  candidate.student_id
+FROM #CandidateStudents AS candidate
+INNER JOIN #LatestStatus AS latest
+  ON latest.nfirm = candidate.nfirm
+ AND latest.student_id = candidate.student_id
+WHERE latest.status_type_id IN (1, 2, 3, 4, 5, 9);
+
+CREATE TABLE #TargetCounts
+(
+  nfirm int NOT NULL,
+  sub_plan_id int NOT NULL,
+  year_enter int NOT NULL,
+  target_count int NOT NULL,
+  PRIMARY KEY CLUSTERED
+  (
+    nfirm,
+    sub_plan_id,
+    year_enter
+  )
+);
+
+INSERT INTO #TargetCounts
+(
+  nfirm,
+  sub_plan_id,
+  year_enter,
+  target_count
+)
+SELECT
+  target.nfirm,
+  target.sub_plan_id,
+  target.year_enter,
+  COUNT(*)
+FROM #TargetStudents AS target
+GROUP BY target.nfirm, target.sub_plan_id, target.year_enter;
+
+/* Уникальный список выбранных составов. */
+CREATE TABLE #AudienceIds
+(
+  audience_id int NOT NULL,
+  PRIMARY KEY CLUSTERED (audience_id)
+);
+
+INSERT INTO #AudienceIds (audience_id)
+SELECT DISTINCT audience_id
+FROM #Incoming;
+
+/*
+  Участники хранятся один раз на состав, а не повторяются для каждой нагрузки.
+  Как и раньше, учитываются прямые участники и участники дочерних составов
+  первого уровня.
+*/
+CREATE TABLE #AudienceStudents
+(
+  audience_id int NOT NULL,
+  student_id int NOT NULL,
+  PRIMARY KEY CLUSTERED
+  (
+    audience_id,
+    student_id
+  )
+);
+
+INSERT INTO #AudienceStudents (audience_id, student_id)
+SELECT DISTINCT
+  selected.audience_id,
+  member.student_id
+FROM #AudienceIds AS selected
+INNER JOIN msu_sched.dbo.AudienceMember AS member
+  ON member.audience_id = selected.audience_id
+ AND (member.valid_from IS NULL OR member.valid_from <= @validation_time)
+ AND (member.valid_to IS NULL OR member.valid_to >= @validation_time);
+
+INSERT INTO #AudienceStudents (audience_id, student_id)
+SELECT DISTINCT
+  selected.audience_id,
+  childMember.student_id
+FROM #AudienceIds AS selected
+INNER JOIN msu_sched.dbo.AudiencePart AS part
+  ON part.parent_audience_id = selected.audience_id
+INNER JOIN msu_sched.dbo.AudienceMember AS childMember
+  ON childMember.audience_id = part.child_audience_id
+ AND (childMember.valid_from IS NULL OR childMember.valid_from <= @validation_time)
+ AND (childMember.valid_to IS NULL OR childMember.valid_to >= @validation_time)
+WHERE NOT EXISTS
+(
+  SELECT 1
+  FROM #AudienceStudents AS existing
+  WHERE existing.audience_id = selected.audience_id
+    AND existing.student_id = childMember.student_id
+);
+
+CREATE TABLE #AudienceCounts
+(
+  audience_id int NOT NULL,
+  audience_count int NOT NULL,
+  PRIMARY KEY CLUSTERED (audience_id)
+);
+
+INSERT INTO #AudienceCounts (audience_id, audience_count)
+SELECT audience_id, COUNT(*)
+FROM #AudienceStudents
+GROUP BY audience_id;
+
+/* Пересечение конкретной нагрузки с назначенным ей составом. */
+CREATE TABLE #IntersectionCounts
+(
+  row_number int NOT NULL,
+  intersection_count int NOT NULL,
+  PRIMARY KEY CLUSTERED (row_number)
+);
+
+INSERT INTO #IntersectionCounts (row_number, intersection_count)
+SELECT
+  incoming.row_number,
+  COUNT(*)
+FROM #Incoming AS incoming
+INNER JOIN #TargetStudents AS target
+  ON target.nfirm = incoming.nfirm
+ AND target.sub_plan_id = incoming.sub_plan_id
+ AND target.year_enter = incoming.year_enter
+INNER JOIN #AudienceStudents AS member
+  ON member.audience_id = incoming.audience_id
+ AND member.student_id = target.student_id
+GROUP BY incoming.row_number;
+
+/*
+  Допустимые студенты общего состава — объединение целевых студентов всех
+  нагрузок, которым назначен этот audience_id. Это сохраняет прежнюю семантику.
+*/
+CREATE TABLE #AudienceTargetStudents
+(
+  audience_id int NOT NULL,
+  student_id int NOT NULL,
+  PRIMARY KEY CLUSTERED
+  (
+    audience_id,
+    student_id
+  )
+);
+
+INSERT INTO #AudienceTargetStudents (audience_id, student_id)
+SELECT DISTINCT
+  incoming.audience_id,
+  target.student_id
+FROM #Incoming AS incoming
+INNER JOIN #TargetStudents AS target
+  ON target.nfirm = incoming.nfirm
+ AND target.sub_plan_id = incoming.sub_plan_id
+ AND target.year_enter = incoming.year_enter;
+
+CREATE TABLE #InvalidStudents
+(
+  audience_id int NOT NULL,
+  student_id int NOT NULL,
+  PRIMARY KEY CLUSTERED
+  (
+    audience_id,
+    student_id
+  )
+);
+
+INSERT INTO #InvalidStudents (audience_id, student_id)
+SELECT member.audience_id, member.student_id
+FROM #AudienceStudents AS member
+WHERE NOT EXISTS
+(
+  SELECT 1
+  FROM #AudienceTargetStudents AS target
+  WHERE target.audience_id = member.audience_id
+    AND target.student_id = member.student_id
+);
+
+CREATE TABLE #InvalidCounts
+(
+  audience_id int NOT NULL,
+  invalid_count int NOT NULL,
+  PRIMARY KEY CLUSTERED (audience_id)
+);
+
+INSERT INTO #InvalidCounts (audience_id, invalid_count)
+SELECT audience_id, COUNT(*)
+FROM #InvalidStudents
+GROUP BY audience_id;
+
+CREATE TABLE #InvalidStudentIds
+(
+  audience_id int NOT NULL,
+  invalid_student_ids nvarchar(max) NULL,
+  PRIMARY KEY CLUSTERED (audience_id)
+);
+
+INSERT INTO #InvalidStudentIds (audience_id, invalid_student_ids)
+SELECT
+  selected.audience_id,
+  STUFF
+  (
+    (
+      SELECT N',' + CONVERT(nvarchar(20), invalid.student_id)
+      FROM #InvalidStudents AS invalid
+      WHERE invalid.audience_id = selected.audience_id
+      ORDER BY invalid.student_id
+      FOR XML PATH(''), TYPE
+    ).value('.', 'nvarchar(max)'),
+    1,
+    1,
+    N''
+  )
+FROM #AudienceIds AS selected
+WHERE EXISTS
+(
+  SELECT 1
+  FROM #InvalidStudents AS invalid
+  WHERE invalid.audience_id = selected.audience_id
+);
+
+/* Результирующий набор полностью совместим с прежним валидатором TypeScript. */
 SELECT
   incoming.row_number,
   incoming.comp_term_id,
@@ -138,51 +517,43 @@ SELECT
       AND subplanLink.nfirm = incoming.nfirm
       AND subplanLink.subplan_id = incoming.sub_plan_id
   ) THEN 1 ELSE 0 END AS has_subplan_link,
-  (SELECT COUNT(*) FROM TargetStudents AS target WHERE target.row_number = incoming.row_number) AS target_count,
-  (SELECT COUNT(*) FROM AudienceStudents AS member WHERE member.row_number = incoming.row_number) AS audience_count,
-  (
-    SELECT COUNT(*)
-    FROM AudienceStudents AS member
-    INNER JOIN TargetStudents AS target
-      ON target.row_number = incoming.row_number
-     AND target.student_id = member.student_id
-    WHERE member.row_number = incoming.row_number
-  ) AS intersection_count,
-  (
-    SELECT COUNT(*)
-    FROM AudienceStudents AS member
-    WHERE member.row_number = incoming.row_number
-      AND NOT EXISTS
-      (
-        SELECT 1
-        FROM TargetStudents AS target
-        INNER JOIN @Incoming AS targetLoad
-          ON targetLoad.row_number = target.row_number
-         AND targetLoad.audience_id = incoming.audience_id
-        WHERE target.student_id = member.student_id
-      )
-  ) AS invalid_count,
-  STUFF
-  (
-    (
-      SELECT N',' + CONVERT(NVARCHAR(20), member.student_id)
-      FROM AudienceStudents AS member
-      WHERE member.row_number = incoming.row_number
-        AND NOT EXISTS
-        (
-          SELECT 1
-          FROM TargetStudents AS target
-          INNER JOIN @Incoming AS targetLoad
-            ON targetLoad.row_number = target.row_number
-           AND targetLoad.audience_id = incoming.audience_id
-          WHERE target.student_id = member.student_id
-        )
-      ORDER BY member.student_id
-      FOR XML PATH(''), TYPE
-    ).value('.', 'nvarchar(max)'),
-    1, 1, N''
-  ) AS invalid_student_ids
-FROM @Incoming AS incoming
+  ISNULL(targetCount.target_count, 0) AS target_count,
+  ISNULL(audienceCount.audience_count, 0) AS audience_count,
+  ISNULL(intersectionCount.intersection_count, 0) AS intersection_count,
+  ISNULL(invalidCount.invalid_count, 0) AS invalid_count,
+  invalidIds.invalid_student_ids
+FROM #Incoming AS incoming
 LEFT JOIN msu_sched.dbo.Audience AS audience WITH (UPDLOCK, HOLDLOCK)
   ON audience.id = incoming.audience_id
-ORDER BY incoming.row_number;
+LEFT JOIN #TargetCounts AS targetCount
+  ON targetCount.nfirm = incoming.nfirm
+ AND targetCount.sub_plan_id = incoming.sub_plan_id
+ AND targetCount.year_enter = incoming.year_enter
+LEFT JOIN #AudienceCounts AS audienceCount
+  ON audienceCount.audience_id = incoming.audience_id
+LEFT JOIN #IntersectionCounts AS intersectionCount
+  ON intersectionCount.row_number = incoming.row_number
+LEFT JOIN #InvalidCounts AS invalidCount
+  ON invalidCount.audience_id = incoming.audience_id
+LEFT JOIN #InvalidStudentIds AS invalidIds
+  ON invalidIds.audience_id = incoming.audience_id
+ORDER BY incoming.row_number
+OPTION (RECOMPILE);
+
+/* Явная очистка важна, если валидатор повторно вызывается в той же транзакции. */
+DROP TABLE IF EXISTS #InvalidStudentIds;
+DROP TABLE IF EXISTS #InvalidCounts;
+DROP TABLE IF EXISTS #InvalidStudents;
+DROP TABLE IF EXISTS #AudienceTargetStudents;
+DROP TABLE IF EXISTS #IntersectionCounts;
+DROP TABLE IF EXISTS #AudienceCounts;
+DROP TABLE IF EXISTS #AudienceStudents;
+DROP TABLE IF EXISTS #AudienceIds;
+DROP TABLE IF EXISTS #TargetCounts;
+DROP TABLE IF EXISTS #TargetStudents;
+DROP TABLE IF EXISTS #LatestStatus;
+DROP TABLE IF EXISTS #CandidateStatusRows;
+DROP TABLE IF EXISTS #CandidateEntrants;
+DROP TABLE IF EXISTS #CandidateStudents;
+DROP TABLE IF EXISTS #TargetScopes;
+DROP TABLE IF EXISTS #Incoming;
