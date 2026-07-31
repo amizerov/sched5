@@ -18,6 +18,7 @@ import {
   getAudienceSourceGroupsStudentsAction,
   listCompatibleAudiencesForSeriesAction,
   listAudienceSummariesAction,
+  previewAudienceStructureAction,
   saveAudienceAction,
   searchAudienceSourceGroupsAction,
   searchEligibleStudentsForAudienceSourceAction,
@@ -25,7 +26,9 @@ import {
 import type {
   AudienceDetail,
   AudienceSummary,
+  AudienceStructurePreview,
   AudienceType,
+  DerivedAudienceEducationContext,
   SourceGroupSummary,
   SourceStudentSummary
 } from '@/lib/audienceTypes'
@@ -215,6 +218,10 @@ type AudienceManagerProps = {
     courseNo?: number | null
     educPlanId?: number | null
     subPlanId?: number | null
+    educationLevelId?: number | null
+    educationLevelName?: string | null
+    educationFormId?: number | null
+    educationFormName?: string | null
     subjectId?: number | null
     numTerm?: number | null
     yearEnter?: number | null
@@ -302,6 +309,9 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   const participantsGroupIdsSnapshotRef = useRef<Set<number>>(new Set())
   const participantsGroupsInitializedForAudienceRef = useRef<number | null>(null)
   const [loadedDetail, setLoadedDetail] = useState<AudienceDetail | null>(null)
+  const [structurePreview, setStructurePreview] = useState<AudienceStructurePreview | null>(null)
+  const [structurePreviewLoading, setStructurePreviewLoading] = useState(false)
+  const structurePreviewStartedRef = useRef(false)
   const flowGroupMemberIds = useMemo(() => {
     const result = new Map<number, Set<number>>()
     for (const group of createContext?.flowGroups ?? []) {
@@ -634,6 +644,37 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   }, [editor.baseGroup?.groupId, editor.type, facultyId])
 
   const editorTimetableId = loadedDetail?.timetableId ?? createContext?.timetableId ?? null
+  const canonicalEducationContext = useMemo<DerivedAudienceEducationContext | null>(() => {
+    const educationLevelId = createContext?.educationLevelId ?? loadedDetail?.educationLevelId ?? null
+    const educationFormId = createContext?.educationFormId ?? loadedDetail?.educationFormId ?? null
+    if (!educationLevelId || !educationFormId) return loadedDetail?.educationContext ?? null
+    return {
+      educationLevelId,
+      educationFormId,
+      levelStatus: 'single',
+      formStatus: 'single',
+      levels: [{
+        id: educationLevelId,
+        name: createContext?.educationLevelName ?? loadedDetail?.educationLevelName ?? String(educationLevelId)
+      }],
+      forms: [{
+        id: educationFormId,
+        name: createContext?.educationFormName ?? loadedDetail?.educationFormName ?? String(educationFormId)
+      }],
+      plans: [],
+      warnings: []
+    }
+  }, [
+    createContext?.educationFormId,
+    createContext?.educationFormName,
+    createContext?.educationLevelId,
+    createContext?.educationLevelName,
+    loadedDetail?.educationContext,
+    loadedDetail?.educationFormId,
+    loadedDetail?.educationFormName,
+    loadedDetail?.educationLevelId,
+    loadedDetail?.educationLevelName
+  ])
   const partOptions = useMemo(
     () => allItems.filter((item) => (
       item.id !== editor.id
@@ -642,6 +683,78 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     )),
     [allItems, editor.id, editorTimetableId]
   )
+
+  const previewMemberIdsKey = useMemo(
+    () => editor.members.map((member) => member.studentId).sort((left, right) => left - right).join(','),
+    [editor.members]
+  )
+  const previewPartIdsKey = useMemo(
+    () => [...editor.partIds].sort((left, right) => left - right).join(','),
+    [editor.partIds]
+  )
+  useEffect(() => {
+    const previewContext = {
+      facultyId,
+      timetableId: createContext?.timetableId ?? null,
+      educPlanId: createContext?.educPlanId ?? null,
+      educationLevelId: createContext?.educationLevelId ?? null,
+      educationLevelName: createContext?.educationLevelName ?? null,
+      educationFormId: createContext?.educationFormId ?? null,
+      educationFormName: createContext?.educationFormName ?? null
+    }
+    const hasParticipants = previewMemberIdsKey.length > 0 || previewPartIdsKey.length > 0
+    if (!hasParticipants && !structurePreviewStartedRef.current) return
+    if (
+      !previewContext.facultyId
+      || !previewContext.timetableId
+      || !previewContext.educPlanId
+      || !previewContext.educationLevelId
+      || !previewContext.educationFormId
+    ) return
+
+    let cancelled = false
+    const timeoutId = window.setTimeout(() => {
+      structurePreviewStartedRef.current = true
+      setStructurePreview(null)
+      setStructurePreviewLoading(true)
+      previewAudienceStructureAction({
+        audienceId: editor.id,
+        facultyId: previewContext.facultyId,
+        timetableId: previewContext.timetableId,
+        educPlanId: previewContext.educPlanId,
+        educationLevelId: previewContext.educationLevelId,
+        educationLevelName: previewContext.educationLevelName,
+        educationFormId: previewContext.educationFormId,
+        educationFormName: previewContext.educationFormName,
+        memberIds: previewMemberIdsKey ? previewMemberIdsKey.split(',').map(Number) : [],
+        partAudienceIds: previewPartIdsKey ? previewPartIdsKey.split(',').map(Number) : []
+      })
+        .then((nextPreview) => {
+          if (!cancelled) setStructurePreview(nextPreview)
+        })
+        .catch((previewError) => {
+          if (!cancelled) setError(previewError instanceof Error ? previewError.message : 'Не удалось пересчитать структуру состава')
+        })
+        .finally(() => {
+          if (!cancelled) setStructurePreviewLoading(false)
+        })
+    }, 250)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timeoutId)
+    }
+  }, [
+    createContext?.educPlanId,
+    createContext?.educationFormId,
+    createContext?.educationFormName,
+    createContext?.educationLevelId,
+    createContext?.educationLevelName,
+    createContext?.timetableId,
+    editor.id,
+    facultyId,
+    previewMemberIdsKey,
+    previewPartIdsKey
+  ])
 
   const totalCount = useMemo(() => {
     if (editor.type === 'group') {
@@ -755,6 +868,8 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
 
   const openAudience = async (id: number) => {
     setSelectedId(id)
+    setStructurePreview(null)
+    structurePreviewStartedRef.current = false
     setMessage('')
     setError('')
     setDetailLoading(true)
@@ -819,6 +934,8 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     setError('')
     setStudentQuery('')
     setGroupQuery('')
+    setStructurePreview(null)
+    structurePreviewStartedRef.current = false
   }
 
   const selectGroup = (group: SourceGroupSummary) => {
@@ -1020,6 +1137,10 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       setError('Сначала выберите факультет')
       return
     }
+    if (structurePreview && !structurePreview.isCompatible) {
+      setError(structurePreview.incompatibilityReason ?? 'Планы участников несовместимы с текущим учебным планом серии')
+      return
+    }
 
     setSaving(true)
     setError('')
@@ -1043,6 +1164,16 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         scopeType: loadedDetail?.scopeType ?? createContext?.scopeType ?? (createContext?.timetableId ? 'timetable' : null),
         educPlanId: loadedDetail?.educPlanId ?? createContext?.educPlanId ?? null,
         subPlanId: loadedDetail?.subPlanId ?? createContext?.subPlanId ?? null,
+        educationLevelId: createContext?.educationLevelId ?? loadedDetail?.educationLevelId ?? null,
+        educationLevelName: createContext?.educationLevelName ?? loadedDetail?.educationLevelName ?? null,
+        educationFormId: createContext?.educationFormId ?? loadedDetail?.educationFormId ?? null,
+        educationFormName: createContext?.educationFormName ?? loadedDetail?.educationFormName ?? null,
+        lockEducationToPlan: Boolean(
+          createContext?.educPlanId
+          && createContext?.educationLevelId
+          && createContext?.educationFormId
+          && createContext?.timetableId
+        ),
         subjectId: loadedDetail?.subjectId ?? createContext?.subjectId ?? null,
         numTerm: loadedDetail?.numTerm ?? createContext?.numTerm ?? null,
         yearEnter: loadedDetail?.yearEnter ?? createContext?.yearEnter ?? null,
@@ -1202,7 +1333,9 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
               <EducationContextCard
                 audienceId={loadedDetail?.id}
                 timetableId={loadedDetail?.timetableId ?? createContext?.timetableId}
-                context={loadedDetail?.educationContext}
+                context={canonicalEducationContext}
+                preview={structurePreview}
+                previewLoading={structurePreviewLoading}
               />
               <label className={`text-sm font-medium text-[#334155] md:col-span-2 ${isModal ? 'flex min-h-0 flex-1 flex-col' : 'block'}`}>
                 Описание

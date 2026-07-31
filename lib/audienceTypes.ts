@@ -102,6 +102,7 @@ export interface AudienceSeriesUsageSummary {
   lessonType: string
   timetableId: number | null
   timetableName: string | null
+  commonMemberCount?: number
 }
 
 export interface AudienceOverlapSummary {
@@ -119,6 +120,29 @@ export interface AudienceOverlapSummary {
 export interface AudienceRelationsSummary {
   series: AudienceSeriesUsageSummary[]
   overlaps: AudienceOverlapSummary[]
+}
+
+export interface AudienceStructurePreview {
+  educationContext: DerivedAudienceEducationContext
+  relations: AudienceRelationsSummary
+  planCount: number
+  subplanCount: number
+  memberCount: number
+  isCompatible: boolean
+  incompatibilityReason: string | null
+}
+
+export interface AudienceStructurePreviewInput {
+  audienceId?: number | null
+  facultyId: number
+  timetableId: number
+  educPlanId: number
+  educationFormId: number
+  educationFormName?: string | null
+  educationLevelId: number
+  educationLevelName?: string | null
+  memberIds?: number[]
+  partAudienceIds?: number[]
 }
 
 export interface AudienceSummary {
@@ -323,6 +347,9 @@ export interface AudienceUpsertInput {
   courseNo?: number | null
   educationFormId?: number | null
   educationLevelId?: number | null
+  educationFormName?: string | null
+  educationLevelName?: string | null
+  lockEducationToPlan?: boolean
   sourceSystem?: string | null
   externalId?: string | null
   isActive?: boolean

@@ -25,6 +25,8 @@ import type {
   AudienceSplitKind,
   AudienceSourceSummary,
   AudienceSummary,
+  AudienceStructurePreview,
+  AudienceStructurePreviewInput,
   AudienceType,
   AudienceUpsertInput,
   CreateAudienceFromStudentSplitInput,
@@ -47,6 +49,7 @@ const AUDIENCE_SCOPE_TYPES: AudienceScopeType[] = ['faculty', 'plan', 'subject',
 let fetchIndividualStudentsForAudienceSql: string | null = null
 let fetchSeriesAudienceSelectionsSql: string | null = null
 let fetchAudienceRelationsSql: string | null = null
+let previewAudienceStructureSql: string | null = null
 
 function getFetchIndividualStudentsForAudienceSql(): string {
   if (!fetchIndividualStudentsForAudienceSql) {
@@ -119,6 +122,21 @@ function normalizeOptionalId(value: unknown): number | null {
 function normalizeExpectedCount(value: unknown): number | null {
   const normalized = Number(value)
   return Number.isFinite(normalized) && normalized > 0 ? Math.trunc(normalized) : null
+}
+
+function getPreviewAudienceStructureSql(): string {
+  if (!previewAudienceStructureSql) {
+    previewAudienceStructureSql = readFileSync(
+      path.join(process.cwd(), 'sql', 'preview_audience_structure.sql'),
+      'utf8'
+    )
+  }
+  return previewAudienceStructureSql
+}
+
+function idsXml(values: number[] | null | undefined): string {
+  const ids = parseNumericArray(values)
+  return `<ids>${ids.map((id) => `<id>${id}</id>`).join('')}</ids>`
 }
 
 function normalizeOptionalText(value: unknown): string | null {
@@ -371,6 +389,134 @@ export async function getAudienceRelations(audienceId: number, timetableId: numb
       totalMs: Date.now() - startedAt
     })
   }
+}
+
+async function previewAudienceStructureFromExecutor(
+  executor: DbExecutor,
+  input: AudienceStructurePreviewInput
+): Promise<AudienceStructurePreview> {
+  const facultyId = normalizeOptionalId(input.facultyId)
+  const timetableId = normalizeOptionalId(input.timetableId)
+  const educPlanId = normalizeOptionalId(input.educPlanId)
+  const expectedFormId = normalizeOptionalId(input.educationFormId)
+  const expectedLevelId = normalizeOptionalId(input.educationLevelId)
+  if (!facultyId || !timetableId || !educPlanId || !expectedFormId || !expectedLevelId) {
+    throw new Error('Не удалось определить учебный план, уровень или форму обучения текущей серии')
+  }
+
+  const result = await requestOf(executor)
+    .input('p_nfirm', sql.Int, facultyId)
+    .input('p_timetable_id', sql.Int, timetableId)
+    .input('p_educ_plan_id', sql.Int, educPlanId)
+    .input('p_exclude_audience_id', sql.Int, normalizeOptionalId(input.audienceId))
+    .input('p_member_ids_xml', sql.Xml, idsXml(input.memberIds))
+    .input('p_part_audience_ids_xml', sql.Xml, idsXml(input.partAudienceIds))
+    .query(getPreviewAudienceStructureSql())
+
+  const recordsets = Array.isArray(result.recordsets) ? result.recordsets : []
+  const canonicalRow = recordsets[0]?.[0]
+  if (!canonicalRow) throw new Error('Текущий учебный план серии не найден')
+
+  const planRows = recordsets[1] ?? []
+  const subplanRows = recordsets[2] ?? []
+  const seriesRows = recordsets[3] ?? []
+  const memberCountRow = recordsets[4]?.[0]
+  const overlapRows = recordsets[5] ?? []
+
+  const mismatches = planRows.filter((row: any) => (
+    Number(row.form_id) !== expectedFormId || Number(row.level_id) !== expectedLevelId
+  ))
+  const incompatibilityReason = mismatches.length
+    ? `Планы участников несовместимы с текущим учебным планом: ${mismatches.map((row: any) => {
+        const name = String(row.plan_name ?? `план ID ${row.plan_id}`).trim()
+        const level = String(row.level_name ?? 'уровень не определён').trim()
+        const form = String(row.form_name ?? 'форма не определена').trim()
+        return `«${name}» (${level}, ${form})`
+      }).join('; ')}. Требуется уровень «${input.educationLevelName ?? expectedLevelId}» и форма «${input.educationFormName ?? expectedFormId}».`
+    : null
+
+  const subplansByPlan = new Map<string, any[]>()
+  for (const row of subplanRows) {
+    const key = `${Number(row.nfirm)}:${Number(row.plan_id)}`
+    const rows = subplansByPlan.get(key) ?? []
+    rows.push(row)
+    subplansByPlan.set(key, rows)
+  }
+  const contextPlans = planRows.flatMap((planRow: any) => {
+    const key = `${Number(planRow.nfirm)}:${Number(planRow.plan_id)}`
+    const matchingSubplans = subplansByPlan.get(key) ?? [null]
+    return matchingSubplans.map((subplanRow: any) => ({
+      sourceType: 'group' as const,
+      sourceId: null,
+      audienceId: normalizeOptionalId(input.audienceId) ?? 0,
+      nfirm: Number(planRow.nfirm),
+      planId: Number(planRow.plan_id),
+      planName: String(planRow.plan_name ?? '').trim() || null,
+      subplanId: subplanRow ? Number(subplanRow.subplan_id) : null,
+      subplanName: subplanRow ? String(subplanRow.subplan_name ?? '').trim() || null : null,
+      formId: Number.isFinite(Number(planRow.form_id)) ? Number(planRow.form_id) : null,
+      formName: String(planRow.form_name ?? '').trim() || null,
+      levelId: Number.isFinite(Number(planRow.level_id)) ? Number(planRow.level_id) : null,
+      levelName: String(planRow.level_name ?? '').trim() || null
+    }))
+  })
+
+  const currentMemberCount = Number(memberCountRow?.member_count) || 0
+  const relations: AudienceRelationsSummary = {
+    series: seriesRows.map((row: any) => ({
+      seriesId: Number(row.series_id),
+      name: String(row.series_name ?? `Серия #${row.series_id}`).trim() || `Серия #${row.series_id}`,
+      subjectName: null,
+      lessonType: 'Регулярная серия',
+      timetableId,
+      timetableName: null,
+      commonMemberCount: Number(row.common_student_count) || 0
+    })),
+    overlaps: overlapRows.map((row: any) => {
+      const common = Number(row.common_student_count) || 0
+      const other = Number(row.other_member_count) || 0
+      const percent = currentMemberCount > 0 ? Math.round(common / currentMemberCount * 100) : 0
+      return {
+        audienceId: Number(row.audience_id),
+        name: String(row.audience_name ?? `Состав #${row.audience_id}`).trim() || `Состав #${row.audience_id}`,
+        type: normalizeAudienceType(row.audience_type),
+        isActive: Boolean(row.is_active),
+        commonMemberCount: common,
+        currentMemberCount,
+        otherMemberCount: other,
+        overlapPercent: percent,
+        kind: (common === currentMemberCount && common === other
+          ? 'exact'
+          : percent >= 50
+            ? 'strong'
+            : 'partial') as AudienceRelationsSummary['overlaps'][number]['kind']
+      }
+    })
+  }
+
+  return {
+    educationContext: {
+      educationFormId: expectedFormId,
+      educationLevelId: expectedLevelId,
+      formStatus: 'single',
+      levelStatus: 'single',
+      forms: [{ id: expectedFormId, name: input.educationFormName ?? String(canonicalRow.form_name ?? expectedFormId) }],
+      levels: [{ id: expectedLevelId, name: input.educationLevelName ?? String(canonicalRow.level_name ?? expectedLevelId) }],
+      plans: contextPlans,
+      warnings: incompatibilityReason ? [incompatibilityReason] : []
+    },
+    relations,
+    planCount: planRows.length,
+    subplanCount: subplanRows.length,
+    memberCount: currentMemberCount,
+    isCompatible: !incompatibilityReason,
+    incompatibilityReason
+  }
+}
+
+export async function previewAudienceStructure(input: AudienceStructurePreviewInput): Promise<AudienceStructurePreview> {
+  const pool = await getDbPool()
+  return previewAudienceStructureFromExecutor(pool, input)
 }
 
 async function getAudienceGroupBindings(executor: DbExecutor, audienceId: number): Promise<AudienceGroupBinding[]> {
@@ -1982,7 +2128,8 @@ export async function listCompatibleAudiencesForSeries(args: {
 async function replaceNormalizedAudienceRelations(
   executor: DbExecutor,
   audienceId: number,
-  input: AudienceUpsertInput
+  input: AudienceUpsertInput,
+  structure?: AudienceStructurePreview | null
 ): Promise<void> {
   const nfirm = normalizeOptionalId(input.facultyId)
   const groupIds = parseNumericArray([
@@ -2019,7 +2166,7 @@ async function replaceNormalizedAudienceRelations(
     .input('plan_id', sql.Int, planId)
     .input('subplan_id', sql.Int, subplanId)
 
-  await relationRequest.query(`
+  if (!structure) await relationRequest.query(`
     IF @plan_id IS NOT NULL
     BEGIN
       INSERT INTO ${MSU_SCHED}.AudiencePlan (audience_id, nfirm, plan_id)
@@ -2085,6 +2232,47 @@ async function replaceNormalizedAudienceRelations(
           AND existing.subplan_id = studentGroup.FK_Sub_Plan
       );
   `)
+
+  if (structure) {
+    const planPairs = new Map<string, { nfirm: number; planId: number }>()
+    const subplanPairs = new Map<string, { nfirm: number; subplanId: number }>()
+    for (const item of structure.educationContext.plans) {
+      if (item.nfirm > 0 && item.planId > 0) {
+        planPairs.set(`${item.nfirm}:${item.planId}`, { nfirm: item.nfirm, planId: item.planId })
+      }
+      if (item.nfirm > 0 && item.subplanId && item.subplanId > 0) {
+        subplanPairs.set(`${item.nfirm}:${item.subplanId}`, { nfirm: item.nfirm, subplanId: item.subplanId })
+      }
+    }
+    for (const pair of planPairs.values()) {
+      await requestOf(executor)
+        .input('audience_id', sql.Int, audienceId)
+        .input('nfirm', sql.Int, pair.nfirm)
+        .input('plan_id', sql.Int, pair.planId)
+        .query(`
+          IF NOT EXISTS (
+            SELECT 1 FROM ${MSU_SCHED}.AudiencePlan
+            WHERE audience_id = @audience_id AND nfirm = @nfirm AND plan_id = @plan_id
+          )
+          INSERT INTO ${MSU_SCHED}.AudiencePlan (audience_id, nfirm, plan_id)
+          VALUES (@audience_id, @nfirm, @plan_id);
+        `)
+    }
+    for (const pair of subplanPairs.values()) {
+      await requestOf(executor)
+        .input('audience_id', sql.Int, audienceId)
+        .input('nfirm', sql.Int, pair.nfirm)
+        .input('subplan_id', sql.Int, pair.subplanId)
+        .query(`
+          IF NOT EXISTS (
+            SELECT 1 FROM ${MSU_SCHED}.AudienceSubplan
+            WHERE audience_id = @audience_id AND nfirm = @nfirm AND subplan_id = @subplan_id
+          )
+          INSERT INTO ${MSU_SCHED}.AudienceSubplan (audience_id, nfirm, subplan_id)
+          VALUES (@audience_id, @nfirm, @subplan_id);
+        `)
+    }
+  }
 }
 
 const deriveAudienceEducationContextSql = `
@@ -2306,8 +2494,12 @@ async function syncAudienceEducationContext(
   return context
 }
 
-async function syncAudienceAndParentEducationContexts(executor: DbExecutor, audienceId: number): Promise<void> {
-  await syncAudienceEducationContext(executor, audienceId)
+async function syncAudienceAndParentEducationContexts(
+  executor: DbExecutor,
+  audienceId: number,
+  syncCurrentAudience = true
+): Promise<void> {
+  if (syncCurrentAudience) await syncAudienceEducationContext(executor, audienceId)
 
   const parentsResult = await requestOf(executor)
     .input('audience_id', sql.Int, audienceId)
@@ -2377,6 +2569,9 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
   const numTerm = normalizeOptionalId(input.numTerm)
   const yearEnter = normalizeOptionalId(input.yearEnter)
   const parentAudienceId = normalizeOptionalId(input.parentAudienceId)
+  const lockEducationToPlan = input.lockEducationToPlan === true
+  const lockedEducationFormId = normalizeOptionalId(input.educationFormId)
+  const lockedEducationLevelId = normalizeOptionalId(input.educationLevelId)
 
   if (type === 'group' && normalizedBaseGroupId == null) {
     throw new Error('Для академической группы нужно выбрать базовую группу')
@@ -2401,6 +2596,28 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
     if (type === 'group' && normalizedFacultyId != null && normalizedBaseGroupId != null && memberIds.length === 0) {
       const groupStudents = await getSourceGroupStudents({ facultyId: normalizedFacultyId, groupId: normalizedBaseGroupId })
       memberIds = groupStudents.map((student) => student.studentId)
+    }
+
+    let structure: AudienceStructurePreview | null = null
+    if (lockEducationToPlan) {
+      if (!normalizedFacultyId || !timetableId || !educPlanId || !lockedEducationFormId || !lockedEducationLevelId) {
+        throw new Error('Не удалось определить уровень и форму обучения по текущему учебному плану серии')
+      }
+      structure = await previewAudienceStructureFromExecutor(transaction, {
+        audienceId: normalizedAudienceId,
+        facultyId: normalizedFacultyId,
+        timetableId,
+        educPlanId,
+        educationFormId: lockedEducationFormId,
+        educationFormName: input.educationFormName,
+        educationLevelId: lockedEducationLevelId,
+        educationLevelName: input.educationLevelName,
+        memberIds,
+        partAudienceIds
+      })
+      if (!structure.isCompatible) {
+        throw new Error(structure.incompatibilityReason ?? 'Планы участников несовместимы с текущим учебным планом серии')
+      }
     }
 
     const comment = String(input.comment ?? input.note ?? '').trim() || null
@@ -2446,8 +2663,8 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
         .input('audience_type', sql.NVarChar(20), type)
         .input('faculty_id', sql.Int, normalizedFacultyId)
         .input('course_no', sql.Int, Number.isFinite(Number(input.courseNo)) ? Number(input.courseNo) : null)
-        .input('education_form_id', sql.Int, null)
-        .input('education_level_id', sql.Int, null)
+        .input('education_form_id', sql.Int, lockEducationToPlan ? lockedEducationFormId : null)
+        .input('education_level_id', sql.Int, lockEducationToPlan ? lockedEducationLevelId : null)
         .input('expected_count', sql.Int, expectedCount)
         .input('scope_type', sql.NVarChar(30), scopeType)
         .input('timetable_id', sql.Int, timetableId)
@@ -2486,8 +2703,8 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
         .input('audience_type', sql.NVarChar(20), type)
         .input('faculty_id', sql.Int, normalizedFacultyId)
         .input('course_no', sql.Int, Number.isFinite(Number(input.courseNo)) ? Number(input.courseNo) : null)
-        .input('education_form_id', sql.Int, null)
-        .input('education_level_id', sql.Int, null)
+        .input('education_form_id', sql.Int, lockEducationToPlan ? lockedEducationFormId : null)
+        .input('education_level_id', sql.Int, lockEducationToPlan ? lockedEducationLevelId : null)
         .input('expected_count', sql.Int, expectedCount)
         .input('scope_type', sql.NVarChar(30), scopeType)
         .input('timetable_id', sql.Int, timetableId)
@@ -2543,8 +2760,8 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
     )
     await replaceAudienceParts(transaction, persistedId, partAudienceIds)
     await replaceAudienceSources(transaction, persistedId, input, sourceSystem, externalId)
-    await replaceNormalizedAudienceRelations(transaction, persistedId, input)
-    await syncAudienceAndParentEducationContexts(transaction, persistedId)
+    await replaceNormalizedAudienceRelations(transaction, persistedId, input, structure)
+    await syncAudienceAndParentEducationContexts(transaction, persistedId, !lockEducationToPlan)
 
     await transaction.commit()
 

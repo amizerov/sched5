@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ResizeHandles, useWindowChrome } from '@/components/modals/windowChrome'
 import { getAudienceRelationsAction } from '../actions'
-import type { AudienceDetail, AudienceRelationsSummary } from '@/lib/audienceTypes'
+import type { AudienceDetail, AudienceRelationsSummary, AudienceStructurePreview } from '@/lib/audienceTypes'
 
 function educationContextText(
   context: AudienceDetail['educationContext'] | null | undefined,
@@ -22,9 +22,12 @@ type EducationContextCardProps = {
   audienceId?: number | null
   timetableId?: number | null
   context: AudienceDetail['educationContext'] | null | undefined
+  preview?: AudienceStructurePreview | null
+  previewLoading?: boolean
 }
 
 type GroupedPlan = {
+  key: string
   planId: number
   planName: string
   subplans: Array<{
@@ -55,7 +58,13 @@ function overlapKindLabel(kind: AudienceRelationsSummary['overlaps'][number]['ki
   return 'Частичное пересечение'
 }
 
-export default function EducationContextCard({ audienceId, timetableId, context }: EducationContextCardProps) {
+export default function EducationContextCard({
+  audienceId,
+  timetableId,
+  context,
+  preview = null,
+  previewLoading = false
+}: EducationContextCardProps) {
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [relations, setRelations] = useState<AudienceRelationsSummary | null>(null)
   const [relationsLoading, setRelationsLoading] = useState(false)
@@ -141,11 +150,15 @@ export default function EducationContextCard({ audienceId, timetableId, context 
     loadRelations()
   }, [loadRelations])
 
+  const effectiveContext = preview?.educationContext ?? context
+  const effectiveRelations = preview?.relations ?? relations
   const groupedPlans = useMemo<GroupedPlan[]>(() => {
-    const plans = new Map<number, GroupedPlan>()
+    const plans = new Map<string, GroupedPlan>()
 
-    for (const item of context?.plans ?? []) {
-      const current = plans.get(item.planId) ?? {
+    for (const item of effectiveContext?.plans ?? []) {
+      const planKey = `${item.nfirm}:${item.planId}`
+      const current = plans.get(planKey) ?? {
+        key: planKey,
         planId: item.planId,
         planName: item.planName ?? `План ID ${item.planId}`,
         subplans: []
@@ -153,38 +166,40 @@ export default function EducationContextCard({ audienceId, timetableId, context 
       const subplanId = item.subplanId ?? null
       const subplanName = item.subplanName ?? (subplanId ? `Подплан ID ${subplanId}` : 'Основной подплан')
       const alreadyAdded = current.subplans.some((subplan) => subplan.id === subplanId && subplan.name === subplanName)
-      if (!alreadyAdded) current.subplans.push({ id: subplanId, name: subplanName })
-      plans.set(item.planId, current)
+      if ((subplanId != null || preview == null) && !alreadyAdded) current.subplans.push({ id: subplanId, name: subplanName })
+      plans.set(planKey, current)
     }
 
     return Array.from(plans.values()).sort((left, right) => left.planName.localeCompare(right.planName, 'ru'))
-  }, [context?.plans])
+  }, [effectiveContext?.plans, preview])
 
   const warnings = useMemo(
-    () => Array.from(new Set((context?.warnings ?? []).map((warning) => warning.trim()).filter(Boolean))),
-    [context?.warnings]
+    () => Array.from(new Set((effectiveContext?.warnings ?? []).map((warning) => warning.trim()).filter(Boolean))),
+    [effectiveContext?.warnings]
   )
-  const subplanCount = groupedPlans.reduce((total, plan) => total + plan.subplans.length, 0)
-  const singleLevel = context?.levelStatus === 'single' ? context.levels[0]?.name : null
-  const singleForm = context?.formStatus === 'single' ? context.forms[0]?.name : null
+  const subplanCount = preview?.subplanCount ?? groupedPlans.reduce((total, plan) => total + plan.subplans.length, 0)
+  const planCount = preview?.planCount ?? groupedPlans.length
+  const singleLevel = effectiveContext?.levelStatus === 'single' ? effectiveContext.levels[0]?.name : null
+  const singleForm = effectiveContext?.formStatus === 'single' ? effectiveContext.forms[0]?.name : null
   const hasPersistedAudience = Number.isFinite(Number(audienceId)) && Number(audienceId) > 0 && Number.isFinite(Number(timetableId)) && Number(timetableId) > 0
+  const structureCalculated = preview != null || (hasPersistedAudience && context != null)
   
   const loadingFrames = ['--', '/', '|', '\\']
   const loadingSymbol = loadingFrames[loadingFrame]
-  const seriesLabel = hasPersistedAudience && relations
-      ? String(relations.series.length)
-      : relationsLoading
+  const seriesLabel = effectiveRelations && (preview != null || hasPersistedAudience)
+      ? String(effectiveRelations.series.length)
+      : relationsLoading || previewLoading
         ? loadingSymbol
         : '—'
 
-  const overlapsLabel = hasPersistedAudience && relations
-      ? String(relations.overlaps.length)
-      : relationsLoading
+  const overlapsLabel = effectiveRelations && (preview != null || hasPersistedAudience)
+      ? String(effectiveRelations.overlaps.length)
+      : relationsLoading || previewLoading
         ? loadingSymbol
         : '—'
 
-  const visibleSeries = (relations?.series ?? []).slice(0, showAllSeries ? undefined : 5)
-  const visibleOverlaps = (relations?.overlaps ?? []).slice(0, showAllOverlaps ? undefined : 5)
+  const visibleSeries = (effectiveRelations?.series ?? []).slice(0, showAllSeries ? undefined : 5)
+  const visibleOverlaps = (effectiveRelations?.overlaps ?? []).slice(0, showAllOverlaps ? undefined : 5)
 
   return (
     <>
@@ -195,7 +210,7 @@ export default function EducationContextCard({ audienceId, timetableId, context 
               Уровень образования
             </div>
             <div className="mt-0.5 font-semibold text-[#0b2d55]">
-              {educationContextText(context, 'level')}
+              {educationContextText(effectiveContext, 'level')}
             </div>
           </div>
 
@@ -204,15 +219,15 @@ export default function EducationContextCard({ audienceId, timetableId, context 
               Форма обучения
             </div>
             <div className="mt-0.5 font-semibold text-[#0b2d55]">
-              {educationContextText(context, 'form')}
+              {educationContextText(effectiveContext, 'form')}
             </div>
           </div>
         </div>
 
         <div className="mt-2 flex items-center justify-between border-t border-[#dbe7f3] pt-2 text-xs text-[#52657d]">
           <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-            <span><span className="font-semibold text-[#0b2d55]">Планов:</span> {context ? groupedPlans.length : '—'}</span>
-            <span><span className="font-semibold text-[#0b2d55]">Подпланов:</span> {context ? subplanCount : '—'}</span>
+            <span><span className="font-semibold text-[#0b2d55]">Планов:</span> {structureCalculated ? planCount : '—'}</span>
+            <span><span className="font-semibold text-[#0b2d55]">Подпланов:</span> {structureCalculated ? subplanCount : '—'}</span>
             <span><span className="font-semibold text-[#0b2d55]">Серий:</span> {seriesLabel}</span>
             <span><span className="font-semibold text-[#0b2d55]">Пересечений:</span> {overlapsLabel}</span>
           </div>
@@ -252,7 +267,7 @@ export default function EducationContextCard({ audienceId, timetableId, context 
                   Учебный контекст состава
                 </h3>
                 <div className="mt-1 text-xs text-[#6b7d95]">
-                  Планов: {groupedPlans.length} · Подпланов: {subplanCount} · Серий: {seriesLabel} · Пересечений: {overlapsLabel}
+                  Планов: {structureCalculated ? planCount : '—'} · Подпланов: {structureCalculated ? subplanCount : '—'} · Серий: {seriesLabel} · Пересечений: {overlapsLabel}
                 </div>
               </div>
               <button
@@ -266,7 +281,7 @@ export default function EducationContextCard({ audienceId, timetableId, context 
             </div>
 
             <div className="min-h-0 flex-1 overflow-y-auto p-4 text-sm text-[#334155]">
-              {!context ? (
+              {!effectiveContext ? (
                 <div className="rounded-md border border-[#dbe7f3] bg-[#f8fbff] px-3 py-2 text-[#52657d]">
                   Контекст состава будет рассчитан после первого сохранения.
                 </div>
@@ -292,7 +307,7 @@ export default function EducationContextCard({ audienceId, timetableId, context 
               {groupedPlans.length ? (
                 <div className="mt-3 grid gap-2">
                   {groupedPlans.map((plan) => (
-                    <div key={plan.planId} className="rounded-md border border-[#dbe7f3] bg-white px-3 py-2">
+                    <div key={plan.key} className="rounded-md border border-[#dbe7f3] bg-white px-3 py-2">
                       <div className="font-semibold text-[#0b2d55]">{plan.planName}</div>
                       <div className="mt-1 text-xs text-[#6b7d95]">
                         {plan.subplans.length} {pluralizeSubplans(plan.subplans.length)}
@@ -305,13 +320,13 @@ export default function EducationContextCard({ audienceId, timetableId, context 
                     </div>
                   ))}
                 </div>
-              ) : context ? (
+              ) : effectiveContext ? (
                 <div className="mt-3 rounded-md border border-[#dbe7f3] bg-[#f8fbff] px-3 py-2 text-[#52657d]">
                   Связанные учебные планы не найдены.
                 </div>
               ) : null}
 
-              {relationsLoading ? (
+              {relationsLoading || previewLoading ? (
                 <div className="mt-3 rounded-md border border-[#dbe7f3] bg-[#f8fbff] px-3 py-2 text-[#52657d]">
                   Загрузка связей состава...
                 </div>
@@ -326,9 +341,9 @@ export default function EducationContextCard({ audienceId, timetableId, context 
               <section className="mt-4">
                 <div className="flex items-center justify-between gap-3">
                   <h4 className="text-sm font-semibold text-[#0b2d55]">
-                    Используется в сериях: {relations ? relations.series.length : '—'}
+                    Используется в сериях: {effectiveRelations ? effectiveRelations.series.length : '—'}
                   </h4>
-                  {relations && relations.series.length > 5 ? (
+                  {effectiveRelations && effectiveRelations.series.length > 5 ? (
                     <button
                       type="button"
                       onClick={() => setShowAllSeries((value) => !value)}
@@ -339,7 +354,7 @@ export default function EducationContextCard({ audienceId, timetableId, context 
                   ) : null}
                 </div>
 
-                {relations && relations.series.length === 0 ? (
+                {effectiveRelations && effectiveRelations.series.length === 0 ? (
                   <div className="mt-2 rounded-md border border-[#dbe7f3] bg-[#f8fbff] px-3 py-2 text-[#52657d]">
                     Состав пока не используется в сериях.
                   </div>
@@ -356,7 +371,9 @@ export default function EducationContextCard({ audienceId, timetableId, context 
                           {series.subjectName || series.name} — {series.lessonType}
                         </Link>
                         <div className="mt-1 text-xs text-[#6b7d95]">
-                          {series.timetableName ?? 'Расписание не указано'}
+                          {series.commonMemberCount != null
+                            ? `${series.commonMemberCount} общих студентов`
+                            : series.timetableName ?? 'Расписание не указано'}
                         </div>
                       </div>
                     ))}
@@ -367,9 +384,9 @@ export default function EducationContextCard({ audienceId, timetableId, context 
               <section className="mt-4">
                 <div className="flex items-center justify-between gap-3">
                   <h4 className="text-sm font-semibold text-[#0b2d55]">
-                    Пересекается с составами: {relations ? relations.overlaps.length : '—'}
+                    Пересекается с составами: {effectiveRelations ? effectiveRelations.overlaps.length : '—'}
                   </h4>
-                  {relations && relations.overlaps.length > 5 ? (
+                  {effectiveRelations && effectiveRelations.overlaps.length > 5 ? (
                     <button
                       type="button"
                       onClick={() => setShowAllOverlaps((value) => !value)}
@@ -380,7 +397,7 @@ export default function EducationContextCard({ audienceId, timetableId, context 
                   ) : null}
                 </div>
 
-                {relations && relations.overlaps.length === 0 ? (
+                {effectiveRelations && effectiveRelations.overlaps.length === 0 ? (
                   <div className="mt-2 rounded-md border border-[#dbe7f3] bg-[#f8fbff] px-3 py-2 text-[#52657d]">
                     Пересечений по участникам не найдено.
                   </div>
