@@ -5,8 +5,6 @@ import { CircleHelp } from 'lucide-react'
 import InfoCloud from '@/components/InfoCloud'
 import {
   getTeachers1,
-  getTeachers2,
-  getTeachers3,
   type TeacherDisplay,
   type TeacherSearchResolution,
   type TeacherSubjectSuggestion,
@@ -33,6 +31,7 @@ interface PrepodPickerProps {
   subjectName: string
   subjectId?: number | null
   classTypeId?: number | null
+  academicYearStart?: number | null
 }
 
 interface WindowState {
@@ -89,12 +88,13 @@ function sortTeachers(
 function getActivityMatchNotice(
   resolution?: TeacherSearchResolution | null,
 ): string | null {
+  const source = resolution?.loadSource === 'plan' ? 'В плановой нагрузке' : 'В фактической истории'
   if (resolution?.activityMatch === 'compatible') {
-    return 'Для точного типа занятия история не найдена. Показаны преподаватели, которые вели этот предмет как практическое занятие.'
+    return `${source} точный тип занятия не найден. Показаны преподаватели по совместимому виду работы.`
   }
 
   if (resolution?.activityMatch === 'subject_any') {
-    return 'Для точного и совместимого типа занятия история не найдена. Показаны преподаватели, которые вели этот предмет с другими видами занятий.'
+    return `${source} точный и совместимый тип занятия не найден. Показаны преподаватели по другим видам работы.`
   }
 
   return null
@@ -104,6 +104,12 @@ function getSearchInfoMessage(
   resolution?: TeacherSearchResolution | null,
 ): string | null {
   const messages: string[] = []
+
+  if (resolution?.loadSource === 'plan') {
+    messages.push('Показаны преподаватели из плановой нагрузки.')
+  } else if (resolution?.loadSource === 'fact') {
+    messages.push('В плановой нагрузке преподаватели не найдены. Показана фактическая история.')
+  }
 
   if (
     resolution?.subjectMatchMethod &&
@@ -175,11 +181,13 @@ function TeacherRow({
   teacher,
   isSelected,
   showFacultyInfo,
+  classTypeLabel,
   onSelect,
 }: {
   teacher: TeacherDisplay
   isSelected: boolean
   showFacultyInfo: boolean
+  classTypeLabel: string
   onSelect: () => void
 }) {
   return (
@@ -207,6 +215,12 @@ function TeacherRow({
           </div>
         )}
 
+        <div className="mt-0.5 text-xs font-medium text-blue-700">
+          {teacher.loadSource === 'plan'
+            ? `${classTypeLabel}, план ${teacher.sourceYear ?? ''}/${teacher.sourceYear != null ? teacher.sourceYear + 1 : ''}`
+            : `${classTypeLabel}, факт ${teacher.sourceYear ?? ''}/${teacher.sourceYear != null ? teacher.sourceYear + 1 : ''}`}
+        </div>
+
         {showFacultyInfo && teacher.currentFacultyName && (
           <div className="mt-0.5 text-xs leading-tight text-amber-700">
             <span className="font-medium">Числится: </span>
@@ -216,8 +230,15 @@ function TeacherRow({
 
         {showFacultyInfo && teacher.lastSubjectFacultyName && (
           <div className="mt-0.5 text-xs leading-tight text-gray-400">
-            <span className="font-medium">Вёл: </span>
+            <span className="font-medium">Нагрузка: </span>
             {teacher.lastSubjectFacultyName}
+          </div>
+        )}
+
+
+        {teacher.ownerMismatch && (
+          <div className="mt-0.5 text-xs leading-tight text-amber-700">
+            Владелец записи предмета отличается от целевого факультета
           </div>
         )}
       </div>
@@ -258,6 +279,7 @@ function SectionBlock({
   search,
   sortCol,
   sortDir,
+  classTypeLabel,
 }: {
   title: string
   badge?: string
@@ -270,6 +292,7 @@ function SectionBlock({
   search: string
   sortCol: SortCol
   sortDir: SortDir
+  classTypeLabel: string
 }) {
   const normalizedSearch = search.trim().toLowerCase()
   const filteredTeachers = normalizedSearch
@@ -348,6 +371,7 @@ function SectionBlock({
                   teacher={teacher}
                   isSelected={selectedValue === teacher.initials}
                   showFacultyInfo={showFacultyInfo}
+                  classTypeLabel={classTypeLabel}
                   onSelect={() => onSelect(teacher)}
                 />
               ))}
@@ -404,6 +428,7 @@ export default function PrepodPicker({
   subjectName,
   subjectId,
   classTypeId,
+  academicYearStart,
 }: PrepodPickerProps) {
   const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } =
     useWindowChrome({
@@ -422,7 +447,6 @@ export default function PrepodPicker({
 
   const [s1, setS1] = useState<SectionState>(EMPTY_OPEN_SECTION)
   const [s2, setS2] = useState<SectionState>(EMPTY_CLOSED_SECTION)
-  const [s3, setS3] = useState<SectionState>(EMPTY_CLOSED_SECTION)
 
   useEffect(() => {
     if (!isOpen) {
@@ -454,9 +478,8 @@ export default function PrepodPicker({
     setInfoMessage('')
     setS1({ teachers: [], loading: true, loaded: false, open: true })
     setS2({ ...EMPTY_CLOSED_SECTION })
-    setS3({ ...EMPTY_CLOSED_SECTION })
 
-    getTeachers1(facultyId, subjectName, subjectId, classTypeId)
+    getTeachers1(facultyId, subjectName, subjectId, classTypeId, academicYearStart)
       .then((data) => {
         if (cancelled) return
 
@@ -468,6 +491,15 @@ export default function PrepodPicker({
           loading: false,
           loaded: true,
           open: true,
+        })
+        setS2({
+          teachers: data.historicalTeachers,
+          resolution: data.resolution,
+          suggestions: [],
+          error: data.error,
+          loading: false,
+          loaded: true,
+          open: false,
         })
       })
       .catch((error: unknown) => {
@@ -489,7 +521,7 @@ export default function PrepodPicker({
     return () => {
       cancelled = true
     }
-  }, [isOpen, facultyId, subjectName, subjectId, classTypeId])
+  }, [isOpen, facultyId, subjectName, subjectId, classTypeId, academicYearStart])
 
   const searchInfoMessage = s1.loaded
     ? getSearchInfoMessage(s1.resolution)
@@ -511,74 +543,8 @@ export default function PrepodPicker({
     return () => document.removeEventListener('keydown', handleKeyDown)
   }, [helpOpen, isOpen, onClose])
 
-  const handleToggle = (section: 2 | 3) => {
-    if (section === 2) {
-      if (!s2.open && !s2.loaded) {
-        setS2((current) => ({ ...current, open: true, loading: true }))
-
-        getTeachers2(facultyId, subjectName, subjectId, classTypeId)
-          .then((data) => {
-            setS2({
-              teachers: data.teachers,
-              resolution: data.resolution,
-              suggestions: data.suggestions,
-              error: data.error,
-              loading: false,
-              loaded: true,
-              open: true,
-            })
-          })
-          .catch((error: unknown) => {
-            setS2({
-              teachers: [],
-              suggestions: [],
-              error:
-                error instanceof Error
-                  ? error.message
-                  : 'Ошибка загрузки преподавателей',
-              loading: false,
-              loaded: true,
-              open: true,
-            })
-          })
-      } else {
-        setS2((current) => ({ ...current, open: !current.open }))
-      }
-
-      return
-    }
-
-    if (!s3.open && !s3.loaded) {
-      setS3((current) => ({ ...current, open: true, loading: true }))
-
-      getTeachers3(facultyId, subjectName, subjectId, classTypeId)
-        .then((data) => {
-          setS3({
-            teachers: data.teachers,
-            resolution: data.resolution,
-            suggestions: data.suggestions,
-            error: data.error,
-            loading: false,
-            loaded: true,
-            open: true,
-          })
-        })
-        .catch((error: unknown) => {
-          setS3({
-            teachers: [],
-            suggestions: [],
-            error:
-              error instanceof Error
-                ? error.message
-                : 'Ошибка загрузки преподавателей',
-            loading: false,
-            loaded: true,
-            open: true,
-          })
-        })
-    } else {
-      setS3((current) => ({ ...current, open: !current.open }))
-    }
+  const handleToggleHistory = () => {
+    setS2((current) => ({ ...current, open: !current.open }))
   }
 
   const handleSelect = (teacher: TeacherDisplay) => {
@@ -587,8 +553,23 @@ export default function PrepodPicker({
 
   if (!isOpen) return null
 
-  const showExtraSections = s1.loaded && s1.teachers.length === 0
-
+  const classTypeLabel = classTypeId === 1
+    ? 'лекции'
+    : classTypeId === 2
+      ? 'семинары'
+      : classTypeId === 3
+        ? 'лабораторные работы'
+        : classTypeId === 4
+          ? 'практические занятия'
+          : classTypeId === 5
+            ? 'зачёты и экзамены'
+            : 'вид работы'
+  const sourceYear = s1.resolution?.sourceYear ?? academicYearStart
+  const mainTitle = s1.resolution?.loadSource === 'plan'
+    ? `Назначены в плане на ${sourceYear ?? '—'}/${sourceYear != null ? sourceYear + 1 : '—'}`
+    : s1.resolution?.loadSource === 'fact'
+      ? `Фактическая нагрузка ${sourceYear ?? '—'}/${sourceYear != null ? sourceYear + 1 : '—'}`
+      : 'Актуальные назначения не найдены'
   return (
     <>
       <InfoCloud
@@ -656,48 +637,31 @@ export default function PrepodPicker({
 
           <div className="flex-1 space-y-2 overflow-y-auto px-2 py-2">
             <SectionBlock
-              title="На факультете"
+              title={mainTitle}
               state={s1}
               canToggle={false}
-              showFacultyInfo={false}
+              showFacultyInfo
               selectedValue={selectedValue}
               onSelect={handleSelect}
               search={search}
               sortCol={sortCol}
               sortDir={sortDir}
+              classTypeLabel={classTypeLabel}
             />
 
-            {showExtraSections && (
-              <>
-                <SectionBlock
-                  title="Вели предмет на этом факультете"
-                  badge="нажмите для загрузки"
-                  state={s2}
-                  canToggle
-                  onToggle={() => handleToggle(2)}
-                  showFacultyInfo
-                  selectedValue={selectedValue}
-                  onSelect={handleSelect}
-                  search={search}
-                  sortCol={sortCol}
-                  sortDir={sortDir}
-                />
-
-                <SectionBlock
-                  title="Другие преподаватели"
-                  badge="нажмите для загрузки"
-                  state={s3}
-                  canToggle
-                  onToggle={() => handleToggle(3)}
-                  showFacultyInfo
-                  selectedValue={selectedValue}
-                  onSelect={handleSelect}
-                  search={search}
-                  sortCol={sortCol}
-                  sortDir={sortDir}
-                />
-              </>
-            )}
+            <SectionBlock
+              title="Преподавали ранее"
+              state={s2}
+              canToggle
+              onToggle={handleToggleHistory}
+              showFacultyInfo
+              selectedValue={selectedValue}
+              onSelect={handleSelect}
+              search={search}
+              sortCol={sortCol}
+              sortDir={sortDir}
+              classTypeLabel={classTypeLabel}
+            />
           </div>
 
           <div className={`${oneCFooterClassName} shrink-0 px-3 py-2`}>

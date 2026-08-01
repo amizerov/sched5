@@ -16,6 +16,7 @@ import {
   appendScheduleAuditEvent,
   getTimetableAuditSnapshot
 } from '@/lib/schedule-audit'
+import { loadPlanFlows } from '@/lib/load-plan-flows'
 
 const MSU_SCHED = 'msu_sched.dbo'
 let fetchActiveEducPlansSql: string | null = null
@@ -346,6 +347,13 @@ export async function listTimetablesByFaculty(nFirm: number): Promise<TimetableL
         : `Не удалось загрузить расписания: ${rawMessage}`
     }
   }
+}
+
+export interface EducPlanCoverageRow {
+  educPlanId: number
+  plannedStudentHours: number
+  coveredStudentHours: number
+  coveragePercent: number | null
 }
 
 export async function setWorkingTimetable(input: {
@@ -856,6 +864,83 @@ export async function listEducPlansForTimetable(params: {
     console.error('listEducPlansForTimetable DB error:', error)
     return []
   }
+}
+
+export async function loadEducPlanCoveragesForTimetable(params: {
+  timetableId: number
+  timetableName?: string | null
+  facultyId: number
+  facultyName?: string | null
+  educPlanIds: number[]
+  academicYearStart: number
+  kurs: number
+  semestr: Semestr
+}): Promise<EducPlanCoverageRow[]> {
+  const timetableId = Number(params.timetableId)
+  const facultyId = Number(params.facultyId)
+  const academicYearStart = Number(params.academicYearStart)
+  const kurs = Number(params.kurs)
+  const semestr = Number(params.semestr)
+  const educPlanIds = Array.from(new Set(params.educPlanIds
+    .map((id) => Number(id))
+    .filter((id) => Number.isInteger(id) && id > 0)))
+
+  if (!Number.isInteger(timetableId) || timetableId <= 0) return []
+  if (!Number.isInteger(facultyId) || facultyId <= 0) return []
+  if (!Number.isInteger(academicYearStart) || academicYearStart < 1900) return []
+  if (!Number.isInteger(kurs) || kurs <= 0) return []
+  if (semestr !== 1 && semestr !== 2) return []
+  if (educPlanIds.length === 0) return []
+
+  const results = new Array<EducPlanCoverageRow>(educPlanIds.length)
+  let cursor = 0
+  const workerCount = Math.min(2, educPlanIds.length)
+
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (cursor < educPlanIds.length) {
+      const index = cursor++
+      const educPlanId = educPlanIds[index]
+      try {
+        const data = await loadPlanFlows({
+          timetableId,
+          timetableName: params.timetableName ?? '',
+          facultyId,
+          facultyName: params.facultyName ?? null,
+          educPlanId,
+          academicYearStart,
+          kurs,
+          semestr
+        })
+        const loads = data.clusters.flatMap((cluster) => cluster.loads)
+        const plannedStudentHours = loads.reduce(
+          (sum, load) => sum + Math.max(0, load.plannedStudentHours ?? 0),
+          0
+        )
+        const coveredStudentHours = loads.reduce(
+          (sum, load) => sum + Math.max(0, load.coveredStudentHours ?? 0),
+          0
+        )
+        results[index] = {
+          educPlanId,
+          plannedStudentHours,
+          coveredStudentHours,
+          coveragePercent: plannedStudentHours > 0
+            ? Math.min(100, Math.round((coveredStudentHours / plannedStudentHours) * 100))
+            : null
+        }
+      } catch (error) {
+        console.error('Failed to load education plan coverage', { educPlanId, error })
+        results[index] = {
+          educPlanId,
+          plannedStudentHours: 0,
+          coveredStudentHours: 0,
+          coveragePercent: null
+        }
+      }
+    }
+  }))
+
+  return results
 }
 
 export async function archiveTimetable(id: number): Promise<{ success: boolean; message: string }> {

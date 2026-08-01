@@ -1300,6 +1300,7 @@ export default function SeriesList() {
           subjectName={teacherPickerLoad?.subjectName ?? ''}
           subjectId={teacherPickerLoad?.subjectId ?? null}
           classTypeId={teacherPickerLoad?.classTypeId ?? null}
+          academicYearStart={seriesCtx.academicYearStart}
         />
         <CompatibleSeriesPicker
           open={compatiblePickerInput != null}

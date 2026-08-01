@@ -4,8 +4,6 @@ import { readFile } from 'fs/promises'
 import path from 'path'
 import { getDbPool, sql } from '@/lib/db'
 
-type TeacherScope = 1 | 2 | 3
-
 let fetchTeachersForDisciplineSqlPromise: Promise<string> | null = null
 let findSimilarTeacherSubjectsSqlPromise: Promise<string> | null = null
 
@@ -58,6 +56,13 @@ export interface Teacher {
   Last_Subject_Faculty_Year?: number | null
   Last_Subject_Faculty_Id?: number | null
   Last_Subject_Faculty_Name?: string | null
+  Load_Source_Code?: string | null
+  Activity_Match_Code?: string | null
+  Source_Year?: number | null
+  Subject_Id?: number | null
+  Subject_Owner_NFirm?: number | null
+  Id_Confirmed?: boolean | number | null
+  Owner_Mismatch?: boolean | number | null
 }
 
 export interface TeacherDisplay {
@@ -77,13 +82,24 @@ export interface TeacherDisplay {
   lastSubjectFacultyYear: number | null
   lastSubjectFacultyId: number | null
   lastSubjectFacultyName: string | null
+  loadSource: TeacherLoadSource
+  activityMatch: TeacherActivityMatch
+  sourceYear: number | null
+  subjectId: number | null
+  subjectOwnerNfirm: number | null
+  idConfirmed: boolean
+  ownerMismatch: boolean
 }
 
 export type TeacherActivityMatch = 'exact' | 'compatible' | 'subject_any'
+export type TeacherLoadSource = 'plan' | 'fact'
 
 export interface TeacherSearchResolution {
   subjectMatchMethod: string | null
-  activityMatch: TeacherActivityMatch
+  loadSource: TeacherLoadSource | null
+  activityMatch: TeacherActivityMatch | null
+  sourceYear: number | null
+  historyActivityMatch: TeacherActivityMatch | null
 }
 
 export interface TeacherSubjectSuggestion {
@@ -100,6 +116,7 @@ export interface TeacherSubjectSuggestion {
 
 export interface TeacherSearchResult {
   teachers: TeacherDisplay[]
+  historicalTeachers: TeacherDisplay[]
   resolution: TeacherSearchResolution | null
   suggestions: TeacherSubjectSuggestion[]
   error: string | null
@@ -107,7 +124,10 @@ export interface TeacherSearchResult {
 
 interface TeacherResolutionRow {
   Subject_Match_Method?: string | null
+  Load_Source_Code?: string | null
   Activity_Match_Code?: string | null
+  Source_Year?: number | null
+  History_Activity_Match_Code?: string | null
 }
 
 interface TeacherSubjectSuggestionRow {
@@ -125,6 +145,16 @@ interface TeacherSubjectSuggestionRow {
 function asActivityMatch(value: unknown): TeacherActivityMatch {
   if (value === 'compatible' || value === 'subject_any') return value
   return 'exact'
+}
+
+function asNullableActivityMatch(value: unknown): TeacherActivityMatch | null {
+  if (value == null || value === '') return null
+  return asActivityMatch(value)
+}
+
+function asLoadSource(value: unknown): TeacherLoadSource | null {
+  if (value === 'plan' || value === 'fact') return value
+  return null
 }
 
 function getDatabaseErrorNumber(error: unknown): number | null {
@@ -188,34 +218,17 @@ export async function getTeachers1(
   subjectName: string,
   subjectId?: number | null,
   classTypeId?: number | null,
+  academicYearStart?: number | null,
 ): Promise<TeacherSearchResult> {
-  return fetchTeachersForDiscipline(1, facultyId, subjectName, subjectId, classTypeId)
-}
-
-export async function getTeachers2(
-  facultyId: number,
-  subjectName: string,
-  subjectId?: number | null,
-  classTypeId?: number | null,
-): Promise<TeacherSearchResult> {
-  return fetchTeachersForDiscipline(2, facultyId, subjectName, subjectId, classTypeId)
-}
-
-export async function getTeachers3(
-  facultyId: number,
-  subjectName: string,
-  subjectId?: number | null,
-  classTypeId?: number | null,
-): Promise<TeacherSearchResult> {
-  return fetchTeachersForDiscipline(3, facultyId, subjectName, subjectId, classTypeId)
+  return fetchTeachersForDiscipline(facultyId, subjectName, subjectId, classTypeId, academicYearStart)
 }
 
 async function fetchTeachersForDiscipline(
-  scope: TeacherScope,
   facultyId: number,
   subjectName: string,
   subjectId?: number | null,
   classTypeId?: number | null,
+  academicYearStart?: number | null,
 ): Promise<TeacherSearchResult> {
   try {
     const pool = await getDbPool()
@@ -225,6 +238,7 @@ async function fetchTeachersForDiscipline(
     // В старых Series встречался отдельный ID 6 для экзамена; актуальный
     // справочник msu_sched объединяет зачёт и экзамен под ID 5.
     const normalizedClassTypeId = rawClassTypeId === 6 ? 5 : rawClassTypeId
+    const normalizedAcademicYearStart = Number(academicYearStart)
     const result = await pool
       .request()
       .input('faculty_nfirm', sql.Int, facultyId)
@@ -247,11 +261,17 @@ async function fetchTeachersForDiscipline(
           : null,
       )
       .input('years_back', sql.Int, 10)
-      .input('teacher_scope', sql.TinyInt, scope)
+      .input(
+        'academic_year_start',
+        sql.Int,
+        Number.isInteger(normalizedAcademicYearStart) && normalizedAcademicYearStart >= 1900
+          ? normalizedAcademicYearStart
+          : new Date().getFullYear(),
+      )
       .query(query)
 
     const recordsets = Object.values(result.recordsets)
-    const teachers: TeacherDisplay[] = (result.recordset as Teacher[]).map((teacher: Teacher) => {
+    const mapTeachers = (rows: Teacher[]): TeacherDisplay[] => rows.map((teacher: Teacher) => {
       const lastName = teacher.Last_Name?.trim() ?? ''
       const firstName = teacher.First_Name?.trim() ?? ''
       const secondName = teacher.Second_Name?.trim() ?? ''
@@ -308,10 +328,21 @@ async function fetchTeachersForDiscipline(
           && teacher.Last_Subject_Faculty_Name.trim()
             ? teacher.Last_Subject_Faculty_Name.trim()
             : null,
+        loadSource: teacher.Load_Source_Code === 'plan' ? 'plan' : 'fact',
+        activityMatch: asActivityMatch(teacher.Activity_Match_Code),
+        sourceYear: Number(teacher.Source_Year) > 0 ? Number(teacher.Source_Year) : null,
+        subjectId: Number(teacher.Subject_Id) > 0 ? Number(teacher.Subject_Id) : null,
+        subjectOwnerNfirm:
+          Number(teacher.Subject_Owner_NFirm) > 0 ? Number(teacher.Subject_Owner_NFirm) : null,
+        idConfirmed: Boolean(teacher.Id_Confirmed),
+        ownerMismatch: Boolean(teacher.Owner_Mismatch),
       }
     })
 
-    const resolutionRow = (recordsets[1]?.[0] ?? null) as TeacherResolutionRow | null
+    const teachers = mapTeachers((recordsets[0] ?? []) as Teacher[])
+    const historicalTeachers = mapTeachers((recordsets[1] ?? []) as Teacher[])
+
+    const resolutionRow = (recordsets[2]?.[0] ?? null) as TeacherResolutionRow | null
     const fallbackResolutionRow = (recordsets[0]?.[0] ?? null) as TeacherResolutionRow | null
     const rawResolution = resolutionRow ?? fallbackResolutionRow
     const resolution: TeacherSearchResolution = {
@@ -319,11 +350,18 @@ async function fetchTeachersForDiscipline(
         typeof rawResolution?.Subject_Match_Method === 'string'
           ? rawResolution.Subject_Match_Method
           : null,
-      activityMatch: asActivityMatch(rawResolution?.Activity_Match_Code),
+      loadSource: asLoadSource(rawResolution?.Load_Source_Code),
+      activityMatch: asNullableActivityMatch(rawResolution?.Activity_Match_Code),
+      sourceYear: Number(rawResolution?.Source_Year) > 0 ? Number(rawResolution?.Source_Year) : null,
+      historyActivityMatch: asNullableActivityMatch(rawResolution?.History_Activity_Match_Code),
     }
 
     return {
       teachers: teachers.sort((a, b) => a.initials.localeCompare(b.initials, 'ru')),
+      historicalTeachers: historicalTeachers.sort((a, b) => {
+        const yearDifference = (b.lastYear ?? 0) - (a.lastYear ?? 0)
+        return yearDifference || a.initials.localeCompare(b.initials, 'ru')
+      }),
       resolution,
       suggestions: [],
       error: null,
@@ -343,6 +381,7 @@ async function fetchTeachersForDiscipline(
 
     return {
       teachers: [],
+      historicalTeachers: [],
       resolution: null,
       suggestions,
       error: getTeacherSearchErrorMessage(errorNumber, error),

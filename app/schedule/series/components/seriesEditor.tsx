@@ -3027,6 +3027,7 @@ export default function SeriesEditor({ mode, seriesId = null, initialStep = 'tem
         subjectName={formData.subject}
         subjectId={formData.subjectId ?? seriesCtx.subjectId ?? null}
         classTypeId={getLessonClassTypeId(formData.lessonType) ?? seriesCtx.lessonTypeId ?? null}
+        academicYearStart={seriesCtx.academicYearStart}
       />
 
       <AudiencePicker

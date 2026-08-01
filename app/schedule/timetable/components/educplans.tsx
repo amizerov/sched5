@@ -7,8 +7,8 @@ import { fetchEducPlanDictionaries, fetchSchedulableSubplans, type EducPlanDicti
 import { loadFacultyFromSession } from '@/lib/facultySession'
 import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import { loadSubplanCoverages, type SubplanLoadCoverage } from '@/app/schedule/series/actions'
-import type { EducPlanListRow, Semestr } from '../actions'
-import { listEducPlansForTimetable } from '../actions'
+import type { EducPlanCoverageRow, EducPlanListRow, Semestr } from '../actions'
+import { listEducPlansForTimetable, loadEducPlanCoveragesForTimetable } from '../actions'
 
 const FILTERS_STORAGE_KEY = 'sched5.educPlans.filters.v2'
 const PLAN_SORT_STORAGE_KEY = 'sched5.educPlans.sort.v1'
@@ -129,6 +129,8 @@ export function EducPlansTable(props: {
 	const [activePlan, setActivePlan] = useState<EducPlanListRow | null>(null)
 	const [subplans, setSubplans] = useState<SubPlanRow[]>([])
 	const [coverageBySubplanId, setCoverageBySubplanId] = useState<Map<number, SubplanLoadCoverage>>(new Map())
+	const [coverageByPlanId, setCoverageByPlanId] = useState<Map<number, EducPlanCoverageRow>>(new Map())
+	const [isPlanCoverageLoading, setIsPlanCoverageLoading] = useState(false)
 	const [isSubplansLoading, setIsSubplansLoading] = useState(false)
 	const [subplansError, setSubplansError] = useState<string>('')
 	const [educLevelFilter, setEducLevelFilter] = useState<number>(() => loadStoredFilters()?.educLevelFilter ?? 0)
@@ -378,6 +380,62 @@ export function EducPlansTable(props: {
 		}
 	}, [plans, activePlan])
 
+	useEffect(() => {
+		let cancelled = false
+		if (
+			mode !== 'series'
+			|| props.timetableId == null
+			|| props.nFirm == null
+			|| plans.length === 0
+			|| loadedPlansRequestKey !== plansRequestKey
+		) {
+			setCoverageByPlanId(new Map())
+			setIsPlanCoverageLoading(false)
+			return
+		}
+
+		const faculty = loadFacultyFromSession()
+		setCoverageByPlanId(new Map())
+		setIsPlanCoverageLoading(true)
+		loadEducPlanCoveragesForTimetable({
+			timetableId: props.timetableId,
+			timetableName: props.timetableName,
+			facultyId: props.nFirm,
+			facultyName: faculty?.name ?? null,
+			educPlanIds: plans.map((plan) => plan.id),
+			academicYearStart: props.academicYearStart,
+			kurs: props.kurs,
+			semestr: props.semestr
+		})
+			.then((rows) => {
+				if (cancelled) return
+				setCoverageByPlanId(new Map(rows.map((row) => [row.educPlanId, row])))
+			})
+			.catch((error) => {
+				if (cancelled) return
+				console.error('Failed to load education plan coverages', error)
+				setCoverageByPlanId(new Map())
+			})
+			.finally(() => {
+				if (!cancelled) setIsPlanCoverageLoading(false)
+			})
+
+		return () => {
+			cancelled = true
+		}
+	}, [
+		mode,
+		plans,
+		loadedPlansRequestKey,
+		plansRequestKey,
+		props.timetableId,
+		props.timetableName,
+		props.nFirm,
+		props.academicYearStart,
+		props.kurs,
+		props.semestr
+	])
+
 	const currentActivePlan = activePlan
 		? plans.find((plan) => plan.id === activePlan.id) ?? activePlan
 		: null
@@ -607,6 +665,12 @@ export function EducPlansTable(props: {
 						) : (
 							sortedPlans.map((p) => {
 								const isSelected = activePlan?.id === p.id || (props.selectedEducPlanId != null && p.id === props.selectedEducPlanId)
+								const planCoverage = coverageByPlanId.get(p.id)
+								const planCoverageLabel = isPlanCoverageLoading && !planCoverage
+									? '…'
+									: planCoverage?.coveragePercent == null
+										? '—'
+										: `${planCoverage.coveragePercent}%`
 								return (
 									<Fragment key={p.id}>
 									<tr
@@ -648,7 +712,9 @@ export function EducPlansTable(props: {
 										</td>
 										<td className="px-4 py-3">
 											<div className="text-sm font-semibold text-[#020817]">{p.name}</div>
-											<div className="text-xs text-[#64748b]">ID: {p.id}</div>
+											<div className="text-xs text-[#64748b]">
+												ID: {p.id} · Заполнено: <span className="font-semibold text-[#315f85]">{planCoverageLabel}</span>
+											</div>
 										</td>
 										<td className="px-4 py-3">
 											<div className="text-sm text-[#020817]">{p.typeName ?? '—'}</div>
