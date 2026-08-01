@@ -186,6 +186,8 @@ export interface AudienceSummary {
   sources: AudienceSourceSummary[]
   note: string | null
   isSystem: boolean
+  seriesCompatible?: boolean
+  seriesCompatibilityReason?: string | null
 }
 
 export interface AudienceRegistryItem extends AudienceSummary {

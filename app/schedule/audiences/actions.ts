@@ -111,6 +111,8 @@ export async function listCompatibleAudiencesForSeriesAction(args: {
   educationFormName?: string | null
   selectedAudienceId?: number | null
   includeAllFaculty?: boolean | null
+  allowedSubPlanIds?: number[]
+  allowAnySubPlanInPlan?: boolean | null
 }): Promise<AudienceSummary[]> {
   return listCompatibleAudiencesForSeries(args)
 }

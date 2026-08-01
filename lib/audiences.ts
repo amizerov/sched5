@@ -50,6 +50,7 @@ let fetchIndividualStudentsForAudienceSql: string | null = null
 let fetchSeriesAudienceSelectionsSql: string | null = null
 let fetchAudienceRelationsSql: string | null = null
 let previewAudienceStructureSql: string | null = null
+let fetchSeriesAudienceCompatibilitySql: string | null = null
 
 function getFetchIndividualStudentsForAudienceSql(): string {
   if (!fetchIndividualStudentsForAudienceSql) {
@@ -132,6 +133,27 @@ function getPreviewAudienceStructureSql(): string {
     )
   }
   return previewAudienceStructureSql
+}
+
+function getFetchSeriesAudienceCompatibilitySql(): string {
+  if (!fetchSeriesAudienceCompatibilitySql) {
+    const sqlFile = readFileSync(
+      path.join(process.cwd(), 'sql', 'fetch_series_audience_compatibility.sql'),
+      'utf8'
+    )
+    const queryMarker = '-- APP_QUERY_BEGIN'
+    const markerIndex = sqlFile.indexOf(queryMarker)
+    if (markerIndex < 0) {
+      throw new Error(`В fetch_series_audience_compatibility.sql отсутствует маркер ${queryMarker}`)
+    }
+    fetchSeriesAudienceCompatibilitySql = sqlFile.slice(markerIndex + queryMarker.length).trim()
+  }
+  return fetchSeriesAudienceCompatibilitySql
+}
+
+function attributeIdsXml(values: number[] | null | undefined): string {
+  const ids = parseNumericArray(values)
+  return `<ids>${ids.map((id) => `<id value="${id}"/>`).join('')}</ids>`
 }
 
 function idsXml(values: number[] | null | undefined): string {
@@ -1815,6 +1837,8 @@ export async function listCompatibleAudiencesForSeries(args: {
   educationFormName?: string | null
   selectedAudienceId?: number | null
   includeAllFaculty?: boolean | null
+  allowedSubPlanIds?: number[]
+  allowAnySubPlanInPlan?: boolean | null
 }): Promise<AudienceSummary[]> {
   const totalStartedAt = performance.now()
   try {
@@ -1832,23 +1856,29 @@ export async function listCompatibleAudiencesForSeries(args: {
     const educationFormId = normalizeOptionalId(args.educationFormId)
     const selectedAudienceId = normalizeOptionalId(args.selectedAudienceId)
     const includeAllFaculty = Boolean(args.includeAllFaculty)
+    const allowedSubPlanIds = parseNumericArray(args.allowedSubPlanIds)
+    if (subPlanId && !allowedSubPlanIds.includes(subPlanId)) allowedSubPlanIds.push(subPlanId)
+    const allowAnySubPlanInPlan = Boolean(args.allowAnySubPlanInPlan)
+    const evaluateFactualCompatibility = Boolean(
+      planId && yearEnter && (allowAnySubPlanInPlan || allowedSubPlanIds.length > 0)
+    )
     const pool = await getDbPool()
     const compatibilityFilters: string[] = []
 
     if (!includeAllFaculty) {
       if (timetableId) compatibilityFilters.push('a.timetable_id = @timetable_id')
-      if (planId) compatibilityFilters.push(`EXISTS (
+      if (!evaluateFactualCompatibility && planId) compatibilityFilters.push(`EXISTS (
         SELECT 1 FROM ${MSU_SCHED}.AudiencePlan AS planLink
         WHERE planLink.audience_id = a.id AND planLink.nfirm = @faculty_id AND planLink.plan_id = @plan_id
       )`)
-      if (subPlanId) compatibilityFilters.push(`EXISTS (
+      if (!evaluateFactualCompatibility && subPlanId) compatibilityFilters.push(`EXISTS (
         SELECT 1 FROM ${MSU_SCHED}.AudienceSubplan AS subplanLink
         WHERE subplanLink.audience_id = a.id AND subplanLink.nfirm = @faculty_id AND subplanLink.subplan_id = @subplan_id
       )`)
-      if (yearEnter) compatibilityFilters.push('a.year_enter = @year_enter')
-      if (numTerm) compatibilityFilters.push('a.num_term = @num_term')
-      if (educationLevelId) compatibilityFilters.push('a.education_level_id = @education_level_id')
-      if (educationFormId) compatibilityFilters.push('a.education_form_id = @education_form_id')
+      if (!evaluateFactualCompatibility && yearEnter) compatibilityFilters.push('a.year_enter = @year_enter')
+      if (!evaluateFactualCompatibility && numTerm) compatibilityFilters.push('a.num_term = @num_term')
+      if (!evaluateFactualCompatibility && educationLevelId) compatibilityFilters.push('a.education_level_id = @education_level_id')
+      if (!evaluateFactualCompatibility && educationFormId) compatibilityFilters.push('a.education_form_id = @education_form_id')
     }
 
     const mainStartedAt = performance.now()
@@ -2007,10 +2037,22 @@ export async function listCompatibleAudiencesForSeries(args: {
       GROUP BY d.audience_id
     `).finally(() => logCompatibleAudiencesTiming('counts batch SQL', countsStartedAt))
 
-    const [groupsResult, sourcesResult, countsResult] = await Promise.all([
+    const compatibilityPromise = evaluateFactualCompatibility
+      ? pool.request()
+          .input('faculty_id', sql.Int, facultyId)
+          .input('educ_plan_id', sql.Int, planId)
+          .input('year_enter', sql.Int, yearEnter)
+          .input('allow_any_subplan', sql.Bit, allowAnySubPlanInPlan)
+          .input('audience_ids_xml', sql.NVarChar(sql.MAX), attributeIdsXml(audienceIds))
+          .input('allowed_subplan_ids_xml', sql.NVarChar(sql.MAX), attributeIdsXml(allowedSubPlanIds))
+          .query(getFetchSeriesAudienceCompatibilitySql())
+      : Promise.resolve({ recordset: [] as any[] })
+
+    const [groupsResult, sourcesResult, countsResult, compatibilityResult] = await Promise.all([
       groupsPromise,
       sourcesPromise,
-      countsPromise
+      countsPromise,
+      compatibilityPromise
     ])
 
     const mappingStartedAt = performance.now()
@@ -2059,13 +2101,33 @@ export async function listCompatibleAudiencesForSeries(args: {
       }
     }
 
-    let items = rows.map((row: any) => mapAudienceSummaryFromBatch(
-      row,
-      groupsByAudienceId,
-      sourcesByAudienceId,
-      memberCountByAudienceId,
-      manualMemberCountByAudienceId
-    ))
+    const compatibilityByAudienceId = new Map<number, { compatible: boolean; reason: string | null }>()
+    for (const row of compatibilityResult.recordset || []) {
+      const audienceId = Number(row.audience_id)
+      if (!Number.isFinite(audienceId) || audienceId <= 0) continue
+      compatibilityByAudienceId.set(audienceId, {
+        compatible: Number(row.is_compatible) === 1,
+        reason: normalizeOptionalText(row.compatibility_reason)
+      })
+    }
+
+    let items = rows.map((row: any) => {
+      const item = mapAudienceSummaryFromBatch(
+        row,
+        groupsByAudienceId,
+        sourcesByAudienceId,
+        memberCountByAudienceId,
+        manualMemberCountByAudienceId
+      )
+      const compatibility = compatibilityByAudienceId.get(item.id)
+      return compatibility
+        ? {
+            ...item,
+            seriesCompatible: compatibility.compatible,
+            seriesCompatibilityReason: compatibility.reason
+          }
+        : item
+    })
 
     const legacyItems = items.filter((item) => item.groups.length === 0 && (item.actualMemberCount ?? 0) > 0)
     if (legacyItems.length > 0 && args.planId && args.subPlanId && args.yearEnter) {
