@@ -22,7 +22,28 @@ const MSU_SCHED = 'msu_sched.dbo'
 let fetchActiveEducPlansSql: string | null = null
 let getTermDatesSql: string | null = null
 let setWorkingTimetableSql: string | null = null
+const planFlowRequests = new Map<string, ReturnType<typeof loadPlanFlows>>()
 const APP_QUERY_MARKER = '-- APP_QUERY_START'
+
+function loadPlanFlowsShared(input: Parameters<typeof loadPlanFlows>[0]): ReturnType<typeof loadPlanFlows> {
+  const key = [
+    input.timetableId,
+    input.facultyId,
+    input.educPlanId,
+    input.academicYearStart,
+    input.kurs,
+    input.semestr
+  ].join('|')
+  const existing = planFlowRequests.get(key)
+  if (existing) return existing
+
+  let request: ReturnType<typeof loadPlanFlows>
+  request = loadPlanFlows(input).finally(() => {
+    if (planFlowRequests.get(key) === request) planFlowRequests.delete(key)
+  })
+  planFlowRequests.set(key, request)
+  return request
+}
 
 async function getFetchActiveEducPlansSql(): Promise<string> {
   if (process.env.NODE_ENV !== 'production') {
@@ -354,6 +375,36 @@ export interface EducPlanCoverageRow {
   plannedStudentHours: number
   coveredStudentHours: number
   coveragePercent: number | null
+}
+
+export interface WorkingTimetableCoverage {
+  timetableId: number
+  plannedStudentHours: number
+  coveredStudentHours: number
+  coveragePercent: number | null
+}
+
+function summarizePlanFlowCoverage(data: Awaited<ReturnType<typeof loadPlanFlows>>): {
+  plannedStudentHours: number
+  coveredStudentHours: number
+  coveragePercent: number | null
+} {
+  const loads = data.clusters.flatMap((cluster) => cluster.loads)
+  const plannedStudentHours = loads.reduce(
+    (sum, load) => sum + Math.max(0, load.plannedStudentHours ?? 0),
+    0
+  )
+  const coveredStudentHours = loads.reduce(
+    (sum, load) => sum + Math.max(0, load.coveredStudentHours ?? 0),
+    0
+  )
+  return {
+    plannedStudentHours,
+    coveredStudentHours,
+    coveragePercent: plannedStudentHours > 0
+      ? Math.min(100, Math.round((coveredStudentHours / plannedStudentHours) * 100))
+      : null
+  }
 }
 
 export async function setWorkingTimetable(input: {
@@ -901,7 +952,7 @@ export async function loadEducPlanCoveragesForTimetable(params: {
       const index = cursor++
       const educPlanId = educPlanIds[index]
       try {
-        const data = await loadPlanFlows({
+        const data = await loadPlanFlowsShared({
           timetableId,
           timetableName: params.timetableName ?? '',
           facultyId,
@@ -911,22 +962,10 @@ export async function loadEducPlanCoveragesForTimetable(params: {
           kurs,
           semestr
         })
-        const loads = data.clusters.flatMap((cluster) => cluster.loads)
-        const plannedStudentHours = loads.reduce(
-          (sum, load) => sum + Math.max(0, load.plannedStudentHours ?? 0),
-          0
-        )
-        const coveredStudentHours = loads.reduce(
-          (sum, load) => sum + Math.max(0, load.coveredStudentHours ?? 0),
-          0
-        )
+        const summary = summarizePlanFlowCoverage(data)
         results[index] = {
           educPlanId,
-          plannedStudentHours,
-          coveredStudentHours,
-          coveragePercent: plannedStudentHours > 0
-            ? Math.min(100, Math.round((coveredStudentHours / plannedStudentHours) * 100))
-            : null
+          ...summary
         }
       } catch (error) {
         console.error('Failed to load education plan coverage', { educPlanId, error })
@@ -941,6 +980,74 @@ export async function loadEducPlanCoveragesForTimetable(params: {
   }))
 
   return results
+}
+
+export async function loadWorkingTimetableCoverage(
+  timetableIdInput: number
+): Promise<WorkingTimetableCoverage | null> {
+  const timetableId = Number(timetableIdInput)
+  if (!Number.isInteger(timetableId) || timetableId <= 0) return null
+
+  const timetable = await getTimetableById(timetableId)
+  if (!timetable?.isWorking || !timetable.nFirm) return null
+
+  const academicYearStart = Number.parseInt(timetable.academicYear.slice(0, 4), 10)
+  if (!Number.isInteger(academicYearStart) || academicYearStart < 1900) return null
+
+  const courses = [1, 2, 3, 4, 5, 6]
+  const plansByCourse = await Promise.all(courses.map(async (kurs) => ({
+    kurs,
+    plans: await listEducPlansForTimetable({
+      nFirm: timetable.nFirm as number,
+      yearStudy: academicYearStart,
+      numTerm: (kurs - 1) * 2 + timetable.semestr,
+      educLevelId: 0,
+      fkFormEduc: 0
+    })
+  })))
+  const jobs = plansByCourse.flatMap(({ kurs, plans }) => plans.map((plan) => ({
+    kurs,
+    educPlanId: plan.id
+  })))
+
+  let plannedStudentHours = 0
+  let coveredStudentHours = 0
+  let hasFailedPlan = false
+  let cursor = 0
+  const workerCount = Math.min(2, jobs.length)
+
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (cursor < jobs.length) {
+      const job = jobs[cursor++]
+      try {
+        const data = await loadPlanFlowsShared({
+          timetableId,
+          timetableName: timetable.name,
+          facultyId: timetable.nFirm as number,
+          facultyName: timetable.facultyName ?? null,
+          educPlanId: job.educPlanId,
+          academicYearStart,
+          kurs: job.kurs,
+          semestr: timetable.semestr
+        })
+        const summary = summarizePlanFlowCoverage(data)
+        plannedStudentHours += summary.plannedStudentHours
+        coveredStudentHours += summary.coveredStudentHours
+      } catch (error) {
+        hasFailedPlan = true
+        console.error('Failed to load working timetable coverage', { timetableId, ...job, error })
+      }
+    }
+  }))
+
+  return {
+    timetableId,
+    plannedStudentHours,
+    coveredStudentHours,
+    coveragePercent: !hasFailedPlan && plannedStudentHours > 0
+      ? Math.min(100, Math.round((coveredStudentHours / plannedStudentHours) * 100))
+      : null
+  }
 }
 
 export async function archiveTimetable(id: number): Promise<{ success: boolean; message: string }> {

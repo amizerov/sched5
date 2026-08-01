@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import type { TimetableDetails } from '../actions'
-import { deleteTimetable, updateTimetable } from '../actions'
+import { deleteTimetable, loadWorkingTimetableCoverage, updateTimetable } from '../actions'
 import { EducPlansTable } from '../components/educplans'
 import TimetableEditorHelpDialog from '../components/TimetableEditorHelpDialog'
 import Alert from '@/components/Alert'
@@ -49,6 +49,7 @@ export default function TimetableEditorClient(props: {
   const [isAuditOpen, setIsAuditOpen] = useState(false)
   const [expectedRowVersion, setExpectedRowVersion] = useState(props.timetable.rowVersion)
   const [conflictEntity, setConflictEntity] = useState<string | null>(null)
+  const [workingCoveragePercent, setWorkingCoveragePercent] = useState<number | null | undefined>(undefined)
 
   const initialState = useMemo<TimetableFormState>(() => ({
     name: props.timetable.name,
@@ -77,6 +78,29 @@ export default function TimetableEditorClient(props: {
   useEffect(() => {
     setExpectedRowVersion(props.timetable.rowVersion)
   }, [props.timetable.rowVersion])
+
+  useEffect(() => {
+    let cancelled = false
+    if (!props.timetable.isWorking) {
+      setWorkingCoveragePercent(undefined)
+      return
+    }
+
+    setWorkingCoveragePercent(undefined)
+    loadWorkingTimetableCoverage(props.timetable.id)
+      .then((coverage) => {
+        if (!cancelled) setWorkingCoveragePercent(coverage?.coveragePercent ?? null)
+      })
+      .catch((error) => {
+        if (cancelled) return
+        console.error('Failed to load working timetable coverage', error)
+        setWorkingCoveragePercent(null)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [props.timetable.id, props.timetable.isWorking])
 
   useEffect(() => {
     if (typeof window === 'undefined' || !isSeriesContextHydrated) return
@@ -183,6 +207,23 @@ export default function TimetableEditorClient(props: {
         onDelete={remove}
         onOpenHistory={() => setIsAuditOpen(true)}
       />
+
+      {props.timetable.isWorking ? (
+        <div className="mt-4 rounded-lg border border-[#b9d5e8] bg-[#f4f9fc] px-5 py-3 shadow-sm">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-sm font-semibold text-[#0b2b50]">Заполненность рабочего расписания</span>
+            <span className="text-sm font-bold text-[#315f85]">
+              {workingCoveragePercent === undefined ? 'рассчитывается…' : workingCoveragePercent == null ? '—' : `${workingCoveragePercent}%`}
+            </span>
+            <div className="h-2 min-w-40 flex-1 overflow-hidden rounded-full bg-[#dbe5ef]">
+              <div
+                className="h-full rounded-full bg-[#3b82b6]"
+                style={{ width: `${workingCoveragePercent ?? 0}%` }}
+              />
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <div className="mt-5 rounded-xl border border-[#dbe3ec] bg-white p-5 shadow-sm">
         {isKursHydrated ? (

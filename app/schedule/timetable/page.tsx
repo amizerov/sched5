@@ -12,6 +12,7 @@ import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import { loadFacultyFromSession, saveFacultyToSession, type SelectedFaculty } from '@/lib/facultySession'
 import {
   listTimetablesByFaculty,
+  loadWorkingTimetableCoverage,
   setWorkingTimetable,
   type Semestr,
   type TimetableStatus,
@@ -48,6 +49,7 @@ export default function TimetableListPage() {
   const [listError, setListError] = useState('')
   const [workingCandidate, setWorkingCandidate] = useState<TimetableRow | null>(null)
   const [operationMessage, setOperationMessage] = useState('')
+  const [workingCoveragePercent, setWorkingCoveragePercent] = useState<number | null | undefined>(undefined)
   const [isSwitching, startSwitching] = useTransition()
 
   const [yearFilter, setYearFilter] = useState<string>('')
@@ -109,6 +111,29 @@ export default function TimetableListPage() {
   }, [rows, yearFilter, semesterFilter])
   const workingTimetable = useMemo(() => rows.find((row) => row.isWorking) ?? null, [rows])
   const activeTimetables = useMemo(() => rows.filter((row) => row.status === 'active'), [rows])
+
+  useEffect(() => {
+    let cancelled = false
+    if (!workingTimetable) {
+      setWorkingCoveragePercent(undefined)
+      return
+    }
+
+    setWorkingCoveragePercent(undefined)
+    loadWorkingTimetableCoverage(workingTimetable.id)
+      .then((coverage) => {
+        if (!cancelled) setWorkingCoveragePercent(coverage?.coveragePercent ?? null)
+      })
+      .catch((error) => {
+        if (cancelled) return
+        console.error('Failed to load working timetable coverage', error)
+        setWorkingCoveragePercent(null)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [workingTimetable])
 
   const openTimetable = (timetable: TimetableRow) => {
     if (!timetable.isWorking) {
@@ -231,6 +256,17 @@ export default function TimetableListPage() {
                 <div className="mt-1 text-base font-bold text-[#0b2b50]">{workingTimetable.name}</div>
                 <div className="mt-1 text-sm text-[#475569]">
                   {workingTimetable.academicYear} · {semestrLabel(workingTimetable.semestr)} · ID {workingTimetable.id}
+                </div>
+                <div className="mt-3 flex items-center gap-3 text-sm text-[#315f85]">
+                  <span className="font-semibold">
+                    Заполненность: {workingCoveragePercent === undefined ? 'рассчитывается…' : workingCoveragePercent == null ? '—' : `${workingCoveragePercent}%`}
+                  </span>
+                  <div className="h-1.5 w-28 overflow-hidden rounded-full bg-[#dbe5ef]">
+                    <div
+                      className="h-full rounded-full bg-[#3b82b6]"
+                      style={{ width: `${workingCoveragePercent ?? 0}%` }}
+                    />
+                  </div>
                 </div>
                 <p className="mt-2 text-xs leading-5 text-[#64748b]">Его открывают шахматка, редактор нагрузок и создание серий.</p>
               </>
