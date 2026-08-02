@@ -163,238 +163,109 @@ WHERE plp.faculty_id = @nfirm
   AND plp.educ_plan_id = @educ_plan_id
 ORDER BY plp.comp_term_id, plp.class_type_id;
 
-;WITH RelevantSeriesLinks AS
-(
-    /*
-      Источник принадлежности серии плановой нагрузке —
-      только x_Series_PlanLoad.
+/*
+  Материализуем рабочий набор серий один раз. Раньше одинаковые CTE с
+  x_Series_PlanLoad, составами и участниками заново разворачивались для
+  нескольких result set и особенно дорого выполнялись внутри FOR XML.
+*/
+SELECT DISTINCT
+    link.series_id,
+    link.subject_id,
+    link.class_type_id,
+    link.hours_per_week,
+    link.weeks_count,
+    link.year_enter,
+    link.num_term
+INTO #RelevantSeries
+FROM dbo.x_Series_PlanLoad AS link
+INNER JOIN dbo.Series AS linkedSeries
+    ON linkedSeries.id = link.series_id
+WHERE linkedSeries.timetable_id = @timetable_id
+  AND link.nfirm = @nfirm
+  AND link.educ_plan_id = @educ_plan_id
+  AND link.year_enter = @year_enter
+  AND link.num_term = @num_term;
 
-      Дублирующие поля Series.educplan_id, Series.educ_year_start,
-      Series.kurs, Series.subject_id, Series.classType_id,
-      Series.hoursLoad и Series.weeks_count здесь не используются
-      для определения нагрузки.
-    */
-    SELECT DISTINCT
-        link.series_id,
-        link.subject_id,
-        link.class_type_id,
-        link.hours_per_week,
-        link.weeks_count,
-        link.year_enter,
-        link.num_term
-    FROM dbo.x_Series_PlanLoad AS link
-    INNER JOIN dbo.Series AS linkedSeries
-        ON linkedSeries.id = link.series_id
-    WHERE linkedSeries.timetable_id = @timetable_id
-      AND link.nfirm = @nfirm
-      AND link.educ_plan_id = @educ_plan_id
-      AND link.year_enter = @year_enter
-      AND link.num_term = @num_term
-),
-RelevantSeries AS
-(
-    /*
-      Одна строка на серию и вариант нагрузки.
+CREATE NONCLUSTERED INDEX IX_RelevantSeries_Series
+    ON #RelevantSeries(series_id);
 
-      Обычно все связи одной серии имеют одинаковые:
-      subject_id, class_type_id, hours_per_week, weeks_count.
-    */
-    SELECT DISTINCT
-        series_id,
-        subject_id,
-        class_type_id,
-        hours_per_week,
-        weeks_count,
-        year_enter,
-        num_term
-    FROM RelevantSeriesLinks
-),
-SeriesPlanLoadAudiences AS
-(
-    SELECT DISTINCT
-        relevant.series_id,
-        audienceLink.audience_id
-    FROM RelevantSeries AS relevant
-    INNER JOIN dbo.x_Series_Audience AS audienceLink
-        ON audienceLink.series_id = relevant.series_id
-),
-SeriesAudienceStudents AS
-(
-    SELECT
-        xsa.series_id,
-        member.student_id
-    FROM SeriesPlanLoadAudiences AS xsa
-    INNER JOIN dbo.AudienceMember AS member
-        ON member.audience_id = xsa.audience_id
-       AND (member.valid_from IS NULL OR member.valid_from <= SYSUTCDATETIME())
-       AND (member.valid_to IS NULL OR member.valid_to >= SYSUTCDATETIME())
+SELECT DISTINCT series_id
+INTO #RelevantSeriesIds
+FROM #RelevantSeries;
 
-    UNION
+CREATE UNIQUE CLUSTERED INDEX IX_RelevantSeriesIds
+    ON #RelevantSeriesIds(series_id);
 
-    SELECT
-        xsa.series_id,
-        childMember.student_id
-    FROM SeriesPlanLoadAudiences AS xsa
-    INNER JOIN dbo.AudiencePart AS part
-        ON part.parent_audience_id = xsa.audience_id
-    INNER JOIN dbo.AudienceMember AS childMember
-        ON childMember.audience_id = part.child_audience_id
-       AND (childMember.valid_from IS NULL OR childMember.valid_from <= SYSUTCDATETIME())
-       AND (childMember.valid_to IS NULL OR childMember.valid_to >= SYSUTCDATETIME())
-),
-SeriesAudiences AS
-(
-    SELECT
-        xsa.series_id,
-        STUFF
-        (
-            (
-                SELECT N', ' + audience.[Name]
-                FROM SeriesPlanLoadAudiences AS nestedLink
-                INNER JOIN dbo.Audience AS audience
-                    ON audience.id = nestedLink.audience_id
-                WHERE nestedLink.series_id = xsa.series_id
-                ORDER BY audience.[Name]
-                FOR XML PATH(''), TYPE
-            ).value('.', 'nvarchar(max)'),
-            1,
-            2,
-            N''
-        ) AS audience_names
-    FROM SeriesPlanLoadAudiences AS xsa
-    GROUP BY xsa.series_id
-),
-SeriesScheduleStats AS
-(
-    SELECT
-        scheduleRow.series_id,
-        COUNT(*) AS lessons_count,
-        CAST
-        (
-            SUM
-            (
-                DATEDIFF
-                (
-                    MINUTE,
-                    scheduleRow.startDt,
-                    scheduleRow.endDt
-                ) / 45.0
-            )
-            AS DECIMAL(10, 2)
-        ) AS planned_hours
-    FROM dbo.Schedule AS scheduleRow
-    INNER JOIN
-    (
-        SELECT DISTINCT series_id
-        FROM RelevantSeries
-    ) AS relevant
-        ON relevant.series_id = scheduleRow.series_id
-    WHERE ISNULL(scheduleRow.is_cancelled, 0) = 0
-    GROUP BY scheduleRow.series_id
-)
-SELECT
-    seriesRow.id AS series_id,
-    seriesRow.[Name] AS series_name,
+SELECT DISTINCT
+    relevant.series_id,
+    audienceLink.audience_id
+INTO #SeriesPlanLoadAudiences
+FROM #RelevantSeriesIds AS relevant
+INNER JOIN dbo.x_Series_Audience AS audienceLink
+    ON audienceLink.series_id = relevant.series_id;
 
-    /* Контекст нагрузки берётся из x_Series_PlanLoad. */
-    relevant.subject_id,
-    relevant.class_type_id,
-    relevant.hours_per_week,
-    relevant.weeks_count,
-    relevant.year_enter,
-    relevant.num_term,
+CREATE UNIQUE CLUSTERED INDEX IX_SeriesPlanLoadAudiences
+    ON #SeriesPlanLoadAudiences(series_id, audience_id);
 
-    seriesRow.prepod_id,
-    prepod.[Name] AS prepod_name,
-    COUNT(DISTINCT student.student_id) AS student_count,
-    audiences.audience_names,
-    ISNULL(scheduleStats.planned_hours, 0) AS planned_hours,
-    ISNULL(scheduleStats.lessons_count, 0) AS lessons_count
-FROM RelevantSeries AS relevant
-INNER JOIN dbo.Series AS seriesRow
-    ON seriesRow.id = relevant.series_id
-LEFT JOIN dbo.Prepod AS prepod
-    ON prepod.id = seriesRow.prepod_id
-LEFT JOIN SeriesAudienceStudents AS student
-    ON student.series_id = seriesRow.id
-LEFT JOIN SeriesAudiences AS audiences
-    ON audiences.series_id = seriesRow.id
-LEFT JOIN SeriesScheduleStats AS scheduleStats
-    ON scheduleStats.series_id = seriesRow.id
-GROUP BY
-    seriesRow.id,
-    seriesRow.[Name],
-    relevant.subject_id,
-    relevant.class_type_id,
-    relevant.hours_per_week,
-    relevant.weeks_count,
-    relevant.year_enter,
-    relevant.num_term,
-    seriesRow.prepod_id,
-    prepod.[Name],
-    audiences.audience_names,
-    scheduleStats.planned_hours,
-    scheduleStats.lessons_count
-ORDER BY
-    relevant.subject_id,
-    relevant.class_type_id,
-    relevant.hours_per_week,
-    relevant.weeks_count,
-    seriesRow.id;
-
-;WITH RelevantSeries AS
-(
-    SELECT DISTINCT
-        planLoadLink.series_id
-    FROM dbo.x_Series_PlanLoad AS planLoadLink
-    INNER JOIN dbo.Series AS seriesRow
-        ON seriesRow.id = planLoadLink.series_id
-    WHERE seriesRow.timetable_id = @timetable_id
-      AND planLoadLink.nfirm = @nfirm
-      AND planLoadLink.educ_plan_id = @educ_plan_id
-      AND planLoadLink.year_enter = @year_enter
-      AND planLoadLink.num_term = @num_term
-),
-RelevantAudiences AS
-(
-    SELECT DISTINCT
-        audienceLink.series_id,
-        audienceLink.audience_id
-    FROM dbo.x_Series_Audience AS audienceLink
-    INNER JOIN RelevantSeries AS relevantSeries
-        ON relevantSeries.series_id = audienceLink.series_id
-),
-RelevantAudienceStudents AS
+SELECT DISTINCT
+    sourceRow.series_id,
+    sourceRow.audience_id,
+    sourceRow.student_id
+INTO #RelevantAudienceStudents
+FROM
 (
     SELECT
         relevant.series_id,
         relevant.audience_id,
         member.student_id
-    FROM RelevantAudiences AS relevant
+    FROM #SeriesPlanLoadAudiences AS relevant
     INNER JOIN dbo.AudienceMember AS member
         ON member.audience_id = relevant.audience_id
        AND (member.valid_from IS NULL OR member.valid_from <= SYSUTCDATETIME())
        AND (member.valid_to IS NULL OR member.valid_to >= SYSUTCDATETIME())
 
-    UNION
+    UNION ALL
 
     SELECT
         relevant.series_id,
         relevant.audience_id,
         member.student_id
-    FROM RelevantAudiences AS relevant
+    FROM #SeriesPlanLoadAudiences AS relevant
     INNER JOIN dbo.AudiencePart AS part
         ON part.parent_audience_id = relevant.audience_id
     INNER JOIN dbo.AudienceMember AS member
         ON member.audience_id = part.child_audience_id
        AND (member.valid_from IS NULL OR member.valid_from <= SYSUTCDATETIME())
        AND (member.valid_to IS NULL OR member.valid_to >= SYSUTCDATETIME())
-)
+) AS sourceRow;
+
+CREATE UNIQUE CLUSTERED INDEX IX_RelevantAudienceStudents
+    ON #RelevantAudienceStudents(series_id, audience_id, student_id);
+
+SELECT
+    student.series_id,
+    COUNT(DISTINCT student.student_id) AS student_count
+INTO #SeriesStudentCounts
+FROM #RelevantAudienceStudents AS student
+GROUP BY student.series_id;
+
+CREATE UNIQUE CLUSTERED INDEX IX_SeriesStudentCounts
+    ON #SeriesStudentCounts(series_id);
+
+SELECT
+    student.series_id,
+    student.audience_id,
+    COUNT(*) AS member_count
+INTO #AudienceMemberCounts
+FROM #RelevantAudienceStudents AS student
+GROUP BY student.series_id, student.audience_id;
+
+CREATE UNIQUE CLUSTERED INDEX IX_AudienceMemberCounts
+    ON #AudienceMemberCounts(series_id, audience_id);
+
 SELECT
     relevant.series_id,
     relevant.audience_id,
-    audience.[Name] AS audience_name,
-    COUNT(DISTINCT member.student_id) AS member_count,
     COUNT(DISTINCT groupLink.group_id) AS group_count,
     STUFF
     (
@@ -409,43 +280,120 @@ SELECT
         1,
         N''
     ) AS group_ids
-FROM RelevantAudiences AS relevant
-INNER JOIN dbo.Audience AS audience
-    ON audience.id = relevant.audience_id
-LEFT JOIN RelevantAudienceStudents AS member
-    ON member.series_id = relevant.series_id
-   AND member.audience_id = relevant.audience_id
+INTO #AudienceGroupStats
+FROM #SeriesPlanLoadAudiences AS relevant
 LEFT JOIN dbo.AudienceGroup AS groupLink
     ON groupLink.audience_id = relevant.audience_id
-GROUP BY
+GROUP BY relevant.series_id, relevant.audience_id;
+
+CREATE UNIQUE CLUSTERED INDEX IX_AudienceGroupStats
+    ON #AudienceGroupStats(series_id, audience_id);
+
+SELECT
+    relevant.series_id,
+    STUFF
+    (
+        (
+            SELECT N', ' + audience.[Name]
+            FROM #SeriesPlanLoadAudiences AS nestedLink
+            INNER JOIN dbo.Audience AS audience
+                ON audience.id = nestedLink.audience_id
+            WHERE nestedLink.series_id = relevant.series_id
+            ORDER BY audience.[Name]
+            FOR XML PATH(''), TYPE
+        ).value('.', 'nvarchar(max)'),
+        1,
+        2,
+        N''
+    ) AS audience_names
+INTO #SeriesAudienceNames
+FROM #RelevantSeriesIds AS relevant;
+
+CREATE UNIQUE CLUSTERED INDEX IX_SeriesAudienceNames
+    ON #SeriesAudienceNames(series_id);
+
+SELECT
+    scheduleRow.series_id,
+    COUNT(*) AS lessons_count,
+    CAST
+    (
+        SUM(DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt) / 45.0)
+        AS DECIMAL(10, 2)
+    ) AS planned_hours
+INTO #SeriesScheduleStats
+FROM dbo.Schedule AS scheduleRow
+INNER JOIN #RelevantSeriesIds AS relevant
+    ON relevant.series_id = scheduleRow.series_id
+WHERE ISNULL(scheduleRow.is_cancelled, 0) = 0
+GROUP BY scheduleRow.series_id;
+
+CREATE UNIQUE CLUSTERED INDEX IX_SeriesScheduleStats
+    ON #SeriesScheduleStats(series_id);
+
+SELECT
+    seriesRow.id AS series_id,
+    seriesRow.[Name] AS series_name,
+
+    /* Контекст нагрузки берётся из x_Series_PlanLoad. */
+    relevant.subject_id,
+    relevant.class_type_id,
+    relevant.hours_per_week,
+    relevant.weeks_count,
+    relevant.year_enter,
+    relevant.num_term,
+
+    seriesRow.prepod_id,
+    prepod.[Name] AS prepod_name,
+    ISNULL(studentCounts.student_count, 0) AS student_count,
+    audiences.audience_names,
+    ISNULL(scheduleStats.planned_hours, 0) AS planned_hours,
+    ISNULL(scheduleStats.lessons_count, 0) AS lessons_count
+FROM #RelevantSeries AS relevant
+INNER JOIN dbo.Series AS seriesRow
+    ON seriesRow.id = relevant.series_id
+LEFT JOIN dbo.Prepod AS prepod
+    ON prepod.id = seriesRow.prepod_id
+LEFT JOIN #SeriesStudentCounts AS studentCounts
+    ON studentCounts.series_id = seriesRow.id
+LEFT JOIN #SeriesAudienceNames AS audiences
+    ON audiences.series_id = seriesRow.id
+LEFT JOIN #SeriesScheduleStats AS scheduleStats
+    ON scheduleStats.series_id = seriesRow.id
+ORDER BY
+    relevant.subject_id,
+    relevant.class_type_id,
+    relevant.hours_per_week,
+    relevant.weeks_count,
+    seriesRow.id;
+
+SELECT
     relevant.series_id,
     relevant.audience_id,
-    audience.[Name]
+    audience.[Name] AS audience_name,
+    ISNULL(memberCounts.member_count, 0) AS member_count,
+    ISNULL(groupStats.group_count, 0) AS group_count,
+    groupStats.group_ids
+FROM #SeriesPlanLoadAudiences AS relevant
+INNER JOIN dbo.Audience AS audience
+    ON audience.id = relevant.audience_id
+LEFT JOIN #AudienceMemberCounts AS memberCounts
+    ON memberCounts.series_id = relevant.series_id
+   AND memberCounts.audience_id = relevant.audience_id
+LEFT JOIN #AudienceGroupStats AS groupStats
+    ON groupStats.series_id = relevant.series_id
+   AND groupStats.audience_id = relevant.audience_id
 ORDER BY
     relevant.series_id,
     audience.[Name],
     relevant.audience_id;
 
-;WITH RelevantSeries AS
-(
-    SELECT DISTINCT
-        planLoadLink.series_id
-    FROM dbo.x_Series_PlanLoad AS planLoadLink
-    INNER JOIN dbo.Series AS seriesRow
-        ON seriesRow.id = planLoadLink.series_id
-    WHERE seriesRow.timetable_id = @timetable_id
-      AND planLoadLink.nfirm = @nfirm
-      AND planLoadLink.educ_plan_id = @educ_plan_id
-      AND planLoadLink.year_enter = @year_enter
-      AND planLoadLink.num_term = @num_term
-)
 SELECT
     seriesSlot.series_id,
     seriesSlot.day_of_week,
     COALESCE(paraNum.[Number], seriesSlot.slot_index + 1) AS pair_number,
     NULLIF(LTRIM(RTRIM(seriesSlot.room_name)), N'') AS room_name
 FROM dbo.SeriesSlot AS seriesSlot
-INNER JOIN RelevantSeries AS relevantSeries
+INNER JOIN #RelevantSeriesIds AS relevantSeries
     ON relevantSeries.series_id = seriesSlot.series_id
 LEFT JOIN dbo.ParaNum AS paraNum
     ON paraNum.id = seriesSlot.paraNum_id
@@ -454,3 +402,13 @@ ORDER BY
     seriesSlot.series_id,
     seriesSlot.day_of_week,
     seriesSlot.slot_index;
+
+DROP TABLE #SeriesScheduleStats;
+DROP TABLE #SeriesAudienceNames;
+DROP TABLE #AudienceGroupStats;
+DROP TABLE #AudienceMemberCounts;
+DROP TABLE #SeriesStudentCounts;
+DROP TABLE #RelevantAudienceStudents;
+DROP TABLE #SeriesPlanLoadAudiences;
+DROP TABLE #RelevantSeriesIds;
+DROP TABLE #RelevantSeries;
