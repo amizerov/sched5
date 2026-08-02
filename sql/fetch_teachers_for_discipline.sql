@@ -92,7 +92,6 @@ CREATE TABLE #SubjectCandidates
     subject_owner_nfirm  int NOT NULL,
     subject_name         nvarchar(200) NOT NULL,
     id_confirmed         bit NOT NULL,
-    owner_mismatch       bit NOT NULL,
     PRIMARY KEY (subject_id, subject_owner_nfirm)
 );
 
@@ -101,8 +100,7 @@ INSERT INTO #SubjectCandidates
     subject_id,
     subject_owner_nfirm,
     subject_name,
-    id_confirmed,
-    owner_mismatch
+    id_confirmed
 )
 SELECT DISTINCT
     old_subject.Prk_Subject_Id,
@@ -116,8 +114,7 @@ SELECT DISTINCT
           AND subject_map.Prk_Subject_NEW = @newstud_subject_id
           AND subject_map.PrkSubject = old_subject.Prk_Subject_Id
           AND subject_map.NFirm = old_subject.NFirm
-    ) THEN 1 ELSE 0 END,
-    CASE WHEN old_subject.NFirm <> @faculty_nfirm THEN 1 ELSE 0 END
+    ) THEN 1 ELSE 0 END
 FROM nagruzka.dbo.Subject_Name AS old_subject
 WHERE LOWER(
           REPLACE(
@@ -147,8 +144,7 @@ CREATE TABLE #Activity
     activity_match_level tinyint NOT NULL,
     subject_id           int NOT NULL,
     subject_owner_nfirm  int NOT NULL,
-    id_confirmed         bit NOT NULL,
-    owner_mismatch       bit NOT NULL
+    id_confirmed         bit NOT NULL
 );
 
 INSERT INTO #Activity
@@ -163,8 +159,7 @@ INSERT INTO #Activity
     activity_match_level,
     subject_id,
     subject_owner_nfirm,
-    id_confirmed,
-    owner_mismatch
+    id_confirmed
 )
 SELECT
     activity.Fk_Teacher,
@@ -192,8 +187,7 @@ SELECT
     END,
     candidate.subject_id,
     candidate.subject_owner_nfirm,
-    candidate.id_confirmed,
-    candidate.owner_mismatch
+    candidate.id_confirmed
 FROM nagruzka.dbo.Teacher_Activity AS activity
 INNER JOIN #SubjectCandidates AS candidate
     ON candidate.subject_id = activity.Fk_Subject_Id
@@ -262,8 +256,7 @@ CREATE TABLE #MainActivity
     rec_number int NOT NULL,
     subject_id int NOT NULL,
     subject_owner_nfirm int NOT NULL,
-    id_confirmed bit NOT NULL,
-    owner_mismatch bit NOT NULL
+    id_confirmed bit NOT NULL
 );
 
 IF @main_rank IS NOT NULL
@@ -276,8 +269,7 @@ BEGIN
         activity.rec_number,
         activity.subject_id,
         activity.subject_owner_nfirm,
-        activity.id_confirmed,
-        activity.owner_mismatch
+        activity.id_confirmed
     FROM #Activity AS activity
     WHERE activity.source_year = @academic_year_start
       AND activity.target_faculty = @faculty_nfirm
@@ -293,8 +285,7 @@ CREATE TABLE #HistoryActivity
     rec_number int NOT NULL,
     subject_id int NOT NULL,
     subject_owner_nfirm int NOT NULL,
-    id_confirmed bit NOT NULL,
-    owner_mismatch bit NOT NULL
+    id_confirmed bit NOT NULL
 );
 
 IF @history_match_level IS NOT NULL
@@ -307,8 +298,7 @@ BEGIN
         activity.rec_number,
         activity.subject_id,
         activity.subject_owner_nfirm,
-        activity.id_confirmed,
-        activity.owner_mismatch
+        activity.id_confirmed
     FROM #Activity AS activity
     WHERE activity.plan_fact = 2
       AND activity.activity_match_level = @history_match_level
@@ -405,8 +395,7 @@ SELECT
     chosen.source_year AS Source_Year,
     chosen.subject_id AS Subject_Id,
     chosen.subject_owner_nfirm AS Subject_Owner_NFirm,
-    chosen.id_confirmed AS Id_Confirmed,
-    chosen.owner_mismatch AS Owner_Mismatch
+    chosen.id_confirmed AS Id_Confirmed
 FROM RankedMain AS chosen
 INNER JOIN MainStats AS stats ON stats.teacher_id = chosen.teacher_id
 INNER JOIN #CurrentPosition AS position ON position.teacher_id = chosen.teacher_id
@@ -461,8 +450,7 @@ SELECT
     chosen.source_year AS Source_Year,
     chosen.subject_id AS Subject_Id,
     chosen.subject_owner_nfirm AS Subject_Owner_NFirm,
-    chosen.id_confirmed AS Id_Confirmed,
-    chosen.owner_mismatch AS Owner_Mismatch
+    chosen.id_confirmed AS Id_Confirmed
 FROM RankedHistory AS chosen
 INNER JOIN HistoryStats AS stats ON stats.teacher_id = chosen.teacher_id
 INNER JOIN #CurrentPosition AS position ON position.teacher_id = chosen.teacher_id

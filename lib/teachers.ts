@@ -62,7 +62,6 @@ export interface Teacher {
   Subject_Id?: number | null
   Subject_Owner_NFirm?: number | null
   Id_Confirmed?: boolean | number | null
-  Owner_Mismatch?: boolean | number | null
 }
 
 export interface TeacherDisplay {
@@ -88,7 +87,6 @@ export interface TeacherDisplay {
   subjectId: number | null
   subjectOwnerNfirm: number | null
   idConfirmed: boolean
-  ownerMismatch: boolean
 }
 
 export type TeacherActivityMatch = 'exact' | 'compatible' | 'subject_any'
@@ -335,7 +333,6 @@ async function fetchTeachersForDiscipline(
         subjectOwnerNfirm:
           Number(teacher.Subject_Owner_NFirm) > 0 ? Number(teacher.Subject_Owner_NFirm) : null,
         idConfirmed: Boolean(teacher.Id_Confirmed),
-        ownerMismatch: Boolean(teacher.Owner_Mismatch),
       }
     })
 

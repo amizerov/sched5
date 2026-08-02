@@ -235,12 +235,6 @@ function TeacherRow({
           </div>
         )}
 
-
-        {teacher.ownerMismatch && (
-          <div className="mt-0.5 text-xs leading-tight text-amber-700">
-            Владелец записи предмета отличается от целевого факультета
-          </div>
-        )}
       </div>
 
       <div className="flex items-start justify-center px-1 py-1.5 pt-2">
