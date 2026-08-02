@@ -10,7 +10,7 @@ import CompatibleSeriesPicker from '@/components/modals/CompatibleSeriesPicker'
 import { autoFillScheduleV1 } from '@/lib/autosched/v1'
 import { loadFacultyFromSession, SelectedFaculty } from '@/lib/facultySession'
 import { summarizeLoadCoverage } from '@/lib/loadCoverage'
-import { useSeriesContext } from '../../SeriesContext'
+import { createSeriesEditorSessionKey, useSeriesContext } from '../../SeriesContext'
 import {
   getEducPlanSummary,
   getTimetablesByFaculty,
@@ -570,6 +570,7 @@ export default function SeriesList() {
     if (isClarificationRequired(load)) return
     const selectedTeacher = teacherSelections[makeLoadRowKey(load)]
     setSeriesCtx({
+      editorSessionKey: createSeriesEditorSessionKey(),
       source: 'subplan',
       planFlow: null,
       subjectId: load.subjectId,

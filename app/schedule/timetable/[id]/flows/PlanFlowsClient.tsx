@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import { ListFilter } from 'lucide-react'
 import { loadPlanFlowsAction } from './actions'
 import PlanFlowsHelpDialog from './PlanFlowsHelpDialog'
-import { useSeriesContext } from '@/app/schedule/SeriesContext'
+import { createSeriesEditorSessionKey, useSeriesContext } from '@/app/schedule/SeriesContext'
 import type { PlanFlowCluster, PlanFlowsPageData } from '@/lib/plan-flow-types'
 import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
 
@@ -416,6 +416,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
     ))
 
     setSeriesContext({
+      editorSessionKey: seriesId == null ? createSeriesEditorSessionKey() : seriesContext.editorSessionKey,
       source: 'plan-flow',
       planFlow: {
         seriesId,
@@ -486,7 +487,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
   }
 
   return (
-    <section className="mx-auto flex min-h-full w-full max-w-[1220px] flex-col px-4 py-6">
+    <section className="mx-auto w-full max-w-[1220px] px-4 py-6">
       <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-center gap-3">
@@ -530,8 +531,8 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
         </div>
       </div>
 
-      <div className="flex-1 rounded-lg border border-[#e2e8f0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
-        <div className="overflow-visible">
+      <div className="overflow-hidden rounded-lg border border-[#e2e8f0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
+        <div className="overflow-x-auto">
           <table className="w-full table-auto">
             <colgroup>
               <col />

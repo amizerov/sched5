@@ -487,7 +487,16 @@ const secondaryButtonClassName = 'inline-flex h-10 cursor-pointer items-center j
 const dangerButtonClassName = 'inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-red-600 px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50'
 const cardClassName = 'rounded-lg border border-[#e2e8f0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]'
 
-export default function SeriesEditor({ mode, seriesId = null, initialStep = 'template' }: SeriesEditorProps) {
+export default function SeriesEditor(props: SeriesEditorProps) {
+  const { state: seriesCtx, isHydrated } = useSeriesContext()
+  const editorKey = props.mode === 'edit'
+    ? `edit:${props.seriesId ?? ''}`
+    : `create:${isHydrated ? seriesCtx.editorSessionKey ?? 'direct' : 'hydrating'}`
+
+  return <SeriesEditorInstance key={editorKey} {...props} />
+}
+
+function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' }: SeriesEditorProps) {
   const router = useRouter()
   const editSeriesId = mode === 'edit' ? seriesId : null
   const isEditMode = Boolean(editSeriesId)

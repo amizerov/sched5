@@ -6,6 +6,7 @@ import { loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySessi
 import type { PlanFlowSeriesContext } from '@/lib/plan-flow-types'
 
 export type SeriesContextState = {
+	editorSessionKey: string | null
 	source: 'subplan' | 'plan-flow'
 	planFlow: PlanFlowSeriesContext | null
 	faculty: SelectedFaculty | null
@@ -40,6 +41,7 @@ export type SeriesContextState = {
 const STORAGE_KEY = 'sched5.seriesContext.v1'
 
 const DEFAULT_STATE: SeriesContextState = {
+	editorSessionKey: null,
 	source: 'subplan',
 	planFlow: null,
 	faculty: null,
@@ -69,6 +71,13 @@ const DEFAULT_STATE: SeriesContextState = {
 	defaultPrepodLoadKey: null,
 	timetableId: null,
 	timetableName: null
+}
+
+export function createSeriesEditorSessionKey(): string {
+	if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+		return crypto.randomUUID()
+	}
+	return `${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
 function safeParseState(raw: string | null): SeriesContextState | null {
