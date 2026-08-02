@@ -1,9 +1,10 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CircleHelp } from 'lucide-react'
 import InfoCloud from '@/components/InfoCloud'
 import {
+  getHistoricalTeachers,
   getTeachers1,
   type TeacherDisplay,
   type TeacherSearchResolution,
@@ -441,6 +442,7 @@ export default function PrepodPicker({
 
   const [s1, setS1] = useState<SectionState>(EMPTY_OPEN_SECTION)
   const [s2, setS2] = useState<SectionState>(EMPTY_CLOSED_SECTION)
+  const historyRequestIdRef = useRef(0)
 
   useEffect(() => {
     if (!isOpen) {
@@ -459,6 +461,8 @@ export default function PrepodPicker({
   }
 
   useEffect(() => {
+    historyRequestIdRef.current += 1
+
     if (!isOpen || !facultyId || !subjectName) {
       setSearch('')
       setInfoMessage('')
@@ -486,15 +490,7 @@ export default function PrepodPicker({
           loaded: true,
           open: true,
         })
-        setS2({
-          teachers: data.historicalTeachers,
-          resolution: data.resolution,
-          suggestions: [],
-          error: data.error,
-          loading: false,
-          loaded: true,
-          open: false,
-        })
+        setS2({ ...EMPTY_CLOSED_SECTION })
       })
       .catch((error: unknown) => {
         if (cancelled) return
@@ -538,7 +534,59 @@ export default function PrepodPicker({
   }, [helpOpen, isOpen, onClose])
 
   const handleToggleHistory = () => {
-    setS2((current) => ({ ...current, open: !current.open }))
+    if (s2.open) {
+      setS2((current) => ({ ...current, open: false }))
+      return
+    }
+
+    if (s2.loaded || s2.loading) {
+      setS2((current) => ({ ...current, open: true }))
+      return
+    }
+
+    setS2({ teachers: [], loading: true, loaded: false, open: true })
+    const requestId = ++historyRequestIdRef.current
+    getHistoricalTeachers(facultyId, subjectName, subjectId, classTypeId, academicYearStart)
+      .then((data) => {
+        if (historyRequestIdRef.current !== requestId) return
+
+        const yearsByTeacherId = new Map<number, number>()
+        for (const teacher of [...data.teachers, ...data.historicalTeachers]) {
+          yearsByTeacherId.set(
+            teacher.id,
+            Math.max(yearsByTeacherId.get(teacher.id) ?? 0, teacher.years),
+          )
+        }
+        const alignYears = (teacher: TeacherDisplay): TeacherDisplay => ({
+          ...teacher,
+          years: yearsByTeacherId.get(teacher.id) ?? teacher.years,
+        })
+
+        setS1((current) => ({
+          ...current,
+          teachers: current.teachers.map(alignYears),
+        }))
+        setS2((current) => ({
+          teachers: data.historicalTeachers.map(alignYears),
+          resolution: data.resolution,
+          suggestions: [],
+          error: data.error,
+          loading: false,
+          loaded: true,
+          open: current.open,
+        }))
+      })
+      .catch((error: unknown) => {
+        if (historyRequestIdRef.current !== requestId) return
+        setS2((current) => ({
+          teachers: [],
+          suggestions: [],
+          error: error instanceof Error ? error.message : 'Ошибка загрузки истории преподавания',
+          loading: false,
+          loaded: true,
+          open: current.open,
+        }))
+      })
   }
 
   const handleSelect = (teacher: TeacherDisplay) => {
@@ -647,6 +695,7 @@ export default function PrepodPicker({
               title="Преподавали ранее"
               state={s2}
               canToggle
+              badge="нажмите для загрузки"
               onToggle={handleToggleHistory}
               showFacultyInfo
               selectedValue={selectedValue}

@@ -18,6 +18,14 @@ DECLARE @newstud_subject_nfirm int = 5;
 DECLARE @class_type_id int = 1; -- лекция
 DECLARE @academic_year_start int = 2025;
 DECLARE @years_back int = 10;
+DECLARE @include_history bit = 1; -- приложение передаёт 0 до раскрытия раздела истории
+
+/*
+Контроль для «Философии»: задайте @subject_name = N'Философия',
+@newstud_subject_id = NULL и @include_history = 1. В обоих наборах результатов
+Last_Subject_Faculty_Id должен быть равен @faculty_nfirm, а в истории Source_Year
+должен быть строго меньше @academic_year_start.
+*/
 
 -- APP_QUERY_BEGIN
 
@@ -195,7 +203,15 @@ INNER JOIN #SubjectCandidates AS candidate
 INNER JOIN nagruzka.dbo.Educ_Year AS educ_year
     ON educ_year.Prk_Educ_Year = activity.Fk_Educ_Year
 WHERE activity.Plan_Fact IN (1, 2)
-  AND educ_year.Start_Year BETWEEN @academic_year_start - @years_back AND @academic_year_start;
+  AND (
+        educ_year.Start_Year = @academic_year_start
+        OR (
+             @include_history = 1
+             AND activity.Plan_Fact = 2
+             AND educ_year.Start_Year BETWEEN @academic_year_start - @years_back
+                                          AND @academic_year_start - 1
+           )
+      );
 
 CREATE CLUSTERED INDEX IX_Activity_Source
     ON #Activity(plan_fact, source_year, activity_match_level, teacher_id);
@@ -232,14 +248,15 @@ SET @main_match_code = CASE
     ELSE NULL
 END;
 
-/* Для истории exact всегда выше compatible и other, независимо от года. */
-SELECT @history_match_level = MIN(activity.activity_match_level)
-FROM #Activity AS activity
-WHERE activity.plan_fact = 2
-  AND (
-        activity.source_year < @academic_year_start
-        OR @main_source_code = 'plan'
-      );
+/* История загружается отдельно и только для факультета и прошлых лет. */
+IF @include_history = 1
+BEGIN
+    SELECT @history_match_level = MIN(activity.activity_match_level)
+    FROM #Activity AS activity
+    WHERE activity.plan_fact = 2
+      AND activity.target_faculty = @faculty_nfirm
+      AND activity.source_year < @academic_year_start;
+END;
 
 SET @history_match_code = CASE @history_match_level
     WHEN 1 THEN 'exact'
@@ -301,11 +318,9 @@ BEGIN
         activity.id_confirmed
     FROM #Activity AS activity
     WHERE activity.plan_fact = 2
+      AND activity.target_faculty = @faculty_nfirm
       AND activity.activity_match_level = @history_match_level
-      AND (
-            activity.source_year < @academic_year_start
-            OR @main_source_code = 'plan'
-          );
+      AND activity.source_year < @academic_year_start;
 END;
 
 CREATE TABLE #CandidateTeachers
@@ -375,6 +390,7 @@ MainStats AS
     GROUP BY teacher_id
 )
 SELECT
+    teacher.Prk_Teacher AS teacher_id,
     teacher.Prk_Teacher AS prepod_id,
     teacher.Last_Name,
     teacher.First_Name,
@@ -430,6 +446,7 @@ HistoryStats AS
     GROUP BY teacher_id
 )
 SELECT
+    teacher.Prk_Teacher AS teacher_id,
     teacher.Prk_Teacher AS prepod_id,
     teacher.Last_Name,
     teacher.First_Name,

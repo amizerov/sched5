@@ -39,6 +39,7 @@ function getFindSimilarTeacherSubjectsSql(): Promise<string> {
 }
 
 export interface Teacher {
+  teacher_id?: number
   prepod_id: number
   Last_Name: string
   First_Name: string
@@ -218,7 +219,31 @@ export async function getTeachers1(
   classTypeId?: number | null,
   academicYearStart?: number | null,
 ): Promise<TeacherSearchResult> {
-  return fetchTeachersForDiscipline(facultyId, subjectName, subjectId, classTypeId, academicYearStart)
+  return fetchTeachersForDiscipline(
+    facultyId,
+    subjectName,
+    subjectId,
+    classTypeId,
+    academicYearStart,
+    false,
+  )
+}
+
+export async function getHistoricalTeachers(
+  facultyId: number,
+  subjectName: string,
+  subjectId?: number | null,
+  classTypeId?: number | null,
+  academicYearStart?: number | null,
+): Promise<TeacherSearchResult> {
+  return fetchTeachersForDiscipline(
+    facultyId,
+    subjectName,
+    subjectId,
+    classTypeId,
+    academicYearStart,
+    true,
+  )
 }
 
 async function fetchTeachersForDiscipline(
@@ -227,6 +252,7 @@ async function fetchTeachersForDiscipline(
   subjectId?: number | null,
   classTypeId?: number | null,
   academicYearStart?: number | null,
+  includeHistory = false,
 ): Promise<TeacherSearchResult> {
   try {
     const pool = await getDbPool()
@@ -259,6 +285,7 @@ async function fetchTeachersForDiscipline(
           : null,
       )
       .input('years_back', sql.Int, 10)
+      .input('include_history', sql.Bit, includeHistory)
       .input(
         'academic_year_start',
         sql.Int,

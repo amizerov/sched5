@@ -12,36 +12,43 @@ const applicationQuery = source.slice(
   source.indexOf('-- APP_QUERY_BEGIN') + '-- APP_QUERY_BEGIN'.length,
 )
 
-test('история дисциплины читается из Teacher_Activity один раз', () => {
+test('нагрузка дисциплины читается из Teacher_Activity один раз', () => {
   const reads = applicationQuery.match(
     /FROM\s+nagruzka\.dbo\.Teacher_Activity\s+AS\s+activity/gi,
   ) ?? []
 
   assert.equal(reads.length, 1)
-  assert.match(applicationQuery, /CREATE TABLE #SubjectActivityAll/)
-  assert.match(applicationQuery, /FROM #SubjectActivityAll AS activity/)
+  assert.match(applicationQuery, /CREATE TABLE #Activity/)
 })
 
-test('scope=2 рассчитывает должности только найденных преподавателей', () => {
-  assert.match(applicationQuery, /CREATE TABLE #CandidateTeachers/)
+test('основной список выбирает один лучший уровень плана, затем факта текущего года', () => {
   assert.match(
     applicationQuery,
-    /ELSE IF @teacher_scope = 2[\s\S]*INSERT INTO #CandidateTeachers[\s\S]*FROM #SubjectActivity AS activity[\s\S]*activity\.Target_Dept_Num = @faculty_nfirm/,
+    /WHEN activity\.plan_fact = 1 THEN activity\.activity_match_level\s+ELSE 3 \+ activity\.activity_match_level/,
   )
   assert.match(
     applicationQuery,
-    /FROM nagruzka\.dbo\.Teacher_Position AS position[\s\S]*INNER JOIN #CandidateTeachers AS candidate_teacher[\s\S]*candidate_teacher\.Fk_Teacher = position\.Fk_Teacher/,
+    /activity\.source_year = @academic_year_start\s+AND activity\.target_faculty = @faculty_nfirm/,
   )
-  assert.doesNotMatch(applicationQuery, /WHERE @teacher_scope = 1\s+OR/)
 })
 
-test('поиск по факультету имеет целевой индекс и не размножает Teacher', () => {
-  assert.match(
-    applicationQuery,
-    /IX_SubjectActivityAll_TargetTeacher[\s\S]*Target_Dept_Num,\s*Fk_Teacher/,
-  )
-  assert.match(
-    applicationQuery,
-    /INNER JOIN nagruzka\.dbo\.Teacher AS teacher[\s\S]*teacher\.Prk_Teacher = stats\.Fk_Teacher[\s\S]*teacher\.Dept_Num = position\.Dept_Num/,
-  )
+test('история Философии не может включать другой факультет или текущий год', () => {
+  const historyLevel = applicationQuery.match(
+    /SELECT @history_match_level[\s\S]*?SET @history_match_code/,
+  )?.[0] ?? ''
+  const historyInsert = applicationQuery.match(
+    /INSERT INTO #HistoryActivity[\s\S]*?END;/,
+  )?.[0] ?? ''
+
+  for (const historyBlock of [historyLevel, historyInsert]) {
+    assert.match(historyBlock, /activity\.target_faculty = @faculty_nfirm/)
+    assert.match(historyBlock, /activity\.source_year < @academic_year_start/)
+    assert.doesNotMatch(historyBlock, /OR @main_source_code = 'plan'/)
+  }
+})
+
+test('история загружается по запросу, а одинаковые ФИО разделяются по teacher_id', () => {
+  assert.match(applicationQuery, /IF @include_history = 1/)
+  assert.match(applicationQuery, /PARTITION BY activity\.teacher_id/)
+  assert.match(applicationQuery, /teacher\.Prk_Teacher AS teacher_id/)
 })
