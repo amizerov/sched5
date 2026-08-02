@@ -11,7 +11,8 @@ const HELP_FILES: Record<string, string> = {
   'schedule-board': 'schedule-board-help.html',
   'groups': 'groups-help.html',
   'audience-editor': 'audience-editor-help.html',
-  'teacher-picker': 'teacher-picker-help.html'
+  'teacher-picker': 'teacher-picker-help.html',
+  'audfond': 'audfond-help.html'
 }
 
 function escapeHtml(value: string): string {

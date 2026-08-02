@@ -105,15 +105,9 @@ export default function RoomsTable({ rooms }: { rooms: BuildingRoom[] }) {
   }
 
   const changeSort = (key: SortKey) => {
-    setSortKey((currentKey) => {
-      if (currentKey === key) {
-        setSortDirection((currentDirection) => currentDirection === 'asc' ? 'desc' : 'asc')
-        return currentKey
-      }
-
-      setSortDirection('asc')
-      return key
-    })
+    const nextDirection = sortKey === key && sortDirection === 'asc' ? 'desc' : 'asc'
+    setSortKey(key)
+    setSortDirection(nextDirection)
     setPageIndex(0)
   }
 
@@ -123,7 +117,10 @@ export default function RoomsTable({ rooms }: { rooms: BuildingRoom[] }) {
   }
 
   const SortHeader = ({ sort, children }: { sort: SortKey; children: ReactNode }) => (
-    <th className="border-b border-[#e2e8f0] px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wider text-[#475569]">
+    <th
+      aria-sort={sortKey === sort ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
+      className="border-b border-[#e2e8f0] px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wider text-[#475569]"
+    >
       <button
         type="button"
         onClick={() => changeSort(sort)}
