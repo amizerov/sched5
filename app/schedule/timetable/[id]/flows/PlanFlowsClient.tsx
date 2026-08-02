@@ -1,7 +1,8 @@
 'use client'
 
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { ListFilter } from 'lucide-react'
 import { loadPlanFlowsAction } from './actions'
 import PlanFlowsHelpDialog from './PlanFlowsHelpDialog'
 import { useSeriesContext } from '@/app/schedule/SeriesContext'
@@ -13,6 +14,7 @@ type SortDirection = 'asc' | 'desc'
 type SortState = { column: SortColumn; direction: SortDirection }
 
 const SORT_STORAGE_KEY = 'schedule.planFlows.sort.v1'
+const TYPE_FILTER_STORAGE_KEY_PREFIX = 'schedule.planFlows.typeFilter.v1'
 const RETURN_STATE_STORAGE_KEY_PREFIX = 'schedule.planFlows.return.v1'
 const CLUSTER_ROW_ID_PREFIX = 'plan-flow-cluster-'
 const DEFAULT_SORT: SortState = { column: 'students', direction: 'desc' }
@@ -25,6 +27,10 @@ type PlanFlowsReturnState = {
 
 function returnStateStorageKey(timetableId: number): string {
   return `${RETURN_STATE_STORAGE_KEY_PREFIX}:${timetableId}`
+}
+
+function typeFilterStorageKey(timetableId: number, educPlanId: number): string {
+  return `${TYPE_FILTER_STORAGE_KEY_PREFIX}:${timetableId}:${educPlanId}`
 }
 
 function isPlanFlowsReturnState(value: unknown): value is PlanFlowsReturnState {
@@ -140,6 +146,28 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
   const [sort, setSort] = useState<SortState>(DEFAULT_SORT)
   const [isSortRestored, setIsSortRestored] = useState(false)
   const [isHelpOpen, setIsHelpOpen] = useState(false)
+  const [selectedTypeNames, setSelectedTypeNames] = useState<string[] | null>(null)
+  const [isTypeFilterOpen, setIsTypeFilterOpen] = useState(false)
+  const [restoredTypeFilterKey, setRestoredTypeFilterKey] = useState<string | null>(null)
+  const typeFilterRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!isTypeFilterOpen) return
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!typeFilterRef.current?.contains(event.target as Node)) setIsTypeFilterOpen(false)
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsTypeFilterOpen(false)
+    }
+
+    document.addEventListener('pointerdown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [isTypeFilterOpen])
 
   useEffect(() => {
     const openHelp = () => setIsHelpOpen(true)
@@ -228,9 +256,62 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
     }
   }, [data.clusters])
 
+  const typeOptions = useMemo(() => Array.from(new Set(
+    data.clusters.map((cluster) => cluster.classTypeName)
+  )).sort((left, right) => left.localeCompare(right, 'ru')), [data.clusters])
+
+  const currentTypeFilterStorageKey = typeFilterStorageKey(data.timetableId, data.educPlanId)
+
+  useEffect(() => {
+    setRestoredTypeFilterKey(null)
+    setIsTypeFilterOpen(false)
+    try {
+      const saved = window.localStorage.getItem(currentTypeFilterStorageKey)
+      if (!saved) {
+        setSelectedTypeNames(null)
+      } else {
+        const parsed: unknown = JSON.parse(saved)
+        if (!Array.isArray(parsed) || !parsed.every((value) => typeof value === 'string')) {
+          setSelectedTypeNames(null)
+        } else {
+          const available = new Set(typeOptions)
+          const restored = Array.from(new Set(parsed)).filter((value) => available.has(value))
+          setSelectedTypeNames(
+            parsed.length > 0 && restored.length === 0
+              ? null
+              : restored.length === typeOptions.length
+                ? null
+                : restored
+          )
+        }
+      }
+    } catch (filterError) {
+      console.warn('Failed to restore plan flows type filter', filterError)
+      setSelectedTypeNames(null)
+    } finally {
+      setRestoredTypeFilterKey(currentTypeFilterStorageKey)
+    }
+  }, [currentTypeFilterStorageKey, typeOptions])
+
+  useEffect(() => {
+    if (restoredTypeFilterKey !== currentTypeFilterStorageKey) return
+    try {
+      if (selectedTypeNames == null) window.localStorage.removeItem(currentTypeFilterStorageKey)
+      else window.localStorage.setItem(currentTypeFilterStorageKey, JSON.stringify(selectedTypeNames))
+    } catch (filterError) {
+      console.warn('Failed to save plan flows type filter', filterError)
+    }
+  }, [currentTypeFilterStorageKey, restoredTypeFilterKey, selectedTypeNames])
+
+  const filteredClusters = useMemo(() => {
+    if (selectedTypeNames == null) return data.clusters
+    const selected = new Set(selectedTypeNames)
+    return data.clusters.filter((cluster) => selected.has(cluster.classTypeName))
+  }, [data.clusters, selectedTypeNames])
+
   const sortedClusters = useMemo(() => {
     const direction = sort.direction === 'asc' ? 1 : -1
-    return [...data.clusters].sort((left, right) => {
+    return [...filteredClusters].sort((left, right) => {
       let comparison = 0
       switch (sort.column) {
         case 'discipline':
@@ -255,7 +336,19 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
         || left.subjectName.localeCompare(right.subjectName, 'ru')
         || left.classTypeName.localeCompare(right.classTypeName, 'ru')
     })
-  }, [data.clusters, sort])
+  }, [filteredClusters, sort])
+
+  const toggleTypeFilter = (typeName: string) => {
+    setSelectedTypeNames((current) => {
+      const selected = new Set(current ?? typeOptions)
+      if (selected.has(typeName)) selected.delete(typeName)
+      else selected.add(typeName)
+      return selected.size === typeOptions.length ? null : Array.from(selected)
+    })
+    setExpandedKey(null)
+  }
+
+  const typeFilterActive = selectedTypeNames != null && selectedTypeNames.length < typeOptions.length
 
   const changeSort = (column: SortColumn) => {
     setSort((current) => ({
@@ -393,7 +486,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
   }
 
   return (
-    <section className="mx-auto w-full max-w-[1220px] px-4 py-6">
+    <section className="mx-auto flex min-h-full w-full max-w-[1220px] flex-col px-4 py-6">
       <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-center gap-3">
@@ -437,8 +530,8 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-lg border border-[#e2e8f0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
-        <div className="overflow-x-auto">
+      <div className="flex-1 rounded-lg border border-[#e2e8f0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
+        <div className="overflow-visible">
           <table className="w-full table-auto">
             <colgroup>
               <col />
@@ -456,7 +549,56 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                   <button type="button" onClick={() => changeSort('students')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]">Студенты <span aria-hidden>{sortArrow('students')}</span></button>
                 </th>
                 <th aria-sort={sort.column === 'type' ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'} className="whitespace-nowrap px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">
-                  <button type="button" onClick={() => changeSort('type')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]">Тип <span aria-hidden>{sortArrow('type')}</span></button>
+                  <div className="flex items-center gap-1">
+                    <button type="button" onClick={() => changeSort('type')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]">Тип <span aria-hidden>{sortArrow('type')}</span></button>
+                    <div ref={typeFilterRef} className="relative normal-case tracking-normal">
+                      <button
+                        type="button"
+                        onClick={() => setIsTypeFilterOpen((current) => !current)}
+                        className={`flex h-6 w-6 cursor-pointer items-center justify-center rounded border transition ${typeFilterActive ? 'border-[#3b82b6] bg-[#e8f3fb] text-[#1f6597]' : 'border-transparent text-[#64748b] hover:border-[#cbd5e1] hover:bg-white'}`}
+                        aria-label="Фильтр по типу занятия"
+                        aria-expanded={isTypeFilterOpen}
+                        title="Фильтр по типу занятия"
+                      >
+                        <ListFilter className="h-3.5 w-3.5" aria-hidden />
+                      </button>
+                      {isTypeFilterOpen ? (
+                      <div className="absolute right-0 top-7 z-30 w-64 rounded-lg border border-[#cbd5e1] bg-white p-3 text-sm font-normal text-[#334155] shadow-xl">
+                        <div className="mb-2 flex items-center justify-between gap-3 border-b border-[#e2e8f0] pb-2">
+                          <span className="font-semibold text-[#0b2b50]">Тип занятия</span>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedTypeNames(null)}
+                            disabled={!typeFilterActive}
+                            className="text-xs font-semibold text-[#2f6f9f] hover:underline disabled:cursor-default disabled:text-[#94a3b8] disabled:no-underline"
+                          >
+                            Сбросить
+                          </button>
+                        </div>
+                        <div className="mb-2 flex gap-3 text-xs">
+                          <button type="button" onClick={() => setSelectedTypeNames(null)} className="font-semibold text-[#2f6f9f] hover:underline">Выбрать все</button>
+                          <button type="button" onClick={() => setSelectedTypeNames([])} className="font-semibold text-[#2f6f9f] hover:underline">Снять все</button>
+                        </div>
+                        <div className="max-h-64 space-y-1 overflow-y-auto">
+                          {typeOptions.map((typeName) => {
+                            const checked = selectedTypeNames == null || selectedTypeNames.includes(typeName)
+                            return (
+                              <label key={typeName} className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 hover:bg-[#f1f5f9]">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleTypeFilter(typeName)}
+                                  className="h-4 w-4 rounded border-[#94a3b8] text-[#3b7fb3]"
+                                />
+                                <span>{classTypeLabel(typeName)}</span>
+                              </label>
+                            )
+                          })}
+                        </div>
+                      </div>
+                      ) : null}
+                    </div>
+                  </div>
                 </th>
                 <th aria-sort={sort.column === 'load' ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'} className="whitespace-nowrap px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">
                   <button type="button" onClick={() => changeSort('load')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]">Нагрузка <span aria-hidden>{sortArrow('load')}</span></button>
@@ -639,6 +781,13 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                   </Fragment>
                 )
               })}
+              {sortedClusters.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-4 py-10 text-center text-sm text-[#64748b]">
+                    По выбранным типам нагрузки не найдены.
+                  </td>
+                </tr>
+              ) : null}
             </tbody>
           </table>
         </div>

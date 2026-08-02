@@ -31,7 +31,10 @@ export default async function PlanFlowsPage({
   if (!timetable.isWorking) redirect('/schedule/timetable')
 
   return (
-    <AppShell mainClassName="pb-8">
+    <AppShell
+      pageClassName="h-dvh overflow-hidden"
+      mainClassName="h-full min-h-0 overflow-y-auto"
+    >
       <PlanFlowsClient timetableId={timetableId} />
     </AppShell>
   )
