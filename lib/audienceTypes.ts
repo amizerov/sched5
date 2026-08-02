@@ -76,6 +76,7 @@ export interface AudienceEducationContextPlan {
   planName: string | null
   subplanId: number | null
   subplanName: string | null
+  subplanNumber?: number | null
   formId: number | null
   formName: string | null
   levelId: number | null

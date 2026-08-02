@@ -487,6 +487,7 @@ async function previewAudienceStructureFromExecutor(
       planName: String(planRow.plan_name ?? '').trim() || null,
       subplanId: subplanRow ? Number(subplanRow.subplan_id) : null,
       subplanName: subplanRow ? String(subplanRow.subplan_name ?? '').trim() || null : null,
+      subplanNumber: subplanRow?.subplan_num == null ? null : Number(subplanRow.subplan_num),
       formId: Number.isFinite(Number(planRow.form_id)) ? Number(planRow.form_id) : null,
       formName: String(planRow.form_name ?? '').trim() || null,
       levelId: Number.isFinite(Number(planRow.level_id)) ? Number(planRow.level_id) : null,
@@ -2382,6 +2383,7 @@ PlanLinks AS
     educ_plan.FK_Type AS plan_type_id,
     main_subplan.PrK_Sub_Plan AS subplan_id,
     main_subplan.Sub_Plan_Name AS subplan_name,
+    main_subplan.Sub_Plan_Num AS subplan_num,
     educ_plan.Fk_Form_Educ AS form_source_id
   FROM AudienceTree AS tree
   INNER JOIN ${MSU_SCHED}.AudiencePlan AS link
@@ -2406,6 +2408,7 @@ SubplanLinks AS
     educ_plan.FK_Type AS plan_type_id,
     subplan.PrK_Sub_Plan AS subplan_id,
     subplan.Sub_Plan_Name AS subplan_name,
+    subplan.Sub_Plan_Num AS subplan_num,
     educ_plan.Fk_Form_Educ AS form_source_id
   FROM AudienceTree AS tree
   INNER JOIN ${MSU_SCHED}.AudienceSubplan AS link
@@ -2429,6 +2432,7 @@ GroupLinks AS
     educ_plan.FK_Type AS plan_type_id,
     COALESCE(group_subplan.PrK_Sub_Plan, main_subplan.PrK_Sub_Plan) AS subplan_id,
     COALESCE(group_subplan.Sub_Plan_Name, main_subplan.Sub_Plan_Name) AS subplan_name,
+    COALESCE(group_subplan.Sub_Plan_Num, main_subplan.Sub_Plan_Num) AS subplan_num,
     educ_plan.Fk_Form_Educ AS form_source_id
   FROM AudienceTree AS tree
   INNER JOIN ${MSU_SCHED}.AudienceGroup AS link
@@ -2499,6 +2503,7 @@ SELECT DISTINCT
   raw_context.plan_name,
   raw_context.subplan_id,
   raw_context.subplan_name,
+  raw_context.subplan_num,
   form_dictionary.id AS education_form_id,
   COALESCE(form_dictionary.[name], form_source.Name_Form_Educ) AS education_form_name,
   CASE

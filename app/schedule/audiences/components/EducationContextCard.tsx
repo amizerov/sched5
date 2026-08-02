@@ -33,6 +33,7 @@ type GroupedPlan = {
   subplans: Array<{
     id: number | null
     name: string
+    isMain: boolean
   }>
 }
 
@@ -165,8 +166,10 @@ export default function EducationContextCard({
       }
       const subplanId = item.subplanId ?? null
       const subplanName = item.subplanName ?? (subplanId ? `Подплан ID ${subplanId}` : 'Основной подплан')
-      const alreadyAdded = current.subplans.some((subplan) => subplan.id === subplanId && subplan.name === subplanName)
-      if ((subplanId != null || preview == null) && !alreadyAdded) current.subplans.push({ id: subplanId, name: subplanName })
+      const isMain = item.subplanNumber === 0
+      const alreadyAdded = current.subplans.find((subplan) => subplan.id === subplanId && subplan.name === subplanName)
+      if (alreadyAdded) alreadyAdded.isMain = alreadyAdded.isMain || isMain
+      if ((subplanId != null || preview == null) && !alreadyAdded) current.subplans.push({ id: subplanId, name: subplanName, isMain })
       plans.set(planKey, current)
     }
 
@@ -314,9 +317,19 @@ export default function EducationContextCard({
                       </div>
                       <ul className="mt-2 space-y-1 text-xs text-[#52657d]">
                         {plan.subplans.map((subplan) => (
-                          <li key={`${plan.planId}-${subplan.id ?? 'main'}-${subplan.name}`}>• {subplan.name}</li>
+                          <li key={`${plan.planId}-${subplan.id ?? 'main'}-${subplan.name}`}>
+                            • {subplan.name}
+                            {subplan.isMain ? (
+                              <span className="ml-2 rounded-full bg-[#e8f3fb] px-2 py-0.5 text-[10px] font-semibold text-[#1f6597]">
+                                основной подплан
+                              </span>
+                            ) : null}
+                          </li>
                         ))}
                       </ul>
+                      {plan.subplans.length > 0 && !plan.subplans.some((subplan) => subplan.isMain) ? (
+                        <div className="mt-2 text-xs text-amber-700">Основной подплан не определён.</div>
+                      ) : null}
                     </div>
                   ))}
                 </div>

@@ -34,6 +34,21 @@ test('однозначный контекст состава попадает в
   assert.deepEqual(context.warnings, [])
 })
 
+test('основной подплан сохраняет признак Sub_Plan_Num = 0 для интерфейса', () => {
+  const context = buildDerivedAudienceEducationContext([
+    row({
+      source_type: 'plan',
+      source_id: 866,
+      subplan_id: 1794,
+      subplan_name: 'Основной подплан',
+      subplan_num: 0
+    })
+  ])
+
+  assert.equal(context.plans[0]?.subplanId, 1794)
+  assert.equal(context.plans[0]?.subplanNumber, 0)
+})
+
 test('смешанная форма обучения не записывается одним ложным значением', () => {
   const context = buildDerivedAudienceEducationContext([
     row({ source_id: 1, education_form_id: 1, education_form_name: 'Очная' }),

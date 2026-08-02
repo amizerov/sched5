@@ -14,6 +14,7 @@ export type AudienceEducationContextRow = {
   plan_name: string | null
   subplan_id: number | null
   subplan_name: string | null
+  subplan_num?: number | null
   education_form_id: number | null
   education_form_name: string | null
   education_level_id: number | null
@@ -176,6 +177,7 @@ export function buildDerivedAudienceEducationContext(rows: AudienceEducationCont
       planName: inherited?.planName ?? trimmed(row.plan_name),
       subplanId,
       subplanName: trimmed(row.subplan_name),
+      subplanNumber: row.subplan_num == null ? null : Number(row.subplan_num),
       formId,
       formName,
       levelId,

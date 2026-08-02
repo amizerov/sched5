@@ -252,16 +252,18 @@ CREATE TABLE #StudentSubplans
     nfirm int NOT NULL,
     subplan_id int NOT NULL,
     subplan_name nvarchar(500) NULL,
+    subplan_num int NULL,
     plan_id int NOT NULL,
     plan_name nvarchar(500) NULL,
     PRIMARY KEY (nfirm, subplan_id)
 );
 
-INSERT INTO #StudentSubplans (nfirm, subplan_id, subplan_name, plan_id, plan_name)
+INSERT INTO #StudentSubplans (nfirm, subplan_id, subplan_name, subplan_num, plan_id, plan_name)
 SELECT DISTINCT
     entrant.NFirm,
     subplan.PrK_Sub_Plan,
     subplan.Sub_Plan_Name,
+    subplan.Sub_Plan_Num,
     subplan.FK_Plan,
     eplan.Name_Plan
 FROM #SelectedStudents AS selected
@@ -279,11 +281,12 @@ INNER JOIN dbo.Educ_Plan AS eplan
     ON eplan.Nfirm = subplan.NFirm
    AND eplan.PrK_Plan = subplan.FK_Plan;
 
-INSERT INTO #StudentSubplans (nfirm, subplan_id, subplan_name, plan_id, plan_name)
+INSERT INTO #StudentSubplans (nfirm, subplan_id, subplan_name, subplan_num, plan_id, plan_name)
 SELECT DISTINCT
     entrantSubplan.Nfirm,
     subplan.PrK_Sub_Plan,
     subplan.Sub_Plan_Name,
+    subplan.Sub_Plan_Num,
     subplan.FK_Plan,
     eplan.Name_Plan
 FROM #SelectedStudents AS selected
@@ -310,6 +313,7 @@ INSERT INTO #StudentSubplans
     nfirm,
     subplan_id,
     subplan_name,
+    subplan_num,
     plan_id,
     plan_name
 )
@@ -317,6 +321,7 @@ SELECT DISTINCT
     studentPlan.nfirm,
     mainSubplan.PrK_Sub_Plan,
     mainSubplan.Sub_Plan_Name,
+    mainSubplan.Sub_Plan_Num,
     studentPlan.plan_id,
     studentPlan.plan_name
 FROM #StudentPlans AS studentPlan
