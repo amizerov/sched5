@@ -1931,6 +1931,9 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
 
       setOperationMessage(result.message)
       if (result.seriesId) {
+        const planFlowReturnHref = activePlanFlow && seriesCtx.planFlow
+          ? seriesCtx.planFlow.originHref
+          : null
         if (activePlanFlow && seriesCtx.planFlow) {
           const createdSeriesId = Number(result.seriesId)
           const savedPlanLoads = seriesData.planLoads ?? []
@@ -1948,7 +1951,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
               }
             : {})
         }
-        router.push(`/schedule/series/${result.seriesId}?view=list`)
+        router.push(planFlowReturnHref ?? `/schedule/series/${result.seriesId}?view=list`)
       } else {
         router.push('/schedule/series')
       }

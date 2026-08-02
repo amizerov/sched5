@@ -808,6 +808,7 @@ export default function PlanFlowsClient({ timetableId }: { timetableId: number }
   const contextMatchesTimetable = seriesContext.timetableId === timetableId
   const educPlanId = contextMatchesTimetable ? seriesContext.educPlanId : null
   const kurs = contextMatchesTimetable ? seriesContext.kurs : null
+  const savedPlanFlowSeriesId = contextMatchesTimetable ? seriesContext.planFlow?.seriesId ?? null : null
 
   useEffect(() => {
     if (!isHydrated) return
@@ -845,7 +846,7 @@ export default function PlanFlowsClient({ timetableId }: { timetableId: number }
     return () => {
       cancelled = true
     }
-  }, [contextMatchesTimetable, educPlanId, isHydrated, kurs, timetableId])
+  }, [contextMatchesTimetable, educPlanId, isHydrated, kurs, savedPlanFlowSeriesId, timetableId])
 
   if (!isHydrated || isLoading) {
     return (

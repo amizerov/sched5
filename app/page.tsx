@@ -1,9 +1,10 @@
+import { Suspense } from 'react'
 import { getFaculties } from '@/app/groups/actions'
 import { getSessionFromCookies } from '@/lib/auth/session'
 import { getCurrentActorRoleSummary } from '@/lib/auth/authorization'
 import HomeClient from './HomeClient'
 
-export default async function Home() {
+async function HomeContent() {
   const [session, faculties, roleSummary] = await Promise.all([
     getSessionFromCookies(),
     getFaculties(),
@@ -20,5 +21,21 @@ export default async function Home() {
         canSelectAnyFaculty: roleSummary.canSelectAnyFaculty
       }}
     />
+  )
+}
+
+function HomeFallback() {
+  return (
+    <div className="flex min-h-dvh items-center justify-center bg-[#fbfaf7]">
+      <div className="h-10 w-10 animate-spin rounded-full border-2 border-[#dbeafe] border-b-[#3b7fb3]" />
+    </div>
+  )
+}
+
+export default function Home() {
+  return (
+    <Suspense fallback={<HomeFallback />}>
+      <HomeContent />
+    </Suspense>
   )
 }
