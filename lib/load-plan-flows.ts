@@ -3,6 +3,7 @@ import 'server-only'
 import { readFileSync } from 'fs'
 import path from 'path'
 import sql from 'mssql'
+import { cacheLife, cacheTag } from 'next/cache'
 import { getDbPool, getMsuSchedDbPool } from './db'
 import { calculateStudentHourCoverage } from './loadCoverage'
 import { buildExactFlowCompatibilityKey, buildPlanFlowClusters } from './plan-flows'
@@ -32,6 +33,11 @@ type AudienceBucket = {
   subPlanId: number
   subjectId: number | null
   studentIds: Set<number>
+}
+
+type NewStudPlanFlowData = {
+  rawLoadRows: Record<string, unknown>[]
+  listenerRows: Record<string, unknown>[]
 }
 
 const fetchLoadsSql = readFileSync(path.join(process.cwd(), 'sql', 'fetch_plan_flow_loads.sql'), 'utf8')
@@ -103,22 +109,47 @@ function makeLoadKey(compTermId: number, classTypeId: number): string {
   return `${compTermId}|${classTypeId}`
 }
 
+async function loadNewStudPlanFlowData(
+  nfirm: number,
+  educPlanId: number,
+  yearEnter: number,
+  numTerm: number
+): Promise<NewStudPlanFlowData> {
+  'use cache'
+
+  cacheLife('max')
+  cacheTag(`plan-flows-newstud:${nfirm}:${educPlanId}:${yearEnter}:${numTerm}`)
+
+  const mainPool = await getDbPool()
+  const result = await mainPool.request()
+    .input('nfirm', sql.Int, nfirm)
+    .input('educ_plan_id', sql.Int, educPlanId)
+    .input('year_enter', sql.Int, yearEnter)
+    .input('num_term', sql.Int, numTerm)
+    .query(fetchLoadsSql)
+
+  const recordsets = (result.recordsets ?? []) as Record<string, unknown>[][]
+  const rawLoadRows = recordsets[0] ?? (result.recordset as Record<string, unknown>[] | undefined) ?? []
+  const listenerRows = recordsets[1] ?? []
+
+  return {
+    rawLoadRows: rawLoadRows.map((row) => ({ ...row })),
+    listenerRows: listenerRows.map((row) => ({ ...row }))
+  }
+}
+
 export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlowsPageData> {
   const totalStartedAt = performance.now()
   const yearEnter = input.academicYearStart - input.kurs + 1
   const numTerm = (input.kurs - 1) * 2 + input.semestr
 
   const loadsStartedAt = performance.now()
-  const mainPool = await getDbPool()
-  const rawLoadsResult = await mainPool.request()
-    .input('nfirm', sql.Int, input.facultyId)
-    .input('educ_plan_id', sql.Int, input.educPlanId)
-    .input('year_enter', sql.Int, yearEnter)
-    .input('num_term', sql.Int, numTerm)
-    .query(fetchLoadsSql)
-  const loadRecordsets = (rawLoadsResult.recordsets ?? []) as any[]
-  const rawLoadRows = (loadRecordsets[0] ?? rawLoadsResult.recordset ?? []) as any[]
-  const listenerRows = (loadRecordsets[1] ?? []) as any[]
+  const { rawLoadRows, listenerRows } = await loadNewStudPlanFlowData(
+    input.facultyId,
+    input.educPlanId,
+    yearEnter,
+    numTerm
+  )
   const groupKeysBySubPlanId = new Map<number, Set<string>>()
   const studentIdsBySubPlanGroupKey = new Map<string, Set<number>>()
   const listenerGroupsBySubPlanId = new Map<number, Map<string, {

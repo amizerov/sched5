@@ -1,6 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  cacheComponents: true,
+
   // Конфигурация Turbopack (заменяет experimental.turbo)
   turbopack: {
     rules: {
