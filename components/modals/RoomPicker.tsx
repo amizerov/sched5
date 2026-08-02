@@ -15,6 +15,27 @@ interface RoomPickerProps {
 type SortColumn = 'room' | 'building' | 'type' | 'capacity';
 type SortDirection = 'asc' | 'desc';
 type SortState = { column: SortColumn; direction: SortDirection };
+type RoomPickerPreferences = {
+  sort: SortState;
+  buildingFilter: string;
+  typeFilter: string;
+  capacityFilter: string;
+};
+
+const DEFAULT_SORT: SortState = { column: 'capacity', direction: 'desc' };
+const PREFERENCES_STORAGE_KEY_PREFIX = 'schedule.roomPicker.preferences.v1';
+const SORT_COLUMNS = new Set<SortColumn>(['room', 'building', 'type', 'capacity']);
+
+function preferencesStorageKey(facultyId?: number): string {
+  return `${PREFERENCES_STORAGE_KEY_PREFIX}:${facultyId ?? 'all'}`;
+}
+
+function isSortState(value: unknown): value is SortState {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Partial<SortState>;
+  return SORT_COLUMNS.has(candidate.column as SortColumn)
+    && (candidate.direction === 'asc' || candidate.direction === 'desc');
+}
 
 function getRoomToken(room: RoomOption): string {
   return room.roomNumber?.trim() || room.roomName?.trim() || String(room.label ?? '');
@@ -43,18 +64,35 @@ const RoomPicker: React.FC<RoomPickerProps> = ({ isOpen, onClose, onSelect, facu
   const [rooms, setRooms] = useState<RoomOption[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [sort, setSort] = useState<SortState>({ column: 'capacity', direction: 'desc' });
+  const [sort, setSort] = useState<SortState>(DEFAULT_SORT);
   const [buildingFilter, setBuildingFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
   const [capacityFilter, setCapacityFilter] = useState('');
+  const [restoredPreferencesKey, setRestoredPreferencesKey] = useState<string | null>(null);
+  const currentPreferencesKey = preferencesStorageKey(facultyId);
 
   useEffect(() => {
     if (!isOpen) return;
 
+    setRestoredPreferencesKey(null);
+    try {
+      const saved = window.localStorage.getItem(currentPreferencesKey);
+      const parsed = saved ? JSON.parse(saved) as Partial<RoomPickerPreferences> : null;
+      setSort(isSortState(parsed?.sort) ? parsed.sort : DEFAULT_SORT);
+      setBuildingFilter(typeof parsed?.buildingFilter === 'string' ? parsed.buildingFilter : '');
+      setTypeFilter(typeof parsed?.typeFilter === 'string' ? parsed.typeFilter : '');
+      setCapacityFilter(typeof parsed?.capacityFilter === 'string' ? parsed.capacityFilter : '');
+    } catch (preferencesError) {
+      console.warn('Failed to restore room picker preferences', preferencesError);
+      setSort(DEFAULT_SORT);
+      setBuildingFilter('');
+      setTypeFilter('');
+      setCapacityFilter('');
+    } finally {
+      setRestoredPreferencesKey(currentPreferencesKey);
+    }
+
     let isCancelled = false;
-    setBuildingFilter('');
-    setTypeFilter('');
-    setCapacityFilter('');
 
     const loadRooms = async () => {
       setLoading(true);
@@ -68,7 +106,14 @@ const RoomPicker: React.FC<RoomPickerProps> = ({ isOpen, onClose, onSelect, facu
         }
 
         if (!isCancelled) {
-          setRooms(Array.isArray(payload.rooms) ? payload.rooms : []);
+          const loadedRooms = Array.isArray(payload.rooms) ? payload.rooms : [];
+          const availableBuildings = new Set(loadedRooms.map(getBuilding));
+          const availableTypes = new Set(loadedRooms.map(getCapacityType));
+          const availableCapacities = new Set(loadedRooms.map(getCapacity).filter((value) => value != null).map(String));
+          setRooms(loadedRooms);
+          setBuildingFilter((current) => (!current || availableBuildings.has(current) ? current : ''));
+          setTypeFilter((current) => (!current || availableTypes.has(current) ? current : ''));
+          setCapacityFilter((current) => (!current || availableCapacities.has(current) ? current : ''));
         }
       } catch (err) {
         if (!isCancelled) {
@@ -86,7 +131,23 @@ const RoomPicker: React.FC<RoomPickerProps> = ({ isOpen, onClose, onSelect, facu
     return () => {
       isCancelled = true;
     };
-  }, [facultyId, isOpen]);
+  }, [currentPreferencesKey, facultyId, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || restoredPreferencesKey !== currentPreferencesKey) return;
+
+    try {
+      const preferences: RoomPickerPreferences = {
+        sort,
+        buildingFilter,
+        typeFilter,
+        capacityFilter
+      };
+      window.localStorage.setItem(currentPreferencesKey, JSON.stringify(preferences));
+    } catch (preferencesError) {
+      console.warn('Failed to save room picker preferences', preferencesError);
+    }
+  }, [buildingFilter, capacityFilter, currentPreferencesKey, isOpen, restoredPreferencesKey, sort, typeFilter]);
 
   const buildingOptions = useMemo(() => Array.from(new Set(rooms.map(getBuilding)))
     .sort((left, right) => left.localeCompare(right, 'ru', { numeric: true })), [rooms]);
