@@ -144,6 +144,9 @@ export interface TeacherRegularBusySlot {
   day: number
   slot: number
   paraNum: number | null
+  startWeek: number | null
+  endWeek: number | null
+  skipWeeks: number
   seriesId: number
   seriesName: string
 }
@@ -241,6 +244,9 @@ export async function getTeacherRegularBusySlots(input: {
         day: Number(row.day_of_week),
         slot: Number(row.slot_index),
         paraNum: row.para_num == null ? null : Number(row.para_num),
+        startWeek: row.start_week == null ? null : Number(row.start_week),
+        endWeek: row.end_week == null ? null : Number(row.end_week),
+        skipWeeks: row.skip_weeks == null ? 0 : Number(row.skip_weeks),
         seriesId: Number(row.series_id),
         seriesName: String(row.series_name ?? '').trim()
       })).filter((slot) => (

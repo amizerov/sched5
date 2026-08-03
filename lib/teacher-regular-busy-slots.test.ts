@@ -11,6 +11,8 @@ test('SQL занятости преподавателя читает актив�
   assert.match(sql, /INNER JOIN dbo\.SeriesSlot AS ss/i)
   assert.match(sql, /s\.timetable_id = @timetable_id/i)
   assert.match(sql, /ss\.is_active = 1/i)
+  assert.match(sql, /ss\.start_week/i)
+  assert.match(sql, /ss\.skip_weeks/i)
   assert.match(sql, /s\.id <> @exclude_series_id/i)
   assert.doesNotMatch(sql, /dbo\.Schedule AS/i)
 })
@@ -25,6 +27,8 @@ test('редактор серии загружает и показывает р�
   assert.match(editor, /teacherBusySlots=\{teacherBusySlots\}/)
   assert.match(grid, /teacherBusy\.length > 0/)
   assert.match(grid, /препод занят/)
+  assert.match(grid, /препод через неделю/)
+  assert.match(editor, /findAlternatingStartWeek\(busyTeachers/)
   assert.match(actions, /getTeacherRegularBusySlots[\s\S]*?getMsuSchedDbPool\(\)/)
 })
 

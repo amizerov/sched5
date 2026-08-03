@@ -30,6 +30,9 @@ SELECT DISTINCT
     ss.day_of_week,
     ss.slot_index,
     ss.para_num,
+    ss.start_week,
+    ss.end_week,
+    ss.skip_weeks,
     s.id   AS series_id,
     s.Name AS series_name
 FROM dbo.Series AS s

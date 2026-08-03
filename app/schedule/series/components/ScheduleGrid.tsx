@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, type DragEvent } from 'react'
+import { findAlternatingStartWeek } from '@/lib/series-alternating-placement'
 
 export interface ScheduleSlot {
   id?: number | null
@@ -26,9 +27,11 @@ interface ScheduleGridProps {
   teacherBusySlots?: TeacherBusySlot[]
   roomBusySlots?: RoomBusySlot[]
   studentBusySlots?: StudentBusySlot[]
+  semesterWeeks: number
+  candidateSkipWeeks: number
   onToggleSlot: (day: number, slot: number, auditoriya?: string, roomId?: number | null) => void
   onOpenAuditoriumModal: (day: number, slot: number) => void
-  onMoveSlot: (fromDay: number, fromSlot: number, toDay: number, toSlot: number) => void
+  onMoveSlot: (fromDay: number, fromSlot: number, toDay: number, toSlot: number, suggestedStartWeek?: number) => void
 }
 
 interface GridCell {
@@ -42,6 +45,9 @@ export interface TeacherBusySlot {
   slot: number
   seriesId: number
   seriesName: string
+  startWeek?: number | null
+  endWeek?: number | null
+  skipWeeks?: number | null
 }
 
 export interface RoomBusySlot {
@@ -111,6 +117,8 @@ export default function ScheduleGrid({
   teacherBusySlots = [],
   roomBusySlots = [],
   studentBusySlots = [],
+  semesterWeeks,
+  candidateSkipWeeks,
   onToggleSlot,
   onOpenAuditoriumModal,
   onMoveSlot
@@ -168,8 +176,10 @@ export default function ScheduleGrid({
               const teacherBusy = teacherBusyByCell.get(`${dayIndex}:${slotIndex}`) ?? []
               const roomBusy = roomBusyByCell.get(`${dayIndex}:${slotIndex}`) ?? []
               const studentBusy = studentBusyByCell.get(`${dayIndex}:${slotIndex}`) ?? null
+              const alternatingStartWeek = findAlternatingStartWeek(teacherBusy, semesterWeeks, candidateSkipWeeks)
+              const isAlternatingAvailable = alternatingStartWeek != null && roomBusy.length === 0 && studentBusy === null
               const teacherBusyTitle = teacherBusy.length > 0
-                ? `Преподаватель занят: ${Array.from(new Set(teacherBusy.map((item) => item.seriesName || `Серия #${item.seriesId}`))).join(', ')}`
+                ? `${isAlternatingAvailable ? `Преподаватель занят через неделю; доступно с недели ${alternatingStartWeek}` : 'Преподаватель занят'}: ${Array.from(new Set(teacherBusy.map((item) => item.seriesName || `Серия #${item.seriesId}`))).join(', ')}`
                 : null
               const roomBusyTitle = roomBusy.length > 0
                 ? `Аудитория занята: ${Array.from(new Set(roomBusy.map((item) => item.seriesName || `Серия #${item.seriesId}`))).join(', ')}`
@@ -177,9 +187,10 @@ export default function ScheduleGrid({
               const studentBusyTitle = studentBusy ? formatStudentBusyTitle(studentBusy) : null
               const busyTitle = [teacherBusyTitle, roomBusyTitle, studentBusyTitle].filter(Boolean).join('\n') || undefined
               const isBusy = teacherBusy.length > 0 || roomBusy.length > 0 || studentBusy !== null
+              const isHardBusy = isBusy && !isAlternatingAvailable
               const isDragged = draggedCell?.day === dayIndex && draggedCell.slot === slotIndex
               const isDropTarget = dropTarget?.day === dayIndex && dropTarget.slot === slotIndex
-              const canDrop = draggedCell !== null && !slotData.isSelected && !isBusy
+              const canDrop = draggedCell !== null && !slotData.isSelected && !isHardBusy
 
               const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
                 if (!canDrop) return
@@ -191,7 +202,7 @@ export default function ScheduleGrid({
               const handleDrop = (event: DragEvent<HTMLDivElement>) => {
                 if (!canDrop || !draggedCell) return
                 event.preventDefault()
-                onMoveSlot(draggedCell.day, draggedCell.slot, dayIndex, slotIndex)
+                onMoveSlot(draggedCell.day, draggedCell.slot, dayIndex, slotIndex, alternatingStartWeek ?? undefined)
                 setDraggedCell(null)
                 setDropTarget(null)
               }
@@ -221,6 +232,8 @@ export default function ScheduleGrid({
                   className={`h-[47px] rounded-md border p-1 transition-colors ${
                     isDropTarget
                       ? 'border-[#3b82b6] bg-[#eaf5fc] shadow-[0_0_0_2px_rgba(59,130,182,0.18)]'
+                    : isAlternatingAvailable
+                      ? 'border-[#e5c66b] bg-[#fff8dc] shadow-[0_1px_2px_rgba(161,98,7,0.08)] hover:border-[#d8b84f] hover:bg-[#fff3c4]'
                     : isBusy
                       ? 'border-[#f3a6a6] bg-[#fff1f1] shadow-[0_1px_2px_rgba(180,35,24,0.08)] hover:border-[#e98b8b] hover:bg-[#ffe8e8]'
                       : slotData.isSelected
@@ -233,13 +246,15 @@ export default function ScheduleGrid({
                       type="button"
                       onClick={() => onOpenAuditoriumModal(dayIndex, slotIndex)}
                       className={`flex h-full w-full cursor-pointer items-center justify-center ${
-                        isBusy
+                        isAlternatingAvailable
+                          ? 'flex-col text-[10px] font-semibold leading-3 text-[#9a6700]'
+                        : isBusy
                           ? 'flex-col text-[10px] font-semibold leading-3 text-[#b42318]'
                           : 'text-[#94a3b8] hover:text-[#64748b]'
                       }`}
                       aria-label={busyTitle ?? `Добавить размещение: ${day}, ${slot} пара`}
                     >
-                      {teacherBusy.length > 0 ? <span>препод занят</span> : null}
+                      {teacherBusy.length > 0 ? <span>{isAlternatingAvailable ? 'препод через неделю' : 'препод занят'}</span> : null}
                       {roomBusy.length > 0 ? <span>аудитория занята</span> : null}
                       {studentBusy ? <span>студенты заняты: {studentBusy.busyStudentCount}</span> : null}
                       {!isBusy ? '+' : null}

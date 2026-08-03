@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
-test('series editor moves a selected slot only to an empty non-conflicting cell', () => {
+test('series editor moves a selected slot to an empty cell or free alternating weeks', () => {
   const grid = readFileSync(
     'app/schedule/series/components/ScheduleGrid.tsx',
     'utf8'
@@ -13,7 +13,8 @@ test('series editor moves a selected slot only to an empty non-conflicting cell'
   )
 
   assert.match(grid, /draggable=\{slotData\.isSelected\}/)
-  assert.match(grid, /const canDrop = draggedCell !== null && !slotData\.isSelected && !isBusy/)
+  assert.match(grid, /const canDrop = draggedCell !== null && !slotData\.isSelected && !isHardBusy/)
+  assert.match(grid, /alternatingStartWeek \?\? undefined/)
   assert.match(grid, /onDragOver=\{handleDragOver\}/)
   assert.match(grid, /onDrop=\{handleDrop\}/)
   assert.match(editor, /nextTemplate\[toDay\]\[toSlot\] = \{\s*\.\.\.source,\s*day: toDay,\s*slot: toSlot/)

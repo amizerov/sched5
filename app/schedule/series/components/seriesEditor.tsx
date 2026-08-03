@@ -27,6 +27,7 @@ import ScheduleAuditDialog from '@/components/ScheduleAuditDialog'
 import { ValidationErrorCloud, OperationMessageCloud } from '@/components/InfoCloud'
 import LessonsTable, { LessonRecord } from './LessonsTable'
 import ScheduleGrid, { ScheduleSlot, TimeSlot } from './ScheduleGrid'
+import { findAlternatingStartWeek } from '@/lib/series-alternating-placement'
 import BellScheme, { getTimeSlotsByScheduleId } from '@/components/BellScheme'
 import type { AudienceSummary } from '../../../../lib/audienceTypes'
 import { useSeriesContext } from '../../SeriesContext'
@@ -704,6 +705,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
 
     if (seriesCtx.hoursPerWeek != null) {
       patch.hours = String(seriesCtx.hoursPerWeek)
+      if (!isEditMode) patch.skipWeeks = Number(seriesCtx.hoursPerWeek) === 1 ? 1 : 0
     }
 
     if (seriesCtx.weeksCount != null) {
@@ -1236,11 +1238,17 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   // Функция для открытия модального окна выбора аудитории
   const openAuditoriumModal = (day: number, slot: number) => {
     const existingSlot = weekTemplate[day]?.[slot]
+    const busyTeachers = teacherBusySlots.filter((busySlot) => busySlot.day === day && busySlot.slot === slot)
+    const hasHardResourceBusy = roomBusySlots.some((busySlot) => busySlot.day === day && busySlot.slot === slot)
+      || studentBusySlots.some((busySlot) => busySlot.day === day && busySlot.slot === slot)
+    const suggestedStartWeek = !existingSlot?.isSelected && !hasHardResourceBusy
+      ? findAlternatingStartWeek(busyTeachers, formData.weeks, formData.skipWeeks)
+      : null
     setModalContext({ day, slot })
     setPlacementDraft({
       day,
       slot,
-      startWeek: normalizeStartWeek(existingSlot?.startWeek ?? formData.startWeek, formData.weeks),
+      startWeek: normalizeStartWeek(existingSlot?.startWeek ?? suggestedStartWeek ?? formData.startWeek, formData.weeks),
       endWeek: normalizeStartWeek(existingSlot?.endWeek ?? formData.weeks, formData.weeks),
       skipWeeks: normalizeSkipWeeks(existingSlot?.skipWeeks ?? formData.skipWeeks),
       auditoriya: existingSlot?.auditoriya || formData.auditoriya,
@@ -1502,6 +1510,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         weeks: nextWeeks,
         componentWeeksCount: hasComponentWeeks ? nextWeeks : null,
         startWeek: nextStartWeek,
+        skipWeeks: currentHours === 1 ? 1 : 0,
         // Очищаем преподавателей, аудиторию и группы при смене предмета
         ...(subjectChanged ? {
           prepods: [],
@@ -1566,6 +1575,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         ...prev,
         [field]: value,
         hours: hours.toString(),
+        skipWeeks: hours === 1 ? 1 : 0,
         totalHours: hours > 0 ? String(hours * prev.weeks) : ''
       }));
       setLessonRecords(prev => prev.map((lesson) => ({ ...lesson, lessonType: value })))
@@ -1671,7 +1681,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     })
   }
 
-  const moveSlot = (fromDay: number, fromSlot: number, toDay: number, toSlot: number) => {
+  const moveSlot = (fromDay: number, fromSlot: number, toDay: number, toSlot: number, suggestedStartWeek?: number) => {
     setWeekTemplate((current) => {
       const source = current[fromDay]?.[fromSlot]
       const target = current[toDay]?.[toSlot]
@@ -1681,7 +1691,8 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       nextTemplate[toDay][toSlot] = {
         ...source,
         day: toDay,
-        slot: toSlot
+        slot: toSlot,
+        ...(suggestedStartWeek != null ? { startWeek: suggestedStartWeek, skipWeeks: 1 } : {})
       }
       nextTemplate[fromDay][fromSlot] = {
         day: fromDay,
@@ -2783,6 +2794,8 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
               teacherBusySlots={teacherBusySlots}
               roomBusySlots={roomBusySlots}
               studentBusySlots={studentBusySlots}
+              semesterWeeks={formData.weeks}
+              candidateSkipWeeks={formData.skipWeeks}
               onToggleSlot={toggleSlot}
               onOpenAuditoriumModal={openAuditoriumModal}
               onMoveSlot={moveSlot}
