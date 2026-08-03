@@ -1377,7 +1377,9 @@ export async function syncSeriesTemplate(
           IF @existing_slot_id IS NOT NULL
           BEGIN
             UPDATE msu_sched.dbo.SeriesSlot
-            SET paraNum_id = @paraNum_id,
+            SET day_of_week = @day_of_week,
+                slot_index = @slot_index,
+                paraNum_id = @paraNum_id,
                 para_num = @para_num,
                 start_time = CAST(@start_time AS time(0)),
                 end_time = CAST(@end_time AS time(0)),

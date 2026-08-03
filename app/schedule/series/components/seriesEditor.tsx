@@ -1671,6 +1671,28 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     })
   }
 
+  const moveSlot = (fromDay: number, fromSlot: number, toDay: number, toSlot: number) => {
+    setWeekTemplate((current) => {
+      const source = current[fromDay]?.[fromSlot]
+      const target = current[toDay]?.[toSlot]
+      if (!source?.isSelected || !target || target.isSelected) return current
+
+      const nextTemplate = current.map((daySlots) => daySlots.map((slotData) => ({ ...slotData })))
+      nextTemplate[toDay][toSlot] = {
+        ...source,
+        day: toDay,
+        slot: toSlot
+      }
+      nextTemplate[fromDay][fromSlot] = {
+        day: fromDay,
+        slot: fromSlot,
+        isSelected: false
+      }
+      return nextTemplate
+    })
+    setOperationMessage('Слот перенесён. Нажмите «Сохранить», чтобы применить изменение.')
+  }
+
   const buildLessonsFromTemplate = (
     existingRecords: LessonRecord[] = [],
     template: ScheduleSlot[][] = weekTemplate,
@@ -2763,6 +2785,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
               studentBusySlots={studentBusySlots}
               onToggleSlot={toggleSlot}
               onOpenAuditoriumModal={openAuditoriumModal}
+              onMoveSlot={moveSlot}
             />
           </div>
           </>

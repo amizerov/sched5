@@ -1,5 +1,7 @@
 'use client';
 
+import { useState, type DragEvent } from 'react'
+
 export interface ScheduleSlot {
   id?: number | null
   day: number // 0-5 (Пн-Сб)
@@ -26,6 +28,12 @@ interface ScheduleGridProps {
   studentBusySlots?: StudentBusySlot[]
   onToggleSlot: (day: number, slot: number, auditoriya?: string, roomId?: number | null) => void
   onOpenAuditoriumModal: (day: number, slot: number) => void
+  onMoveSlot: (fromDay: number, fromSlot: number, toDay: number, toSlot: number) => void
+}
+
+interface GridCell {
+  day: number
+  slot: number
 }
 
 export interface TeacherBusySlot {
@@ -104,8 +112,12 @@ export default function ScheduleGrid({
   roomBusySlots = [],
   studentBusySlots = [],
   onToggleSlot,
-  onOpenAuditoriumModal
+  onOpenAuditoriumModal,
+  onMoveSlot
 }: ScheduleGridProps) {
+  const [draggedCell, setDraggedCell] = useState<GridCell | null>(null)
+  const [dropTarget, setDropTarget] = useState<GridCell | null>(null)
+
   const teacherBusyByCell = new Map<string, TeacherBusySlot[]>()
   for (const busySlot of teacherBusySlots) {
     const key = `${busySlot.day}:${busySlot.slot}`
@@ -165,15 +177,54 @@ export default function ScheduleGrid({
               const studentBusyTitle = studentBusy ? formatStudentBusyTitle(studentBusy) : null
               const busyTitle = [teacherBusyTitle, roomBusyTitle, studentBusyTitle].filter(Boolean).join('\n') || undefined
               const isBusy = teacherBusy.length > 0 || roomBusy.length > 0 || studentBusy !== null
+              const isDragged = draggedCell?.day === dayIndex && draggedCell.slot === slotIndex
+              const isDropTarget = dropTarget?.day === dayIndex && dropTarget.slot === slotIndex
+              const canDrop = draggedCell !== null && !slotData.isSelected && !isBusy
+
+              const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+                if (!canDrop) return
+                event.preventDefault()
+                event.dataTransfer.dropEffect = 'move'
+                if (!isDropTarget) setDropTarget({ day: dayIndex, slot: slotIndex })
+              }
+
+              const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+                if (!canDrop || !draggedCell) return
+                event.preventDefault()
+                onMoveSlot(draggedCell.day, draggedCell.slot, dayIndex, slotIndex)
+                setDraggedCell(null)
+                setDropTarget(null)
+              }
+
               return (
                 <div
                   key={`${dayIndex}-${slotIndex}`}
-                  title={busyTitle}
+                  draggable={slotData.isSelected}
+                  onDragStart={(event) => {
+                    if (!slotData.isSelected) return
+                    event.dataTransfer.effectAllowed = 'move'
+                    event.dataTransfer.setData('text/plain', `${dayIndex}:${slotIndex}`)
+                    setDraggedCell({ day: dayIndex, slot: slotIndex })
+                  }}
+                  onDragEnd={() => {
+                    setDraggedCell(null)
+                    setDropTarget(null)
+                  }}
+                  onDragOver={handleDragOver}
+                  onDragLeave={() => {
+                    if (isDropTarget) setDropTarget(null)
+                  }}
+                  onDrop={handleDrop}
+                  title={slotData.isSelected
+                    ? `${busyTitle ? `${busyTitle}\n` : ''}Перетащите слот в свободную клетку`
+                    : busyTitle}
                   className={`h-[47px] rounded-md border p-1 transition-colors ${
-                    isBusy
+                    isDropTarget
+                      ? 'border-[#3b82b6] bg-[#eaf5fc] shadow-[0_0_0_2px_rgba(59,130,182,0.18)]'
+                    : isBusy
                       ? 'border-[#f3a6a6] bg-[#fff1f1] shadow-[0_1px_2px_rgba(180,35,24,0.08)] hover:border-[#e98b8b] hover:bg-[#ffe8e8]'
                       : slotData.isSelected
-                        ? 'border-[#94a3b8] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
+                        ? `cursor-grab border-[#94a3b8] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.08)] active:cursor-grabbing ${isDragged ? 'opacity-45' : ''}`
                       : 'border-[#e2e8f0] bg-white hover:border-[#cbd5e1] hover:bg-[#f8fafc]'
                   }`}
                 >
