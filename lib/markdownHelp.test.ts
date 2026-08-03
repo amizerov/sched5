@@ -44,6 +44,35 @@ test('wrapped list items can contain a nested list', () => {
   )
 })
 
+test('SQL code blocks use SSMS-like highlighting and an accessible copy button', () => {
+  const html = renderMarkdownHelpDocument(`# Документ
+
+\`\`\`sql
+-- проверка
+DECLARE @id int = 7;
+SELECT ISNULL([Name], N'Нет') FROM dbo.Series WHERE id = @id;
+\`\`\`
+`)
+
+  assert.match(html, /class="code-block sql-code-block"/)
+  assert.match(html, /class="sql-comment">-- проверка<\/span>/)
+  assert.match(html, /class="sql-keyword">DECLARE<\/span>/)
+  assert.match(html, /class="sql-function">ISNULL<\/span>/)
+  assert.match(html, /class="sql-string">N&#39;Нет&#39;<\/span>/)
+  assert.match(html, /class="copy-code-button"[^>]+aria-label="Скопировать код"/)
+  assert.match(html, /class="copy-icon"/)
+  assert.match(html, /class="copied-icon"/)
+  assert.match(html, /<script src="\/help-code-blocks\.js" defer><\/script>/)
+})
+
+test('copy code client script keeps success state for five seconds', () => {
+  const script = readFileSync('public/help-code-blocks.js', 'utf8')
+  assert.match(script, /navigator\.clipboard\?\.writeText/)
+  assert.match(script, /code\.textContent/)
+  assert.match(script, /Код скопирован/)
+  assert.match(script, /}, 5000\)/)
+})
+
 test('AIS overview renders its title, documentation tree and final reference section', () => {
   const markdown = readFileSync('docs/system-overview.md', 'utf8')
   const document = findHelpDocumentById('system-overview')

@@ -28,6 +28,69 @@ function escapeHtml(value: string): string {
     .replaceAll("'", '&#39;')
 }
 
+const SQL_KEYWORDS = new Set([
+  'ADD', 'ALTER', 'AND', 'AS', 'ASC', 'BEGIN', 'BETWEEN', 'BIT', 'BY', 'CASE',
+  'CATCH', 'CHAR', 'COMMIT', 'CONVERT', 'CREATE', 'CROSS', 'DATABASE', 'DATE',
+  'DATETIME', 'DATETIME2', 'DECLARE', 'DEFAULT', 'DELETE', 'DESC', 'DISTINCT',
+  'DROP', 'ELSE', 'END', 'EXEC', 'EXISTS', 'FLOAT', 'FOREIGN', 'FROM', 'FULL',
+  'GO', 'GROUP', 'HAVING', 'IF', 'IN', 'INDEX', 'INNER', 'INSERT', 'INT', 'INTO',
+  'IS', 'JOIN', 'KEY', 'LEFT', 'LIKE', 'MERGE', 'NOT', 'NULL', 'NUMERIC', 'NVARCHAR',
+  'ON', 'OR', 'ORDER', 'OUTER', 'PRIMARY', 'PROCEDURE', 'RIGHT', 'ROLLBACK',
+  'SELECT', 'SET', 'TABLE', 'THEN', 'TOP', 'TRANSACTION', 'TRIGGER', 'TRY',
+  'UNION', 'UNIQUE', 'UPDATE', 'USE', 'VALUES', 'VARCHAR', 'VIEW', 'WHEN', 'WHERE',
+  'WHILE', 'WITH'
+])
+
+const SQL_SYSTEM_FUNCTIONS = new Set([
+  'CAST', 'COALESCE', 'CONCAT', 'CONVERT', 'COUNT', 'DATEADD', 'DATEDIFF',
+  'DATENAME', 'DATEPART', 'GETDATE', 'ISNULL', 'MAX', 'MIN', 'NEWID', 'NULLIF',
+  'ROW_NUMBER', 'SUM', 'SYSDATETIME', 'SYSUTCDATETIME'
+])
+
+function highlightSql(code: string): string {
+  const tokenPattern = /(--[^\n]*|\/\*[\s\S]*?\*\/|N?'(?:''|[^'])*'|"(?:""|[^"])*"|\[(?:\]\]|[^\]])*\]|@@?[A-Za-z_][\w$#]*|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][\w$#]*\b)/gi
+  let output = ''
+  let previousEnd = 0
+
+  for (const match of code.matchAll(tokenPattern)) {
+    const token = match[0]
+    const offset = match.index ?? previousEnd
+    output += escapeHtml(code.slice(previousEnd, offset))
+
+    let className = ''
+    const upper = token.toUpperCase()
+    if (token.startsWith('--') || token.startsWith('/*')) className = 'sql-comment'
+    else if (/^N?'/i.test(token)) className = 'sql-string'
+    else if (token.startsWith('@')) className = 'sql-variable'
+    else if (SQL_SYSTEM_FUNCTIONS.has(upper)) className = 'sql-function'
+    else if (SQL_KEYWORDS.has(upper)) className = 'sql-keyword'
+    else if (/^\d/.test(token)) className = 'sql-number'
+
+    const escaped = escapeHtml(token)
+    output += className ? `<span class="${className}">${escaped}</span>` : escaped
+    previousEnd = offset + token.length
+  }
+
+  return output + escapeHtml(code.slice(previousEnd))
+}
+
+function renderCodeBlock(language: string, code: string): string {
+  const normalizedLanguage = language.toLowerCase()
+  const isSql = normalizedLanguage === 'sql' || normalizedLanguage === 'tsql' || normalizedLanguage === 't-sql'
+  const renderedCode = isSql ? highlightSql(code) : escapeHtml(code)
+
+  return (
+    `<div class="code-block${isSql ? ' sql-code-block' : ''}">` +
+    '<div class="code-toolbar">' +
+    `<div class="code-label">${escapeHtml(language || 'text')}</div>` +
+    '<button class="copy-code-button" type="button" aria-label="Скопировать код" title="Скопировать код">' +
+    '<svg class="copy-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="1.5"></rect><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-10A1.5 1.5 0 0 0 3 5.5v10A1.5 1.5 0 0 0 4.5 17H8"></path></svg>' +
+    '<svg class="copied-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"></path></svg>' +
+    '<span class="visually-hidden copy-status">Скопировать код</span></button></div>' +
+    `<pre><code>${renderedCode}</code></pre></div>`
+  )
+}
+
 function plainInlineText(value: string): string {
   return value
     .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
@@ -208,10 +271,7 @@ function renderMarkdownBody(
         index += 1
       }
       if (index < lines.length) index += 1
-      blocks.push(
-        `<div class="code-block"><div class="code-label">${escapeHtml(language || 'text')}</div>` +
-        `<pre><code>${escapeHtml(code.join('\n'))}</code></pre></div>`
-      )
+      blocks.push(renderCodeBlock(language, code.join('\n')))
       continue
     }
 
@@ -629,12 +689,53 @@ export function renderMarkdownHelpDocument(
       background: #0f172a;
       box-shadow: 0 5px 14px rgba(15, 23, 42, .12);
     }
-    .code-label {
+    .code-toolbar {
+      display: flex;
+      min-height: 34px;
+      align-items: center;
+      justify-content: space-between;
       border-bottom: 1px solid #334155;
-      padding: 6px 14px;
+      padding: 3px 7px 3px 14px;
+    }
+    .code-label {
       color: #93c5fd;
       font: 700 11px/1.5 Consolas, monospace;
       text-transform: uppercase;
+    }
+    .copy-code-button {
+      display: grid;
+      width: 28px;
+      height: 28px;
+      cursor: pointer;
+      place-items: center;
+      border: 0;
+      border-radius: 5px;
+      background: transparent;
+      color: #a8b7c8;
+    }
+    .copy-code-button:hover { background: rgba(255, 255, 255, .1); color: #fff; }
+    .copy-code-button:focus-visible { outline: 2px solid #60a5fa; outline-offset: 1px; }
+    .copy-code-button svg {
+      width: 17px;
+      height: 17px;
+      fill: none;
+      stroke: currentColor;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      stroke-width: 1.8;
+    }
+    .copied-icon { display: none; }
+    .copy-code-button.is-copied { color: #16a34a; }
+    .copy-code-button.is-copied .copy-icon { display: none; }
+    .copy-code-button.is-copied .copied-icon { display: block; }
+    .visually-hidden {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      clip-path: inset(50%);
+      white-space: nowrap;
     }
     pre {
       margin: 0;
@@ -644,6 +745,23 @@ export function renderMarkdownHelpDocument(
       font: 13px/1.6 Consolas, "SFMono-Regular", monospace;
     }
     pre code { background: none; color: inherit; padding: 0; }
+    .sql-code-block {
+      border-color: #c8ccd4;
+      background: #fff;
+      box-shadow: 0 4px 12px rgba(30, 41, 59, .09);
+    }
+    .sql-code-block .code-toolbar { border-bottom-color: #d5d8de; background: #f3f3f3; }
+    .sql-code-block .code-label { color: #334155; }
+    .sql-code-block .copy-code-button { color: #52657a; }
+    .sql-code-block .copy-code-button:hover { background: #e1e5ea; color: #172f4a; }
+    .sql-code-block .copy-code-button.is-copied { color: #16803a; }
+    .sql-code-block pre { background: #fff; color: #000; }
+    .sql-keyword { color: #0000ff; }
+    .sql-comment { color: #008000; }
+    .sql-string { color: #a31515; }
+    .sql-function { color: #ff00ff; }
+    .sql-variable { color: #001080; }
+    .sql-number { color: #098658; }
     .table-wrap {
       margin: 16px 0 24px;
       overflow: auto;
@@ -723,6 +841,7 @@ export function renderMarkdownHelpDocument(
     }
     @media print {
       aside { display: none; }
+      .copy-code-button { display: none; }
       .layout { display: block; }
       main { width: 100%; margin: 0; border: 0; box-shadow: none; }
     }
@@ -737,6 +856,7 @@ export function renderMarkdownHelpDocument(
     </aside>
     <main>${breadcrumbs}<article>${body}</article>${pagination}</main>
   </div>
+  <script src="/help-code-blocks.js" defer></script>
 </body>
 </html>`
 }

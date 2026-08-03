@@ -48,6 +48,7 @@ export default function HelpHtmlFrame({ slug, title, onEscape }: HelpHtmlFramePr
         onLoad={attachFrameListener}
         className="h-full w-full border-0 bg-white"
         sandbox="allow-scripts allow-same-origin allow-top-navigation-by-user-activation"
+        allow="clipboard-write"
       />
     </div>
   )
