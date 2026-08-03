@@ -5,7 +5,7 @@ import {
   type HelpDocumentDefinition
 } from './helpNavigation'
 
-type Heading = {
+export type MarkdownHeading = {
   level: number
   title: string
   id: string
@@ -36,7 +36,7 @@ function plainInlineText(value: string): string {
     .trim()
 }
 
-function createHeadingId(value: string, usedIds: Map<string, number>): string {
+export function createMarkdownHeadingId(value: string, usedIds: Map<string, number>): string {
   const base = plainInlineText(value)
     .toLocaleLowerCase('ru-RU')
     .replace(/[^\p{L}\p{N}]+/gu, '-')
@@ -152,8 +152,8 @@ function renderList(
   }
 }
 
-function collectHeadings(lines: string[]): Heading[] {
-  const headings: Heading[] = []
+function collectHeadings(lines: string[]): MarkdownHeading[] {
+  const headings: MarkdownHeading[] = []
   const usedIds = new Map<string, number>()
   let inCodeBlock = false
 
@@ -171,16 +171,20 @@ function collectHeadings(lines: string[]): Heading[] {
     headings.push({
       level,
       title,
-      id: createHeadingId(match[2], usedIds)
+      id: createMarkdownHeadingId(match[2], usedIds)
     })
   }
 
   return headings
 }
 
+export function collectMarkdownHeadings(markdown: string): MarkdownHeading[] {
+  return collectHeadings(markdown.replaceAll('\r\n', '\n').split('\n'))
+}
+
 function renderMarkdownBody(
   lines: string[],
-  headings: Heading[],
+  headings: MarkdownHeading[],
   resolveLink: LinkResolver
 ): string {
   const blocks: string[] = []
@@ -296,7 +300,7 @@ function renderMarkdownBody(
   return blocks.join('\n')
 }
 
-function renderLocalToc(headings: Heading[]): string {
+function renderLocalToc(headings: MarkdownHeading[]): string {
   const entries = headings.filter((heading) => heading.level >= 2 && heading.level <= 3)
   if (entries.length === 0) return ''
 
@@ -310,7 +314,7 @@ function renderLocalToc(headings: Heading[]): string {
   )
 }
 
-function renderSidebar(headings: Heading[], currentDocument?: HelpDocumentDefinition): string {
+function renderSidebar(headings: MarkdownHeading[], currentDocument?: HelpDocumentDefinition): string {
   if (!currentDocument) {
     return (
       '<div class="toc-kicker">АИС Расписание</div>' +

@@ -23,6 +23,9 @@
 | Найти инструкцию по конкретной странице | [`user-guide/`](user-guide/) |
 | Проверить модель доступа | [`architecture/authorization-and-roles.md`](architecture/authorization-and-roles.md) |
 | Понять связь шаблона серии и фактических занятий | [`architecture/series-template-behavior.md`](architecture/series-template-behavior.md) |
+| Разобраться в вычислениях учебного контекста состава | [`architecture/audience-education-context.md`](architecture/audience-education-context.md) |
+| Проверить границы автопланировщика v1 | [`architecture/autoscheduling-v1.md`](architecture/autoscheduling-v1.md) |
+| Понять текущие и целевые интеграции | [`integrations/`](integrations/) |
 | Запустить автоматические и ручные проверки | [`operations/testing.md`](operations/testing.md) |
 | Найти исторический исходный материал | [`legacy/`](legacy/README.md) |
 
@@ -32,8 +35,8 @@
 |---|---|---|
 | [`system-overview.md`](system-overview.md) | Живой документ | Действующая и целевая архитектура, границы, процессы и основные правила |
 | [`roadmap.md`](roadmap.md) | Рабочий план | Приоритеты, зависимости, этапы и состояние развития |
-| [`schedule-domain-context.md`](schedule-domain-context.md) | Краткая памятка | Навигация по предметному контексту расписания |
-| [`db-model-notes.md`](db-model-notes.md) | Начальная справка | Навигация по описанию таблиц и SQL-схеме |
+| [`schedule-domain-context.md`](schedule-domain-context.md) | Действующий словарь | Самостоятельный предметный контекст и граница целевых сущностей |
+| [`db-model-notes.md`](db-model-notes.md) | Действующий каталог | Основные таблицы, владельцы данных и инварианты |
 
 ## Руководство пользователя и техническая справка страниц
 
@@ -57,6 +60,15 @@
 |---|---|
 | [`architecture/authorization-and-roles.md`](architecture/authorization-and-roles.md) | Пользователи, разрешения, роли и области ответственности |
 | [`architecture/series-template-behavior.md`](architecture/series-template-behavior.md) | Инварианты `Series`, `SeriesSlot`, `Schedule` и ручных изменений |
+| [`architecture/audience-education-context.md`](architecture/audience-education-context.md) | Preview, нормализация, кэш и совместимость состава |
+| [`architecture/autoscheduling-v1.md`](architecture/autoscheduling-v1.md) | Ограниченный действующий механизм автоматического заполнения |
+
+## Интеграции
+
+| Документ | Назначение |
+|---|---|
+| [`integrations/index.md`](integrations/index.md) | Действующее прямое чтение `NewStud`, `nagruzka`, `lk` и запись в `msu_sched` |
+| [`integrations/import-principles.md`](integrations/import-principles.md) | Целевые принципы версионируемых транспортных пакетов |
 
 Архитектурные решения в формате ADR следует добавлять только после появления реально принятого решения, требующего фиксации причин и последствий. Пустые ADR заранее не создаются.
 

@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 // @ts-ignore Node's type-stripping test runner requires explicit TypeScript extensions.
 import {
   HELP_DOCUMENTS,
   HELP_NAVIGATION,
-  findHelpDocumentById
+  findHelpDocumentById,
+  resolveHelpDocumentTarget
 } from './helpNavigation.ts'
 // @ts-ignore Node's type-stripping test runner requires explicit TypeScript extensions.
-import { renderMarkdownHelpDocument } from './markdownHelp.ts'
+import { collectMarkdownHeadings, renderMarkdownHelpDocument } from './markdownHelp.ts'
+// @ts-ignore Node's type-stripping test runner requires explicit TypeScript extensions.
+import { MANUAL_OVERRIDE_MASK } from './manual-overrides.ts'
 
 test('ordered list keeps wrapped continuation lines in one list', () => {
   const html = renderMarkdownHelpDocument(`# Документ
@@ -92,21 +95,95 @@ test('documentation catalog and roadmap describe distinct document roles', () =>
   assert.match(indexHtml, /href="\/help\/legacy"/)
   assert.match(roadmapHtml, /Дорожная карта развития АИС «Расписание»/)
   assert.match(roadmapHtml, /Текущий приоритет/)
-  assert.match(roadmapHtml, /Этапы развития/)
+  assert.match(roadmapHtml, /Реализовано частично/)
 })
 
 test('documentation navigation has unique routes and readable Markdown sources', () => {
   const routes = HELP_DOCUMENTS.map((document) => document.href)
   const ids = HELP_DOCUMENTS.map((document) => document.id)
+  const files = HELP_DOCUMENTS.map((document) => document.file)
   const apiSlugs = HELP_DOCUMENTS
     .map((document) => document.apiSlug)
     .filter((slug): slug is string => Boolean(slug))
 
   assert.equal(new Set(routes).size, routes.length)
   assert.equal(new Set(ids).size, ids.length)
+  assert.equal(new Set(files).size, files.length)
   assert.equal(new Set(apiSlugs).size, apiSlugs.length)
 
   for (const document of HELP_DOCUMENTS) {
-    assert.match(readFileSync(`docs/${document.file}`, 'utf8'), /^# \S/m)
+    const file = `docs/${document.file}`
+    assert.equal(existsSync(file), true, `${document.file}: registered file does not exist`)
+    assert.match(readFileSync(file, 'utf8'), /^# \S/m, `${document.file}: missing level-one title`)
   }
+})
+
+function markdownLinks(markdown: string): string[] {
+  const withoutCode = markdown.replace(/^```[\s\S]*?^```\s*$/gm, '')
+  return Array.from(withoutCode.matchAll(/(?<!!)\[[^\]]*\]\(([^)\s]+)\)/g), (match) => match[1])
+}
+
+test('all registered internal Markdown links and fragments resolve', () => {
+  const markdownByFile = new Map(HELP_DOCUMENTS.map((document) => [
+    document.file,
+    readFileSync(`docs/${document.file}`, 'utf8')
+  ]))
+
+  for (const source of HELP_DOCUMENTS) {
+    const markdown = markdownByFile.get(source.file) ?? ''
+    for (const href of markdownLinks(markdown)) {
+      if (/^(?:https?:\/\/|mailto:|tel:)/i.test(href) || href.startsWith('/')) continue
+
+      const rawPath = href.split('#', 1)[0]
+      const isDocumentReference = href.startsWith('#')
+        || rawPath.endsWith('.md')
+        || rawPath.endsWith('/')
+        || !/\.[A-Za-z0-9]+$/.test(rawPath)
+      if (!isDocumentReference) continue
+
+      const resolved = resolveHelpDocumentTarget(source, href)
+      assert.ok(resolved, `${source.file}: unresolved documentation link ${href}`)
+
+      if (resolved.fragment) {
+        const targetMarkdown = markdownByFile.get(resolved.document.file) ?? ''
+        const headingIds = new Set(collectMarkdownHeadings(targetMarkdown).map((heading) => heading.id))
+        const fragment = decodeURIComponent(resolved.fragment)
+        assert.ok(
+          headingIds.has(fragment),
+          `${source.file}: fragment #${fragment} does not exist in ${resolved.document.file}`
+        )
+      }
+    }
+  }
+})
+
+test('heading IDs use renderer duplicate suffixes', () => {
+  const headings = collectMarkdownHeadings('# Документ\n\n## Раздел\n\n## Раздел\n\n## Раздел')
+  assert.deepEqual(headings.map((heading) => heading.id), ['документ', 'раздел', 'раздел-2', 'раздел-3'])
+})
+
+test('new architecture and integration documents are registered', () => {
+  for (const id of ['autoscheduling-v1', 'audience-education-context', 'integrations-index', 'import-principles']) {
+    assert.ok(findHelpDocumentById(id), `${id} must be present in HELP_DOCUMENTS`)
+  }
+})
+
+test('manual override documentation follows MANUAL_OVERRIDE_MASK', () => {
+  const markdown = readFileSync('docs/architecture/series-template-behavior.md', 'utf8')
+  const descriptions: Record<keyof typeof MANUAL_OVERRIDE_MASK, RegExp> = {
+    TIME: /Дата, время начала и время окончания/,
+    TEACHERS: /Полный набор преподавателей/,
+    GROUPS: /Составы и связанные `audienceIds`/,
+    ROOM: /Аудитория и `roomId`/,
+    DETAILS: /Дисциплина, тип занятия, комментарий и `lockMask`/,
+    CANCELLED: /Изменение состояния отмены/
+  }
+
+  for (const [name, value] of Object.entries(MANUAL_OVERRIDE_MASK)) {
+    assert.match(markdown, new RegExp('\\\\| ' + value + ' \\\\| `' + name + '` \\\\|'))
+    assert.match(markdown, descriptions[name as keyof typeof MANUAL_OVERRIDE_MASK])
+  }
+
+  assert.doesNotMatch(markdown, /1\s+[—-]\s+преподаватели/i)
+  assert.doesNotMatch(markdown, /16\s+[—-]\s+недели\s*\/\s*пропуски/i)
 })

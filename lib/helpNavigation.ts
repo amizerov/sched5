@@ -47,7 +47,17 @@ export const HELP_NAVIGATION: HelpNavigationGroup[] = [
     documents: [
       { id: 'architecture', title: 'Архитектурная документация', navTitle: 'Обзор раздела', file: 'architecture/index.md', href: '/help/architecture' },
       { id: 'authorization-and-roles', title: 'Авторизация, роли и области ответственности', navTitle: 'Авторизация и роли', file: 'architecture/authorization-and-roles.md', href: '/help/architecture/authorization-and-roles' },
-      { id: 'series-template-behavior', title: 'Поведение шаблона серии и занятий', navTitle: 'Шаблон и занятия', file: 'architecture/series-template-behavior.md', href: '/help/architecture/series-template-behavior' }
+      { id: 'series-template-behavior', title: 'Поведение шаблона серии и занятий', navTitle: 'Шаблон и занятия', file: 'architecture/series-template-behavior.md', href: '/help/architecture/series-template-behavior' },
+      { id: 'audience-education-context', title: 'Учебный контекст состава слушателей', navTitle: 'Учебный контекст составов', file: 'architecture/audience-education-context.md', href: '/help/architecture/audience-education-context' },
+      { id: 'autoscheduling-v1', title: 'Автопланирование v1', navTitle: 'Автопланирование v1', file: 'architecture/autoscheduling-v1.md', href: '/help/architecture/autoscheduling-v1' }
+    ]
+  },
+  {
+    id: 'integrations',
+    title: 'Интеграции',
+    documents: [
+      { id: 'integrations-index', title: 'Интеграционный контур', navTitle: 'Обзор интеграций', file: 'integrations/index.md', href: '/help/integrations' },
+      { id: 'import-principles', title: 'Принципы импорта данных', navTitle: 'Принципы импорта', file: 'integrations/import-principles.md', href: '/help/integrations/import-principles' }
     ]
   },
   {
@@ -82,7 +92,7 @@ export function findHelpDocumentByRoute(route: string): HelpDocumentDefinition |
   return HELP_DOCUMENTS.find((document) => document.href === normalizedRoute)
 }
 
-function normalizeDocumentPath(value: string): string {
+export function normalizeDocumentPath(value: string): string {
   const result: string[] = []
   for (const part of value.replaceAll('\\', '/').split('/')) {
     if (!part || part === '.') continue
@@ -92,12 +102,27 @@ function normalizeDocumentPath(value: string): string {
   return result.join('/')
 }
 
-export function resolveHelpLink(document: HelpDocumentDefinition, href: string): string {
-  if (/^(?:https?:\/\/|\/|#)/.test(href)) return href
+export type HelpDocumentTarget = {
+  document: HelpDocumentDefinition
+  fragment: string
+}
+
+/**
+ * Resolves a Markdown document reference. `undefined` means that the link is
+ * external, an application route, or contains only a non-document scheme;
+ * `null` means that a local Markdown target was requested but is not registered.
+ */
+export function resolveHelpDocumentTarget(
+  document: HelpDocumentDefinition,
+  href: string
+): HelpDocumentTarget | null | undefined {
+  if (/^(?:https?:\/\/|mailto:|tel:)/i.test(href) || href.startsWith('/')) return undefined
 
   const hashIndex = href.indexOf('#')
   const rawPath = hashIndex >= 0 ? href.slice(0, hashIndex) : href
-  const hash = hashIndex >= 0 ? href.slice(hashIndex) : ''
+  const fragment = hashIndex >= 0 ? href.slice(hashIndex + 1) : ''
+  if (!rawPath) return { document, fragment }
+
   const sourceDirectory = document.file.includes('/')
     ? document.file.slice(0, document.file.lastIndexOf('/') + 1)
     : ''
@@ -106,5 +131,12 @@ export function resolveHelpLink(document: HelpDocumentDefinition, href: string):
   if (!targetFile.endsWith('.md')) targetFile += '/index.md'
 
   const target = HELP_DOCUMENTS.find((candidate) => candidate.file === targetFile)
-  return target ? `${target.href}${hash}` : href
+  return target ? { document: target, fragment } : null
+}
+
+export function resolveHelpLink(document: HelpDocumentDefinition, href: string): string {
+  if (href.startsWith('#')) return href
+  const target = resolveHelpDocumentTarget(document, href)
+  if (!target) return href
+  return `${target.document.href}${target.fragment ? `#${target.fragment}` : ''}`
 }
