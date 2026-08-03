@@ -2,11 +2,11 @@ import { NextRequest, NextResponse } from 'next/server'
 import { verifySession, SESSION_COOKIE_NAME } from '@/lib/auth/session'
 
 const publicRoutes = ['/login', '/forgot-password', '/reset-password']
-const publicRoutePrefixes = ['/docs']
+const publicRoutePrefixes = ['/docs', '/help']
 
 const redirectIfAuthedRoutes = ['/login', '/forgot-password']
 
-function isPublicRoute(pathname: string) {
+export function isPublicRoute(pathname: string) {
   return publicRoutes.includes(pathname) || publicRoutePrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))
 }
 
