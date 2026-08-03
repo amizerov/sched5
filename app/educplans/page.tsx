@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import { Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import Link from 'next/link'
 import AppShell from '@/components/AppShell'
 import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
@@ -734,7 +734,7 @@ function PlanModal({
 	)
 }
 
-export default function EducPlansPage() {
+function EducPlansContent() {
 	const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
 	const [isLoadingFaculty, setIsLoadingFaculty] = useState(true)
 
@@ -1156,5 +1156,13 @@ export default function EducPlansPage() {
 				onClose={() => setIsPlanModalOpen(false)}
 			/>
 		</>
+	)
+}
+
+export default function EducPlansPage() {
+	return (
+		<Suspense fallback={<div className="p-6 text-sm text-[#667a96]">Загрузка учебных планов...</div>}>
+			<EducPlansContent />
+		</Suspense>
 	)
 }

@@ -1,3 +1,5 @@
+import { Suspense } from 'react'
+
 import LoginClient from './LoginClient'
 
 function safeNextPath(value: unknown): string {
@@ -8,7 +10,7 @@ function safeNextPath(value: unknown): string {
   return trimmed
 }
 
-export default async function LoginPage({
+async function LoginContent({
   searchParams,
 }: {
   searchParams?:
@@ -20,4 +22,16 @@ export default async function LoginPage({
   const nextValue = Array.isArray(nextRaw) ? nextRaw[0] : nextRaw
   const nextPath = safeNextPath(nextValue)
   return <LoginClient nextPath={nextPath} />
+}
+
+export default function LoginPage(props: {
+  searchParams?:
+    | Record<string, string | string[] | undefined>
+    | Promise<Record<string, string | string[] | undefined>>
+}) {
+  return (
+    <Suspense fallback={<LoginClient nextPath="/" />}>
+      <LoginContent {...props} />
+    </Suspense>
+  )
 }

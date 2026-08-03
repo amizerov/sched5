@@ -1,10 +1,10 @@
 'use client'
 
-import { useActionState } from 'react'
+import { Suspense, useActionState } from 'react'
 import Link from 'next/link'
 import { forgotPasswordAction, type ForgotPasswordState } from './actions'
 
-export default function ForgotPasswordPage() {
+function ForgotPasswordContent() {
   const [state, formAction, isPending] = useActionState<ForgotPasswordState | null, FormData>(
     forgotPasswordAction,
     null
@@ -98,5 +98,13 @@ export default function ForgotPasswordPage() {
         <p className="mt-6 text-center text-xs text-gray-500">© {new Date().getFullYear()} МГУ. Все права защищены.</p>
       </div>
     </div>
+  )
+}
+
+export default function ForgotPasswordPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-gray-50" />}>
+      <ForgotPasswordContent />
+    </Suspense>
   )
 }

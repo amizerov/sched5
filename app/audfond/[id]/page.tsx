@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
+import { Suspense } from 'react'
 
 import AppShell from '@/components/AppShell'
 import { getBuildingDetails } from '../actions'
@@ -20,7 +21,7 @@ function formatFloorRange(minFloor?: number | null, maxFloor?: number | null): s
   return `${minFloor} - ${maxFloor}`
 }
 
-export default async function BuildingDetailsPage({ params }: { params: Promise<{ id: string }> }) {
+async function BuildingDetailsContent({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const buildingId = parseId(id)
 
@@ -106,5 +107,13 @@ export default async function BuildingDetailsPage({ params }: { params: Promise<
           )}
         </section>
     </AppShell>
+  )
+}
+
+export default function BuildingDetailsPage(props: { params: Promise<{ id: string }> }) {
+  return (
+    <Suspense fallback={<div className="p-6 text-sm text-[#64748b]">Загрузка здания...</div>}>
+      <BuildingDetailsContent {...props} />
+    </Suspense>
   )
 }

@@ -4,8 +4,6 @@ import { NextResponse } from 'next/server'
 
 import { renderMarkdownHelpDocument } from '@/lib/markdownHelp'
 
-export const dynamic = 'force-dynamic'
-
 export async function GET() {
   try {
     const markdown = await readFile(

@@ -1,5 +1,11 @@
+import { Suspense } from 'react'
+
 import { SeriesContextProvider } from './SeriesContext'
 
 export default function ScheduleLayout(props: { children: React.ReactNode }) {
-	return <SeriesContextProvider>{props.children}</SeriesContextProvider>
+	return (
+		<Suspense fallback={<div className="p-6 text-sm text-[#667a96]">Загрузка раздела расписания...</div>}>
+			<SeriesContextProvider>{props.children}</SeriesContextProvider>
+		</Suspense>
+	)
 }

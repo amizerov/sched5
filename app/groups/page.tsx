@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { Suspense, useEffect, useMemo, useState } from 'react'
 import {
   fetchActivePlans,
   fetchEducPlanDictionaries,
@@ -71,7 +71,7 @@ function loadStoredContext(): StoredContext {
 
 const selectClassName = 'h-10 w-full rounded-md border border-[#d7dee8] bg-white px-3 text-sm font-semibold text-[#0b2b50] shadow-sm outline-none focus:border-[#3b7fb3] focus:ring-2 focus:ring-[#3b7fb3]/20 disabled:bg-[#f1f5f9] disabled:text-[#94a3b8]'
 
-export default function GroupsPage() {
+function GroupsContent() {
   const initialAcademicYear = currentAcademicYearStart()
   const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
   const [contextReady, setContextReady] = useState(false)
@@ -511,5 +511,13 @@ export default function GroupsPage() {
         frameTitle="Справка по составам слушателей"
       />
     </AppShell>
+  )
+}
+
+export default function GroupsPage() {
+  return (
+    <Suspense fallback={<div className="p-6 text-sm text-[#667a96]">Загрузка составов...</div>}>
+      <GroupsContent />
+    </Suspense>
   )
 }

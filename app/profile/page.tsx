@@ -1,4 +1,5 @@
 import { redirect } from 'next/navigation'
+import { Suspense } from 'react'
 import {
   BadgeCheck,
   Building2,
@@ -23,7 +24,7 @@ function initialsFromLogin(login: string): string {
   return trimmed ? trimmed.slice(0, 1).toUpperCase() : 'П'
 }
 
-export default async function ProfilePage() {
+async function ProfileContent() {
   const session = await getSessionFromCookies()
 
   if (!session) {
@@ -141,5 +142,19 @@ export default async function ProfilePage() {
         </div>
       </div>
     </AppShell>
+  )
+}
+
+export default function ProfilePage() {
+  return (
+    <Suspense fallback={(
+      <AppShell mainClassName="px-6 py-10">
+        <div className="rounded-lg border border-[var(--app-border)] bg-white/92 p-6 text-sm font-semibold text-[#667a96] shadow-[var(--app-shadow-lg)]">
+          Загрузка профиля...
+        </div>
+      </AppShell>
+    )}>
+      <ProfileContent />
+    </Suspense>
   )
 }
