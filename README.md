@@ -28,7 +28,7 @@ npm run build
 
 `npm test` запускает быстрые проверки правил без изменения базы данных.
 Границы автоматических тестов и сценарий ручной приёмки описаны в
-[`docs/testing.md`](docs/testing.md).
+[`docs/operations/testing.md`](docs/operations/testing.md).
 
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 

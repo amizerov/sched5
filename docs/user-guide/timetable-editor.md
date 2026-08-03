@@ -1,0 +1,245 @@
+# Параметры рабочего расписания и учебные планы
+
+Экран редактирует свойства назначенного **рабочего** `Timetable` и формирует контекст учебного плана, курса и семестра для перехода к плановым нагрузкам и сериям. Год и семестр жёстко берутся из рабочего расписания; выбрать на этой странице другой контейнер нельзя.
+
+## Логика экрана
+
+> **Рабочий контекст** Маршрут открывается только для строки с `is_working=1` . Попытка открыть другое расписание возвращает пользователя к реестру расписаний.
+
+> **Параметры** Редактируются название, описание и статус. В информационной строке показаны год, семестр и заполненность. Предварительные даты расписания скрыты: позднее период должен определяться по учебному графику.
+
+> **Курс** Диапазон 1–6. `NumTerm=(курс−1)×2+семестр` . Выбор запоминается для расписания.
+
+> **Планы** Загружаются активные планы с контингентом для NFirm, года и NumTerm. Под названием показываются ID и процент заполнения плановых нагрузок.
+
+> **Подпланы** Раскрываются по стрелке; показывают студентов, предметы и покрытие нагрузок сериями.
+
+## Покрытие расписания и учебных планов
+
+Общая заполненность рабочего расписания показывается компактно в информационной строке рядом с учебным годом и семестром. Отдельная полоса прогресса не выводится. Сервер повторно проверяет `is_working = 1`; для нерабочего контейнера показатель не рассчитывается.
+
+После загрузки списка для каждого показанного плана асинхронно выполняется тот же канонический расчёт, который используется на странице плановых нагрузок. Суммируются `plannedStudentHours` и `coveredStudentHours` всех планируемых нагрузок, затем вычисляется `round(covered / planned × 100)` с ограничением 100%. Поэтому значение «Заполнено» в таблице совпадает с общим процентом внутри плана. До завершения расчёта отображается «рассчитывается…», при отсутствии планируемых студенто-часов — тире.
+
+Оба показателя используют серверный поток `loadPlanFlows()` и его SQL-файлы `sql/fetch_plan_flow_loads.sql` и `sql/fetch_plan_flow_runtime.sql`. Планы обрабатываются не более чем по два одновременно; отдельная упрощённая формула или таблица покрытия не создаются.
+
+## Доступ и роли
+
+Сервер получает пользователя только из подписанной сессии и перед сохранением требует `schedule.edit` для конкретного `Timetable`. Право действует, если область роли — весь университет, факультет этого расписания либо само расписание.
+
+> **Внимание.** Статус является второй независимой защитой: архивное расписание нельзя изменить даже с ролью редактора. Доступ администратора больше не определяется логином `admin`.
+
+Проверяемый SQL находится в `sql/check_authorization.sql`, схема ролей — в `sql/update_authorization_roles.sql`.
+
+## Совместное редактирование
+
+При загрузке редактор получает `Timetable.row_version`. Сохранение отправляет эту ожидаемую версию обратно и выполняет условный `UPDATE`. Если другой пользователь уже сохранил ту же запись, версия отличается и устаревшая вкладка не перезаписывает новые данные.
+
+> **Загрузить актуальные** Полностью перезагружает страницу и показывает уже сохранённую другим пользователем версию. Несохранённые локальные значения будут потеряны.
+
+> **Остаться на странице** Закрывает предупреждение и сохраняет введённые значения только в браузере, чтобы их можно было проверить или скопировать. Повторное сохранение устаревшей версии по-прежнему будет отклонено.
+
+> **Внимание.** Пользователь видит предметное сообщение «Данные уже изменены», а не технический текст SQL. Система не объединяет изменения автоматически и не предлагает опасной перезаписи чужих данных.
+
+## История изменений
+
+Небольшая приглушённая ссылка **«История изменений»** находится справа в строке заголовка, непосредственно под ссылкой «Назад». Она открывает сводный append-only журнал всего выбранного расписания: в него входят действия над самим `Timetable`, а также создание, изменение и удаление всех относящихся к нему серий и фактических занятий. Отбор выполняется по `timetable_id` без ограничения одним `entity_type`. В редакторе отдельной серии журнал, напротив, фильтруется по типу `Series` и ID этой серии.
+
+Слева расположены фильтры «Все / Создание / Изменение / Удаление», поиск по уже загруженным записям и постраничная кнопка «Загрузить ещё». Справа выбранное событие представлено как пользовательский отчёт: заголовок, дата, автор и роль, причина, итоговые счётчики, изменённые основные параметры, преподаватели, составы, слоты и занятия. Блок слотов шаблона и таблица занятий занимают всю доступную ширину правой области; на широком экране изменения слотов располагаются в две компактные колонки. Для больших серий сначала показываются 10 строк занятий; следующие строки раскрываются порциями.
+
+Основной экран выводит только предметные изменения. Занятия сопоставляются по ID, преподаватели — по `prepod_id`, составы — по `audience_id`; изменение порядка элементов не считается изменением. Служебные `row_version`, даты технического обновления и маски ручных изменений скрыты. Исходные JSON-снимки не передаются обычному пользователю: отдельная кнопка **«Технические данные»** и отдельный диалог доступны только роли `system_admin`. Пользовательский отчёт выбранного события можно скачать как текстовый файл. Журнал помещается в окно не больше 1180×820, умеет разворачиваться на весь экран, а при ширине меньше 900 пикселей список событий располагается над деталями.
+
+> **Атомарность** Изменение расписания и запись журнала выполняются в одной транзакции. Если журнал не записался, изменение также не фиксируется.
+
+> **Неизменяемость** Триггер базы запрещает `UPDATE` и `DELETE` строк журнала. Исправление выполняется новым предметным действием, а не переписыванием истории.
+
+> **Доступ** Просмотр требует разрешение `audit.view` в области выбранного расписания. Технические снимки дополнительно ограничены ролью системного администратора.
+
+> **Внимание.** Перед первым использованием выполните `sql/update_schedule_audit.sql` в базе `msu_sched`. Скрипт идемпотентен.
+
+## Ссылки и переходы
+
+| Элемент | Маршрут | Контекст |
+| --- | --- | --- |
+| Назад | [/schedule/timetable](/schedule/timetable) | Список расписаний |
+| Строка плана | `/schedule/timetable/[id]/flows` | В SeriesContext записываются расписание, план, курс и семестр |
+| Строка подплана | [/schedule/series](/schedule/series) | Дополнительно передаётся подплан и контингент |
+
+Компоненты: `TimetableEditor.tsx`, `components/details.tsx`, `components/educplans.tsx`.
+
+## SQL-запросы
+
+### Загрузка расписания
+
+```sql
+DECLARE @id int = 2203;
+
+SELECT TOP 1 t.*, f.NFirm, firm.Firm_Name
+FROM msu_sched.dbo.Timetable AS t
+LEFT JOIN msu_sched.dbo.Facultet AS f ON f.id = t.facultet_id
+LEFT JOIN dbo.Firm AS firm ON firm.NFirm = f.NFirm
+WHERE t.id = @id;
+```
+
+### Сохранение свойств
+
+```sql
+DECLARE @id int = 2203;
+DECLARE @name nvarchar(255) = N'БИОЛОГИЧЕСКИЙ ФАКУЛЬТЕТ 2025-2026 Осенний';
+DECLARE @description nvarchar(max) = N'Тестовое описание';
+DECLARE @status nvarchar(30) = N'draft';
+DECLARE @expected_row_version binary(8) = 0x0000000000000001;
+
+UPDATE msu_sched.dbo.Timetable
+SET name=@name, description=@description, status=@status,
+    updated_at=GETDATE()
+OUTPUT INSERTED.row_version
+WHERE id=@id
+  AND row_version=@expected_row_version;
+```
+
+### Постраничная загрузка журнала
+
+```sql
+DECLARE @timetable_id int = 2204;
+DECLARE @entity_type nvarchar(30) = NULL;
+DECLARE @entity_id int = NULL;
+DECLARE @operation_filter nvarchar(30) = NULL; -- CREATE, UPDATE, DELETE или NULL
+DECLARE @cursor_occurred_at datetime2(3) = NULL;
+DECLARE @cursor_id bigint = NULL;
+DECLARE @event_limit int = 31; -- 30 строк интерфейса + признак следующей страницы
+
+SELECT TOP (@event_limit)
+  event_row.id, event_row.occurred_at, event_row.actor_login,
+  event_row.actor_role_code, event_row.entity_type, event_row.entity_id,
+  event_row.operation, event_row.reason,
+  event_row.before_json, event_row.after_json
+FROM msu_sched.dbo.ScheduleAuditEvent AS event_row
+WHERE event_row.timetable_id = @timetable_id
+  AND (@entity_type IS NULL OR event_row.entity_type = @entity_type)
+  AND (@entity_id IS NULL OR event_row.entity_id = @entity_id)
+  AND (
+    @operation_filter IS NULL
+    OR event_row.operation = @operation_filter
+    OR (
+      @operation_filter = N'UPDATE'
+      AND event_row.operation IN (N'ARCHIVE', N'SET_WORKING')
+    )
+  )
+  AND (
+    @cursor_occurred_at IS NULL
+    OR event_row.occurred_at < @cursor_occurred_at
+    OR (
+      event_row.occurred_at = @cursor_occurred_at
+      AND event_row.id < @cursor_id
+    )
+  )
+ORDER BY event_row.occurred_at DESC, event_row.id DESC;
+```
+
+После получения одной страницы сервер одним пакетным запросом `sql/resolve_audit_display_names.sql` разрешает уникальные `prepod_id`, `audience_id`, `subject_id`, `classType_id` и `room_id` в названия. Поэтому старые снимки, в которых были сохранены только ID, также отображаются понятными именами; строки журнала в базе при этом не изменяются. Приложение передаёт исходные `before_json`/`after_json` в браузер только системному администратору. Для остальных ролей сервер строит безопасную предметную модель `AuditPresentation` и удаляет исходные JSON из ответа.
+
+### Пакетное разрешение имён старого снимка
+
+```sql
+DECLARE @prepod_ids_xml nvarchar(max) = N'<ids><id v="15165" /></ids>';
+DECLARE @audience_ids_xml nvarchar(max) = N'<ids><id v="152" /></ids>';
+
+;WITH RequestedPrepod AS (
+  SELECT DISTINCT CONVERT(int, item.node.value('(@v)[1]', 'nvarchar(20)')) AS id
+  FROM (
+    SELECT CONVERT(xml, ISNULL(@prepod_ids_xml, N'<ids />')) AS document_xml
+  ) AS source
+  CROSS APPLY source.document_xml.nodes('/ids/id') AS item(node)
+),
+RequestedAudience AS (
+  SELECT DISTINCT CONVERT(int, item.node.value('(@v)[1]', 'nvarchar(20)')) AS id
+  FROM (
+    SELECT CONVERT(xml, ISNULL(@audience_ids_xml, N'<ids />')) AS document_xml
+  ) AS source
+  CROSS APPLY source.document_xml.nodes('/ids/id') AS item(node)
+)
+SELECT N'prepod' AS entity_kind, prepod.id, prepod.[Name] AS display_name
+FROM msu_sched.dbo.Prepod AS prepod
+JOIN RequestedPrepod AS requested ON requested.id = prepod.id
+UNION ALL
+SELECT N'audience', audience.id, audience.[Name]
+FROM msu_sched.dbo.Audience AS audience
+JOIN RequestedAudience AS requested ON requested.id = audience.id;
+```
+
+Полный запрос тем же способом разрешает дисциплины, типы занятий и аудитории; он находится в `sql/resolve_audit_display_names.sql`. Входные наборы передаются как XML, чтобы не зависеть от JSON path syntax, `TRY_CONVERT` и compatibility level SQL Server.
+
+### Основная логика выборки планов
+
+```sql
+DECLARE @Nfirm int = 5;
+DECLARE @Year_Study int = 2025;
+DECLARE @Num_Term int = 5;
+DECLARE @Fk_Form_Educ int = 0; -- 0 = все формы
+DECLARE @Course int = ((@Num_Term - 1) / 2) + 1;
+DECLARE @Year_Enter int = @Year_Study - (@Course - 1);
+
+;WITH LastStatus AS (
+    SELECT s.FK_Entrant, s.FK_Status_Type,
+           ROW_NUMBER() OVER (
+               PARTITION BY s.FK_Entrant
+               ORDER BY s.Status_Date DESC, s.PrK_Status DESC
+           ) AS rn
+    FROM dbo.Status AS s
+    WHERE s.NFirm = @Nfirm
+),
+ActiveEntrants AS (
+    SELECT FK_Entrant
+    FROM LastStatus
+    WHERE rn = 1 AND FK_Status_Type IN (1, 2, 3, 4, 5, 9)
+),
+ActiveCnt AS (
+    SELECT pye.FK_Plan AS Plan_ID,
+           COUNT(DISTINCT en.PrK_Entrant) AS ActiveStudentsCnt
+    FROM dbo.Plan_Year_Enter AS pye
+    JOIN dbo.Group_Stud AS gs
+      ON gs.NFirm = pye.NFirm
+     AND gs.FK_Plan_Year = pye.PrK_Plan_Year
+    JOIN dbo.Entrant AS en
+      ON en.NFirm = gs.NFirm
+     AND en.FK_Group_Stud = gs.PrK_Group_Stud
+     AND en.Owner_Group = gs.Owner
+    JOIN ActiveEntrants AS ae ON ae.FK_Entrant = en.PrK_Entrant
+    WHERE pye.NFirm = @Nfirm AND pye.Year_Enter = @Year_Enter
+    GROUP BY pye.FK_Plan
+)
+SELECT ep.PrK_Plan, ep.Name_Plan, ep.Fk_Form_Educ,
+       st.Short_Name_Standart, ac.ActiveStudentsCnt
+FROM dbo.Educ_Plan AS ep
+JOIN ActiveCnt AS ac ON ac.Plan_ID = ep.PrK_Plan
+LEFT JOIN dbo.Standart AS st ON st.PrK_Standart = ep.Fk_Standart
+WHERE ep.NFirm = @Nfirm
+  AND (@Fk_Form_Educ = 0 OR ep.Fk_Form_Educ = @Fk_Form_Educ)
+  AND EXISTS (
+      SELECT 1
+      FROM dbo.Subject_Name_Order AS sno
+      JOIN dbo.Comp_Term AS ct
+        ON ct.NFirm = sno.NFirm
+       AND ct.CodOrderID = sno.PrK_Subject_Order
+      WHERE sno.NFirm = ep.NFirm
+        AND sno.FK_Plan = ep.PrK_Plan
+        AND ct.Num_Term = @Num_Term
+        AND ct.Beg_Act <= @Year_Enter
+        AND (ct.End_Act = 0 OR ct.End_Act >= @Year_Enter)
+  )
+ORDER BY ep.Name_Plan;
+```
+
+Полная производственная версия с определением уровня образования находится в `sql/fetch_active_educ_plans.sql`.
+
+## Диаграмма участвующих таблиц
+
+> **Схема.** **Firm** NFirm, Firm_Name → **Facultet** id, NFirm 1→N **Timetable** id, facultet_id, period, row_version
+
+> **Схема.** **Educ_Plan** PrK_Plan, NFirm 1→N **Plan_Year_Enter** FK_Plan, Year_Enter → **Group_Stud** FK_Plan_Year → **Entrant / Status** активный контингент
+
+> **Схема.** **Educ_Plan** 1→N **Sub_Plan** → **Subject_Name_Order** → **Comp_Term** Num_Term, нагрузки
+
+## Правила сохранения
+
+> **Внимание.** Сохранение параметров расписания не применяет шаблон серии к занятиям. Серия — источник умолчаний, а каждое Schedule самостоятельно. Ручные изменения преподавателей, групп, аудиторий и комментариев защищаются логикой редактора серии.

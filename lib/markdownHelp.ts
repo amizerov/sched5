@@ -1,8 +1,23 @@
+import {
+  HELP_DOCUMENTS,
+  HELP_NAVIGATION,
+  resolveHelpLink,
+  type HelpDocumentDefinition
+} from './helpNavigation'
+
 type Heading = {
   level: number
   title: string
   id: string
 }
+
+type MarkdownHelpOptions = {
+  document?: HelpDocumentDefinition
+}
+
+type LinkResolver = (href: string) => string
+
+const keepLink: LinkResolver = (href) => href
 
 function escapeHtml(value: string): string {
   return value
@@ -32,7 +47,7 @@ function createHeadingId(value: string, usedIds: Map<string, number>): string {
   return duplicateNumber === 0 ? base : `${base}-${duplicateNumber + 1}`
 }
 
-function renderInline(value: string): string {
+function renderInline(value: string, resolveLink: LinkResolver = keepLink): string {
   const codeTokens: string[] = []
   let rendered = value.replace(/`([^`\n]+)`/g, (_match, code: string) => {
     const index = codeTokens.push(`<code>${escapeHtml(code)}</code>`) - 1
@@ -41,9 +56,11 @@ function renderInline(value: string): string {
 
   rendered = escapeHtml(rendered)
     .replace(
-      /\[([^\]]+)\]\((https?:\/\/[^)\s]+|\/[^)\s]+)\)/g,
+      /\[([^\]]+)\]\(([^)\s]+)\)/g,
       (_match, label: string, href: string) =>
-        `<a href="${href}" target="_blank" rel="noreferrer">${label}</a>`
+        /^https?:\/\//.test(href)
+          ? `<a href="${escapeHtml(resolveLink(href))}" target="_blank" rel="noreferrer">${label}</a>`
+          : `<a href="${escapeHtml(resolveLink(href))}">${label}</a>`
     )
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/__([^_]+)__/g, '<strong>$1</strong>')
@@ -79,7 +96,12 @@ function listMatch(value: string): {
   }
 }
 
-function renderList(lines: string[], startIndex: number, baseIndent: number): {
+function renderList(
+  lines: string[],
+  startIndex: number,
+  baseIndent: number,
+  resolveLink: LinkResolver
+): {
   html: string
   nextIndex: number
 } {
@@ -95,14 +117,14 @@ function renderList(lines: string[], startIndex: number, baseIndent: number): {
     if (!item || item.indent < baseIndent || item.ordered !== ordered) break
     if (item.indent > baseIndent) break
 
-    let content = renderInline(item.content)
+    let content = renderInline(item.content, resolveLink)
     index += 1
 
     while (index < lines.length) {
       const nested = listMatch(lines[index])
       if (nested) {
         if (nested.indent <= baseIndent) break
-        const renderedNested = renderList(lines, index, nested.indent)
+        const renderedNested = renderList(lines, index, nested.indent, resolveLink)
         content += renderedNested.html
         index = renderedNested.nextIndex
         continue
@@ -117,7 +139,7 @@ function renderList(lines: string[], startIndex: number, baseIndent: number): {
         .length ?? 0
       if (continuationIndent <= baseIndent) break
 
-      content += ` ${renderInline(continuation.trim())}`
+      content += ` ${renderInline(continuation.trim(), resolveLink)}`
       index += 1
     }
 
@@ -156,7 +178,11 @@ function collectHeadings(lines: string[]): Heading[] {
   return headings
 }
 
-function renderMarkdownBody(lines: string[], headings: Heading[]): string {
+function renderMarkdownBody(
+  lines: string[],
+  headings: Heading[],
+  resolveLink: LinkResolver
+): string {
   const blocks: string[] = []
   let headingIndex = 0
   let index = 0
@@ -193,7 +219,7 @@ function renderMarkdownBody(lines: string[], headings: Heading[]): string {
       blocks.push(
         `<h${level} id="${metadata?.id ?? ''}">` +
         `<a class="heading-anchor" href="#${metadata?.id ?? ''}" aria-label="Ссылка на раздел">#</a>` +
-        `${renderInline(heading[2])}</h${level}>`
+        `${renderInline(heading[2], resolveLink)}</h${level}>`
       )
       index += 1
       continue
@@ -219,11 +245,11 @@ function renderMarkdownBody(lines: string[], headings: Heading[]): string {
       }
       blocks.push(
         '<div class="table-wrap"><table><thead><tr>' +
-        headers.map((cell) => `<th>${renderInline(cell)}</th>`).join('') +
+        headers.map((cell) => `<th>${renderInline(cell, resolveLink)}</th>`).join('') +
         '</tr></thead><tbody>' +
         rows.map((row) => (
           '<tr>' + headers.map((_header, cellIndex) => (
-            `<td>${renderInline(row[cellIndex] ?? '')}</td>`
+            `<td>${renderInline(row[cellIndex] ?? '', resolveLink)}</td>`
           )).join('') + '</tr>'
         )).join('') +
         '</tbody></table></div>'
@@ -233,7 +259,7 @@ function renderMarkdownBody(lines: string[], headings: Heading[]): string {
 
     const list = listMatch(line)
     if (list) {
-      const renderedList = renderList(lines, index, list.indent)
+      const renderedList = renderList(lines, index, list.indent, resolveLink)
       blocks.push(renderedList.html)
       index = renderedList.nextIndex
       continue
@@ -245,7 +271,7 @@ function renderMarkdownBody(lines: string[], headings: Heading[]): string {
         quote.push(lines[index].replace(/^>\s?/, ''))
         index += 1
       }
-      blocks.push(`<blockquote>${renderInline(quote.join(' '))}</blockquote>`)
+      blocks.push(`<blockquote>${renderInline(quote.join(' '), resolveLink)}</blockquote>`)
       continue
     }
 
@@ -264,25 +290,111 @@ function renderMarkdownBody(lines: string[], headings: Heading[]): string {
       paragraph.push(lines[index].trim())
       index += 1
     }
-    blocks.push(`<p>${renderInline(paragraph.join(' '))}</p>`)
+    blocks.push(`<p>${renderInline(paragraph.join(' '), resolveLink)}</p>`)
   }
 
   return blocks.join('\n')
 }
 
-function renderToc(headings: Heading[]): string {
-  const entries = headings.filter((heading) => heading.level <= 2)
-  return entries.map((heading) => (
-    `<a class="toc-level-${heading.level}" href="#${heading.id}">${escapeHtml(heading.title)}</a>`
-  )).join('')
+function renderLocalToc(headings: Heading[]): string {
+  const entries = headings.filter((heading) => heading.level >= 2 && heading.level <= 3)
+  if (entries.length === 0) return ''
+
+  return (
+    '<div class="local-outline"><div class="local-outline-title">На этой странице</div>' +
+    entries.map((heading) => (
+      `<a class="local-link local-level-${heading.level}" href="#${heading.id}">` +
+      `${escapeHtml(heading.title)}</a>`
+    )).join('') +
+    '</div>'
+  )
 }
 
-export function renderMarkdownHelpDocument(markdown: string): string {
+function renderSidebar(headings: Heading[], currentDocument?: HelpDocumentDefinition): string {
+  if (!currentDocument) {
+    return (
+      '<div class="toc-kicker">АИС Расписание</div>' +
+      '<div class="toc-title">Содержание документа</div>' +
+      renderLocalToc(headings)
+    )
+  }
+
+  return (
+    '<a class="docs-home" href="/help">' +
+      '<span class="docs-home-mark" aria-hidden="true">Р</span>' +
+      '<span><span class="toc-kicker">АИС Расписание</span>' +
+      '<span class="toc-title">Документация</span></span>' +
+    '</a>' +
+    '<nav class="documentation-tree" aria-label="Разделы документации">' +
+    HELP_NAVIGATION.map((group) => {
+      const isCurrentGroup = group.documents.some((document) => document.id === currentDocument.id)
+      return (
+        `<details class="nav-group${isCurrentGroup ? ' current-group' : ''}"${isCurrentGroup ? ' open' : ''}>` +
+        `<summary>${escapeHtml(group.title)}</summary>` +
+        '<div class="nav-documents">' +
+        group.documents.map((document) => {
+          const isCurrent = document.id === currentDocument.id
+          return (
+            `<a class="document-link${isCurrent ? ' active' : ''}" href="${document.href}"` +
+            `${isCurrent ? ' aria-current="page"' : ''}>${escapeHtml(document.navTitle)}</a>` +
+            (isCurrent ? renderLocalToc(headings) : '')
+          )
+        }).join('') +
+        '</div></details>'
+      )
+    }).join('') +
+    '</nav>'
+  )
+}
+
+function renderBreadcrumbs(currentDocument?: HelpDocumentDefinition): string {
+  if (!currentDocument) return ''
+  const group = HELP_NAVIGATION.find((candidate) => (
+    candidate.documents.some((document) => document.id === currentDocument.id)
+  ))
+  return (
+    '<nav class="breadcrumbs" aria-label="Путь в документации">' +
+    '<a href="/help">Документация</a><span aria-hidden="true">/</span>' +
+    (group ? `<span>${escapeHtml(group.title)}</span><span aria-hidden="true">/</span>` : '') +
+    `<strong>${escapeHtml(currentDocument.navTitle)}</strong></nav>`
+  )
+}
+
+function renderDocumentPagination(currentDocument?: HelpDocumentDefinition): string {
+  if (!currentDocument) return ''
+  const index = HELP_DOCUMENTS.findIndex((document) => document.id === currentDocument.id)
+  const previous = index > 0 ? HELP_DOCUMENTS[index - 1] : undefined
+  const next = index >= 0 && index < HELP_DOCUMENTS.length - 1
+    ? HELP_DOCUMENTS[index + 1]
+    : undefined
+  if (!previous && !next) return ''
+
+  const link = (document: HelpDocumentDefinition, direction: string) => (
+    `<a class="pagination-link" href="${document.href}">` +
+    `<span>${direction}</span><strong>${escapeHtml(document.navTitle)}</strong></a>`
+  )
+  return (
+    '<nav class="document-pagination" aria-label="Соседние документы">' +
+    (previous ? link(previous, '← Предыдущий документ') : '<span></span>') +
+    (next ? link(next, 'Следующий документ →') : '<span></span>') +
+    '</nav>'
+  )
+}
+
+export function renderMarkdownHelpDocument(
+  markdown: string,
+  options: MarkdownHelpOptions = {}
+): string {
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n')
   const headings = collectHeadings(lines)
   const title = headings[0]?.title ?? 'Документ'
-  const body = renderMarkdownBody(lines, headings)
-  const toc = renderToc(headings)
+  const resolveLink = options.document
+    ? (href: string) => resolveHelpLink(options.document as HelpDocumentDefinition, href)
+    : keepLink
+  const body = renderMarkdownBody(lines, headings, resolveLink)
+  const sidebar = renderSidebar(headings, options.document)
+  const breadcrumbs = renderBreadcrumbs(options.document)
+  const pagination = renderDocumentPagination(options.document)
 
   return `<!doctype html>
 <html lang="ru">
@@ -313,7 +425,7 @@ export function renderMarkdownHelpDocument(markdown: string): string {
     }
     .layout {
       display: grid;
-      grid-template-columns: 286px minmax(0, 1fr);
+      grid-template-columns: 310px minmax(0, 1fr);
       min-height: 100vh;
     }
     aside {
@@ -326,6 +438,7 @@ export function renderMarkdownHelpDocument(markdown: string): string {
       padding: 22px 18px 32px;
     }
     .toc-kicker {
+      display: block;
       color: var(--gold);
       font-size: 11px;
       font-weight: 800;
@@ -333,7 +446,8 @@ export function renderMarkdownHelpDocument(markdown: string): string {
       text-transform: uppercase;
     }
     .toc-title {
-      margin: 5px 0 15px;
+      display: block;
+      margin-top: 2px;
       color: var(--navy);
       font-size: 18px;
       font-weight: 800;
@@ -352,8 +466,95 @@ export function renderMarkdownHelpDocument(markdown: string): string {
       background: var(--blue-soft);
       color: var(--navy);
     }
-    .toc-level-1 { margin-top: 8px; font-weight: 750; }
-    .toc-level-2 { padding-left: 18px; font-size: 13px; }
+    .docs-home {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      margin: -4px -4px 16px;
+      border: 0;
+      border-radius: 9px;
+      padding: 8px;
+    }
+    .docs-home:hover { border-left-color: transparent; }
+    .docs-home-mark {
+      display: grid;
+      width: 36px;
+      height: 36px;
+      flex: 0 0 36px;
+      place-items: center;
+      border-radius: 9px;
+      background: var(--navy);
+      color: white;
+      font-size: 18px;
+      font-weight: 850;
+    }
+    .documentation-tree {
+      border-top: 1px solid #eadfbf;
+      padding-top: 7px;
+    }
+    .nav-group {
+      border-bottom: 1px solid #eee6d2;
+      padding: 5px 0;
+    }
+    .nav-group summary {
+      cursor: pointer;
+      list-style: none;
+      border-radius: 7px;
+      color: #52657a;
+      padding: 7px 8px;
+      font-size: 12px;
+      font-weight: 850;
+      letter-spacing: .035em;
+      text-transform: uppercase;
+    }
+    .nav-group summary::-webkit-details-marker { display: none; }
+    .nav-group summary::before {
+      display: inline-block;
+      width: 16px;
+      color: #8aa1b5;
+      content: "›";
+      font-size: 17px;
+      line-height: 10px;
+      transition: transform .15s ease;
+    }
+    .nav-group[open] summary::before { transform: rotate(90deg); }
+    .nav-group summary:hover { background: #fff9e8; color: var(--navy); }
+    .nav-group.current-group > summary { color: var(--navy); }
+    .nav-documents { padding: 2px 0 5px 8px; }
+    .document-link {
+      margin: 1px 0;
+      border-radius: 0 7px 7px 0;
+      font-size: 13px;
+      line-height: 1.35;
+    }
+    .document-link.active {
+      border-left-color: #3b82b6;
+      background: #e8f4fc;
+      color: var(--navy);
+      font-weight: 800;
+    }
+    .local-outline {
+      margin: 4px 0 8px 10px;
+      border-left: 1px solid #cad9e5;
+      padding: 3px 0 3px 7px;
+    }
+    .local-outline-title {
+      color: #8797a8;
+      padding: 3px 7px 4px;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: .06em;
+      text-transform: uppercase;
+    }
+    .local-link {
+      border-left: 0;
+      padding: 3px 7px;
+      color: #64748b;
+      font-size: 12px;
+      line-height: 1.35;
+    }
+    .local-link:hover { border-left-color: transparent; }
+    .local-level-3 { padding-left: 17px; font-size: 11px; }
     main {
       width: min(1120px, calc(100% - 40px));
       margin: 26px auto 64px;
@@ -363,6 +564,19 @@ export function renderMarkdownHelpDocument(markdown: string): string {
       padding: clamp(24px, 4vw, 56px);
       box-shadow: 0 14px 40px rgba(15, 42, 70, .08);
     }
+    .breadcrumbs {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+      margin: -15px 0 24px;
+      border-bottom: 1px solid var(--line);
+      padding-bottom: 12px;
+      color: #7b8da0;
+      font-size: 12px;
+    }
+    .breadcrumbs a { text-decoration: none; }
+    .breadcrumbs strong { color: #52657a; }
     h1, h2, h3 {
       position: relative;
       color: var(--navy);
@@ -458,17 +672,50 @@ export function renderMarkdownHelpDocument(markdown: string): string {
       background: var(--blue-soft);
       padding: 12px 16px;
     }
+    .document-pagination {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 14px;
+      margin-top: 44px;
+      border-top: 1px solid var(--line);
+      padding-top: 20px;
+    }
+    .pagination-link {
+      display: flex;
+      min-width: 0;
+      flex-direction: column;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      padding: 12px 14px;
+      text-decoration: none;
+      transition: .15s ease;
+    }
+    .pagination-link:last-child { text-align: right; }
+    .pagination-link:hover {
+      border-color: #9db8ce;
+      background: var(--blue-soft);
+      transform: translateY(-1px);
+    }
+    .pagination-link span { color: #7b8da0; font-size: 11px; }
+    .pagination-link strong {
+      overflow: hidden;
+      color: var(--navy);
+      font-size: 13px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
     @media (max-width: 900px) {
       .layout { display: block; }
       aside {
         position: static;
         width: 100%;
         height: auto;
-        max-height: 260px;
+        max-height: 44vh;
         border-right: 0;
         border-bottom: 1px solid var(--line);
       }
       main { width: calc(100% - 24px); margin-top: 12px; }
+      .breadcrumbs { margin-top: -8px; }
     }
     @media print {
       aside { display: none; }
@@ -482,9 +729,9 @@ export function renderMarkdownHelpDocument(markdown: string): string {
     <aside aria-label="Оглавление">
       <div class="toc-kicker">АИС Расписание</div>
       <div class="toc-title">Содержание документа</div>
-      ${toc}
+      ${sidebar}
     </aside>
-    <main>${body}</main>
+    <main>${breadcrumbs}<article>${body}</article>${pagination}</main>
   </div>
 </body>
 </html>`

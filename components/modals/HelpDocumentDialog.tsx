@@ -6,6 +6,7 @@ import { CircleHelp, ExternalLink, X } from 'lucide-react'
 
 import HelpHtmlFrame from '@/components/modals/HelpHtmlFrame'
 import { ResizeHandles, useWindowChrome } from '@/components/modals/windowChrome'
+import { findHelpDocumentByApiSlug } from '@/lib/helpNavigation'
 
 type HelpDocumentDialogProps = {
   open: boolean
@@ -26,6 +27,7 @@ export default function HelpDocumentDialog({
   frameTitle,
   standaloneHref
 }: HelpDocumentDialogProps) {
+  const resolvedStandaloneHref = standaloneHref ?? findHelpDocumentByApiSlug(slug)?.href
   const closeButtonRef = useRef<HTMLButtonElement>(null)
   const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
     defaultState: { x: 8, y: 8, width: 1280, height: 840 },
@@ -99,9 +101,9 @@ export default function HelpDocumentDialog({
             Esc — закрыть · перетаскивание — за заголовок · размер — за границы окна
           </span>
           <div className="flex items-center gap-2">
-            {standaloneHref ? (
+            {resolvedStandaloneHref ? (
               <a
-                href={standaloneHref}
+                href={resolvedStandaloneHref}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex h-9 items-center gap-2 rounded-md border border-[#9db8ce] bg-white px-4 text-sm font-semibold text-[#2f6f9f] transition-colors hover:bg-[#eef7fd] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"

@@ -175,11 +175,11 @@ export default function HomeClient({ faculties, user }: HomeClientProps) {
       <HelpDocumentDialog
         open={isHelpOpen}
         onClose={() => setIsHelpOpen(false)}
-        title="Справка: развитие АИС «Расписание»"
-        summary="Целевые возможности, текущее состояние, прогресс, модель правил, алгоритм и проект шахматки"
-        slug="home-roadmap"
-        frameTitle="Целевая архитектура и roadmap АИС «Расписание»"
-        standaloneHref="/help/roadmap"
+        title="Техническая документация: АИС «Расписание»"
+        summary="Введение, назначение, архитектура, предметная модель, процессы, безопасность и направления развития"
+        slug="system-overview"
+        frameTitle="АИС «Расписание»: введение и полный технический обзор"
+        standaloneHref="/help/system-overview"
       />
     </>
   )
