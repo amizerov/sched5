@@ -43,16 +43,28 @@ function getScheduleStep(pathname: string): number | null {
   return null
 }
 
-function readSeriesTimetableId(): number | null {
+type SeriesNavigationContext = {
+  timetableId: number | null
+  planFlowOriginHref: string | null
+}
+
+function readSeriesNavigationContext(): SeriesNavigationContext {
   try {
     const rawValue = window.sessionStorage.getItem('sched5.seriesContext.v1')
-    if (!rawValue) return null
+    if (!rawValue) return { timetableId: null, planFlowOriginHref: null }
 
-    const parsed = JSON.parse(rawValue) as { timetableId?: unknown }
+    const parsed = JSON.parse(rawValue) as { timetableId?: unknown; planFlow?: { originHref?: unknown } }
     const timetableId = Number(parsed.timetableId)
-    return Number.isFinite(timetableId) && timetableId > 0 ? timetableId : null
+    const originHref = typeof parsed.planFlow?.originHref === 'string'
+      && /^\/schedule\/timetable\/\d+\/flows(?:\?|$)/.test(parsed.planFlow.originHref)
+      ? parsed.planFlow.originHref
+      : null
+    return {
+      timetableId: Number.isFinite(timetableId) && timetableId > 0 ? timetableId : null,
+      planFlowOriginHref: originHref
+    }
   } catch {
-    return null
+    return { timetableId: null, planFlowOriginHref: null }
   }
 }
 
@@ -86,23 +98,26 @@ function shouldShowPageHelp(pathname: string): boolean {
 
 function ScheduleHeaderSteps({
   pathname,
-  seriesTimetableId,
+  seriesNavigationContext,
   selectedFaculty,
   onOpenFacultyPicker
 }: {
   pathname: string
-  seriesTimetableId: number | null
+  seriesNavigationContext: SeriesNavigationContext
   selectedFaculty: SelectedFaculty | null
   onOpenFacultyPicker: () => void
 }) {
   const activeStep = getScheduleStep(pathname)
 
   if (activeStep !== null) {
-    const timetableId = getTimetableIdFromPathname(pathname) ?? seriesTimetableId
+    const timetableId = getTimetableIdFromPathname(pathname) ?? seriesNavigationContext.timetableId
+    const planLoadsHref = pathname.startsWith('/schedule/series/')
+      ? seriesNavigationContext.planFlowOriginHref ?? '/schedule/series'
+      : '/schedule/series'
     const steps = [
       { href: '/schedule/timetable', title: 'Расписания', subtitle: 'список' },
       { href: timetableId ? `/schedule/timetable/${timetableId}` : undefined, title: 'Расписание', subtitle: 'редактор' },
-      { href: '/schedule/series', title: 'Плановые', subtitle: 'нагрузки' },
+      { href: planLoadsHref, title: 'Плановые', subtitle: 'нагрузки' },
       { href: undefined, title: 'Серия', subtitle: 'редактор' }
     ]
 
@@ -165,14 +180,17 @@ export default function AppHeader({
 }: AppHeaderProps) {
   const pathname = usePathname()
   const [profile, setProfile] = useState<CachedHeaderProfile | null>(null)
-  const [seriesTimetableId, setSeriesTimetableId] = useState<number | null>(null)
+  const [seriesNavigationContext, setSeriesNavigationContext] = useState<SeriesNavigationContext>({
+    timetableId: null,
+    planFlowOriginHref: null
+  })
   const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
   const [isFacultyModalOpen, setIsFacultyModalOpen] = useState(false)
   const displayName = profile?.displayName || 'Профиль'
   const roleLabel = profile?.roleLabel || 'Личный кабинет'
 
   useEffect(() => {
-    setSeriesTimetableId(readSeriesTimetableId())
+    setSeriesNavigationContext(readSeriesNavigationContext())
   }, [pathname])
 
   useEffect(() => {
@@ -241,7 +259,7 @@ export default function AppHeader({
           {customContent ?? (
             <ScheduleHeaderSteps
               pathname={pathname}
-              seriesTimetableId={seriesTimetableId}
+              seriesNavigationContext={seriesNavigationContext}
               selectedFaculty={selectedFaculty}
               onOpenFacultyPicker={() => setIsFacultyModalOpen(true)}
             />

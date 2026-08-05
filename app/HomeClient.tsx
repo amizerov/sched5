@@ -8,6 +8,7 @@ import type { Faculty } from '@/app/groups/actions'
 import AppShell from '@/components/AppShell'
 import FacultyPicker from '@/components/modals/FacultyPicker'
 import HelpDocumentDialog from '@/components/modals/HelpDocumentDialog'
+import { useScheduleWorkspaceHref } from '@/components/useScheduleWorkspaceHref'
 import { loadFacultyFromSession, saveFacultyToSession, type SelectedFaculty } from '@/lib/facultySession'
 import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
 
@@ -56,6 +57,7 @@ function toSelectedFaculty(faculty: Faculty): SelectedFaculty {
 }
 
 export default function HomeClient({ faculties, user }: HomeClientProps) {
+  const scheduleWorkspaceHref = useScheduleWorkspaceHref()
   const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
   const [isFacultyModalOpen, setIsFacultyModalOpen] = useState(false)
   const [isHelpOpen, setIsHelpOpen] = useState(false)
@@ -143,6 +145,7 @@ export default function HomeClient({ faculties, user }: HomeClientProps) {
         <section className="grid gap-7 md:grid-cols-2 xl:grid-cols-4" aria-label="Разделы системы">
           {modules.map(({ href, title, description, icon: Icon }) => {
             const disabled = !selectedFaculty
+            const moduleHref = href === '/schedule/timetable' ? scheduleWorkspaceHref : href
             return disabled ? (
               <span key={href} className="app-module-card opacity-60" aria-disabled="true">
                 <span className="app-module-card-icon">
@@ -152,7 +155,7 @@ export default function HomeClient({ faculties, user }: HomeClientProps) {
                 <span className="mt-2 block text-sm leading-6 text-[#667a96]">{description}</span>
               </span>
             ) : (
-              <Link key={href} href={href} className="app-module-card app-focus-ring group">
+              <Link key={href} href={moduleHref} className="app-module-card app-focus-ring group">
                 <span className="app-module-card-icon">
                   <Icon aria-hidden="true" size={32} strokeWidth={1.8} />
                 </span>

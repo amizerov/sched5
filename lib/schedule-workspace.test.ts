@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import {
+  DEFAULT_SCHEDULE_WORKSPACE_HREF,
+  isScheduleWorkspaceHref
+} from './schedule-workspace.ts'
+
+test('workspace remembers schedule screens but never replaces them with the board', () => {
+  assert.equal(DEFAULT_SCHEDULE_WORKSPACE_HREF, '/schedule/timetable')
+  assert.equal(isScheduleWorkspaceHref('/schedule/timetable/2204/flows'), true)
+  assert.equal(isScheduleWorkspaceHref('/schedule/series/158?view=list'), true)
+  assert.equal(isScheduleWorkspaceHref('/schedule/audiences'), true)
+  assert.equal(isScheduleWorkspaceHref('/schedule/board'), false)
+  assert.equal(isScheduleWorkspaceHref('/schedule/board?week=7'), false)
+  assert.equal(isScheduleWorkspaceHref('/groups'), false)
+  assert.equal(isScheduleWorkspaceHref('//example.org/schedule/timetable'), false)
+  assert.equal(isScheduleWorkspaceHref('/schedule/../groups'), false)
+})
+
+test('schedule shell and entry links use the remembered workspace', () => {
+  const layout = readFileSync('app/schedule/layout.tsx', 'utf8')
+  const sidebar = readFileSync('components/AppSidebar.tsx', 'utf8')
+  const home = readFileSync('app/HomeClient.tsx', 'utf8')
+
+  assert.match(layout, /<ScheduleWorkspaceTracker \/>/)
+  assert.match(sidebar, /useScheduleWorkspaceHref\(\)/)
+  assert.match(home, /useScheduleWorkspaceHref\(\)/)
+})
+
+test('working plan keeps its selected cluster for navigation outside the editor', () => {
+  const source = readFileSync('app/schedule/timetable/[id]/flows/PlanFlowsClient.tsx', 'utf8')
+  assert.match(source, /window\.addEventListener\('scroll', handleScroll, \{ passive: true \}\)/)
+  assert.match(source, /document\.addEventListener\('pointerdown', saveBeforePointerNavigation, true\)/)
+  assert.doesNotMatch(source, /useEffect\(\(\) => \(\) => \{\s+if \(expandedKey\) savePlanFlowsReturnState/)
+  assert.match(source, /savePlanFlowsReturnState\(data\.timetableId, cluster\.key, window\.scrollY\)/)
+})

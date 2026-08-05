@@ -14,6 +14,7 @@ import {
   Users,
   type LucideIcon
 } from 'lucide-react'
+import { useScheduleWorkspaceHref } from '@/components/useScheduleWorkspaceHref'
 
 type NavigationItem = {
   href: string
@@ -41,6 +42,7 @@ function isActivePath(pathname: string, href: string): boolean {
 
 export default function AppSidebar() {
   const pathname = usePathname()
+  const scheduleWorkspaceHref = useScheduleWorkspaceHref()
 
   return (
     <aside className="app-sidebar" aria-label="Основная навигация">
@@ -51,6 +53,7 @@ export default function AppSidebar() {
       <nav className="app-sidebar-nav">
         {navigation.map(({ href, label, icon: Icon, disabled }) => {
           const active = !disabled && isActivePath(pathname, href)
+          const navigationHref = href === '/schedule/timetable' ? scheduleWorkspaceHref : href
           const content = (
             <>
               <Icon aria-hidden="true" size={20} strokeWidth={1.8} />
@@ -67,7 +70,7 @@ export default function AppSidebar() {
           }
 
           return (
-            <Link key={href} href={href} className={active ? 'app-sidebar-link app-sidebar-link-active' : 'app-sidebar-link'} aria-current={active ? 'page' : undefined}>
+            <Link key={href} href={navigationHref} className={active ? 'app-sidebar-link app-sidebar-link-active' : 'app-sidebar-link'} aria-current={active ? 'page' : undefined}>
               {content}
             </Link>
           )

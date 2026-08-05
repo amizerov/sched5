@@ -29,6 +29,17 @@ function returnStateStorageKey(timetableId: number): string {
   return `${RETURN_STATE_STORAGE_KEY_PREFIX}:${timetableId}`
 }
 
+function savePlanFlowsReturnState(timetableId: number, clusterKey: string, scrollY: number): void {
+  try {
+    window.sessionStorage.setItem(
+      returnStateStorageKey(timetableId),
+      JSON.stringify({ clusterKey, scrollY } satisfies PlanFlowsReturnState)
+    )
+  } catch (returnStateError) {
+    console.warn('Failed to save plan flow selection', returnStateError)
+  }
+}
+
 function typeFilterStorageKey(timetableId: number, educPlanId: number): string {
   return `${TYPE_FILTER_STORAGE_KEY_PREFIX}:${timetableId}:${educPlanId}`
 }
@@ -231,11 +242,6 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
         document.getElementById(`${CLUSTER_ROW_ID_PREFIX}${restoredState.clusterKey}`)?.focus({
           preventScroll: true
         })
-        try {
-          window.sessionStorage.removeItem(storageKey)
-        } catch {
-          // The restored UI state is already applied; storage cleanup is best effort.
-        }
       })
     })
 
@@ -244,6 +250,43 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
       if (secondFrame) window.cancelAnimationFrame(secondFrame)
     }
   }, [data.clusters, data.timetableId, isSortRestored])
+
+  useEffect(() => {
+    if (!expandedKey) return
+
+    let animationFrame = 0
+    let latestScrollY = window.scrollY
+
+    const saveLatestScroll = () => {
+      animationFrame = 0
+      savePlanFlowsReturnState(data.timetableId, expandedKey, latestScrollY)
+    }
+
+    const handleScroll = () => {
+      latestScrollY = window.scrollY
+      if (!animationFrame) animationFrame = window.requestAnimationFrame(saveLatestScroll)
+    }
+
+    const saveBeforePointerNavigation = () => {
+      latestScrollY = window.scrollY
+      savePlanFlowsReturnState(data.timetableId, expandedKey, latestScrollY)
+    }
+
+    const saveBeforeKeyboardNavigation = (event: KeyboardEvent) => {
+      if (event.key === 'Enter') saveBeforePointerNavigation()
+    }
+
+    window.addEventListener('scroll', handleScroll, { passive: true })
+    document.addEventListener('pointerdown', saveBeforePointerNavigation, true)
+    document.addEventListener('keydown', saveBeforeKeyboardNavigation, true)
+
+    return () => {
+      window.removeEventListener('scroll', handleScroll)
+      document.removeEventListener('pointerdown', saveBeforePointerNavigation, true)
+      document.removeEventListener('keydown', saveBeforeKeyboardNavigation, true)
+      if (animationFrame) window.cancelAnimationFrame(animationFrame)
+    }
+  }, [data.timetableId, expandedKey])
 
   const planSummary = useMemo(() => {
     const loads = data.clusters.flatMap((cluster) => cluster.loads)
@@ -364,21 +407,15 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
     : '↕'
 
   const toggleExpanded = (key: string) => {
-    setExpandedKey((current) => current === key ? null : key)
+    setExpandedKey((current) => {
+      const next = current === key ? null : key
+      savePlanFlowsReturnState(data.timetableId, key, window.scrollY)
+      return next
+    })
   }
 
   const openCluster = (cluster: PlanFlowCluster, seriesId: number | null = null) => {
-    try {
-      window.sessionStorage.setItem(
-        returnStateStorageKey(data.timetableId),
-        JSON.stringify({
-          clusterKey: cluster.key,
-          scrollY: window.scrollY
-        } satisfies PlanFlowsReturnState)
-      )
-    } catch (returnStateError) {
-      console.warn('Failed to save plan flow selection', returnStateError)
-    }
+    savePlanFlowsReturnState(data.timetableId, cluster.key, window.scrollY)
 
     const firstLoad = cluster.loads[0]
     const listenerGroups = new Map<string, {
