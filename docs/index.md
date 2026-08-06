@@ -69,6 +69,7 @@
 |---|---|
 | [`integrations/index.md`](integrations/index.md) | Действующее прямое чтение `NewStud`, `nagruzka`, `lk` и запись в `msu_sched` |
 | [`integrations/import-principles.md`](integrations/import-principles.md) | Целевые принципы версионируемых транспортных пакетов |
+| [`integrations/max-mini-app.md`](integrations/max-mini-app.md) | Первый мобильный экран расписания студента для MAX и границы временной идентификации |
 
 Архитектурные решения в формате ADR следует добавлять только после появления реально принятого решения, требующего фиксации причин и последствий. Пустые ADR заранее не создаются.
 

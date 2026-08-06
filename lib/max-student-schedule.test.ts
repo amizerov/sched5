@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createHmac } from 'node:crypto'
+import test from 'node:test'
+import { getMaxBridge } from './max/bridge'
+import { verifyMaxContact, verifyMaxInitData } from './max/auth-core'
+import { buildMaxStudentSchedule, getWeekDates, shiftIsoDate } from './max/date'
+
+test('MAX bridge adapter is safe without window during SSR', () => {
+  assert.equal(getMaxBridge(), null)
+})
+
+test('student schedule builds a Monday-to-Sunday week and sorts lessons', () => {
+  assert.deepEqual(getWeekDates('2026-08-05'), [
+    '2026-08-03', '2026-08-04', '2026-08-05', '2026-08-06',
+    '2026-08-07', '2026-08-08', '2026-08-09'
+  ])
+
+  const schedule = buildMaxStudentSchedule('2026-08-05', [
+    { id: 2, date: '2026-08-05', startTime: '12:00', endTime: '13:30', subject: 'Б', classType: 'Семинар', teachers: [], room: null },
+    { id: 1, date: '2026-08-05', startTime: '10:15', endTime: '11:45', subject: 'А', classType: 'Лекция', teachers: ['Иванов И.И.'], room: '101' }
+  ])
+
+  assert.equal(schedule.days.length, 7)
+  assert.equal(schedule.days[2].isToday, true)
+  assert.equal(schedule.days[2].isSelected, true)
+  assert.deepEqual(schedule.days[2].lessons.map((lesson) => lesson.id), [1, 2])
+  assert.equal(shiftIsoDate('2026-08-05', 7), '2026-08-12')
+})
+
+test('MAX launch and contact signatures are checked before phone login', () => {
+  const botToken = 'test-bot-token'
+  const authDate = '1770000000'
+  const user = JSON.stringify({ id: 42, first_name: 'Иван' })
+  const launchParams = `auth_date=${authDate}\nuser=${user}`
+  const secret = createHmac('sha256', 'WebAppData').update(botToken).digest()
+  const launchHash = createHmac('sha256', secret).update(launchParams).digest('hex')
+  const initData = `auth_date=${authDate}&user=${encodeURIComponent(user)}&hash=${launchHash}`
+  assert.deepEqual(verifyMaxInitData(initData, botToken, 1770000100), { userId: 42 })
+  assert.equal(verifyMaxInitData(`${initData}x`, botToken, 1770000100), null)
+
+  const phone = '79991234567'
+  const contactHash = createHmac('sha256', botToken)
+    .update(`authDate=${authDate}\nphone=${phone}\nuserId=42`)
+    .digest('hex')
+  assert.equal(verifyMaxContact({ phone: `+${phone}`, authDate, hash: contactHash }, 42, botToken, 1770000100), phone)
+  assert.equal(verifyMaxContact({ phone: `+${phone}`, authDate, hash: contactHash }, 43, botToken, 1770000100), null)
+})
+
+test('MAX student query uses factual schedules and server-side audience membership', () => {
+  const query = readFileSync('sql/fetch_max_student_schedule.sql', 'utf8')
+  const page = readFileSync('app/max/stud/page.tsx', 'utf8')
+  const loader = readFileSync('lib/max/student-schedule.ts', 'utf8')
+  const phoneQuery = readFileSync('sql/find_max_student_by_phone.sql', 'utf8')
+  const actions = readFileSync('app/max/stud/actions.ts', 'utf8')
+
+  assert.match(query, /dbo\.Schedule AS schedule/i)
+  assert.match(query, /dbo\.x_Schedule_Audience/i)
+  assert.match(query, /dbo\.AudienceMember/i)
+  assert.match(query, /dbo\.AudiencePart/i)
+  assert.match(query, /timetable\.is_working = 1/i)
+  assert.match(query, /ISNULL\(schedule\.is_cancelled, 0\) = 0/i)
+  assert.match(loader, /studentId: number/)
+  assert.match(phoneQuery, /dbo\.Person_Adress/i)
+  assert.match(phoneQuery, /msu_sched\.dbo\.AudienceMember/i)
+  assert.match(actions, /verifyMaxInitData/)
+  assert.match(actions, /verifyMaxContact/)
+  assert.match(actions, /NODE_ENV === 'production'/)
+  assert.doesNotMatch(page, /params\.student|student_id|studentId.*params/i)
+})

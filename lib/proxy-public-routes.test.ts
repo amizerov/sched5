@@ -15,3 +15,10 @@ test('исключение для справки не открывает сос�
   assert.equal(isPublicRoute('/profile'), false)
   assert.equal(isPublicRoute('/admin/reset'), false)
 })
+
+test('оболочка MAX доступна без сессии АИС, но не открывает остальные маршруты', () => {
+  assert.equal(isPublicRoute('/max'), true)
+  assert.equal(isPublicRoute('/max/stud'), true)
+  assert.equal(isPublicRoute('/maximum'), false)
+  assert.equal(isPublicRoute('/schedule'), false)
+})

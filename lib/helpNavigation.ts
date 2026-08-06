@@ -57,7 +57,8 @@ export const HELP_NAVIGATION: HelpNavigationGroup[] = [
     title: 'Интеграции',
     documents: [
       { id: 'integrations-index', title: 'Интеграционный контур', navTitle: 'Обзор интеграций', file: 'integrations/index.md', href: '/help/integrations' },
-      { id: 'import-principles', title: 'Принципы импорта данных', navTitle: 'Принципы импорта', file: 'integrations/import-principles.md', href: '/help/integrations/import-principles' }
+      { id: 'import-principles', title: 'Принципы импорта данных', navTitle: 'Принципы импорта', file: 'integrations/import-principles.md', href: '/help/integrations/import-principles' },
+      { id: 'max-mini-app', title: 'Студенческое мини-приложение для MAX', navTitle: 'Приложение MAX', file: 'integrations/max-mini-app.md', href: '/help/integrations/max-mini-app' }
     ]
   },
   {

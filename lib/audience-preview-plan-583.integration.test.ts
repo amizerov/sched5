@@ -87,7 +87,7 @@ test('план 583 определяется как бакалавриат и с�
     try {
       if (savedAudienceId) await deleteAudience(savedAudienceId)
     } finally {
-      await sql.close()
+      await (sql as typeof sql & { close(): Promise<void> }).close()
     }
   }
 })
