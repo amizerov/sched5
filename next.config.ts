@@ -57,7 +57,7 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        source: '/(.*)',
+        source: '/(?!max)(.*)',
         headers: [
           {
             key: 'X-Frame-Options',
