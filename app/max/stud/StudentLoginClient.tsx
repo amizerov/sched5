@@ -13,12 +13,16 @@ export default function StudentLoginClient({ development }: { development: boole
   const [pending, setPending] = useState(false)
   const [message, setMessage] = useState('')
 
-  const complete = (result: { success: boolean; message?: string; diagnosticId?: string }) => {
-    if (result.success) router.refresh()
-    else {
-      const diagnostic = result.diagnosticId ? ` Код диагностики: ${result.diagnosticId}.` : ''
-      setMessage(`${result.message || 'Не удалось выполнить вход.'}${diagnostic}`)
+  const complete = (result: { success: boolean; message?: string; diagnosticId?: string; reason?: string }) => {
+    if (result.success) {
+      router.refresh()
+      return
     }
+
+    const diagnostic = result.diagnosticId ? ` Код диагностики: ${result.diagnosticId}.` : ''
+    const reason = result.reason ? ` (${result.reason})` : ''
+    console.debug('MAX login failed', { message: result.message, reason, diagnosticId: result.diagnosticId })
+    setMessage(`${result.message || 'Не удалось выполнить вход.'}${reason}${diagnostic}`)
   }
 
   const requestMaxContact = async () => {

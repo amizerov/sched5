@@ -6,7 +6,7 @@ import { findStudentByPhone } from '@/lib/max/student-auth'
 import { clearMaxStudentSession, setMaxStudentSession } from '@/lib/max/student-session'
 import { inspectMaxContact, inspectMaxInitData, type MaxContactPayload } from '@/lib/max/auth-core'
 
-export type MaxStudentLoginResult = { success: boolean; message?: string; diagnosticId?: string }
+export type MaxStudentLoginResult = { success: boolean; message?: string; diagnosticId?: string; reason?: string }
 
 type MaxClientContext = {
   platform?: string
@@ -26,8 +26,8 @@ function logMaxAuth(
   console[level]('[max-auth]', { event, ...details })
 }
 
-function failed(message: string, diagnosticId: string): MaxStudentLoginResult {
-  return { success: false, message, diagnosticId }
+function failed(message: string, diagnosticId: string, reason?: string): MaxStudentLoginResult {
+  return { success: false, message, diagnosticId, reason }
 }
 
 async function finishLogin(phone: string, diagnosticId: string, source: 'max' | 'development'): Promise<MaxStudentLoginResult> {
@@ -97,7 +97,7 @@ export async function loginMaxStudentContact(input: {
       reason: launch.reason,
       durationMs: Date.now() - startedAt
     })
-    return failed('Не удалось подтвердить запуск приложения в MAX.', diagnosticId)
+    return failed('Не удалось подтвердить запуск приложения в MAX.', diagnosticId, launch.reason)
   }
 
   const verifiedContact = inspectMaxContact(contact, launch.userId, botToken)
@@ -108,7 +108,7 @@ export async function loginMaxStudentContact(input: {
       reason: verifiedContact.reason,
       durationMs: Date.now() - startedAt
     })
-    return failed('MAX не подтвердил переданный номер телефона.', diagnosticId)
+    return failed('MAX не подтвердил переданный номер телефона.', diagnosticId, verifiedContact.reason)
   }
 
   logMaxAuth('info', 'max_identity_verified', {
