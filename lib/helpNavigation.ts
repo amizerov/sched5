@@ -38,7 +38,8 @@ export const HELP_NAVIGATION: HelpNavigationGroup[] = [
       { id: 'groups', title: 'Составы слушателей', navTitle: 'Составы слушателей', file: 'user-guide/groups.md', href: '/help/user-guide/groups', apiSlug: 'groups' },
       { id: 'audience-editor', title: 'Редактор состава слушателей', navTitle: 'Редактор состава', file: 'user-guide/audience-editor.md', href: '/help/user-guide/audience-editor', apiSlug: 'audience-editor' },
       { id: 'teacher-picker', title: 'Как подбираются преподаватели', navTitle: 'Подбор преподавателей', file: 'user-guide/teacher-picker.md', href: '/help/user-guide/teacher-picker', apiSlug: 'teacher-picker' },
-      { id: 'audfond', title: 'Аудитории здания', navTitle: 'Аудиторный фонд', file: 'user-guide/audfond.md', href: '/help/user-guide/audfond', apiSlug: 'audfond' }
+      { id: 'audfond', title: 'Аудитории здания', navTitle: 'Аудиторный фонд', file: 'user-guide/audfond.md', href: '/help/user-guide/audfond', apiSlug: 'audfond' },
+      { id: 'max-student', title: 'Расписание студента в MAX', navTitle: 'Расписание в MAX', file: 'user-guide/max-student.md', href: '/help/user-guide/max-student' }
     ]
   },
   {

@@ -53,6 +53,7 @@
 | [`user-guide/audience-editor.md`](user-guide/audience-editor.md) | Создание и изменение состава |
 | [`user-guide/teacher-picker.md`](user-guide/teacher-picker.md) | Подбор преподавателей |
 | [`user-guide/audfond.md`](user-guide/audfond.md) | Аудиторный фонд |
+| [`user-guide/max-student.md`](user-guide/max-student.md) | Вход и расписание студента в MAX |
 
 ## Архитектура
 

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { createHmac } from 'node:crypto'
 import test from 'node:test'
 import { getMaxBridge } from './max/bridge'
-import { verifyMaxContact, verifyMaxInitData } from './max/auth-core'
+import { inspectMaxContact, inspectMaxInitData, verifyMaxContact, verifyMaxInitData } from './max/auth-core'
 import { buildMaxStudentSchedule, getWeekDates, shiftIsoDate } from './max/date'
 
 test('MAX bridge adapter is safe without window during SSR', () => {
@@ -38,6 +38,14 @@ test('MAX launch and contact signatures are checked before phone login', () => {
   const initData = `auth_date=${authDate}&user=${encodeURIComponent(user)}&hash=${launchHash}`
   assert.deepEqual(verifyMaxInitData(initData, botToken, 1770000100), { userId: 42 })
   assert.equal(verifyMaxInitData(`${initData}x`, botToken, 1770000100), null)
+  assert.deepEqual(inspectMaxInitData('', botToken, 1770000100), {
+    success: false,
+    reason: 'empty_init_data'
+  })
+  assert.deepEqual(inspectMaxInitData(`${initData}x`, botToken, 1770000100), {
+    success: false,
+    reason: 'hash_mismatch'
+  })
 
   const phone = '79991234567'
   const contactHash = createHmac('sha256', botToken)
@@ -45,6 +53,10 @@ test('MAX launch and contact signatures are checked before phone login', () => {
     .digest('hex')
   assert.equal(verifyMaxContact({ phone: `+${phone}`, authDate, hash: contactHash }, 42, botToken, 1770000100), phone)
   assert.equal(verifyMaxContact({ phone: `+${phone}`, authDate, hash: contactHash }, 43, botToken, 1770000100), null)
+  assert.deepEqual(inspectMaxContact({ phone: `+${phone}`, authDate, hash: contactHash }, 43, botToken, 1770000100), {
+    success: false,
+    reason: 'hash_mismatch'
+  })
 })
 
 test('MAX student query uses factual schedules and server-side audience membership', () => {
@@ -63,8 +75,9 @@ test('MAX student query uses factual schedules and server-side audience membersh
   assert.match(loader, /studentId: number/)
   assert.match(phoneQuery, /dbo\.Person_Adress/i)
   assert.match(phoneQuery, /msu_sched\.dbo\.AudienceMember/i)
-  assert.match(actions, /verifyMaxInitData/)
-  assert.match(actions, /verifyMaxContact/)
+  assert.match(actions, /inspectMaxInitData/)
+  assert.match(actions, /inspectMaxContact/)
+  assert.match(actions, /diagnosticId/)
   assert.match(actions, /NODE_ENV === 'production'/)
   assert.doesNotMatch(page, /params\.student|student_id|studentId.*params/i)
 })

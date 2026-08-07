@@ -13,9 +13,12 @@ export default function StudentLoginClient({ development }: { development: boole
   const [pending, setPending] = useState(false)
   const [message, setMessage] = useState('')
 
-  const complete = (result: { success: boolean; message?: string }) => {
+  const complete = (result: { success: boolean; message?: string; diagnosticId?: string }) => {
     if (result.success) router.refresh()
-    else setMessage(result.message || 'Не удалось выполнить вход.')
+    else {
+      const diagnostic = result.diagnosticId ? ` Код диагностики: ${result.diagnosticId}.` : ''
+      setMessage(`${result.message || 'Не удалось выполнить вход.'}${diagnostic}`)
+    }
   }
 
   const requestMaxContact = async () => {
@@ -24,7 +27,11 @@ export default function StudentLoginClient({ development }: { development: boole
     setMessage('')
     try {
       const contact = await bridge.requestContact()
-      complete(await loginMaxStudentContact({ initData: bridge.getInitData(), contact }))
+      complete(await loginMaxStudentContact({
+        initData: bridge.getInitData(),
+        contact,
+        client: { platform: bridge.platform, version: bridge.version }
+      }))
     } catch {
       setMessage('Номер не был передан. Разрешите доступ к контакту и попробуйте снова.')
     } finally {
