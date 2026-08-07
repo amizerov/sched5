@@ -51,11 +51,21 @@ function parseUniqueParams(value: string): Map<string, string> | null {
   return result
 }
 
-function recentTimestamp(value: string, nowSeconds: number): boolean {
+function unixTimestamp(value: string): number | null {
   let timestamp = Number(value)
-  if (!Number.isFinite(timestamp)) return false
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return null
   if (timestamp > 1_000_000_000_000) timestamp /= 1000
-  return timestamp <= nowSeconds + 300 && timestamp >= nowSeconds - 3600
+  return timestamp
+}
+
+function validLaunchTimestamp(value: string, nowSeconds: number): boolean {
+  const timestamp = unixTimestamp(value)
+  return timestamp !== null && timestamp <= nowSeconds + 300
+}
+
+function recentContactTimestamp(value: string, nowSeconds: number): boolean {
+  const timestamp = unixTimestamp(value)
+  return timestamp !== null && timestamp <= nowSeconds + 300 && timestamp >= nowSeconds - 3600
 }
 
 export function normalizeRussianPhone(value: string): string | null {
@@ -81,7 +91,7 @@ export function inspectMaxInitData(
   const rawUser = params?.get('user')
   if (!originalHash) return { success: false, reason: 'missing_hash' }
   if (!authDate) return { success: false, reason: 'missing_auth_date' }
-  if (!recentTimestamp(authDate, nowSeconds)) return { success: false, reason: 'auth_date_out_of_range' }
+  if (!validLaunchTimestamp(authDate, nowSeconds)) return { success: false, reason: 'auth_date_out_of_range' }
   if (!rawUser) return { success: false, reason: 'missing_user' }
 
   params.delete('hash')
@@ -124,7 +134,7 @@ export function inspectMaxContact(
 ): MaxContactVerification {
   const phone = normalizeRussianPhone(contact.phone)
   if (!phone) return { success: false, reason: 'invalid_phone' }
-  if (!recentTimestamp(contact.authDate, nowSeconds)) {
+  if (!recentContactTimestamp(contact.authDate, nowSeconds)) {
     return { success: false, reason: 'auth_date_out_of_range' }
   }
   const checkString = `authDate=${contact.authDate}\nphone=${phone}\nuserId=${userId}`

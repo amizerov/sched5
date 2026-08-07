@@ -59,6 +59,18 @@ test('MAX launch and contact signatures are checked before phone login', () => {
   })
 })
 
+test('MAX launch accepts valid signed initData older than one hour', () => {
+  const botToken = 'test-bot-token'
+  const authDate = '1770000000'
+  const user = JSON.stringify({ id: 42, first_name: 'Иван' })
+  const launchParams = `auth_date=${authDate}\nuser=${user}`
+  const secret = createHmac('sha256', 'WebAppData').update(botToken).digest()
+  const launchHash = createHmac('sha256', secret).update(launchParams).digest('hex')
+  const initData = `auth_date=${authDate}&user=${encodeURIComponent(user)}&hash=${launchHash}`
+
+  assert.deepEqual(verifyMaxInitData(initData, botToken, 1770007200), { userId: 42 })
+})
+
 test('MAX student query uses factual schedules and server-side audience membership', () => {
   const query = readFileSync('sql/fetch_max_student_schedule.sql', 'utf8')
   const page = readFileSync('app/max/stud/page.tsx', 'utf8')
