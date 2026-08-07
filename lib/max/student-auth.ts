@@ -19,7 +19,7 @@ async function getQuery(): Promise<string> {
 }
 
 export type StudentPhoneResolution =
-  | { status: 'found'; studentId: number; displayName: string; normalizedPhone: string }
+  | { status: 'found'; studentId: number; personId: number; displayName: string; normalizedPhone: string }
   | { status: 'invalid' | 'not-found' | 'ambiguous' }
 
 export async function findStudentByPhone(phoneValue: string): Promise<StudentPhoneResolution> {
@@ -28,17 +28,22 @@ export async function findStudentByPhone(phoneValue: string): Promise<StudentPho
 
   const pool = await getDbPool()
   const result = await pool.request()
-    .input('phone_tail', sql.NVarChar(10), normalizedPhone.slice(-10))
-    .query<{ student_id: number; display_name: string | null }>(await getQuery())
+    .input('normalized_phone', sql.NVarChar(11), normalizedPhone)
+    .query<{ student_id: number; person_id: number; display_name: string | null }>(await getQuery())
 
-  const students = new Map<number, string>()
+  const students = new Map<number, { personId: number; displayName: string }>()
   for (const row of result.recordset ?? []) {
     const studentId = Number(row.student_id)
+    const personId = Number(row.person_id)
     if (!Number.isSafeInteger(studentId) || studentId <= 0) continue
-    students.set(studentId, String(row.display_name || 'Студент').trim())
+    if (!Number.isSafeInteger(personId) || personId <= 0) continue
+    students.set(studentId, {
+      personId,
+      displayName: String(row.display_name || 'Студент').trim()
+    })
   }
   if (!students.size) return { status: 'not-found' }
   if (students.size !== 1) return { status: 'ambiguous' }
-  const [studentId, displayName] = students.entries().next().value as [number, string]
-  return { status: 'found', studentId, displayName, normalizedPhone }
+  const [studentId, student] = students.entries().next().value as [number, { personId: number; displayName: string }]
+  return { status: 'found', studentId, personId: student.personId, displayName: student.displayName, normalizedPhone }
 }

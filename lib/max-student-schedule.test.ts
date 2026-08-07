@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { createHmac } from 'node:crypto'
 import test from 'node:test'
 import { getMaxBridge } from './max/bridge'
-import { inspectMaxContact, inspectMaxInitData, verifyMaxContact, verifyMaxInitData } from './max/auth-core'
+import { inspectMaxContact, inspectMaxInitData, normalizeRussianPhone, verifyMaxContact, verifyMaxInitData } from './max/auth-core'
 import { buildMaxStudentSchedule, getWeekDates, shiftIsoDate } from './max/date'
 
 test('MAX bridge adapter is safe without window during SSR', () => {
@@ -71,12 +71,20 @@ test('MAX launch accepts valid signed initData older than one hour', () => {
   assert.deepEqual(verifyMaxInitData(initData, botToken, 1770007200), { userId: 42 })
 })
 
+test('MAX phone normalization compares complete Russian numbers', () => {
+  assert.equal(normalizeRussianPhone('+7 925 344-02-22'), '79253440222')
+  assert.equal(normalizeRussianPhone('8 (925) 344-02-22'), '79253440222')
+  assert.equal(normalizeRussianPhone('79253440222'), '79253440222')
+})
+
 test('MAX student query uses factual schedules and server-side audience membership', () => {
   const query = readFileSync('sql/fetch_max_student_schedule.sql', 'utf8')
   const page = readFileSync('app/max/stud/page.tsx', 'utf8')
   const loader = readFileSync('lib/max/student-schedule.ts', 'utf8')
   const phoneQuery = readFileSync('sql/find_max_student_by_phone.sql', 'utf8')
   const actions = readFileSync('app/max/stud/actions.ts', 'utf8')
+  const session = readFileSync('lib/max/student-session.ts', 'utf8')
+  const scheduleClient = readFileSync('app/max/stud/StudentScheduleClient.tsx', 'utf8')
 
   assert.match(query, /dbo\.Schedule AS schedule/i)
   assert.match(query, /dbo\.x_Schedule_Audience/i)
@@ -86,10 +94,27 @@ test('MAX student query uses factual schedules and server-side audience membersh
   assert.match(query, /ISNULL\(schedule\.is_cancelled, 0\) = 0/i)
   assert.match(loader, /studentId: number/)
   assert.match(phoneQuery, /dbo\.Person_Adress/i)
-  assert.match(phoneQuery, /msu_sched\.dbo\.AudienceMember/i)
+  assert.match(phoneQuery, /dbo\.Person AS person/i)
+  assert.match(phoneQuery, /dbo\.Entrant AS entrant/i)
+  assert.match(phoneQuery, /dbo\.Status AS status/i)
+  assert.match(phoneQuery, /@normalized_phone/i)
+  assert.match(phoneQuery, /FK_Status_Type IN \(1, 2, 3, 4, 5, 9\)/i)
+  assert.doesNotMatch(phoneQuery, /AudienceMember/i)
+  assert.doesNotMatch(phoneQuery, /RIGHT\s*\(|\bLIKE\b/i)
   assert.match(actions, /inspectMaxInitData/)
   assert.match(actions, /inspectMaxContact/)
   assert.match(actions, /diagnosticId/)
+  assert.match(actions, /status === 'ambiguous'/)
   assert.match(actions, /NODE_ENV === 'production'/)
+  assert.match(session, /studentId: number/)
+  assert.match(session, /personId: number/)
+  assert.match(session, /sameSite: isProduction \? 'none' : 'lax'/)
+  assert.match(session, /secure: isProduction/)
+  assert.match(session, /path: '\/max'/)
+  assert.match(session, /session_cookie_set/)
+  assert.match(session, /session_cookie_present/)
+  assert.match(session, /getMaxStudentSession/)
+  assert.doesNotMatch(session, /console\.(?:info|warn|error)\([^\n]*token/)
+  assert.match(scheduleClient, /Для вас пока нет занятий в опубликованном расписании/)
   assert.doesNotMatch(page, /params\.student|student_id|studentId.*params/i)
 })

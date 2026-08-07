@@ -39,10 +39,14 @@ async function finishLogin(phone: string, diagnosticId: string, source: 'max' | 
       status: student.status
     })
     if (student.status === 'invalid') return failed('Введите корректный российский номер телефона.', diagnosticId)
-    if (student.status === 'not-found') return failed('Студент с таким номером не найден в составах расписания.', diagnosticId)
+    if (student.status === 'not-found') return failed('Студент с таким номером не найден в базе университета.', diagnosticId)
     if (student.status === 'ambiguous') return failed('Номер связан с несколькими студентами. Обратитесь в учебную часть.', diagnosticId)
     if (student.status !== 'found') return failed('Не удалось определить студента.', diagnosticId)
-    await setMaxStudentSession({ studentId: student.studentId, displayName: student.displayName })
+    await setMaxStudentSession({
+      studentId: student.studentId,
+      personId: student.personId,
+      displayName: student.displayName
+    }, { diagnosticId, source })
     revalidatePath('/max/stud')
     logMaxAuth('info', 'login_succeeded', { diagnosticId, source })
     return { success: true }

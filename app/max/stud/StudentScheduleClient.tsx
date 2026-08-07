@@ -68,6 +68,10 @@ export default function StudentScheduleClient({
     () => schedule.days.find((day) => day.isSelected) ?? schedule.days[0],
     [schedule.days]
   )
+  const hasLessons = useMemo(
+    () => schedule.days.some((day) => day.lessons.length > 0),
+    [schedule.days]
+  )
 
   const selectMode = (nextMode: ViewMode) => {
     if (nextMode === mode) return
@@ -136,7 +140,17 @@ export default function StudentScheduleClient({
       </header>
 
       <div className="max-schedule-content">
-        {mode === 'day' ? <DaySection day={selectedDay} /> : schedule.days.map((day) => <DaySection key={day.date} day={day} compactEmpty />)}
+        {!hasLessons ? (
+          <div className="max-empty-state">
+            <div className="max-empty-icon"><BookOpen aria-hidden="true" size={28} /></div>
+            <strong>Для вас пока нет занятий в опубликованном расписании</strong>
+            <span>Когда занятия появятся в ваших составах, они будут показаны здесь.</span>
+          </div>
+        ) : mode === 'day' ? (
+          <DaySection day={selectedDay} />
+        ) : (
+          schedule.days.map((day) => <DaySection key={day.date} day={day} compactEmpty />)
+        )}
       </div>
 
       <footer className="max-student-footer"><Clock3 aria-hidden="true" size={15} /><span>Показаны фактические занятия рабочего расписания</span></footer>

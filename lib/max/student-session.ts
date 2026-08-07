@@ -8,7 +8,21 @@ const SESSION_SECONDS = 60 * 60 * 24 * 30
 
 export type MaxStudentSession = {
   studentId: number
+  personId: number
   displayName: string
+}
+
+type MaxSessionLogContext = {
+  diagnosticId?: string
+  source?: 'max' | 'development'
+}
+
+function logMaxSession(
+  level: 'info' | 'warn',
+  event: string,
+  details: Record<string, unknown>
+): void {
+  console[level]('[max-auth]', { event, ...details })
 }
 
 function secret(): Uint8Array {
@@ -17,38 +31,68 @@ function secret(): Uint8Array {
   return new TextEncoder().encode(value)
 }
 
-export async function setMaxStudentSession(session: MaxStudentSession): Promise<void> {
-  const token = await new SignJWT({ studentId: session.studentId, displayName: session.displayName })
+export async function setMaxStudentSession(
+  session: MaxStudentSession,
+  context: MaxSessionLogContext = {}
+): Promise<void> {
+  const token = await new SignJWT({
+    studentId: session.studentId,
+    personId: session.personId,
+    displayName: session.displayName
+  })
     .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
     .setSubject('max-student')
     .setIssuedAt()
     .setExpirationTime(`${SESSION_SECONDS}s`)
     .sign(secret())
   const store = await cookies()
+  const isProduction = process.env.NODE_ENV === 'production'
   store.set(COOKIE_NAME, token, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
+    secure: isProduction,
+    sameSite: isProduction ? 'none' : 'lax',
     path: '/max',
     maxAge: SESSION_SECONDS
+  })
+  logMaxSession('info', 'session_cookie_set', {
+    ...context,
+    secure: isProduction,
+    sameSite: isProduction ? 'none' : 'lax',
+    path: '/max'
   })
 }
 
 export async function getMaxStudentSession(): Promise<MaxStudentSession | null> {
   const store = await cookies()
   const token = store.get(COOKIE_NAME)?.value
-  if (!token) return null
+  logMaxSession('info', 'session_cookie_present', { present: Boolean(token) })
+  if (!token) {
+    logMaxSession('info', 'getMaxStudentSession', { status: 'failure', reason: 'cookie_missing' })
+    return null
+  }
   try {
     const { payload } = await jwtVerify(token, secret(), {
       algorithms: ['HS256'],
       subject: 'max-student'
     })
     const studentId = Number(payload.studentId)
+    const personId = Number(payload.personId)
     const displayName = String(payload.displayName ?? '').trim()
-    return Number.isSafeInteger(studentId) && studentId > 0 && displayName
-      ? { studentId, displayName }
-      : null
-  } catch {
+    const isValid = Number.isSafeInteger(studentId) && studentId > 0
+      && Number.isSafeInteger(personId) && personId > 0
+      && displayName
+    if (!isValid) {
+      logMaxSession('warn', 'getMaxStudentSession', { status: 'failure', reason: 'invalid_payload' })
+      return null
+    }
+    logMaxSession('info', 'getMaxStudentSession', { status: 'success' })
+    return { studentId, personId, displayName }
+  } catch (error) {
+    logMaxSession('warn', 'getMaxStudentSession', {
+      status: 'failure',
+      reason: 'verification_failed',
+      errorName: error instanceof Error ? error.name : 'UnknownError'
+    })
     return null
   }
 }
