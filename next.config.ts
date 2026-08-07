@@ -44,6 +44,19 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
+        source: '/',
+        headers: [
+          {
+            key: 'X-Content-Type-Options',
+            value: 'nosniff',
+          },
+          {
+            key: 'Referrer-Policy',
+            value: 'origin-when-cross-origin',
+          },
+        ],
+      },
+      {
         source: '/max/:path*',
         headers: [
           {
@@ -57,7 +70,7 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        source: '/(?!max)(.*)',
+        source: '/:path*',
         headers: [
           {
             key: 'X-Frame-Options',
