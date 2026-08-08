@@ -3,8 +3,39 @@ import { readFileSync } from 'node:fs'
 import { createHmac } from 'node:crypto'
 import test from 'node:test'
 import { getMaxBridge } from './max/bridge'
-import { inspectMaxContact, inspectMaxInitData, normalizeRussianPhone, verifyMaxContact, verifyMaxInitData } from './max/auth-core'
+import {
+  inspectMaxContact,
+  inspectMaxInitData,
+  inspectMaxLoginContact,
+  normalizeRussianPhone,
+  verifyMaxContact,
+  verifyMaxInitData
+} from './max/auth-core'
 import { buildMaxStudentSchedule, getWeekDates, shiftIsoDate } from './max/date'
+
+function signedMaxInitData(botToken: string, platform?: string): string {
+  const params = new Map<string, string>([
+    ['auth_date', '1770000000'],
+    ['user', JSON.stringify({ id: 42, first_name: 'Иван' })]
+  ])
+  if (platform) params.set('platform', platform)
+  const checkString = Array.from(params.entries())
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([key, value]) => `${key}=${value}`)
+    .join('\n')
+  const secret = createHmac('sha256', 'WebAppData').update(botToken).digest()
+  const hash = createHmac('sha256', secret).update(checkString).digest('hex')
+  return `${Array.from(params.entries()).map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&')}&hash=${hash}`
+}
+
+function signedMaxContact(botToken: string) {
+  const phone = '79991234567'
+  const authDate = '1770000000'
+  const hash = createHmac('sha256', botToken)
+    .update(`authDate=${authDate}\nphone=${phone}\nuserId=42`)
+    .digest('hex')
+  return { phone: `+${phone}`, authDate, hash }
+}
 
 test('MAX bridge adapter is safe without window during SSR', () => {
   assert.equal(getMaxBridge(), null)
@@ -92,6 +123,117 @@ test('MAX contact HMAC is valid regardless of authDate age and binds every signe
   })
 })
 
+test('MAX web accepts a fully signed contact', () => {
+  const botToken = 'test-bot-token'
+  assert.deepEqual(inspectMaxLoginContact({
+    initData: signedMaxInitData(botToken),
+    contact: signedMaxContact(botToken),
+    botToken,
+    clientPlatform: 'web',
+    nowSeconds: 1770000100
+  }), {
+    success: true,
+    userId: 42,
+    phone: '79991234567',
+    mode: 'contact_verified_hmac'
+  })
+})
+
+test('MAX web rejects a phone without a contact signature', () => {
+  const botToken = 'test-bot-token'
+  assert.deepEqual(inspectMaxLoginContact({
+    initData: signedMaxInitData(botToken),
+    contact: { phone: '+7 999 123-45-67' },
+    botToken,
+    clientPlatform: 'web',
+    nowSeconds: 1770000100
+  }), {
+    success: false,
+    stage: 'contact',
+    reason: 'contact_web_signature_required'
+  })
+})
+
+for (const platform of ['android', 'ios', 'desktop'] as const) {
+  test(`MAX ${platform} accepts phone-only fallback after valid initData`, () => {
+    const botToken = 'test-bot-token'
+    assert.deepEqual(inspectMaxLoginContact({
+      initData: signedMaxInitData(botToken),
+      contact: { phone: '+7 999 123-45-67' },
+      botToken,
+      clientPlatform: platform,
+      nowSeconds: 1770000100
+    }), {
+      success: true,
+      userId: 42,
+      phone: '79991234567',
+      mode: 'contact_native_phone_fallback',
+      platform,
+      platformSource: 'client_compatibility'
+    })
+  })
+}
+
+test('MAX native phone fallback rejects invalid initData', () => {
+  const botToken = 'test-bot-token'
+  assert.deepEqual(inspectMaxLoginContact({
+    initData: `${signedMaxInitData(botToken)}x`,
+    contact: { phone: '+7 999 123-45-67' },
+    botToken,
+    clientPlatform: 'android',
+    nowSeconds: 1770000100
+  }), {
+    success: false,
+    stage: 'launch',
+    reason: 'hash_mismatch'
+  })
+})
+
+test('MAX native rejects authDate without hash as a partial signature', () => {
+  const botToken = 'test-bot-token'
+  assert.deepEqual(inspectMaxLoginContact({
+    initData: signedMaxInitData(botToken),
+    contact: { phone: '+7 999 123-45-67', authDate: '1770000000' },
+    botToken,
+    clientPlatform: 'android',
+    nowSeconds: 1770000100
+  }), {
+    success: false,
+    stage: 'contact',
+    reason: 'contact_partial_signature'
+  })
+})
+
+test('MAX native rejects hash without authDate as a partial signature', () => {
+  const botToken = 'test-bot-token'
+  assert.deepEqual(inspectMaxLoginContact({
+    initData: signedMaxInitData(botToken),
+    contact: { phone: '+7 999 123-45-67', hash: 'a'.repeat(64) },
+    botToken,
+    clientPlatform: 'desktop',
+    nowSeconds: 1770000100
+  }), {
+    success: false,
+    stage: 'contact',
+    reason: 'contact_partial_signature'
+  })
+})
+
+test('signed web platform cannot be overridden by native client compatibility signal', () => {
+  const botToken = 'test-bot-token'
+  assert.deepEqual(inspectMaxLoginContact({
+    initData: signedMaxInitData(botToken, 'web'),
+    contact: { phone: '+7 999 123-45-67' },
+    botToken,
+    clientPlatform: 'desktop',
+    nowSeconds: 1770000100
+  }), {
+    success: false,
+    stage: 'contact',
+    reason: 'contact_web_signature_required'
+  })
+})
+
 test('MAX launch accepts valid signed initData older than one hour', () => {
   const botToken = 'test-bot-token'
   const authDate = '1770000000'
@@ -134,8 +276,7 @@ test('MAX student query uses factual schedules and server-side audience membersh
   assert.match(phoneQuery, /FK_Status_Type IN \(1, 2, 3, 4, 5, 9\)/i)
   assert.doesNotMatch(phoneQuery, /AudienceMember/i)
   assert.doesNotMatch(phoneQuery, /RIGHT\s*\(|\bLIKE\b/i)
-  assert.match(actions, /inspectMaxInitData/)
-  assert.match(actions, /inspectMaxContact/)
+  assert.match(actions, /inspectMaxLoginContact/)
   assert.match(actions, /diagnosticId/)
   assert.match(actions, /status === 'ambiguous'/)
   assert.match(actions, /NODE_ENV === 'production'/)

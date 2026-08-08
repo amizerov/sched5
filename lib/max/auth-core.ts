@@ -2,9 +2,12 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 
 export type MaxContactPayload = {
   phone: string
-  authDate: string
-  hash: string
+  authDate?: string
+  hash?: string
 }
+
+export type MaxKnownPlatform = 'android' | 'ios' | 'desktop' | 'web'
+type MaxNativePlatform = Exclude<MaxKnownPlatform, 'web'>
 
 export type MaxInitDataFailureReason =
   | 'empty_init_data'
@@ -23,8 +26,29 @@ export type MaxContactFailureReason =
   | 'invalid_auth_date'
   | 'hash_mismatch'
 
+export type MaxContactMode =
+  | 'contact_verified_hmac'
+  | 'contact_native_phone_fallback'
+
+export type MaxLoginContactVerification =
+  | { success: true; userId: number; phone: string; mode: 'contact_verified_hmac' }
+  | {
+      success: true
+      userId: number
+      phone: string
+      mode: 'contact_native_phone_fallback'
+      platform: MaxNativePlatform
+      platformSource: 'signed_init_data' | 'client_compatibility'
+    }
+  | { success: false; stage: 'launch'; reason: MaxInitDataFailureReason }
+  | {
+      success: false
+      stage: 'contact'
+      reason: MaxContactFailureReason | 'contact_web_signature_required' | 'contact_partial_signature'
+    }
+
 export type MaxInitDataVerification =
-  | { success: true; userId: number }
+  | { success: true; userId: number; signedPlatform: MaxKnownPlatform | null }
   | { success: false; reason: MaxInitDataFailureReason }
 
 export type MaxContactVerification =
@@ -62,6 +86,17 @@ function unixTimestamp(value: string): number | null {
 function validLaunchTimestamp(value: string, nowSeconds: number): boolean {
   const timestamp = unixTimestamp(value)
   return timestamp !== null && timestamp <= nowSeconds + 300
+}
+
+function normalizeMaxPlatform(value: unknown): MaxKnownPlatform | null {
+  const platform = String(value ?? '').trim().toLowerCase()
+  return platform === 'android' || platform === 'ios' || platform === 'desktop' || platform === 'web'
+    ? platform
+    : null
+}
+
+function isNativePlatform(platform: MaxKnownPlatform | null): platform is MaxNativePlatform {
+  return platform === 'android' || platform === 'ios' || platform === 'desktop'
 }
 
 export function normalizeRussianPhone(value: string): string | null {
@@ -106,7 +141,13 @@ export function inspectMaxInitData(
     }
     const userId = Number((user as { id: unknown }).id)
     return Number.isSafeInteger(userId) && userId > 0
-      ? { success: true, userId }
+      ? {
+          success: true,
+          userId,
+          // MAX currently documents window.WebApp.platform outside WebAppData.
+          // A platform key found here is trustworthy only because it participated in the initData HMAC.
+          signedPlatform: normalizeMaxPlatform(params.get('platform'))
+        }
       : { success: false, reason: 'invalid_user_id' }
   } catch {
     return { success: false, reason: 'invalid_user_json' }
@@ -136,7 +177,7 @@ export function inspectMaxContact(
   }
   const checkString = `authDate=${contact.authDate}\nphone=${phone}\nuserId=${userId}`
   const expectedHash = createHmac('sha256', botToken).update(checkString).digest('hex')
-  return equalHex(expectedHash, contact.hash)
+  return equalHex(expectedHash, contact.hash ?? '')
     ? { success: true, phone }
     : { success: false, reason: 'hash_mismatch' }
 }
@@ -148,4 +189,63 @@ export function verifyMaxContact(
 ): string | null {
   const result = inspectMaxContact(contact, userId, botToken)
   return result.success ? result.phone : null
+}
+
+export function inspectMaxLoginContact(input: {
+  initData: string
+  contact: MaxContactPayload
+  botToken: string
+  clientPlatform?: string
+  nowSeconds?: number
+}): MaxLoginContactVerification {
+  const launch = inspectMaxInitData(input.initData, input.botToken, input.nowSeconds)
+  if (!launch.success) return { success: false, stage: 'launch', reason: launch.reason }
+
+  const hasAuthDate = Boolean(input.contact.authDate)
+  const hasHash = Boolean(input.contact.hash)
+  if (hasAuthDate !== hasHash) {
+    return { success: false, stage: 'contact', reason: 'contact_partial_signature' }
+  }
+
+  if (hasAuthDate && hasHash) {
+    const contact = inspectMaxContact(input.contact, launch.userId, input.botToken)
+    return contact.success
+      ? {
+          success: true,
+          userId: launch.userId,
+          phone: contact.phone,
+          mode: 'contact_verified_hmac'
+        }
+      : { success: false, stage: 'contact', reason: contact.reason }
+  }
+
+  const phone = normalizeRussianPhone(input.contact.phone)
+  if (!phone) return { success: false, stage: 'contact', reason: 'invalid_phone' }
+
+  if (launch.signedPlatform) {
+    return isNativePlatform(launch.signedPlatform)
+      ? {
+          success: true,
+          userId: launch.userId,
+          phone,
+          mode: 'contact_native_phone_fallback',
+          platform: launch.signedPlatform,
+          platformSource: 'signed_init_data'
+        }
+      : { success: false, stage: 'contact', reason: 'contact_web_signature_required' }
+  }
+
+  // The documented MAX platform value is outside signed WebAppData. It is only a
+  // compatibility signal here; the proof of launch and user identity is the initData HMAC above.
+  const clientPlatform = normalizeMaxPlatform(input.clientPlatform)
+  return isNativePlatform(clientPlatform)
+    ? {
+        success: true,
+        userId: launch.userId,
+        phone,
+        mode: 'contact_native_phone_fallback',
+        platform: clientPlatform,
+        platformSource: 'client_compatibility'
+      }
+    : { success: false, stage: 'contact', reason: 'contact_web_signature_required' }
 }

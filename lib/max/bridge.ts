@@ -20,7 +20,7 @@ export type MaxWebApp = {
   BackButton?: MaxBackButton
   HapticFeedback?: MaxHapticFeedback
   getViewportSize?(): Promise<{ height: string; width: string }>
-  requestContact?(): Promise<{ phone: string; authDate: string; hash: string }>
+  requestContact?(): Promise<{ phone: string; authDate?: string; hash?: string }>
 }
 
 export type MaxBridgeAdapter = {
@@ -28,7 +28,7 @@ export type MaxBridgeAdapter = {
   readonly platform: MaxPlatform
   readonly version: string
   getInitData(): string
-  requestContact(): Promise<{ phone: string; authDate: string; hash: string }>
+  requestContact(): Promise<{ phone: string; authDate?: string; hash?: string }>
   notifySelectionChanged(): void
 }
 

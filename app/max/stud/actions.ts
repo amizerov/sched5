@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { revalidatePath } from 'next/cache'
 import { findStudentByPhone } from '@/lib/max/student-auth'
 import { clearMaxStudentSession, setMaxStudentSession } from '@/lib/max/student-session'
-import { inspectMaxContact, inspectMaxInitData, type MaxContactPayload } from '@/lib/max/auth-core'
+import { inspectMaxLoginContact, type MaxContactPayload } from '@/lib/max/auth-core'
 
 export type MaxStudentLoginResult = { success: boolean; message?: string; diagnosticId?: string; reason?: string }
 
@@ -93,35 +93,39 @@ export async function loginMaxStudentContact(input: {
     return failed('Вход через MAX ещё не настроен на сервере.', diagnosticId)
   }
 
-  const launch = inspectMaxInitData(initData, botToken)
-  if (!launch.success) {
+  const identity = inspectMaxLoginContact({
+    initData,
+    contact,
+    botToken,
+    clientPlatform: input.client?.platform
+  })
+  if (!identity.success) {
     logMaxAuth('warn', 'login_failed', {
       ...context,
-      stage: 'launch',
-      reason: launch.reason,
+      stage: identity.stage,
+      reason: identity.reason,
       durationMs: Date.now() - startedAt
     })
-    return failed('Не удалось подтвердить запуск приложения в MAX.', diagnosticId, launch.reason)
+    return identity.stage === 'launch'
+      ? failed('Не удалось подтвердить запуск приложения в MAX.', diagnosticId, identity.reason)
+      : failed('MAX не подтвердил переданный номер телефона.', diagnosticId, identity.reason)
   }
 
-  const verifiedContact = inspectMaxContact(contact, launch.userId, botToken)
-  if (!verifiedContact.success) {
-    logMaxAuth('warn', 'login_failed', {
-      ...context,
-      stage: 'contact',
-      reason: verifiedContact.reason,
-      durationMs: Date.now() - startedAt
-    })
-    return failed('MAX не подтвердил переданный номер телефона.', diagnosticId, verifiedContact.reason)
-  }
-
-  logMaxAuth('info', 'max_identity_verified', {
+  logMaxAuth('info', identity.mode, {
     diagnosticId,
     platform: context.platform,
+    platformSource: identity.mode === 'contact_native_phone_fallback' ? identity.platformSource : 'contact_hmac',
     version: context.version,
     durationMs: Date.now() - startedAt
   })
-  return await finishLogin(verifiedContact.phone, diagnosticId, 'max')
+  logMaxAuth('info', 'max_identity_verified', {
+    diagnosticId,
+    platform: context.platform,
+    contactMode: identity.mode,
+    version: context.version,
+    durationMs: Date.now() - startedAt
+  })
+  return await finishLogin(identity.phone, diagnosticId, 'max')
 }
 
 export async function logoutMaxStudent(): Promise<void> {
