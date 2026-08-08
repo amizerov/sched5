@@ -116,5 +116,6 @@ test('MAX student query uses factual schedules and server-side audience membersh
   assert.match(session, /getMaxStudentSession/)
   assert.doesNotMatch(session, /console\.(?:info|warn|error)\([^\n]*token/)
   assert.match(scheduleClient, /Для вас пока нет занятий в опубликованном расписании/)
+  assert.match(page, /DEFAULT_MAX_SCHEDULE_DATE = '2025-09-01'/)
   assert.doesNotMatch(page, /params\.student|student_id|studentId.*params/i)
 })
