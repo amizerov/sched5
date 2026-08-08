@@ -12,13 +12,14 @@ type ViewMode = 'day' | 'week'
 
 function TeacherAvatar() {
   return (
-    <svg className="max-teacher-avatar" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <circle className="max-teacher-avatar-bg" cx="12" cy="12" r="10.25" />
-      <path className="max-teacher-avatar-cap" d="M4.75 8.15 12 4.7l7.25 3.45L12 11.6 4.75 8.15Z" />
-      <path className="max-teacher-avatar-cap" d="M7.4 10.35v2.65c0 1.45 2.05 2.55 4.6 2.55s4.6-1.1 4.6-2.55v-2.65" />
-      <path className="max-teacher-avatar-face" d="M9.35 17.8c.68-.95 1.57-1.42 2.65-1.42s1.97.47 2.65 1.42" />
-      <path className="max-teacher-avatar-face" d="M9.9 12.45a2.1 2.1 0 0 0 4.2 0" />
-      <path className="max-teacher-avatar-tassel" d="M18.25 8.65v3.85l1.05 1.15" />
+    <svg className="max-teacher-avatar" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+      <circle className="max-teacher-avatar-bg" cx="16" cy="16" r="14.2" />
+      <path className="max-teacher-avatar-board" d="M18.3 9.1h7.2v8.2h-7.2z" />
+      <path className="max-teacher-avatar-board" d="M19.9 14.4l1.5-1.6 1.25 1.05 1.55-2.15" />
+      <path className="max-teacher-avatar-cap" d="M8.55 10.25 12.45 8.4l3.9 1.85-3.9 1.82-3.9-1.82Z" />
+      <circle className="max-teacher-avatar-person" cx="12.45" cy="13.35" r="2.3" />
+      <path className="max-teacher-avatar-person" d="M7.95 23.7v-4.25c0-1.82 1.42-3.25 3.25-3.25h2.5c1.82 0 3.25 1.43 3.25 3.25v4.25" />
+      <path className="max-teacher-avatar-person" d="M10.3 20.1v3.6m4.3-3.6v3.6m2-5.05 2.2-2.25" />
     </svg>
   )
 }
@@ -34,7 +35,7 @@ function LessonCard({ lesson }: { lesson: MaxScheduleLesson }) {
         <div className="max-lesson-kind">{lesson.classType}</div>
         <h3>{lesson.subject}</h3>
         <div className="max-lesson-details">
-          <p><TeacherAvatar /><span>{lesson.teachers.length ? lesson.teachers.join(', ') : 'Преподаватель не назначен'}</span></p>
+          <p className="max-teacher-row"><TeacherAvatar /><span>{lesson.teachers.length ? lesson.teachers.join(', ') : 'Преподаватель не назначен'}</span></p>
           <p><MapPin aria-hidden="true" size={17} /><span>{lesson.room ?? 'Аудитория не назначена'}</span></p>
         </div>
       </div>

@@ -367,16 +367,29 @@
   color: #8290a4;
 }
 
+.max-lesson-details .max-teacher-row {
+  align-items: center;
+  gap: 9px;
+}
+
 .max-lesson-details .max-teacher-avatar {
-  width: 21px;
-  height: 21px;
-  margin-top: -1px;
+  width: 28px;
+  height: 28px;
+  margin-top: 0;
 }
 
 .max-teacher-avatar-bg {
-  fill: #eaf1ff;
-  stroke: #c8d9ff;
-  stroke-width: 1;
+  fill: #eff5ff;
+  stroke: #bfd5ff;
+  stroke-width: 1.4;
+}
+
+.max-teacher-avatar-board {
+  fill: none;
+  stroke: #2458b8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.55;
 }
 
 .max-teacher-avatar-cap {
@@ -384,23 +397,15 @@
   stroke: #2458b8;
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-width: 1.45;
+  stroke-width: 1.5;
 }
 
-.max-teacher-avatar-face {
+.max-teacher-avatar-person {
   fill: none;
-  stroke: #66758a;
+  stroke: #2458b8;
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-width: 1.35;
-}
-
-.max-teacher-avatar-tassel {
-  fill: none;
-  stroke: #d28a1f;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.35;
+  stroke-width: 1.65;
 }
 
 .max-empty-state {
