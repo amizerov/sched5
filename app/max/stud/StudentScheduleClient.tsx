@@ -4,34 +4,12 @@ import { useMemo, useState, useTransition } from 'react'
 import { BookOpen, CalendarDays, ChevronLeft, ChevronRight, Clock3, LogOut, MapPin } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { useMaxBridge } from '@/components/max/MaxBridgeProvider'
+import { TeacherAvatar } from '@/components/max/TeacherAvatar'
 import { shiftIsoDate } from '@/lib/max/date'
 import type { MaxScheduleDay, MaxScheduleLesson, MaxStudentSchedule } from '@/lib/max/types'
 import { logoutMaxStudent } from './actions'
 
 type ViewMode = 'day' | 'week'
-
-function TeacherIcon({ size = 18 }: { size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <circle cx="8" cy="6" r="3" fill="currentColor" />
-      <path d="M3.5 18.5V15.5C3.5 12.7 5.4 11 8 11C10.4 11 12.1 12.4 12.5 14.6V18.5H3.5Z" fill="currentColor" />
-      <path d="M11 13.5L15.5 10" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-      <path d="M15.5 10L21 5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-    </svg>
-  )
-}
-
-function TeacherAvatar() {
-  return <span className="max-teacher-avatar"><TeacherIcon size={15} /></span>
-}
 
 function LessonCard({ lesson }: { lesson: MaxScheduleLesson }) {
   return (
