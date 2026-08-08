@@ -19,7 +19,8 @@ export type MaxInitDataFailureReason =
 
 export type MaxContactFailureReason =
   | 'invalid_phone'
-  | 'auth_date_out_of_range'
+  | 'missing_auth_date'
+  | 'invalid_auth_date'
   | 'hash_mismatch'
 
 export type MaxInitDataVerification =
@@ -61,11 +62,6 @@ function unixTimestamp(value: string): number | null {
 function validLaunchTimestamp(value: string, nowSeconds: number): boolean {
   const timestamp = unixTimestamp(value)
   return timestamp !== null && timestamp <= nowSeconds + 300
-}
-
-function recentContactTimestamp(value: string, nowSeconds: number): boolean {
-  const timestamp = unixTimestamp(value)
-  return timestamp !== null && timestamp <= nowSeconds + 300 && timestamp >= nowSeconds - 3600
 }
 
 export function normalizeRussianPhone(value: string): string | null {
@@ -129,13 +125,14 @@ export function verifyMaxInitData(
 export function inspectMaxContact(
   contact: MaxContactPayload,
   userId: number,
-  botToken: string,
-  nowSeconds = Math.floor(Date.now() / 1000)
+  botToken: string
 ): MaxContactVerification {
   const phone = normalizeRussianPhone(contact.phone)
   if (!phone) return { success: false, reason: 'invalid_phone' }
-  if (!recentContactTimestamp(contact.authDate, nowSeconds)) {
-    return { success: false, reason: 'auth_date_out_of_range' }
+  if (!contact.authDate) return { success: false, reason: 'missing_auth_date' }
+  const authDate = Number(contact.authDate)
+  if (!/^\d+$/.test(contact.authDate) || !Number.isSafeInteger(authDate) || authDate <= 0) {
+    return { success: false, reason: 'invalid_auth_date' }
   }
   const checkString = `authDate=${contact.authDate}\nphone=${phone}\nuserId=${userId}`
   const expectedHash = createHmac('sha256', botToken).update(checkString).digest('hex')
@@ -147,9 +144,8 @@ export function inspectMaxContact(
 export function verifyMaxContact(
   contact: MaxContactPayload,
   userId: number,
-  botToken: string,
-  nowSeconds = Math.floor(Date.now() / 1000)
+  botToken: string
 ): string | null {
-  const result = inspectMaxContact(contact, userId, botToken, nowSeconds)
+  const result = inspectMaxContact(contact, userId, botToken)
   return result.success ? result.phone : null
 }

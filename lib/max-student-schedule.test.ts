@@ -51,11 +51,44 @@ test('MAX launch and contact signatures are checked before phone login', () => {
   const contactHash = createHmac('sha256', botToken)
     .update(`authDate=${authDate}\nphone=${phone}\nuserId=42`)
     .digest('hex')
-  assert.equal(verifyMaxContact({ phone: `+${phone}`, authDate, hash: contactHash }, 42, botToken, 1770000100), phone)
-  assert.equal(verifyMaxContact({ phone: `+${phone}`, authDate, hash: contactHash }, 43, botToken, 1770000100), null)
-  assert.deepEqual(inspectMaxContact({ phone: `+${phone}`, authDate, hash: contactHash }, 43, botToken, 1770000100), {
+  assert.equal(verifyMaxContact({ phone: `+${phone}`, authDate, hash: contactHash }, 42, botToken), phone)
+  assert.equal(verifyMaxContact({ phone: `+${phone}`, authDate, hash: contactHash }, 43, botToken), null)
+  assert.deepEqual(inspectMaxContact({ phone: `+${phone}`, authDate, hash: contactHash }, 43, botToken), {
     success: false,
     reason: 'hash_mismatch'
+  })
+})
+
+test('MAX contact HMAC is valid regardless of authDate age and binds every signed field', () => {
+  const botToken = 'test-bot-token'
+  const phone = '79991234567'
+  const authDate = '1'
+  const userId = 42
+  const hash = createHmac('sha256', botToken)
+    .update(`authDate=${authDate}\nphone=${phone}\nuserId=${userId}`)
+    .digest('hex')
+  const contact = { phone: `+${phone}`, authDate, hash }
+
+  assert.deepEqual(inspectMaxContact(contact, userId, botToken), { success: true, phone })
+  assert.deepEqual(inspectMaxContact({ ...contact, phone: '+7 999 123-45-68' }, userId, botToken), {
+    success: false,
+    reason: 'hash_mismatch'
+  })
+  assert.deepEqual(inspectMaxContact(contact, userId + 1, botToken), {
+    success: false,
+    reason: 'hash_mismatch'
+  })
+  assert.deepEqual(inspectMaxContact({ ...contact, authDate: '2' }, userId, botToken), {
+    success: false,
+    reason: 'hash_mismatch'
+  })
+  assert.deepEqual(inspectMaxContact({ ...contact, authDate: '' }, userId, botToken), {
+    success: false,
+    reason: 'missing_auth_date'
+  })
+  assert.deepEqual(inspectMaxContact({ ...contact, authDate: 'not-a-timestamp' }, userId, botToken), {
+    success: false,
+    reason: 'invalid_auth_date'
   })
 })
 
