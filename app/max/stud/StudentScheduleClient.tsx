@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo, useState, useTransition } from 'react'
-import { BookOpen, CalendarDays, ChevronLeft, ChevronRight, Clock3, LogOut, MapPin, UserRound } from 'lucide-react'
+import { BookOpen, CalendarDays, ChevronLeft, ChevronRight, Clock3, LogOut, MapPin } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { useMaxBridge } from '@/components/max/MaxBridgeProvider'
 import { shiftIsoDate } from '@/lib/max/date'
@@ -9,6 +9,19 @@ import type { MaxScheduleDay, MaxScheduleLesson, MaxStudentSchedule } from '@/li
 import { logoutMaxStudent } from './actions'
 
 type ViewMode = 'day' | 'week'
+
+function TeacherAvatar() {
+  return (
+    <svg className="max-teacher-avatar" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <circle className="max-teacher-avatar-bg" cx="12" cy="12" r="10.25" />
+      <path className="max-teacher-avatar-cap" d="M4.75 8.15 12 4.7l7.25 3.45L12 11.6 4.75 8.15Z" />
+      <path className="max-teacher-avatar-cap" d="M7.4 10.35v2.65c0 1.45 2.05 2.55 4.6 2.55s4.6-1.1 4.6-2.55v-2.65" />
+      <path className="max-teacher-avatar-face" d="M9.35 17.8c.68-.95 1.57-1.42 2.65-1.42s1.97.47 2.65 1.42" />
+      <path className="max-teacher-avatar-face" d="M9.9 12.45a2.1 2.1 0 0 0 4.2 0" />
+      <path className="max-teacher-avatar-tassel" d="M18.25 8.65v3.85l1.05 1.15" />
+    </svg>
+  )
+}
 
 function LessonCard({ lesson }: { lesson: MaxScheduleLesson }) {
   return (
@@ -21,7 +34,7 @@ function LessonCard({ lesson }: { lesson: MaxScheduleLesson }) {
         <div className="max-lesson-kind">{lesson.classType}</div>
         <h3>{lesson.subject}</h3>
         <div className="max-lesson-details">
-          <p><UserRound aria-hidden="true" size={17} /><span>{lesson.teachers.length ? lesson.teachers.join(', ') : 'Преподаватель не назначен'}</span></p>
+          <p><TeacherAvatar /><span>{lesson.teachers.length ? lesson.teachers.join(', ') : 'Преподаватель не назначен'}</span></p>
           <p><MapPin aria-hidden="true" size={17} /><span>{lesson.room ?? 'Аудитория не назначена'}</span></p>
         </div>
       </div>

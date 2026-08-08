@@ -367,6 +367,42 @@
   color: #8290a4;
 }
 
+.max-lesson-details .max-teacher-avatar {
+  width: 21px;
+  height: 21px;
+  margin-top: -1px;
+}
+
+.max-teacher-avatar-bg {
+  fill: #eaf1ff;
+  stroke: #c8d9ff;
+  stroke-width: 1;
+}
+
+.max-teacher-avatar-cap {
+  fill: none;
+  stroke: #2458b8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.45;
+}
+
+.max-teacher-avatar-face {
+  fill: none;
+  stroke: #66758a;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.35;
+}
+
+.max-teacher-avatar-tassel {
+  fill: none;
+  stroke: #d28a1f;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.35;
+}
+
 .max-empty-state {
   display: flex;
   align-items: center;
