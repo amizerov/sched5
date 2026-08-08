@@ -10,18 +10,27 @@ import { logoutMaxStudent } from './actions'
 
 type ViewMode = 'day' | 'week'
 
-function TeacherAvatar() {
+function TeacherIcon({ size = 18 }: { size?: number }) {
   return (
-    <svg className="max-teacher-avatar" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
-      <circle className="max-teacher-avatar-bg" cx="16" cy="16" r="14.2" />
-      <path className="max-teacher-avatar-board" d="M18.3 9.1h7.2v8.2h-7.2z" />
-      <path className="max-teacher-avatar-board" d="M19.9 14.4l1.5-1.6 1.25 1.05 1.55-2.15" />
-      <path className="max-teacher-avatar-cap" d="M8.55 10.25 12.45 8.4l3.9 1.85-3.9 1.82-3.9-1.82Z" />
-      <circle className="max-teacher-avatar-person" cx="12.45" cy="13.35" r="2.3" />
-      <path className="max-teacher-avatar-person" d="M7.95 23.7v-4.25c0-1.82 1.42-3.25 3.25-3.25h2.5c1.82 0 3.25 1.43 3.25 3.25v4.25" />
-      <path className="max-teacher-avatar-person" d="M10.3 20.1v3.6m4.3-3.6v3.6m2-5.05 2.2-2.25" />
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <circle cx="8" cy="6" r="3" fill="currentColor" />
+      <path d="M3.5 18.5V15.5C3.5 12.7 5.4 11 8 11C10.4 11 12.1 12.4 12.5 14.6V18.5H3.5Z" fill="currentColor" />
+      <path d="M11 13.5L15.5 10" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+      <path d="M15.5 10L21 5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
     </svg>
   )
+}
+
+function TeacherAvatar() {
+  return <span className="max-teacher-avatar"><TeacherIcon size={15} /></span>
 }
 
 function LessonCard({ lesson }: { lesson: MaxScheduleLesson }) {

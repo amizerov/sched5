@@ -373,39 +373,15 @@
 }
 
 .max-lesson-details .max-teacher-avatar {
-  width: 28px;
-  height: 28px;
-  margin-top: 0;
-}
-
-.max-teacher-avatar-bg {
-  fill: #eff5ff;
-  stroke: #bfd5ff;
-  stroke-width: 1.4;
-}
-
-.max-teacher-avatar-board {
-  fill: none;
-  stroke: #2458b8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.55;
-}
-
-.max-teacher-avatar-cap {
-  fill: none;
-  stroke: #2458b8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.5;
-}
-
-.max-teacher-avatar-person {
-  fill: none;
-  stroke: #2458b8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.65;
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: #eff5ff;
+  color: #2458b8;
 }
 
 .max-empty-state {
