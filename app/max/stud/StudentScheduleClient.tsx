@@ -12,6 +12,8 @@ import { logoutMaxStudent } from './actions'
 type ViewMode = 'day' | 'week'
 
 function LessonCard({ lesson }: { lesson: MaxScheduleLesson }) {
+  const mainTeacher = lesson.teachers[0]
+
   return (
     <article className="max-lesson-card">
       <div className="max-lesson-time" aria-label={`Время ${lesson.startTime}–${lesson.endTime}`}>
@@ -22,7 +24,14 @@ function LessonCard({ lesson }: { lesson: MaxScheduleLesson }) {
         <div className="max-lesson-kind">{lesson.classType}</div>
         <h3>{lesson.subject}</h3>
         <div className="max-lesson-details">
-          <p className="max-teacher-row"><TeacherAvatar /><span>{lesson.teachers.length ? lesson.teachers.join(', ') : 'Преподаватель не назначен'}</span></p>
+          <p className="max-teacher-row">
+            <TeacherAvatar
+              sexId={mainTeacher?.sexId}
+              sexName={mainTeacher?.sexName}
+              sexShort={mainTeacher?.sexShort}
+            />
+            <span>{lesson.teachers.length ? lesson.teachers.map((teacher) => teacher.name).join(', ') : 'Преподаватель не назначен'}</span>
+          </p>
           <p><MapPin aria-hidden="true" size={17} /><span>{lesson.room ?? 'Аудитория не назначена'}</span></p>
         </div>
       </div>

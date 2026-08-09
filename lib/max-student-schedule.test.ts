@@ -12,6 +12,7 @@ import {
   verifyMaxInitData
 } from './max/auth-core'
 import { buildMaxStudentSchedule, getWeekDates, shiftIsoDate } from './max/date'
+import { resolveTeacherAvatarSource } from '../components/max/TeacherAvatar'
 
 function signedMaxInitData(botToken: string, platform?: string): string {
   const params = new Map<string, string>([
@@ -49,7 +50,16 @@ test('student schedule builds a Monday-to-Sunday week and sorts lessons', () => 
 
   const schedule = buildMaxStudentSchedule('2026-08-05', [
     { id: 2, date: '2026-08-05', startTime: '12:00', endTime: '13:30', subject: 'Б', classType: 'Семинар', teachers: [], room: null },
-    { id: 1, date: '2026-08-05', startTime: '10:15', endTime: '11:45', subject: 'А', classType: 'Лекция', teachers: ['Иванов И.И.'], room: '101' }
+    {
+      id: 1,
+      date: '2026-08-05',
+      startTime: '10:15',
+      endTime: '11:45',
+      subject: 'А',
+      classType: 'Лекция',
+      teachers: [{ id: 10, name: 'Иванов И.И.', sexId: 1, sexName: 'Мужской', sexShort: 'М' }],
+      room: '101'
+    }
   ])
 
   assert.equal(schedule.days.length, 7)
@@ -57,6 +67,13 @@ test('student schedule builds a Monday-to-Sunday week and sorts lessons', () => 
   assert.equal(schedule.days[2].isSelected, true)
   assert.deepEqual(schedule.days[2].lessons.map((lesson) => lesson.id), [1, 2])
   assert.equal(shiftIsoDate('2026-08-05', 7), '2026-08-12')
+})
+
+test('teacher avatar uses lookup sex and falls back to neutral', () => {
+  assert.equal(resolveTeacherAvatarSource({ sexId: 1, sexName: 'Мужской', sexShort: 'М' }), '/max/teacher-male.svg')
+  assert.equal(resolveTeacherAvatarSource({ sexId: 2, sexName: 'Женский', sexShort: 'Ж' }), '/max/teacher-female.svg')
+  assert.equal(resolveTeacherAvatarSource({ sexId: null, sexName: null, sexShort: null }), '/max/teacher-neutral.svg')
+  assert.equal(resolveTeacherAvatarSource({ sexId: 99, sexName: 'Неизвестно', sexShort: '?' }), '/max/teacher-neutral.svg')
 })
 
 test('MAX launch and contact signatures are checked before phone login', () => {
@@ -267,6 +284,10 @@ test('MAX student query uses factual schedules and server-side audience membersh
   assert.match(query, /dbo\.AudiencePart/i)
   assert.match(query, /timetable\.is_working = 1/i)
   assert.match(query, /ISNULL\(schedule\.is_cancelled, 0\) = 0/i)
+  assert.match(query, /nagruzka\.dbo\.Teacher AS loadTeacher/i)
+  assert.match(query, /nagruzka\.dbo\.Sex AS sex/i)
+  assert.match(query, /loadTeacher\.Sex_Id AS sex_id/i)
+  assert.match(query, /RTRIM\(sex\.Sex_Name\) AS sex_name/i)
   assert.match(loader, /studentId: number/)
   assert.match(phoneQuery, /dbo\.Person_Adress/i)
   assert.match(phoneQuery, /dbo\.Person AS person/i)

@@ -1,3 +1,11 @@
+export type MaxScheduleTeacher = {
+  id: number
+  name: string
+  sexId: number | null
+  sexName: string | null
+  sexShort: string | null
+}
+
 export type MaxScheduleLesson = {
   id: number
   date: string
@@ -5,7 +13,7 @@ export type MaxScheduleLesson = {
   endTime: string
   subject: string
   classType: string
-  teachers: string[]
+  teachers: MaxScheduleTeacher[]
   room: string | null
 }
 

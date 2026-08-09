@@ -46,21 +46,41 @@ StudentSchedules AS
 ),
 ScheduleTeachers AS
 (
-    SELECT link.schedule_id, teacher.id AS teacher_id, teacher.[Name] AS teacher_name
+    SELECT
+        link.schedule_id,
+        teacher.id AS teacher_id,
+        teacher.[Name] AS teacher_name,
+        loadTeacher.Sex_Id AS sex_id,
+        RTRIM(sex.Sex_Name) AS sex_name,
+        RTRIM(sex.Short_Name) AS sex_short
     FROM dbo.x_Schedule_Prepod AS link
     INNER JOIN dbo.Prepod AS teacher
         ON teacher.id = link.prepod_id
     INNER JOIN StudentSchedules AS selected
         ON selected.id = link.schedule_id
+    LEFT JOIN nagruzka.dbo.Teacher AS loadTeacher
+        ON loadTeacher.Prk_Teacher = teacher.id
+    LEFT JOIN nagruzka.dbo.Sex AS sex
+        ON sex.Sex_Id = loadTeacher.Sex_Id
 
     UNION
 
-    SELECT schedule.id, teacher.id, teacher.[Name]
+    SELECT
+        schedule.id,
+        teacher.id,
+        teacher.[Name],
+        loadTeacher.Sex_Id,
+        RTRIM(sex.Sex_Name),
+        RTRIM(sex.Short_Name)
     FROM dbo.Schedule AS schedule
     INNER JOIN dbo.Prepod AS teacher
         ON teacher.id = schedule.prepod_id
     INNER JOIN StudentSchedules AS selected
         ON selected.id = schedule.id
+    LEFT JOIN nagruzka.dbo.Teacher AS loadTeacher
+        ON loadTeacher.Prk_Teacher = teacher.id
+    LEFT JOIN nagruzka.dbo.Sex AS sex
+        ON sex.Sex_Id = loadTeacher.Sex_Id
     WHERE NOT EXISTS
     (
         SELECT 1
@@ -76,7 +96,11 @@ SELECT
     subject.[Name] AS subject_name,
     series.[Name] AS series_name,
     classType.[Name] AS class_type_name,
+    teacher.teacher_id,
     NULLIF(LTRIM(RTRIM(teacher.teacher_name)), N'') AS teacher_name,
+    teacher.sex_id,
+    NULLIF(LTRIM(RTRIM(teacher.sex_name)), N'') AS sex_name,
+    NULLIF(LTRIM(RTRIM(teacher.sex_short)), N'') AS sex_short,
     COALESCE
     (
         NULLIF(LTRIM(RTRIM(schedule.room_name)), N''),
@@ -96,4 +120,8 @@ LEFT JOIN dbo.Room AS room
     ON room.id = schedule.room_id
 LEFT JOIN ScheduleTeachers AS teacher
     ON teacher.schedule_id = schedule.id
-ORDER BY schedule.startDt, schedule.id, teacher.teacher_name;
+ORDER BY
+    schedule.startDt,
+    schedule.id,
+    CASE WHEN teacher.teacher_id = schedule.prepod_id THEN 0 ELSE 1 END,
+    teacher.teacher_name;

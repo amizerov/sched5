@@ -27,12 +27,16 @@ type ScheduleRow = {
   subject_name: string | null
   series_name: string | null
   class_type_name: string | null
+  teacher_id: number | null
   teacher_name: string | null
+  sex_id: number | null
+  sex_name: string | null
+  sex_short: string | null
   room_name: string | null
 }
 
 function rowsToLessons(rows: ScheduleRow[]): MaxScheduleLesson[] {
-  const lessons = new Map<number, MaxScheduleLesson & { teacherSet: Set<string> }>()
+  const lessons = new Map<number, MaxScheduleLesson & { teacherMap: Map<number, MaxScheduleLesson['teachers'][number]> }>()
 
   for (const row of rows) {
     const id = Number(row.schedule_id)
@@ -45,17 +49,27 @@ function rowsToLessons(rows: ScheduleRow[]): MaxScheduleLesson[] {
       subject: String(row.subject_name || row.series_name || 'Занятие').trim(),
       classType: String(row.class_type_name || 'Вид занятия не указан').trim(),
       teachers: [],
-      teacherSet: new Set<string>(),
+      teacherMap: new Map(),
       room: row.room_name == null ? null : String(row.room_name).trim() || null
     }
     const teacher = row.teacher_name == null ? '' : String(row.teacher_name).trim()
-    if (teacher) existing.teacherSet.add(teacher)
+    const teacherId = Number(row.teacher_id)
+    if (teacher && Number.isSafeInteger(teacherId) && teacherId > 0 && !existing.teacherMap.has(teacherId)) {
+      const sexId = row.sex_id == null ? null : Number(row.sex_id)
+      existing.teacherMap.set(teacherId, {
+        id: teacherId,
+        name: teacher,
+        sexId: sexId != null && Number.isSafeInteger(sexId) ? sexId : null,
+        sexName: row.sex_name == null ? null : String(row.sex_name).trim() || null,
+        sexShort: row.sex_short == null ? null : String(row.sex_short).trim() || null
+      })
+    }
     lessons.set(id, existing)
   }
 
-  return Array.from(lessons.values(), ({ teacherSet, ...lesson }) => ({
+  return Array.from(lessons.values(), ({ teacherMap, ...lesson }) => ({
     ...lesson,
-    teachers: Array.from(teacherSet).sort((left, right) => left.localeCompare(right, 'ru'))
+    teachers: Array.from(teacherMap.values())
   }))
 }
 

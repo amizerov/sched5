@@ -11,7 +11,7 @@ export default function MaxDevPreviewPage() {
           <p className="max-icon-preview-kicker">Локальное превью</p>
           <h1>Иконка преподавателя</h1>
           <p className="max-icon-preview-description">
-            Мужская и женская причёски в рабочем размере и в увеличенном виде.
+            Мужская, женская и нейтральная версии в рабочем размере и в увеличенном виде.
           </p>
         </div>
 
@@ -20,12 +20,12 @@ export default function MaxDevPreviewPage() {
             <h2>Мужская</h2>
             <div className="max-icon-preview-sample max-lesson-details">
               <p className="max-teacher-row">
-                <TeacherAvatar hairstyle="male" />
+                <TeacherAvatar sexId={1} sexName="Мужской" sexShort="М" />
                 <span>Иванов И. И.</span>
               </p>
             </div>
             <div className="max-icon-preview-stage" aria-label="Увеличенная мужская версия иконки преподавателя">
-              <TeacherAvatar avatarSize={96} iconSize={72} hairstyle="male" />
+              <TeacherAvatar size={96} sexId={1} sexName="Мужской" sexShort="М" />
             </div>
           </article>
 
@@ -33,12 +33,25 @@ export default function MaxDevPreviewPage() {
             <h2>Женская</h2>
             <div className="max-icon-preview-sample max-lesson-details">
               <p className="max-teacher-row">
-                <TeacherAvatar hairstyle="female" />
+                <TeacherAvatar sexId={2} sexName="Женский" sexShort="Ж" />
                 <span>Петрова А. В.</span>
               </p>
             </div>
             <div className="max-icon-preview-stage" aria-label="Увеличенная женская версия иконки преподавателя">
-              <TeacherAvatar avatarSize={96} iconSize={72} hairstyle="female" />
+              <TeacherAvatar size={96} sexId={2} sexName="Женский" sexShort="Ж" />
+            </div>
+          </article>
+
+          <article className="max-icon-preview-variant">
+            <h2>Нейтральная</h2>
+            <div className="max-icon-preview-sample max-lesson-details">
+              <p className="max-teacher-row">
+                <TeacherAvatar />
+                <span>Преподаватель</span>
+              </p>
+            </div>
+            <div className="max-icon-preview-stage" aria-label="Увеличенная нейтральная версия иконки преподавателя">
+              <TeacherAvatar size={96} />
             </div>
           </article>
         </div>
