@@ -1,22 +1,16 @@
 'use client'
 
-import { FormEvent, useMemo, useState, useTransition } from 'react'
+import { FormEvent, useState, useTransition } from 'react'
 import {
-  Activity,
   AlertCircle,
   BadgeCheck,
-  Binary,
-  CheckCircle2,
-  Clock3,
   Database,
   FlaskConical,
-  Gauge,
   Loader2,
   RefreshCw,
   Search,
   Server,
-  Sparkles,
-  XCircle
+  Sparkles
 } from 'lucide-react'
 
 import {
@@ -139,13 +133,6 @@ export default function SearchClient({ initialHealth }: { initialHealth: Semanti
   const [isUnmatchedDialogOpen, setIsUnmatchedDialogOpen] = useState(false)
   const [isSearching, startSearch] = useTransition()
   const [isRefreshing, startRefresh] = useTransition()
-
-  const summary = useMemo(() => {
-    if (!result?.ok) return null
-    const same = result.data.results.filter((item) => item.part_relation === 'same').length
-    const conflicts = result.data.results.filter((item) => item.part_relation === 'conflict').length
-    return { same, conflicts }
-  }, [result])
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -312,51 +299,6 @@ export default function SearchClient({ initialHealth }: { initialHealth: Semanti
 
       {result?.ok ? (
         <>
-          <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
-                <Clock3 size={14} /> Время запроса
-              </div>
-              <div className="mt-2 text-xl font-semibold tabular-nums text-slate-900">{result.elapsedMs.toFixed(0)} мс</div>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
-                <Gauge size={14} /> Результатов
-              </div>
-              <div className="mt-2 text-xl font-semibold tabular-nums text-slate-900">{result.data.result_count}</div>
-            </div>
-            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4 shadow-sm">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-emerald-600">
-                <CheckCircle2 size={14} /> Часть совпадает
-              </div>
-              <div className="mt-2 text-xl font-semibold tabular-nums text-emerald-900">{summary?.same ?? 0}</div>
-            </div>
-            <div className="rounded-2xl border border-rose-200 bg-rose-50/60 p-4 shadow-sm">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-rose-600">
-                <XCircle size={14} /> Конфликт части
-              </div>
-              <div className="mt-2 text-xl font-semibold tabular-nums text-rose-900">{summary?.conflicts ?? 0}</div>
-            </div>
-          </section>
-
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                  <Binary size={17} className="text-sky-700" />
-                  Результаты semantic search
-                </div>
-                <p className="mt-1 text-xs text-slate-500">
-                  query_part: {result.data.query_part ?? '—'} · exact: {result.data.exact_found ? 'да' : 'нет'} · BGE: {result.data.semantic_searched ? 'запускался' : 'не запускался'}
-                </p>
-              </div>
-              <div className="inline-flex items-center gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-500 ring-1 ring-inset ring-slate-200">
-                <Activity size={14} />
-                score не является вероятностью
-              </div>
-            </div>
-          </section>
-
           <section className="space-y-3">
             {result.data.results.length ? (
               result.data.results.map((item) => <ResultCard key={`${item.rank}-${item.name}`} result={item} />)
