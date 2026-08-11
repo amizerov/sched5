@@ -442,6 +442,8 @@ export default function PrepodPicker({
 
   const [s1, setS1] = useState<SectionState>(EMPTY_OPEN_SECTION)
   const [s2, setS2] = useState<SectionState>(EMPTY_CLOSED_SECTION)
+  const [s3, setS3] = useState<SectionState>(EMPTY_CLOSED_SECTION)
+  const [s4, setS4] = useState<SectionState>(EMPTY_CLOSED_SECTION)
   const historyRequestIdRef = useRef(0)
 
   useEffect(() => {
@@ -476,6 +478,8 @@ export default function PrepodPicker({
     setInfoMessage('')
     setS1({ teachers: [], loading: true, loaded: false, open: true })
     setS2({ ...EMPTY_CLOSED_SECTION })
+    setS3({ ...EMPTY_CLOSED_SECTION })
+    setS4({ ...EMPTY_CLOSED_SECTION })
 
     getTeachers1(facultyId, subjectName, subjectId, classTypeId, academicYearStart)
       .then((data) => {
@@ -490,7 +494,17 @@ export default function PrepodPicker({
           loaded: true,
           open: true,
         })
-        setS2({ ...EMPTY_CLOSED_SECTION })
+        setS2({
+          teachers: data.otherFacultyTeachers,
+          resolution: data.resolution,
+          suggestions: [],
+          error: data.error,
+          loading: false,
+          loaded: true,
+          open: false,
+        })
+        setS3({ ...EMPTY_CLOSED_SECTION })
+        setS4({ ...EMPTY_CLOSED_SECTION })
       })
       .catch((error: unknown) => {
         if (cancelled) return
@@ -506,6 +520,8 @@ export default function PrepodPicker({
           loaded: true,
           open: true,
         })
+        const sectionError = error instanceof Error ? error.message : 'Ошибка загрузки преподавателей'
+        setS2({ teachers: [], suggestions: [], error: sectionError, loading: false, loaded: true, open: false })
       })
 
     return () => {
@@ -533,18 +549,21 @@ export default function PrepodPicker({
     return () => document.removeEventListener('keydown', handleKeyDown)
   }, [helpOpen, isOpen, onClose])
 
-  const handleToggleHistory = () => {
-    if (s2.open) {
-      setS2((current) => ({ ...current, open: false }))
+  const handleToggleHistory = (section: 3 | 4) => {
+    const state = section === 3 ? s3 : s4
+    const setState = section === 3 ? setS3 : setS4
+
+    if (state.open) {
+      setState((current) => ({ ...current, open: false }))
       return
     }
 
-    if (s2.loaded || s2.loading) {
-      setS2((current) => ({ ...current, open: true }))
+    if (state.loaded || state.loading) {
+      setState((current) => ({ ...current, open: true }))
       return
     }
 
-    setS2({ teachers: [], loading: true, loaded: false, open: true })
+    setState({ teachers: [], loading: true, loaded: false, open: true })
     const requestId = ++historyRequestIdRef.current
     const semanticTeacherSubject = s1.resolution?.subjectMatchMethod === 'semantic_bge'
       ? s1.teachers.find((teacher) => teacher.subjectId != null && teacher.subjectOwnerNfirm != null)
@@ -561,7 +580,12 @@ export default function PrepodPicker({
         if (historyRequestIdRef.current !== requestId) return
 
         const yearsByTeacherId = new Map<number, number>()
-        for (const teacher of [...data.teachers, ...data.historicalTeachers]) {
+        for (const teacher of [
+          ...data.teachers,
+          ...data.otherFacultyTeachers,
+          ...data.historicalTeachers,
+          ...data.historicalOtherFacultyTeachers,
+        ]) {
           yearsByTeacherId.set(
             teacher.id,
             Math.max(yearsByTeacherId.get(teacher.id) ?? 0, teacher.years),
@@ -577,7 +601,20 @@ export default function PrepodPicker({
           teachers: current.teachers.map(alignYears),
         }))
         setS2((current) => ({
+          ...current,
+          teachers: current.teachers.map(alignYears),
+        }))
+        setS3((current) => ({
           teachers: data.historicalTeachers.map(alignYears),
+          resolution: data.resolution,
+          suggestions: [],
+          error: data.error,
+          loading: false,
+          loaded: true,
+          open: current.open,
+        }))
+        setS4((current) => ({
+          teachers: data.historicalOtherFacultyTeachers.map(alignYears),
           resolution: data.resolution,
           suggestions: [],
           error: data.error,
@@ -588,10 +625,19 @@ export default function PrepodPicker({
       })
       .catch((error: unknown) => {
         if (historyRequestIdRef.current !== requestId) return
-        setS2((current) => ({
+        const sectionError = error instanceof Error ? error.message : 'Ошибка загрузки истории преподавания'
+        setS3((current) => ({
           teachers: [],
           suggestions: [],
-          error: error instanceof Error ? error.message : 'Ошибка загрузки истории преподавания',
+          error: sectionError,
+          loading: false,
+          loaded: true,
+          open: current.open,
+        }))
+        setS4((current) => ({
+          teachers: [],
+          suggestions: [],
+          error: sectionError,
           loading: false,
           loaded: true,
           open: current.open,
@@ -616,12 +662,6 @@ export default function PrepodPicker({
           : classTypeId === 5
             ? 'зачёты и экзамены'
             : 'вид работы'
-  const sourceYear = s1.resolution?.sourceYear ?? academicYearStart
-  const mainTitle = s1.resolution?.loadSource === 'plan'
-    ? `Назначены в плане на ${sourceYear ?? '—'}/${sourceYear != null ? sourceYear + 1 : '—'}`
-    : s1.resolution?.loadSource === 'fact'
-      ? `Фактическая нагрузка ${sourceYear ?? '—'}/${sourceYear != null ? sourceYear + 1 : '—'}`
-      : 'Актуальные назначения не найдены'
   return (
     <>
       <InfoCloud
@@ -689,7 +729,7 @@ export default function PrepodPicker({
 
           <div className="flex-1 space-y-2 overflow-y-auto px-2 py-2">
             <SectionBlock
-              title={mainTitle}
+              title="Преподаватели по рабочему плану с этого факультета"
               state={s1}
               canToggle={false}
               showFacultyInfo
@@ -702,11 +742,40 @@ export default function PrepodPicker({
             />
 
             <SectionBlock
-              title="Преподавали ранее"
+              title="Преподаватели по рабочему плану другого факультета"
               state={s2}
               canToggle
+              onToggle={() => setS2((current) => ({ ...current, open: !current.open }))}
+              showFacultyInfo
+              selectedValue={selectedValue}
+              onSelect={handleSelect}
+              search={search}
+              sortCol={sortCol}
+              sortDir={sortDir}
+              classTypeLabel={classTypeLabel}
+            />
+
+            <SectionBlock
+              title="Преподавали ранее с этого факультета"
+              state={s3}
+              canToggle
               badge="нажмите для загрузки"
-              onToggle={handleToggleHistory}
+              onToggle={() => handleToggleHistory(3)}
+              showFacultyInfo
+              selectedValue={selectedValue}
+              onSelect={handleSelect}
+              search={search}
+              sortCol={sortCol}
+              sortDir={sortDir}
+              classTypeLabel={classTypeLabel}
+            />
+
+            <SectionBlock
+              title="Преподавали ранее с другого факультета"
+              state={s4}
+              canToggle
+              badge="нажмите для загрузки"
+              onToggle={() => handleToggleHistory(4)}
               showFacultyInfo
               selectedValue={selectedValue}
               onSelect={handleSelect}

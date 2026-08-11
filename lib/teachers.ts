@@ -40,6 +40,7 @@ function getFindSimilarTeacherSubjectsSql(): Promise<string> {
 }
 
 export interface Teacher {
+  Section_Code?: number
   teacher_id?: number
   prepod_id: number
   Last_Name: string
@@ -100,6 +101,8 @@ export interface TeacherSearchResolution {
   activityMatch: TeacherActivityMatch | null
   sourceYear: number | null
   historyActivityMatch: TeacherActivityMatch | null
+  otherFacultyActivityMatch: TeacherActivityMatch | null
+  historyOtherFacultyActivityMatch: TeacherActivityMatch | null
 }
 
 export interface TeacherSubjectSuggestion {
@@ -118,7 +121,9 @@ export interface TeacherSubjectSuggestion {
 
 export interface TeacherSearchResult {
   teachers: TeacherDisplay[]
+  otherFacultyTeachers: TeacherDisplay[]
   historicalTeachers: TeacherDisplay[]
+  historicalOtherFacultyTeachers: TeacherDisplay[]
   resolution: TeacherSearchResolution | null
   suggestions: TeacherSubjectSuggestion[]
   error: string | null
@@ -130,6 +135,8 @@ interface TeacherResolutionRow {
   Activity_Match_Code?: string | null
   Source_Year?: number | null
   History_Activity_Match_Code?: string | null
+  Other_Faculty_Activity_Match_Code?: string | null
+  History_Other_Faculty_Activity_Match_Code?: string | null
 }
 
 interface TeacherSubjectSuggestionRow {
@@ -501,10 +508,13 @@ async function fetchTeachersForDiscipline(
       }
     })
 
-    const teachers = mapTeachers((recordsets[0] ?? []) as Teacher[])
-    const historicalTeachers = mapTeachers((recordsets[1] ?? []) as Teacher[])
+    const teacherRows = (recordsets[0] ?? []) as Teacher[]
+    const teachers = mapTeachers(teacherRows.filter((row) => Number(row.Section_Code) === 1))
+    const otherFacultyTeachers = mapTeachers(teacherRows.filter((row) => Number(row.Section_Code) === 2))
+    const historicalTeachers = mapTeachers(teacherRows.filter((row) => Number(row.Section_Code) === 3))
+    const historicalOtherFacultyTeachers = mapTeachers(teacherRows.filter((row) => Number(row.Section_Code) === 4))
 
-    const resolutionRow = (recordsets[2]?.[0] ?? null) as TeacherResolutionRow | null
+    const resolutionRow = (recordsets[1]?.[0] ?? null) as TeacherResolutionRow | null
     const fallbackResolutionRow = (recordsets[0]?.[0] ?? null) as TeacherResolutionRow | null
     const rawResolution = resolutionRow ?? fallbackResolutionRow
     const resolution: TeacherSearchResolution = {
@@ -516,11 +526,18 @@ async function fetchTeachersForDiscipline(
       activityMatch: asNullableActivityMatch(rawResolution?.Activity_Match_Code),
       sourceYear: Number(rawResolution?.Source_Year) > 0 ? Number(rawResolution?.Source_Year) : null,
       historyActivityMatch: asNullableActivityMatch(rawResolution?.History_Activity_Match_Code),
+      otherFacultyActivityMatch: asNullableActivityMatch(rawResolution?.Other_Faculty_Activity_Match_Code),
+      historyOtherFacultyActivityMatch: asNullableActivityMatch(rawResolution?.History_Other_Faculty_Activity_Match_Code),
     }
 
     return {
       teachers: teachers.sort((a, b) => a.initials.localeCompare(b.initials, 'ru')),
+      otherFacultyTeachers: otherFacultyTeachers.sort((a, b) => a.initials.localeCompare(b.initials, 'ru')),
       historicalTeachers: historicalTeachers.sort((a, b) => {
+        const yearDifference = (b.lastYear ?? 0) - (a.lastYear ?? 0)
+        return yearDifference || a.initials.localeCompare(b.initials, 'ru')
+      }),
+      historicalOtherFacultyTeachers: historicalOtherFacultyTeachers.sort((a, b) => {
         const yearDifference = (b.lastYear ?? 0) - (a.lastYear ?? 0)
         return yearDifference || a.initials.localeCompare(b.initials, 'ru')
       }),
@@ -556,7 +573,9 @@ async function fetchTeachersForDiscipline(
 
     return {
       teachers: [],
+      otherFacultyTeachers: [],
       historicalTeachers: [],
+      historicalOtherFacultyTeachers: [],
       resolution: null,
       suggestions,
       error: getTeacherSearchErrorMessage(errorNumber, error),

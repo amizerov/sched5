@@ -21,34 +21,41 @@ test('нагрузка дисциплины читается из Teacher_Activi
   assert.match(applicationQuery, /CREATE TABLE #Activity/)
 })
 
-test('основной список выбирает один лучший уровень плана, затем факта текущего года', () => {
+test('план рабочего года разделяется на выбранный и другие факультеты', () => {
   assert.match(
     applicationQuery,
-    /WHEN activity\.plan_fact = 1 THEN activity\.activity_match_level\s+ELSE 3 \+ activity\.activity_match_level/,
+    /SELECT @plan_faculty_match_level = MIN\(activity\.activity_match_level\)/,
   )
   assert.match(
     applicationQuery,
-    /activity\.source_year = @academic_year_start\s+AND activity\.target_faculty = @faculty_nfirm/,
+    /activity\.plan_fact = 1\s+AND activity\.source_year = @academic_year_start\s+AND activity\.target_faculty = @faculty_nfirm/,
+  )
+  assert.match(
+    applicationQuery,
+    /SELECT @plan_other_match_level = MIN\(activity\.activity_match_level\)[\s\S]*?activity\.target_faculty <> @faculty_nfirm/,
   )
 })
 
-test('история Философии не может включать другой факультет или текущий год', () => {
-  const historyLevel = applicationQuery.match(
-    /SELECT @history_match_level[\s\S]*?SET @history_match_code/,
-  )?.[0] ?? ''
-  const historyInsert = applicationQuery.match(
-    /INSERT INTO #HistoryActivity[\s\S]*?END;/,
-  )?.[0] ?? ''
-
-  for (const historyBlock of [historyLevel, historyInsert]) {
-    assert.match(historyBlock, /activity\.target_faculty = @faculty_nfirm/)
-    assert.match(historyBlock, /activity\.source_year < @academic_year_start/)
-    assert.doesNotMatch(historyBlock, /OR @main_source_code = 'plan'/)
-  }
+test('история разделяется по факультету и не включает текущий год', () => {
+  assert.match(
+    applicationQuery,
+    /SELECT @history_faculty_match_level[\s\S]*?activity\.target_faculty = @faculty_nfirm[\s\S]*?activity\.source_year < @academic_year_start/,
+  )
+  assert.match(
+    applicationQuery,
+    /SELECT @history_other_match_level[\s\S]*?activity\.target_faculty <> @faculty_nfirm[\s\S]*?activity\.source_year < @academic_year_start/,
+  )
 })
 
 test('история загружается по запросу, а одинаковые ФИО разделяются по teacher_id', () => {
   assert.match(applicationQuery, /IF @include_history = 1/)
-  assert.match(applicationQuery, /PARTITION BY activity\.teacher_id/)
+  assert.match(applicationQuery, /PARTITION BY activity\.section_code, activity\.teacher_id/)
   assert.match(applicationQuery, /teacher\.Prk_Teacher AS teacher_id/)
+})
+
+test('единый результат помечает четыре раздела стабильными кодами', () => {
+  assert.match(applicationQuery, /chosen\.section_code AS Section_Code/)
+  for (const sectionCode of [1, 2, 3, 4]) {
+    assert.match(applicationQuery, new RegExp(`SELECT\\s+${sectionCode},\\s+activity\\.teacher_id`))
+  }
 })

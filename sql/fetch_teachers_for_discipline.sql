@@ -1,12 +1,12 @@
 /*
 Подбор преподавателей для создаваемой серии.
 
-Основной список строится по нагрузке выбранного учебного года и факультета.
-Выбирается ровно один лучший уровень: план exact -> compatible -> other,
-затем (только при отсутствии плана) факт текущего года exact -> compatible -> other.
+План выбранного учебного года и фактическая история прошлых лет делятся
+на четыре раздела: выбранный факультет и другие факультеты для каждого источника.
+В каждом разделе выбирается ровно один лучший уровень exact -> compatible -> other.
 
-Фактическая история возвращается отдельным набором «Преподавали ранее» и
-никогда не влияет на основной список. Subject_New только подтверждает ID;
+Фактическая история загружается только по запросу и никогда не влияет на план.
+Subject_New только подтверждает ID;
 точное совпадение нормализованного названия не отбрасывается из-за отсутствия связи.
 */
 
@@ -24,9 +24,9 @@ DECLARE @include_history bit = 1; -- приложение передаёт 0 д�
 
 /*
 Контроль для «Философии»: задайте @subject_name = N'Философия',
-@newstud_subject_id = NULL и @include_history = 1. В обоих наборах результатов
-Last_Subject_Faculty_Id должен быть равен @faculty_nfirm, а в истории Source_Year
-должен быть строго меньше @academic_year_start.
+@newstud_subject_id = NULL и @include_history = 1. Строки с Section_Code 1 и 3
+должны иметь Last_Subject_Faculty_Id = @faculty_nfirm, строки 2 и 4 — другой
+факультет, а история (3 и 4) — Source_Year строго меньше @academic_year_start.
 */
 
 -- APP_QUERY_BEGIN
@@ -53,11 +53,10 @@ IF (@nagruzka_subject_id IS NULL AND @nagruzka_subject_nfirm IS NOT NULL)
     THROW 50012, N'fetch_teachers_for_discipline: historical Subject_ID и NFirm должны передаваться вместе.', 1;
 
 DECLARE @normalized_subject_name nvarchar(200);
-DECLARE @main_rank int;
-DECLARE @history_match_level tinyint;
-DECLARE @history_match_code varchar(30);
-DECLARE @main_source_code varchar(20);
-DECLARE @main_match_code varchar(30);
+DECLARE @plan_faculty_match_level tinyint;
+DECLARE @plan_other_match_level tinyint;
+DECLARE @history_faculty_match_level tinyint;
+DECLARE @history_other_match_level tinyint;
 
 SET @normalized_subject_name = LOWER(
     REPLACE(
@@ -237,53 +236,40 @@ CREATE NONCLUSTERED INDEX IX_Activity_Target
     ON #Activity(target_faculty, source_year, plan_fact)
     INCLUDE (teacher_id, activity_match_level, rec_number);
 
-/*
-Только нагрузка, адресованная выбранному факультету, может стать актуальной
-рекомендацией. Подразделение преподавателя не ограничивается: внешний
-преподаватель также является корректным плановым назначением.
-*/
-SELECT @main_rank = MIN(
-    CASE
-        WHEN activity.plan_fact = 1 THEN activity.activity_match_level
-        ELSE 3 + activity.activity_match_level
-    END
-)
+/* План рабочего года: выбранный факультет и остальные факультеты. */
+SELECT @plan_faculty_match_level = MIN(activity.activity_match_level)
 FROM #Activity AS activity
-WHERE activity.source_year = @academic_year_start
+WHERE activity.plan_fact = 1
+  AND activity.source_year = @academic_year_start
   AND activity.target_faculty = @faculty_nfirm;
 
-SET @main_source_code = CASE
-    WHEN @main_rank BETWEEN 1 AND 3 THEN 'plan'
-    WHEN @main_rank BETWEEN 4 AND 6 THEN 'fact'
-    ELSE NULL
-END;
+SELECT @plan_other_match_level = MIN(activity.activity_match_level)
+FROM #Activity AS activity
+WHERE activity.plan_fact = 1
+  AND activity.source_year = @academic_year_start
+  AND activity.target_faculty IS NOT NULL
+  AND activity.target_faculty <> @faculty_nfirm;
 
-SET @main_match_code = CASE
-    WHEN @main_rank IN (1, 4) THEN 'exact'
-    WHEN @main_rank IN (2, 5) THEN 'compatible'
-    WHEN @main_rank IN (3, 6) THEN 'subject_any'
-    ELSE NULL
-END;
-
-/* История загружается отдельно и только для факультета и прошлых лет. */
+/* Факт прошлых лет загружается отдельно для тех же двух областей. */
 IF @include_history = 1
 BEGIN
-    SELECT @history_match_level = MIN(activity.activity_match_level)
+    SELECT @history_faculty_match_level = MIN(activity.activity_match_level)
     FROM #Activity AS activity
     WHERE activity.plan_fact = 2
       AND activity.target_faculty = @faculty_nfirm
       AND activity.source_year < @academic_year_start;
+
+    SELECT @history_other_match_level = MIN(activity.activity_match_level)
+    FROM #Activity AS activity
+    WHERE activity.plan_fact = 2
+      AND activity.target_faculty IS NOT NULL
+      AND activity.target_faculty <> @faculty_nfirm
+      AND activity.source_year < @academic_year_start;
 END;
 
-SET @history_match_code = CASE @history_match_level
-    WHEN 1 THEN 'exact'
-    WHEN 2 THEN 'compatible'
-    WHEN 3 THEN 'subject_any'
-    ELSE NULL
-END;
-
-CREATE TABLE #MainActivity
+CREATE TABLE #SelectedActivity
 (
+    section_code tinyint NOT NULL,
     teacher_id int NOT NULL,
     source_year int NOT NULL,
     target_faculty int NULL,
@@ -293,10 +279,11 @@ CREATE TABLE #MainActivity
     id_confirmed bit NOT NULL
 );
 
-IF @main_rank IS NOT NULL
+IF @plan_faculty_match_level IS NOT NULL
 BEGIN
-    INSERT INTO #MainActivity
+    INSERT INTO #SelectedActivity
     SELECT
+        1,
         activity.teacher_id,
         activity.source_year,
         activity.target_faculty,
@@ -305,27 +292,37 @@ BEGIN
         activity.subject_owner_nfirm,
         activity.id_confirmed
     FROM #Activity AS activity
-    WHERE activity.source_year = @academic_year_start
+    WHERE activity.plan_fact = 1
+      AND activity.source_year = @academic_year_start
       AND activity.target_faculty = @faculty_nfirm
-      AND activity.plan_fact = CASE WHEN @main_rank <= 3 THEN 1 ELSE 2 END
-      AND activity.activity_match_level = CASE WHEN @main_rank <= 3 THEN @main_rank ELSE @main_rank - 3 END;
+      AND activity.activity_match_level = @plan_faculty_match_level;
 END;
 
-CREATE TABLE #HistoryActivity
-(
-    teacher_id int NOT NULL,
-    source_year int NOT NULL,
-    target_faculty int NULL,
-    rec_number int NOT NULL,
-    subject_id int NOT NULL,
-    subject_owner_nfirm int NOT NULL,
-    id_confirmed bit NOT NULL
-);
-
-IF @history_match_level IS NOT NULL
+IF @plan_other_match_level IS NOT NULL
 BEGIN
-    INSERT INTO #HistoryActivity
+    INSERT INTO #SelectedActivity
     SELECT
+        2,
+        activity.teacher_id,
+        activity.source_year,
+        activity.target_faculty,
+        activity.rec_number,
+        activity.subject_id,
+        activity.subject_owner_nfirm,
+        activity.id_confirmed
+    FROM #Activity AS activity
+    WHERE activity.plan_fact = 1
+      AND activity.source_year = @academic_year_start
+      AND activity.target_faculty IS NOT NULL
+      AND activity.target_faculty <> @faculty_nfirm
+      AND activity.activity_match_level = @plan_other_match_level;
+END;
+
+IF @history_faculty_match_level IS NOT NULL
+BEGIN
+    INSERT INTO #SelectedActivity
+    SELECT
+        3,
         activity.teacher_id,
         activity.source_year,
         activity.target_faculty,
@@ -336,7 +333,27 @@ BEGIN
     FROM #Activity AS activity
     WHERE activity.plan_fact = 2
       AND activity.target_faculty = @faculty_nfirm
-      AND activity.activity_match_level = @history_match_level
+      AND activity.activity_match_level = @history_faculty_match_level
+      AND activity.source_year < @academic_year_start;
+END;
+
+IF @history_other_match_level IS NOT NULL
+BEGIN
+    INSERT INTO #SelectedActivity
+    SELECT
+        4,
+        activity.teacher_id,
+        activity.source_year,
+        activity.target_faculty,
+        activity.rec_number,
+        activity.subject_id,
+        activity.subject_owner_nfirm,
+        activity.id_confirmed
+    FROM #Activity AS activity
+    WHERE activity.plan_fact = 2
+      AND activity.target_faculty IS NOT NULL
+      AND activity.target_faculty <> @faculty_nfirm
+      AND activity.activity_match_level = @history_other_match_level
       AND activity.source_year < @academic_year_start;
 END;
 
@@ -346,9 +363,7 @@ CREATE TABLE #CandidateTeachers
 );
 
 INSERT INTO #CandidateTeachers (teacher_id)
-SELECT DISTINCT teacher_id FROM #MainActivity
-UNION
-SELECT DISTINCT teacher_id FROM #HistoryActivity;
+SELECT DISTINCT teacher_id FROM #SelectedActivity;
 
 CREATE TABLE #CurrentPosition
 (
@@ -384,85 +399,31 @@ SELECT Fk_Teacher, Dept_Num, post_name
 FROM RankedPosition
 WHERE row_number = 1;
 
-/* Актуальные назначения: один преподаватель — одна строка. */
-;WITH RankedMain AS
+/* Один преподаватель — одна строка внутри каждого из четырёх разделов. */
+;WITH RankedSection AS
 (
     SELECT
         activity.*,
         ROW_NUMBER() OVER
         (
-            PARTITION BY activity.teacher_id
-            ORDER BY activity.id_confirmed DESC, activity.rec_number DESC
-        ) AS row_number
-    FROM #MainActivity AS activity
-),
-MainStats AS
-(
-    SELECT
-        teacher_id,
-        MIN(source_year) AS first_year,
-        MAX(source_year) AS last_year,
-        COUNT(DISTINCT source_year) AS count_years
-    FROM #MainActivity
-    GROUP BY teacher_id
-)
-SELECT
-    teacher.Prk_Teacher AS teacher_id,
-    teacher.Prk_Teacher AS prepod_id,
-    teacher.Last_Name,
-    teacher.First_Name,
-    teacher.Second_Name,
-    stats.first_year AS First_Year,
-    stats.last_year AS Last_Year,
-    CONCAT(stats.first_year, N'/', stats.first_year + 1) AS First_Academic_Year,
-    CONCAT(stats.last_year, N'/', stats.last_year + 1) AS Last_Academic_Year,
-    stats.count_years AS Count_Years,
-    position.post_name AS Post_Name,
-    position.department_id AS Current_Faculty_Id,
-    COALESCE(LTRIM(RTRIM(firm.Firm_Name)), LTRIM(RTRIM(department.Dept_Name))) AS Current_Faculty_Name,
-    chosen.source_year AS Last_Subject_Faculty_Year,
-    chosen.target_faculty AS Last_Subject_Faculty_Id,
-    COALESCE(LTRIM(RTRIM(target_firm.Firm_Name)), LTRIM(RTRIM(target_department.Dept_Name))) AS Last_Subject_Faculty_Name,
-    @main_source_code AS Load_Source_Code,
-    @main_match_code AS Activity_Match_Code,
-    chosen.source_year AS Source_Year,
-    chosen.subject_id AS Subject_Id,
-    chosen.subject_owner_nfirm AS Subject_Owner_NFirm,
-    chosen.id_confirmed AS Id_Confirmed
-FROM RankedMain AS chosen
-INNER JOIN MainStats AS stats ON stats.teacher_id = chosen.teacher_id
-INNER JOIN #CurrentPosition AS position ON position.teacher_id = chosen.teacher_id
-INNER JOIN nagruzka.dbo.Teacher AS teacher ON teacher.Prk_Teacher = chosen.teacher_id
-LEFT JOIN nagruzka.dbo.Department AS department ON department.Dept_Num = position.department_id
-LEFT JOIN NewStud.dbo.Firm AS firm ON firm.NFirm = position.department_id
-LEFT JOIN nagruzka.dbo.Department AS target_department ON target_department.Dept_Num = chosen.target_faculty
-LEFT JOIN NewStud.dbo.Firm AS target_firm ON target_firm.NFirm = chosen.target_faculty
-WHERE chosen.row_number = 1
-ORDER BY teacher.Last_Name, teacher.First_Name, teacher.Second_Name;
-
-/* История: отдельный recordset, не участвующий в выборе основной рекомендации. */
-;WITH RankedHistory AS
-(
-    SELECT
-        activity.*,
-        ROW_NUMBER() OVER
-        (
-            PARTITION BY activity.teacher_id
+            PARTITION BY activity.section_code, activity.teacher_id
             ORDER BY activity.source_year DESC, activity.id_confirmed DESC, activity.rec_number DESC
         ) AS row_number
-    FROM #HistoryActivity AS activity
+    FROM #SelectedActivity AS activity
 ),
-HistoryStats AS
+SectionStats AS
 (
     SELECT
+        section_code,
         teacher_id,
         MIN(source_year) AS first_year,
         MAX(source_year) AS last_year,
         COUNT(DISTINCT source_year) AS count_years
-    FROM #HistoryActivity
-    GROUP BY teacher_id
+    FROM #SelectedActivity
+    GROUP BY section_code, teacher_id
 )
 SELECT
+    chosen.section_code AS Section_Code,
     teacher.Prk_Teacher AS teacher_id,
     teacher.Prk_Teacher AS prepod_id,
     teacher.Last_Name,
@@ -479,14 +440,21 @@ SELECT
     chosen.source_year AS Last_Subject_Faculty_Year,
     chosen.target_faculty AS Last_Subject_Faculty_Id,
     COALESCE(LTRIM(RTRIM(target_firm.Firm_Name)), LTRIM(RTRIM(target_department.Dept_Name))) AS Last_Subject_Faculty_Name,
-    'fact' AS Load_Source_Code,
-    @history_match_code AS Activity_Match_Code,
+    CASE WHEN chosen.section_code IN (1, 2) THEN 'plan' ELSE 'fact' END AS Load_Source_Code,
+    CASE chosen.section_code
+        WHEN 1 THEN CASE @plan_faculty_match_level WHEN 1 THEN 'exact' WHEN 2 THEN 'compatible' WHEN 3 THEN 'subject_any' END
+        WHEN 2 THEN CASE @plan_other_match_level WHEN 1 THEN 'exact' WHEN 2 THEN 'compatible' WHEN 3 THEN 'subject_any' END
+        WHEN 3 THEN CASE @history_faculty_match_level WHEN 1 THEN 'exact' WHEN 2 THEN 'compatible' WHEN 3 THEN 'subject_any' END
+        WHEN 4 THEN CASE @history_other_match_level WHEN 1 THEN 'exact' WHEN 2 THEN 'compatible' WHEN 3 THEN 'subject_any' END
+    END AS Activity_Match_Code,
     chosen.source_year AS Source_Year,
     chosen.subject_id AS Subject_Id,
     chosen.subject_owner_nfirm AS Subject_Owner_NFirm,
     chosen.id_confirmed AS Id_Confirmed
-FROM RankedHistory AS chosen
-INNER JOIN HistoryStats AS stats ON stats.teacher_id = chosen.teacher_id
+FROM RankedSection AS chosen
+INNER JOIN SectionStats AS stats
+    ON stats.section_code = chosen.section_code
+   AND stats.teacher_id = chosen.teacher_id
 INNER JOIN #CurrentPosition AS position ON position.teacher_id = chosen.teacher_id
 INNER JOIN nagruzka.dbo.Teacher AS teacher ON teacher.Prk_Teacher = chosen.teacher_id
 LEFT JOIN nagruzka.dbo.Department AS department ON department.Dept_Num = position.department_id
@@ -494,7 +462,8 @@ LEFT JOIN NewStud.dbo.Firm AS firm ON firm.NFirm = position.department_id
 LEFT JOIN nagruzka.dbo.Department AS target_department ON target_department.Dept_Num = chosen.target_faculty
 LEFT JOIN NewStud.dbo.Firm AS target_firm ON target_firm.NFirm = chosen.target_faculty
 WHERE chosen.row_number = 1
-ORDER BY stats.last_year DESC, stats.count_years DESC, teacher.Last_Name, teacher.First_Name, teacher.Second_Name;
+ORDER BY chosen.section_code, stats.last_year DESC, stats.count_years DESC,
+         teacher.Last_Name, teacher.First_Name, teacher.Second_Name;
 
 SELECT
     CASE
@@ -502,7 +471,9 @@ SELECT
          WHEN EXISTS (SELECT 1 FROM #SubjectCandidates WHERE id_confirmed = 1) THEN 'subject_new_confirmed'
          ELSE 'normalized_name'
     END AS Subject_Match_Method,
-    @main_source_code AS Load_Source_Code,
-    @main_match_code AS Activity_Match_Code,
+    CASE WHEN @plan_faculty_match_level IS NOT NULL THEN 'plan' END AS Load_Source_Code,
+    CASE @plan_faculty_match_level WHEN 1 THEN 'exact' WHEN 2 THEN 'compatible' WHEN 3 THEN 'subject_any' END AS Activity_Match_Code,
     @academic_year_start AS Source_Year,
-    @history_match_code AS History_Activity_Match_Code;
+    CASE @history_faculty_match_level WHEN 1 THEN 'exact' WHEN 2 THEN 'compatible' WHEN 3 THEN 'subject_any' END AS History_Activity_Match_Code,
+    CASE @plan_other_match_level WHEN 1 THEN 'exact' WHEN 2 THEN 'compatible' WHEN 3 THEN 'subject_any' END AS Other_Faculty_Activity_Match_Code,
+    CASE @history_other_match_level WHEN 1 THEN 'exact' WHEN 2 THEN 'compatible' WHEN 3 THEN 'subject_any' END AS History_Other_Faculty_Activity_Match_Code;
