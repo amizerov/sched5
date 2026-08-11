@@ -55,6 +55,7 @@ interface SectionState {
 const STORAGE_KEY = 'prepodPickerModal'
 const DEFAULT_WIN: WindowState = { x: 120, y: 80, width: 580, height: 540 }
 const SUBJECT_MATCH_NOTICE = 'Дисциплина сопоставлена по точному нормализованному названию.'
+const SEMANTIC_MATCH_NOTICE = 'Точное соответствие дисциплины не найдено. Предмет для подбора преподавателей выбран через BGE-M3; проверьте Subject_ID и NFirm.'
 
 const EMPTY_OPEN_SECTION: SectionState = {
   teachers: [],
@@ -112,10 +113,9 @@ function getSearchInfoMessage(
     messages.push('В плановой нагрузке преподаватели не найдены. Показана фактическая история.')
   }
 
-  if (
-    resolution?.subjectMatchMethod &&
-    resolution.subjectMatchMethod !== 'subject_new_id'
-  ) {
+  if (resolution?.subjectMatchMethod === 'semantic_bge') {
+    messages.push(SEMANTIC_MATCH_NOTICE)
+  } else if (resolution?.subjectMatchMethod === 'normalized_name') {
     messages.push(SUBJECT_MATCH_NOTICE)
   }
 
@@ -546,7 +546,17 @@ export default function PrepodPicker({
 
     setS2({ teachers: [], loading: true, loaded: false, open: true })
     const requestId = ++historyRequestIdRef.current
-    getHistoricalTeachers(facultyId, subjectName, subjectId, classTypeId, academicYearStart)
+    const semanticTeacherSubject = s1.resolution?.subjectMatchMethod === 'semantic_bge'
+      ? s1.teachers.find((teacher) => teacher.subjectId != null && teacher.subjectOwnerNfirm != null)
+      : null
+    const nagruzkaSubject = semanticTeacherSubject?.subjectId != null && semanticTeacherSubject.subjectOwnerNfirm != null
+      ? {
+          subjectId: semanticTeacherSubject.subjectId,
+          subjectNfirm: semanticTeacherSubject.subjectOwnerNfirm,
+        }
+      : null
+
+    getHistoricalTeachers(facultyId, subjectName, subjectId, classTypeId, academicYearStart, nagruzkaSubject)
       .then((data) => {
         if (historyRequestIdRef.current !== requestId) return
 

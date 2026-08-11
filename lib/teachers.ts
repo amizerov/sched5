@@ -6,6 +6,7 @@ import { getDbPool, sql } from '@/lib/db'
 
 let fetchTeachersForDisciplineSqlPromise: Promise<string> | null = null
 let findSimilarTeacherSubjectsSqlPromise: Promise<string> | null = null
+const EMBEDDING_SERVICE_URL = (process.env.EMBEDDING_SERVICE_URL || 'http://127.0.0.1:8001').replace(/\/$/, '')
 
 function getApplicationQuery(sqlFile: string, fileName: string): string {
   const queryMarker = '-- APP_QUERY_BEGIN'
@@ -105,8 +106,10 @@ export interface TeacherSubjectSuggestion {
   subjectId: number
   subjectNfirm: number
   subjectName: string
-  matchType: 'EXACT_NAME' | 'ALL_EXACT_TOKENS' | 'PARTIAL_EXACT_TOKENS' | 'WORD_PREFIX'
+  matchType: 'EXACT_NAME' | 'ALL_EXACT_TOKENS' | 'PARTIAL_EXACT_TOKENS' | 'WORD_PREFIX' | 'BGE_M3'
+  source: 'sql' | 'semantic'
   similarityPercent: number
+  semanticScore: number | null
   exactTokenCount: number
   prefixTokenCount: number
   teacherCount: number
@@ -139,6 +142,26 @@ interface TeacherSubjectSuggestionRow {
   prefix_token_count: number
   teacher_count: number
   last_year: number | null
+}
+
+interface SemanticSearchSubjectRef {
+  subject_id: number
+  nfirm: number | null
+}
+
+interface SemanticSearchItem {
+  name: string
+  semantic_score: number | null
+  subjects: SemanticSearchSubjectRef[]
+}
+
+interface SemanticSearchPayload {
+  results?: SemanticSearchItem[]
+}
+
+type NagruzkaSubjectRef = {
+  subjectId: number
+  subjectNfirm: number
 }
 
 function asActivityMatch(value: unknown): TeacherActivityMatch {
@@ -186,6 +209,10 @@ function getTeacherSearchErrorMessage(errorNumber: number | null, error: unknown
   return `Ошибка загрузки преподавателей: ${getDatabaseErrorMessage(error)}`
 }
 
+function isSubjectResolutionError(errorNumber: number | null): boolean {
+  return errorNumber === 50005 || errorNumber === 50007 || errorNumber === 50008
+}
+
 async function findSimilarTeacherSubjects(
   facultyId: number,
   subjectName: string,
@@ -204,12 +231,102 @@ async function findSimilarTeacherSubjects(
     subjectNfirm: Number(row.subject_nfirm),
     subjectName: String(row.subject_name ?? '').trim(),
     matchType: row.match_type,
+    source: 'sql',
     similarityPercent: Number(row.similarity_percent) || 0,
+    semanticScore: null,
     exactTokenCount: Number(row.exact_token_count) || 0,
     prefixTokenCount: Number(row.prefix_token_count) || 0,
     teacherCount: Number(row.teacher_count) || 0,
     lastYear: Number(row.last_year) > 0 ? Number(row.last_year) : null,
   }))
+}
+
+async function findSemanticTeacherSubjects(subjectName: string): Promise<TeacherSubjectSuggestion[]> {
+  const response = await fetch(`${EMBEDDING_SERVICE_URL}/search-subjects`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      query: subjectName,
+      top_k: 8,
+      force_semantic: true,
+    }),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(30000),
+  })
+
+  if (!response.ok) {
+    throw new Error(`embedding-service вернул HTTP ${response.status}`)
+  }
+
+  const payload = (await response.json()) as SemanticSearchPayload
+  const suggestions: TeacherSubjectSuggestion[] = []
+  const seen = new Set<string>()
+
+  for (const item of payload.results ?? []) {
+    const score = typeof item.semantic_score === 'number' ? item.semantic_score : null
+    for (const subject of item.subjects ?? []) {
+      const subjectId = Number(subject.subject_id)
+      const subjectNfirm = Number(subject.nfirm)
+      if (!Number.isFinite(subjectId) || subjectId <= 0) continue
+      if (!Number.isFinite(subjectNfirm) || subjectNfirm <= 0) continue
+
+      const key = `${subjectId}:${subjectNfirm}`
+      if (seen.has(key)) continue
+      seen.add(key)
+
+      suggestions.push({
+        subjectId,
+        subjectNfirm,
+        subjectName: String(item.name ?? '').trim(),
+        matchType: 'BGE_M3',
+        source: 'semantic',
+        similarityPercent: score == null ? 0 : Math.round(score * 100),
+        semanticScore: score,
+        exactTokenCount: 0,
+        prefixTokenCount: 0,
+        teacherCount: 0,
+        lastYear: null,
+      })
+
+      if (suggestions.length >= 8) return suggestions
+    }
+  }
+
+  return suggestions
+}
+
+async function trySemanticTeacherFallback(
+  facultyId: number,
+  subjectName: string,
+  subjectId: number | null | undefined,
+  classTypeId: number | null | undefined,
+  academicYearStart: number | null | undefined,
+): Promise<TeacherSearchResult | null> {
+  const suggestions = await findSemanticTeacherSubjects(subjectName)
+
+  for (const suggestion of suggestions) {
+    const result = await fetchTeachersForDiscipline(
+      facultyId,
+      suggestion.subjectName || subjectName,
+      subjectId,
+      classTypeId,
+      academicYearStart,
+      false,
+      {
+        subjectId: suggestion.subjectId,
+        subjectNfirm: suggestion.subjectNfirm,
+      },
+    )
+
+    if (!result.error && result.teachers.length > 0) {
+      return {
+        ...result,
+        suggestions: [],
+      }
+    }
+  }
+
+  return null
 }
 
 export async function getTeachers1(
@@ -218,6 +335,7 @@ export async function getTeachers1(
   subjectId?: number | null,
   classTypeId?: number | null,
   academicYearStart?: number | null,
+  nagruzkaSubject?: NagruzkaSubjectRef | null,
 ): Promise<TeacherSearchResult> {
   return fetchTeachersForDiscipline(
     facultyId,
@@ -226,6 +344,7 @@ export async function getTeachers1(
     classTypeId,
     academicYearStart,
     false,
+    nagruzkaSubject,
   )
 }
 
@@ -235,6 +354,7 @@ export async function getHistoricalTeachers(
   subjectId?: number | null,
   classTypeId?: number | null,
   academicYearStart?: number | null,
+  nagruzkaSubject?: NagruzkaSubjectRef | null,
 ): Promise<TeacherSearchResult> {
   return fetchTeachersForDiscipline(
     facultyId,
@@ -243,6 +363,7 @@ export async function getHistoricalTeachers(
     classTypeId,
     academicYearStart,
     true,
+    nagruzkaSubject,
   )
 }
 
@@ -253,12 +374,15 @@ async function fetchTeachersForDiscipline(
   classTypeId?: number | null,
   academicYearStart?: number | null,
   includeHistory = false,
+  nagruzkaSubject?: NagruzkaSubjectRef | null,
 ): Promise<TeacherSearchResult> {
   try {
     const pool = await getDbPool()
     const query = await getFetchTeachersForDisciplineSql()
     const normalizedSubjectId = Number(subjectId)
     const rawClassTypeId = Number(classTypeId)
+    const nagruzkaSubjectId = Number(nagruzkaSubject?.subjectId)
+    const nagruzkaSubjectNfirm = Number(nagruzkaSubject?.subjectNfirm)
     // В старых Series встречался отдельный ID 6 для экзамена; актуальный
     // справочник msu_sched объединяет зачёт и экзамен под ID 5.
     const normalizedClassTypeId = rawClassTypeId === 6 ? 5 : rawClassTypeId
@@ -275,6 +399,20 @@ async function fetchTeachersForDiscipline(
           : null,
       )
       .input('newstud_subject_nfirm', sql.Int, null)
+      .input(
+        'nagruzka_subject_id',
+        sql.Int,
+        Number.isInteger(nagruzkaSubjectId) && nagruzkaSubjectId > 0
+          ? nagruzkaSubjectId
+          : null,
+      )
+      .input(
+        'nagruzka_subject_nfirm',
+        sql.Int,
+        Number.isInteger(nagruzkaSubjectNfirm) && nagruzkaSubjectNfirm > 0
+          ? nagruzkaSubjectNfirm
+          : null,
+      )
       .input(
         'class_type_id',
         sql.Int,
@@ -395,7 +533,20 @@ async function fetchTeachersForDiscipline(
     const errorNumber = getDatabaseErrorNumber(error)
     let suggestions: TeacherSubjectSuggestion[] = []
 
-    if (errorNumber === 50005 || errorNumber === 50007 || errorNumber === 50008) {
+    if (isSubjectResolutionError(errorNumber) && !nagruzkaSubject) {
+      try {
+        const semanticResult = await trySemanticTeacherFallback(
+          facultyId,
+          subjectName,
+          subjectId,
+          classTypeId,
+          academicYearStart,
+        )
+        if (semanticResult) return semanticResult
+      } catch (semanticError) {
+        console.error('Ошибка семантического поиска похожих дисциплин:', semanticError)
+      }
+
       try {
         suggestions = await findSimilarTeacherSubjects(facultyId, subjectName)
       } catch (suggestionError) {

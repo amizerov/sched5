@@ -15,6 +15,8 @@ DECLARE @faculty_nfirm int = 5;
 DECLARE @subject_name nvarchar(200) = N'Микология и альгология';
 DECLARE @newstud_subject_id int = 22022;
 DECLARE @newstud_subject_nfirm int = 5;
+DECLARE @nagruzka_subject_id int = NULL;
+DECLARE @nagruzka_subject_nfirm int = NULL;
 DECLARE @class_type_id int = 1; -- лекция
 DECLARE @academic_year_start int = 2025;
 DECLARE @years_back int = 10;
@@ -45,6 +47,10 @@ IF @class_type_id IS NOT NULL AND @class_type_id NOT IN (1, 2, 3, 4, 5)
 
 IF NULLIF(LTRIM(RTRIM(@subject_name)), N'') IS NULL
     THROW 50004, N'fetch_teachers_for_discipline: передайте название дисциплины.', 1;
+
+IF (@nagruzka_subject_id IS NULL AND @nagruzka_subject_nfirm IS NOT NULL)
+   OR (@nagruzka_subject_id IS NOT NULL AND @nagruzka_subject_nfirm IS NULL)
+    THROW 50012, N'fetch_teachers_for_discipline: historical Subject_ID и NFirm должны передаваться вместе.', 1;
 
 DECLARE @normalized_subject_name nvarchar(200);
 DECLARE @main_rank int;
@@ -124,18 +130,29 @@ SELECT DISTINCT
           AND subject_map.NFirm = old_subject.NFirm
     ) THEN 1 ELSE 0 END
 FROM nagruzka.dbo.Subject_Name AS old_subject
-WHERE LOWER(
-          REPLACE(
-              REPLACE(
-                  REPLACE(
-                      REPLACE(LTRIM(RTRIM(CONVERT(nvarchar(200), old_subject.Full_Subject_Name))), NCHAR(160), N' '),
-                      N'  ', N' '
-                  ),
-                  N'  ', N' '
-              ),
-              N'ё', N'е'
-          )
-      ) COLLATE DATABASE_DEFAULT = @normalized_subject_name;
+WHERE
+    (
+        @nagruzka_subject_id IS NOT NULL
+        AND @nagruzka_subject_nfirm IS NOT NULL
+        AND old_subject.Prk_Subject_Id = @nagruzka_subject_id
+        AND old_subject.NFirm = @nagruzka_subject_nfirm
+    )
+    OR
+    (
+        @nagruzka_subject_id IS NULL
+        AND LOWER(
+                REPLACE(
+                    REPLACE(
+                        REPLACE(
+                            REPLACE(LTRIM(RTRIM(CONVERT(nvarchar(200), old_subject.Full_Subject_Name))), NCHAR(160), N' '),
+                            N'  ', N' '
+                        ),
+                        N'  ', N' '
+                    ),
+                    N'ё', N'е'
+                )
+            ) COLLATE DATABASE_DEFAULT = @normalized_subject_name
+    );
 
 IF NOT EXISTS (SELECT 1 FROM #SubjectCandidates)
     THROW 50007, N'fetch_teachers_for_discipline: точное соответствие дисциплины в nagruzka не найдено.', 1;
@@ -480,8 +497,9 @@ WHERE chosen.row_number = 1
 ORDER BY stats.last_year DESC, stats.count_years DESC, teacher.Last_Name, teacher.First_Name, teacher.Second_Name;
 
 SELECT
-    CASE WHEN EXISTS (SELECT 1 FROM #SubjectCandidates WHERE id_confirmed = 1)
-         THEN 'subject_new_confirmed'
+    CASE
+         WHEN @nagruzka_subject_id IS NOT NULL THEN 'semantic_bge'
+         WHEN EXISTS (SELECT 1 FROM #SubjectCandidates WHERE id_confirmed = 1) THEN 'subject_new_confirmed'
          ELSE 'normalized_name'
     END AS Subject_Match_Method,
     @main_source_code AS Load_Source_Code,
