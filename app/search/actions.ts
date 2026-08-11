@@ -193,6 +193,10 @@ function errorDetails(payload: unknown): string | undefined {
 }
 
 async function loadSqlFile(filename: string): Promise<string> {
+  if (process.env.NODE_ENV === 'development') {
+    return readFile(path.join(process.cwd(), 'sql', filename), 'utf8')
+  }
+
   const existing = sqlFilePromises.get(filename)
   if (existing) return existing
 

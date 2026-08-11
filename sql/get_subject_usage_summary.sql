@@ -7,13 +7,15 @@ CREATE TABLE #subject_usage_pairs
     PRIMARY KEY CLUSTERED (subject_id, nfirm)
 );
 
-DECLARE @pairs_document xml = TRY_CONVERT(xml, COALESCE(NULLIF(@pairs_xml, N''), N'<pairs />'));
-
 INSERT INTO #subject_usage_pairs (subject_id, nfirm)
 SELECT DISTINCT
     pair.node.value('@subjectId[1]', 'int') AS subject_id,
     pair.node.value('@nfirm[1]', 'int') AS nfirm
-FROM @pairs_document.nodes('/pairs/pair') AS pair(node)
+FROM
+(
+    SELECT TRY_CONVERT(xml, COALESCE(NULLIF(@pairs_xml, N''), N'<pairs />')) AS document_xml
+) AS pairs_document
+CROSS APPLY pairs_document.document_xml.nodes('/pairs/pair') AS pair(node)
 WHERE pair.node.value('@subjectId[1]', 'int') > 0
   AND pair.node.value('@nfirm[1]', 'int') > 0;
 

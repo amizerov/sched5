@@ -315,25 +315,19 @@ function ResultCard({
   return (
     <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-sky-200 hover:shadow-md">
       <div className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-2">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex min-w-0 flex-1 items-start gap-3">
             <span className="inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-lg bg-slate-900 px-2 text-xs font-semibold text-white">
               {result.rank}
             </span>
-            {part ? (
-              <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${part.className}`}>
-                {part.label}
-              </span>
-            ) : null}
+            <h3 className="min-w-0 text-[18px] font-semibold leading-7 text-slate-950">{result.name}</h3>
           </div>
 
-          <div className="rounded-xl bg-slate-50 px-3 py-2 text-right text-slate-700 ring-1 ring-inset ring-slate-200">
+          <div className="shrink-0 self-start rounded-xl bg-slate-50 px-3 py-2 text-right text-slate-700 ring-1 ring-inset ring-slate-200">
             <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">cosine</div>
             <div className="font-mono text-base font-bold tabular-nums">{formatScore(result.semantic_score)}</div>
           </div>
         </div>
-
-        <h3 className="text-[18px] font-semibold leading-6 text-slate-950">{result.name}</h3>
 
         <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-4">
           <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">
@@ -381,6 +375,11 @@ function ResultCard({
 
         <div className="flex flex-col gap-3 border-t border-slate-100 pt-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+            {part ? (
+              <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${part.className}`}>
+                {part.label}
+              </span>
+            ) : null}
             {primarySubject ? (
               <span className="inline-flex items-center gap-1.5 font-mono">
                 <Database size={13} aria-hidden="true" />
