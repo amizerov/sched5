@@ -660,10 +660,7 @@ export default function SearchClient({ initialHealth }: { initialHealth: Semanti
           </form>
 
           <aside className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-            <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-slate-800">
-              <Server size={16} aria-hidden="true" />
-              Состояние индекса
-            </div>
+
 
             {health.ok ? (
               <dl className="space-y-3 text-sm">
