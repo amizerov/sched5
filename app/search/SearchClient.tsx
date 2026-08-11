@@ -451,7 +451,6 @@ function ResultCard({
 export default function SearchClient({ initialHealth }: { initialHealth: SemanticHealth }) {
   const [query, setQuery] = useState(SAMPLE_QUERY)
   const [topK, setTopK] = useState(20)
-  const [forceSemantic, setForceSemantic] = useState(true)
   const [health, setHealth] = useState(initialHealth)
   const [result, setResult] = useState<SemanticSearchActionResult | null>(null)
   const [sourceSubject, setSourceSubject] = useState<SearchSourceSubject | null>(null)
@@ -529,7 +528,7 @@ export default function SearchClient({ initialHealth }: { initialHealth: Semanti
     setUsageError('')
 
     startSearch(async () => {
-      const response = await searchSemanticSubjects({ query, topK, forceSemantic })
+      const response = await searchSemanticSubjects({ query, topK, forceSemantic: true })
       setResult(response)
     })
   }
@@ -559,6 +558,13 @@ export default function SearchClient({ initialHealth }: { initialHealth: Semanti
     setUsageSummaries({})
     setUsageError('')
   }
+
+  const subjectFacultyContext =
+    sourceSubject?.facultyId != null && sourceSubject.subjectName.trim() === query.trim()
+      ? sourceSubject
+      : searchContext?.facultyId != null && searchContext.subjectName.trim() === query.trim()
+        ? searchContext
+        : null
 
   return (
     <div className="space-y-6">
@@ -591,9 +597,18 @@ export default function SearchClient({ initialHealth }: { initialHealth: Semanti
         <div className="grid gap-5 p-6 md:p-8 xl:grid-cols-[minmax(0,1fr)_280px]">
           <form onSubmit={submit} className="space-y-4">
             <div>
-              <label htmlFor="semantic-query" className="mb-2 block text-sm font-semibold text-slate-800">
-                Название предмета в Учебном плане
-              </label>
+              <div className="mb-2 flex items-center justify-between gap-3">
+                <label htmlFor="semantic-query" className="shrink-0 text-sm font-semibold text-slate-800">
+                  Название предмета в Учебном плане
+                </label>
+                {subjectFacultyContext ? (
+                  <div className="min-w-0 truncate text-right text-xs font-semibold text-slate-500">
+                    <span>{subjectFacultyContext.facultyName ?? `Факультет ${subjectFacultyContext.facultyId}`}</span>
+                    <span className="mx-1 text-slate-300">·</span>
+                    <span className="tabular-nums">NFirm={subjectFacultyContext.facultyId}</span>
+                  </div>
+                ) : null}
+              </div>
               <div className="relative">
                 <Search className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={19} aria-hidden="true" />
                 <input
@@ -606,50 +621,42 @@ export default function SearchClient({ initialHealth }: { initialHealth: Semanti
                   className="h-12 w-full rounded-2xl border border-slate-300 bg-white py-0 pl-12 pr-4 text-[15px] leading-none text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
                 />
               </div>
-              <div className="mt-2 flex items-center justify-between gap-3 text-xs text-slate-400">
-                <button
-                  type="button"
-                  onClick={() => setIsUnmatchedDialogOpen(true)}
-                  className="font-medium text-sky-700 hover:text-sky-900"
-                >
-                  Выбрать предмет без точного соответствия
-                </button>
-                <span>{query.length}/1000</span>
+              <div className="mt-3 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex min-w-0 items-center gap-3 text-xs text-slate-400">
+                  <button
+                    type="button"
+                    onClick={() => setIsUnmatchedDialogOpen(true)}
+                    className="shrink-0 font-medium text-sky-700 hover:text-sky-900"
+                  >
+                    Выбрать предмет без точного соответствия
+                  </button>
+                  <span className="shrink-0">{query.length}/1000</span>
+                </div>
+
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center lg:justify-end">
+                  <button
+                    type="submit"
+                    disabled={isSearching || !query.trim() || !health.ok}
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-sky-700 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-sky-800 disabled:cursor-not-allowed disabled:bg-slate-300"
+                  >
+                    {isSearching ? <Loader2 size={17} className="animate-spin" aria-hidden="true" /> : <Sparkles size={17} aria-hidden="true" />}
+                    {isSearching ? 'Ищем…' : 'Найти похожие предметы'}
+                  </button>
+
+                  <label className="flex items-center gap-2 text-sm text-slate-600">
+                    <span>TOP</span>
+                    <select
+                      value={topK}
+                      onChange={(event) => setTopK(Number(event.target.value))}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm font-semibold text-slate-700 outline-none focus:border-sky-400"
+                    >
+                      {[5, 10, 20, 50].map((value) => (
+                        <option key={value} value={value}>{value}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
               </div>
-            </div>
-
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-              <button
-                type="submit"
-                disabled={isSearching || !query.trim() || !health.ok}
-                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-sky-700 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-sky-800 disabled:cursor-not-allowed disabled:bg-slate-300"
-              >
-                {isSearching ? <Loader2 size={17} className="animate-spin" aria-hidden="true" /> : <Sparkles size={17} aria-hidden="true" />}
-                {isSearching ? 'Ищем…' : 'Найти похожие предметы'}
-              </button>
-
-              <label className="flex items-center gap-2 text-sm text-slate-600">
-                <span>TOP</span>
-                <select
-                  value={topK}
-                  onChange={(event) => setTopK(Number(event.target.value))}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm font-semibold text-slate-700 outline-none focus:border-sky-400"
-                >
-                  {[5, 10, 20, 50].map((value) => (
-                    <option key={value} value={value}>{value}</option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-600">
-                <input
-                  type="checkbox"
-                  checked={forceSemantic}
-                  onChange={(event) => setForceSemantic(event.target.checked)}
-                  className="h-4 w-4 rounded border-slate-300 text-sky-700 focus:ring-sky-500"
-                />
-                Запускать BGE даже при exact
-              </label>
             </div>
           </form>
 
@@ -710,40 +717,24 @@ export default function SearchClient({ initialHealth }: { initialHealth: Semanti
       ) : null}
 
       {result?.ok ? (
-        <>
-          {searchContext ? (
-            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">
-                Ищем соответствие для
-              </div>
-              <div className="mt-1 text-base font-semibold text-slate-950">{searchContext.subjectName}</div>
-              {searchContext.facultyId != null ? (
-                <div className="mt-1 text-sm text-slate-500">
-                  {searchContext.facultyName ?? `Факультет ${searchContext.facultyId}`} · NFirm={searchContext.facultyId}
-                </div>
-              ) : null}
-            </section>
-          ) : null}
-
-          <section className="space-y-3">
-            {result.data.results.length ? (
-              result.data.results.map((item) => (
-                <ResultCard
-                  key={`${item.rank}-${item.name}`}
-                  result={item}
-                  summaries={usageSummaries}
-                  usageLoading={usageLoading}
-                  usageError={usageError}
-                  sourceFacultyId={searchContext?.facultyId ?? null}
-                />
-              ))
-            ) : (
-              <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
-                Совпадений не найдено.
-              </div>
-            )}
-          </section>
-        </>
+        <section className="space-y-3">
+          {result.data.results.length ? (
+            result.data.results.map((item) => (
+              <ResultCard
+                key={`${item.rank}-${item.name}`}
+                result={item}
+                summaries={usageSummaries}
+                usageLoading={usageLoading}
+                usageError={usageError}
+                sourceFacultyId={searchContext?.facultyId ?? null}
+              />
+            ))
+          ) : (
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
+              Совпадений не найдено.
+            </div>
+          )}
+        </section>
       ) : null}
 
       {!result ? (
