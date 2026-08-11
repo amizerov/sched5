@@ -1,9 +1,12 @@
 'use client'
 
-import { FormEvent, useState, useTransition } from 'react'
+import { FormEvent, useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import {
   AlertCircle,
   BadgeCheck,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Database,
   FlaskConical,
   Loader2,
@@ -14,16 +17,30 @@ import {
 } from 'lucide-react'
 
 import {
+  getSubjectUsageDetails,
+  getSubjectUsageSummaries,
   getSemanticSearchHealth,
   searchSemanticSubjects,
   type SemanticHealth,
   type SemanticSearchActionResult,
-  type SemanticSearchResult
+  type SemanticSearchResult,
+  type SubjectUsageDetailRow,
+  type SubjectUsagePair,
+  type SubjectUsageSummary,
+  type UnmatchedSubjectRow
 } from './actions'
 import UnmatchedSubjectsDialog from './UnmatchedSubjectsDialog'
 
 const SAMPLE_QUERY = 'морфологическое и систематическое разнообразие позвоночных. часть 1'
 const BGE_M3_MODEL_URL = 'https://huggingface.co/BAAI/bge-m3'
+
+type SearchSourceSubject = {
+  subjectName: string
+  facultyId: number | null
+  facultyName: string | null
+}
+
+type UsageSummaryMap = Record<string, SubjectUsageSummary>
 
 function formatScore(score: number | null) {
   return score == null ? '—' : score.toFixed(6)
@@ -37,6 +54,86 @@ function scoreTone(score: number | null) {
   return 'bg-slate-100 text-slate-600 ring-1 ring-slate-200'
 }
 
+function subjectKey(subjectId: number, nfirm: number) {
+  return `${subjectId}:${nfirm}`
+}
+
+function subjectRefKey(subject: { subject_id: number; nfirm: number | null }) {
+  return subject.nfirm == null ? null : subjectKey(subject.subject_id, subject.nfirm)
+}
+
+function pluralRu(value: number, one: string, few: string, many: string) {
+  const mod10 = Math.abs(value) % 10
+  const mod100 = Math.abs(value) % 100
+  if (mod10 === 1 && mod100 !== 11) return one
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few
+  return many
+}
+
+function formatEducYear(label: string | null, startYear: number | null) {
+  if (label) return label
+  return startYear ? `${startYear}/${startYear + 1}` : 'Учебный год не указан'
+}
+
+function formatFaculty(id: number | null, name: string | null) {
+  if (name) return name
+  return id == null ? 'Факультет не указан' : `Факультет ${id}`
+}
+
+function formatNumber(value: number | null) {
+  if (value == null) return null
+  return Number.isInteger(value) ? String(value) : value.toLocaleString('ru-RU', { maximumFractionDigits: 2 })
+}
+
+function usageMetrics(summary: SubjectUsageSummary) {
+  const years = `${summary.educYearCount} ${pluralRu(summary.educYearCount, 'учебный год', 'учебных года', 'учебных лет')}`
+  const teachers = `${summary.teacherCount} ${pluralRu(summary.teacherCount, 'преподаватель', 'преподавателя', 'преподавателей')}`
+  const activities = `${summary.activityCount} ${pluralRu(summary.activityCount, 'запись нагрузки', 'записи нагрузки', 'записей нагрузки')}`
+  return [years, teachers, activities].join(' · ')
+}
+
+function uniquePairsFromResults(results: SemanticSearchResult[]): SubjectUsagePair[] {
+  const pairs = new Map<string, SubjectUsagePair>()
+
+  for (const result of results) {
+    for (const subject of result.subjects) {
+      if (subject.nfirm == null) continue
+      pairs.set(subjectKey(subject.subject_id, subject.nfirm), {
+        subjectId: subject.subject_id,
+        nfirm: subject.nfirm
+      })
+    }
+  }
+
+  return Array.from(pairs.values())
+}
+
+function choosePrimarySubject(result: SemanticSearchResult, summaries: UsageSummaryMap) {
+  const withNfirm = result.subjects.filter((subject) => subject.nfirm != null)
+  if (!withNfirm.length) return result.subjects[0] ?? null
+
+  return withNfirm.reduce((best, subject) => {
+    if (subject.nfirm == null || best.nfirm == null) return best
+
+    const currentSummary = summaries[subjectKey(subject.subject_id, subject.nfirm)]
+    const bestSummary = summaries[subjectKey(best.subject_id, best.nfirm)]
+    const currentScore = [
+      currentSummary?.activityCount ? 1 : 0,
+      currentSummary?.lastYear ?? 0,
+      currentSummary?.activityCount ?? 0
+    ]
+    const bestScore = [
+      bestSummary?.activityCount ? 1 : 0,
+      bestSummary?.lastYear ?? 0,
+      bestSummary?.activityCount ?? 0
+    ]
+
+    if (currentScore[0] !== bestScore[0]) return currentScore[0] > bestScore[0] ? subject : best
+    if (currentScore[1] !== bestScore[1]) return currentScore[1] > bestScore[1] ? subject : best
+    return currentScore[2] > bestScore[2] ? subject : best
+  }, withNfirm[0])
+}
+
 function partRelationLabel(result: SemanticSearchResult) {
   switch (result.part_relation) {
     case 'same':
@@ -46,7 +143,7 @@ function partRelationLabel(result: SemanticSearchResult) {
     case 'candidate_unspecified':
       return { label: 'Часть не указана', className: 'bg-amber-50 text-amber-700 ring-amber-200' }
     default:
-      return { label: 'Без проверки части', className: 'bg-slate-50 text-slate-600 ring-slate-200' }
+      return null
   }
 }
 
@@ -68,57 +165,283 @@ function HealthPill({ health }: { health: SemanticHealth }) {
   )
 }
 
-function ResultCard({ result }: { result: SemanticSearchResult }) {
+function detailMeta(row: SubjectUsageDetailRow) {
+  const parts = [
+    row.activityName,
+    row.course == null ? null : `${row.course} курс`,
+    row.term == null ? null : `${row.term} семестр`
+  ]
+  const hoursPerTerm = formatNumber(row.hoursPerTerm)
+  const hoursPerWeek = formatNumber(row.hoursPerWeek)
+  const groups = formatNumber(row.groupCount)
+  if (hoursPerTerm) parts.push(`${hoursPerTerm} ч./сем.`)
+  if (hoursPerWeek) parts.push(`${hoursPerWeek} ч./нед.`)
+  if (groups) parts.push(`${groups} гр.`)
+  return parts.filter(Boolean).join(' · ')
+}
+
+function groupedDetails(rows: SubjectUsageDetailRow[]) {
+  const years = new Map<string, {
+    label: string
+    sortYear: number
+    faculties: Map<string, {
+      id: number | null
+      name: string | null
+      items: Array<{
+        key: string
+        teacherName: string
+        sourceFaculty: string
+        meta: string
+        recordCount: number
+      }>
+    }>
+  }>()
+
+  for (const row of rows) {
+    const yearLabel = formatEducYear(row.educYear, row.startYear)
+    const yearKey = `${row.startYear ?? 'none'}:${yearLabel}`
+    let year = years.get(yearKey)
+    if (!year) {
+      year = {
+        label: yearLabel,
+        sortYear: row.startYear ?? 0,
+        faculties: new Map()
+      }
+      years.set(yearKey, year)
+    }
+
+    const facultyKey = `${row.targetFacultyId ?? 'none'}:${row.targetFacultyName ?? ''}`
+    let faculty = year.faculties.get(facultyKey)
+    if (!faculty) {
+      faculty = {
+        id: row.targetFacultyId,
+        name: row.targetFacultyName,
+        items: []
+      }
+      year.faculties.set(facultyKey, faculty)
+    }
+
+    const teacherName = row.teacherName ?? (row.teacherId == null ? 'Преподаватель не указан' : `Преподаватель ${row.teacherId}`)
+    const sourceFaculty = formatFaculty(row.sourceFacultyId, row.sourceFacultyName)
+    const meta = detailMeta(row) || 'Вид работы не указан'
+    const itemKey = [
+      row.teacherId ?? teacherName,
+      sourceFaculty,
+      meta
+    ].join('|')
+    const existing = faculty.items.find((item) => item.key === itemKey)
+    if (existing) {
+      existing.recordCount += 1
+    } else {
+      faculty.items.push({
+        key: itemKey,
+        teacherName,
+        sourceFaculty,
+        meta,
+        recordCount: 1
+      })
+    }
+  }
+
+  return Array.from(years.values())
+    .sort((left, right) => right.sortYear - left.sortYear)
+    .map((year) => ({
+      ...year,
+      faculties: Array.from(year.faculties.values())
+    }))
+}
+
+function ResultCard({
+  result,
+  summaries,
+  usageLoading,
+  usageError,
+  sourceFacultyId
+}: {
+  result: SemanticSearchResult
+  summaries: UsageSummaryMap
+  usageLoading: boolean
+  usageError: string
+  sourceFacultyId: number | null
+}) {
   const part = partRelationLabel(result)
+  const primarySubject = choosePrimarySubject(result, summaries)
+  const primaryKey = primarySubject ? subjectRefKey(primarySubject) : null
+  const summary = primaryKey ? summaries[primaryKey] : null
+  const [expanded, setExpanded] = useState(false)
+  const [details, setDetails] = useState<SubjectUsageDetailRow[] | null>(null)
+  const [detailsError, setDetailsError] = useState('')
+  const [isDetailsPending, startDetailsTransition] = useTransition()
+  const detailGroups = useMemo(() => groupedDetails(details ?? []), [details])
+
+  useEffect(() => {
+    setExpanded(false)
+    setDetails(null)
+    setDetailsError('')
+  }, [primaryKey])
+
+  const canLoadDetails = primarySubject?.nfirm != null
+  const hiddenSubjectCount = Math.max(0, result.subjects.length - 1)
+
+  const toggleDetails = () => {
+    if (!canLoadDetails || !primarySubject || primarySubject.nfirm == null) return
+    if (expanded) {
+      setExpanded(false)
+      return
+    }
+
+    setExpanded(true)
+    if (details || detailsError) return
+
+    const subjectId = primarySubject.subject_id
+    const nfirm = primarySubject.nfirm
+
+    startDetailsTransition(async () => {
+      const response = await getSubjectUsageDetails({
+        subjectId,
+        nfirm
+      })
+
+      if (response.ok) {
+        setDetails(response.data)
+        setDetailsError('')
+      } else {
+        setDetails(null)
+        setDetailsError(response.details ? `${response.error} ${response.details}` : response.error)
+      }
+    })
+  }
 
   return (
-    <article className="group rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-sky-200 hover:shadow-md">
-      <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
-        <div className="min-w-0 flex-1">
-          <div className="mb-2 flex flex-wrap items-center gap-2">
-            <span className="inline-flex h-7 min-w-7 items-center justify-center rounded-lg bg-slate-900 px-2 text-xs font-semibold text-white">
+    <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-sky-200 hover:shadow-md">
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-lg bg-slate-900 px-2 text-xs font-semibold text-white">
               {result.rank}
             </span>
-            <span
-              className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${
-                result.match_type === 'exact'
-                  ? 'bg-violet-50 text-violet-700 ring-violet-200'
-                  : 'bg-sky-50 text-sky-700 ring-sky-200'
-              }`}
-            >
-              {result.match_type === 'exact' ? 'Точное совпадение' : 'BGE-M3'}
-            </span>
-            <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${part.className}`}>
-              {part.label}
-            </span>
-          </div>
-
-          <h3 className="text-[17px] font-semibold leading-6 text-slate-900">{result.name}</h3>
-
-          <div className="mt-3 flex flex-wrap gap-2">
-            {result.subjects.map((subject) => (
-              <span
-                key={`${subject.subject_id}-${subject.nfirm ?? 'null'}`}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-50 px-2.5 py-1.5 font-mono text-xs text-slate-600 ring-1 ring-inset ring-slate-200"
-              >
-                <Database size={13} aria-hidden="true" />
-                Subject_ID={subject.subject_id}
-                <span className="text-slate-300">•</span>
-                NFirm={subject.nfirm ?? '—'}
+            {part ? (
+              <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${part.className}`}>
+                {part.label}
               </span>
-            ))}
+            ) : null}
           </div>
-        </div>
 
-        <div className="flex shrink-0 items-center gap-3 xl:flex-col xl:items-end">
-          <div className={`rounded-xl px-3 py-2 text-right ${scoreTone(result.semantic_score)}`}>
-            <div className="text-[10px] font-semibold uppercase tracking-[0.12em] opacity-70">cosine</div>
+          <div className="rounded-xl bg-slate-50 px-3 py-2 text-right text-slate-700 ring-1 ring-inset ring-slate-200">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">cosine</div>
             <div className="font-mono text-base font-bold tabular-nums">{formatScore(result.semantic_score)}</div>
           </div>
-          <div className="text-xs text-slate-400">
-            {result.subject_count} Subject_ID · {result.nfirm_count} NFirm
-          </div>
         </div>
+
+        <h3 className="text-[18px] font-semibold leading-6 text-slate-950">{result.name}</h3>
+
+        <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-4">
+          <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">
+            Использование в Педнагрузке
+          </div>
+
+          {summary ? (
+            summary.activityCount > 0 ? (
+              <div className="mt-2 space-y-2">
+                <div className="text-sm font-semibold text-slate-900">
+                  {formatEducYear(summary.lastEducYear, summary.lastYear)} · {formatFaculty(summary.lastTargetFacultyId, summary.lastTargetFacultyName)}
+                </div>
+                {summary.teachers.length ? (
+                  <div className="text-sm text-slate-600">
+                    {summary.teachers.slice(0, 3).map((teacher) => teacher.name ?? `Преподаватель ${teacher.id}`).join(', ')}
+                    {summary.teachers.length > 3 ? ' и др.' : ''}
+                  </div>
+                ) : null}
+                <div className="text-xs font-medium text-slate-500">{usageMetrics(summary)}</div>
+                {sourceFacultyId != null && summary.usedOnSourceFaculty != null ? (
+                  <div className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
+                    summary.usedOnSourceFaculty ? 'text-emerald-700' : 'text-slate-500'
+                  }`}>
+                    {summary.usedOnSourceFaculty ? <CheckCircle2 size={14} aria-hidden="true" /> : null}
+                    {summary.usedOnSourceFaculty ? 'Читался на исходном факультете' : 'На исходном факультете не найден'}
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <div className="mt-2 text-sm text-slate-500">В Педнагрузке история использования не найдена.</div>
+            )
+          ) : usageLoading ? (
+            <div className="mt-2 inline-flex items-center gap-2 text-sm text-slate-500">
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              Загружаем контекст Педнагрузки...
+            </div>
+          ) : usageError ? (
+            <div className="mt-2 text-sm text-rose-700">Контекст Педнагрузки не загрузился.</div>
+          ) : (
+            <div className="mt-2 text-sm text-slate-500">Контекст Педнагрузки не найден.</div>
+          )}
+        </div>
+
+        <div className="flex flex-col gap-3 border-t border-slate-100 pt-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+            {primarySubject ? (
+              <span className="inline-flex items-center gap-1.5 font-mono">
+                <Database size={13} aria-hidden="true" />
+                Subject_ID={primarySubject.subject_id} · NFirm={primarySubject.nfirm ?? '—'}
+              </span>
+            ) : null}
+            {hiddenSubjectCount > 0 ? <span>ещё {hiddenSubjectCount}</span> : null}
+          </div>
+
+          <button
+            type="button"
+            onClick={toggleDetails}
+            disabled={!canLoadDetails}
+            className="inline-flex items-center justify-center gap-1.5 self-start rounded-lg px-2.5 py-1.5 text-sm font-semibold text-sky-700 hover:bg-sky-50 hover:text-sky-900 disabled:cursor-not-allowed disabled:text-slate-400 disabled:hover:bg-transparent sm:self-auto"
+          >
+            {expanded ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
+            Подробнее
+          </button>
+        </div>
+
+        {expanded ? (
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            {isDetailsPending ? (
+              <div className="inline-flex items-center gap-2 text-sm text-slate-500">
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                Загружаем историю...
+              </div>
+            ) : detailsError ? (
+              <div className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700 ring-1 ring-inset ring-rose-200">
+                {detailsError}
+              </div>
+            ) : details && details.length === 0 ? (
+              <div className="text-sm text-slate-500">В Педнагрузке история использования не найдена.</div>
+            ) : (
+              <div className="space-y-4">
+                {detailGroups.map((year) => (
+                  <div key={year.label} className="space-y-3">
+                    <div className="text-sm font-bold text-slate-900">{year.label}</div>
+                    {year.faculties.map((faculty) => (
+                      <div key={`${faculty.id ?? 'none'}:${faculty.name ?? ''}`} className="space-y-2 pl-3">
+                        <div className="text-sm font-semibold text-slate-700">
+                          {formatFaculty(faculty.id, faculty.name)}
+                        </div>
+                        <div className="space-y-2">
+                          {faculty.items.map((item) => (
+                            <div key={item.key} className="rounded-lg bg-slate-50 px-3 py-2 text-sm">
+                              <div className="font-medium text-slate-900">
+                                {item.teacherName}
+                                {item.recordCount > 1 ? <span className="ml-2 text-xs font-normal text-slate-400">x{item.recordCount}</span> : null}
+                              </div>
+                              <div className="mt-0.5 text-slate-600">{item.meta}</div>
+                              <div className="mt-0.5 text-xs text-slate-400">Факультет преподавателя: {item.sourceFaculty}</div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : null}
       </div>
     </article>
   )
@@ -130,12 +453,80 @@ export default function SearchClient({ initialHealth }: { initialHealth: Semanti
   const [forceSemantic, setForceSemantic] = useState(true)
   const [health, setHealth] = useState(initialHealth)
   const [result, setResult] = useState<SemanticSearchActionResult | null>(null)
+  const [sourceSubject, setSourceSubject] = useState<SearchSourceSubject | null>(null)
+  const [searchContext, setSearchContext] = useState<SearchSourceSubject | null>(null)
+  const [usageSummaries, setUsageSummaries] = useState<UsageSummaryMap>({})
+  const [usageLoading, setUsageLoading] = useState(false)
+  const [usageError, setUsageError] = useState('')
   const [isUnmatchedDialogOpen, setIsUnmatchedDialogOpen] = useState(false)
   const [isSearching, startSearch] = useTransition()
   const [isRefreshing, startRefresh] = useTransition()
+  const usageRequestIdRef = useRef(0)
+
+  useEffect(() => {
+    if (!result?.ok) {
+      setUsageSummaries({})
+      setUsageLoading(false)
+      setUsageError('')
+      return
+    }
+
+    const pairs = uniquePairsFromResults(result.data.results)
+    if (!pairs.length) {
+      setUsageSummaries({})
+      setUsageLoading(false)
+      setUsageError('')
+      return
+    }
+
+    const requestId = ++usageRequestIdRef.current
+    setUsageSummaries({})
+    setUsageLoading(true)
+    setUsageError('')
+
+    getSubjectUsageSummaries({
+      pairs,
+      sourceFacultyId: searchContext?.facultyId ?? null
+    }).then((response) => {
+      if (requestId !== usageRequestIdRef.current) return
+
+      if (!response.ok) {
+        setUsageSummaries({})
+        setUsageError(response.details ? `${response.error} ${response.details}` : response.error)
+        return
+      }
+
+      const next: UsageSummaryMap = {}
+      for (const summary of response.data) {
+        next[subjectKey(summary.subjectId, summary.nfirm)] = summary
+      }
+      setUsageSummaries(next)
+    }).catch((error: unknown) => {
+      if (requestId !== usageRequestIdRef.current) return
+      setUsageSummaries({})
+      setUsageError(error instanceof Error ? error.message : String(error))
+    }).finally(() => {
+      if (requestId === usageRequestIdRef.current) setUsageLoading(false)
+    })
+  }, [result, searchContext?.facultyId])
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    const searchText = query.trim()
+    const nextContext = sourceSubject?.subjectName.trim() === searchText
+      ? sourceSubject
+      : {
+          subjectName: searchText,
+          facultyId: null,
+          facultyName: null
+        }
+
+    setSearchContext(nextContext)
+    usageRequestIdRef.current += 1
+    setResult(null)
+    setUsageSummaries({})
+    setUsageError('')
+
     startSearch(async () => {
       const response = await searchSemanticSubjects({ query, topK, forceSemantic })
       setResult(response)
@@ -146,6 +537,26 @@ export default function SearchClient({ initialHealth }: { initialHealth: Semanti
     startRefresh(async () => {
       setHealth(await getSemanticSearchHealth())
     })
+  }
+
+  function handleQueryChange(value: string) {
+    setQuery(value)
+    if (sourceSubject && value.trim() !== sourceSubject.subjectName.trim()) {
+      setSourceSubject(null)
+    }
+  }
+
+  function handleUnmatchedSubjectSelect(row: UnmatchedSubjectRow) {
+    setQuery(row.subjectName)
+    setSourceSubject({
+      subjectName: row.subjectName,
+      facultyId: row.facultyId,
+      facultyName: row.facultyName ?? row.facultyShortName
+    })
+    setSearchContext(null)
+    setResult(null)
+    setUsageSummaries({})
+    setUsageError('')
   }
 
   return (
@@ -188,7 +599,7 @@ export default function SearchClient({ initialHealth }: { initialHealth: Semanti
                   id="semantic-query"
                   type="text"
                   value={query}
-                  onChange={(event) => setQuery(event.target.value)}
+                  onChange={(event) => handleQueryChange(event.target.value)}
                   maxLength={1000}
                   placeholder="Например: Морфологическое и систематическое разнообразие позвоночных. Часть 1"
                   className="h-12 w-full rounded-2xl border border-slate-300 bg-white py-0 pl-12 pr-4 text-[15px] leading-none text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
@@ -299,9 +710,32 @@ export default function SearchClient({ initialHealth }: { initialHealth: Semanti
 
       {result?.ok ? (
         <>
+          {searchContext ? (
+            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">
+                Ищем соответствие для
+              </div>
+              <div className="mt-1 text-base font-semibold text-slate-950">{searchContext.subjectName}</div>
+              {searchContext.facultyId != null ? (
+                <div className="mt-1 text-sm text-slate-500">
+                  {searchContext.facultyName ?? `Факультет ${searchContext.facultyId}`} · NFirm={searchContext.facultyId}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
           <section className="space-y-3">
             {result.data.results.length ? (
-              result.data.results.map((item) => <ResultCard key={`${item.rank}-${item.name}`} result={item} />)
+              result.data.results.map((item) => (
+                <ResultCard
+                  key={`${item.rank}-${item.name}`}
+                  result={item}
+                  summaries={usageSummaries}
+                  usageLoading={usageLoading}
+                  usageError={usageError}
+                  sourceFacultyId={searchContext?.facultyId ?? null}
+                />
+              ))
             ) : (
               <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
                 Совпадений не найдено.
@@ -344,10 +778,7 @@ export default function SearchClient({ initialHealth }: { initialHealth: Semanti
       <UnmatchedSubjectsDialog
         open={isUnmatchedDialogOpen}
         onClose={() => setIsUnmatchedDialogOpen(false)}
-        onSelect={(subjectName) => {
-          setQuery(subjectName)
-          setResult(null)
-        }}
+        onSelect={handleUnmatchedSubjectSelect}
       />
     </div>
   )

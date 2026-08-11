@@ -23,7 +23,7 @@ import {
 type UnmatchedSubjectsDialogProps = {
   open: boolean
   onClose: () => void
-  onSelect: (subjectName: string) => void
+  onSelect: (subject: UnmatchedSubjectRow) => void
 }
 
 type DialogSettings = {
@@ -323,7 +323,7 @@ export default function UnmatchedSubjectsDialog({
 
   const chooseRow = (row: UnmatchedSubjectRow | null) => {
     if (!row) return
-    onSelect(row.subjectName)
+    onSelect(row)
     onClose()
   }
 
