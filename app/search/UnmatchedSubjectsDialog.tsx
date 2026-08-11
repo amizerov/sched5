@@ -6,6 +6,7 @@ import { ChevronLeft, ChevronRight, Loader2, Search, X } from 'lucide-react'
 import {
   getUnmatchedSubjects,
   type GetUnmatchedSubjectsResponse,
+  type UnmatchedSubjectFaculty,
   type UnmatchedSubjectRow,
   type UnmatchedSubjectSortColumn,
   type UnmatchedSubjectSortDirection
@@ -25,8 +26,23 @@ type UnmatchedSubjectsDialogProps = {
   onSelect: (subjectName: string) => void
 }
 
+type DialogSettings = {
+  facultyId: number | null
+  sortColumn: UnmatchedSubjectSortColumn
+  sortDirection: UnmatchedSubjectSortDirection
+  pageSize: number
+}
+
 const DEFAULT_WINDOW = { x: 120, y: 80, width: 900, height: 640 }
 const PAGE_SIZE_OPTIONS = [20, 50, 100]
+const SETTINGS_KEY = 'unmatchedSubjectsDialogSettings'
+const MAX_CACHE_ENTRIES = 40
+const DEFAULT_SETTINGS: DialogSettings = {
+  facultyId: null,
+  sortColumn: 'faculty',
+  sortDirection: 'asc',
+  pageSize: 20
+}
 
 function sameRow(left: UnmatchedSubjectRow | null, right: UnmatchedSubjectRow): boolean {
   return left?.facultyId === right.facultyId && left.subjectName === right.subjectName
@@ -65,23 +81,107 @@ function pageItems(page: number, pageCount: number): Array<number | 'ellipsis'> 
   return result
 }
 
+function isSortColumn(value: unknown): value is UnmatchedSubjectSortColumn {
+  return value === 'faculty' || value === 'subject'
+}
+
+function isSortDirection(value: unknown): value is UnmatchedSubjectSortDirection {
+  return value === 'asc' || value === 'desc'
+}
+
+function normalizePageSize(value: unknown): number {
+  const parsed = Number(value)
+  return PAGE_SIZE_OPTIONS.includes(parsed) ? parsed : DEFAULT_SETTINGS.pageSize
+}
+
+function normalizeFacultyId(value: unknown): number | null {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : null
+}
+
+function facultyOptionLabel(faculty: UnmatchedSubjectFaculty): string {
+  return faculty.shortName ? `${faculty.id} ${faculty.shortName}` : String(faculty.id)
+}
+
+function loadDialogSettings(): DialogSettings {
+  if (typeof window === 'undefined') return DEFAULT_SETTINGS
+
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_KEY)
+    if (!raw) return DEFAULT_SETTINGS
+
+    const parsed = JSON.parse(raw) as Partial<DialogSettings>
+    return {
+      facultyId: normalizeFacultyId(parsed.facultyId),
+      sortColumn: isSortColumn(parsed.sortColumn) ? parsed.sortColumn : DEFAULT_SETTINGS.sortColumn,
+      sortDirection: isSortDirection(parsed.sortDirection) ? parsed.sortDirection : DEFAULT_SETTINGS.sortDirection,
+      pageSize: normalizePageSize(parsed.pageSize)
+    }
+  } catch {
+    return DEFAULT_SETTINGS
+  }
+}
+
+function saveDialogSettings(settings: DialogSettings) {
+  if (typeof window === 'undefined') return
+
+  try {
+    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings))
+  } catch {
+    // The dialog remains usable when browser storage is unavailable.
+  }
+}
+
+function makeCacheKey(args: {
+  searchQuery: string
+  facultyId: number | null
+  sortColumn: UnmatchedSubjectSortColumn
+  sortDirection: UnmatchedSubjectSortDirection
+  page: number
+  pageSize: number
+}): string {
+  return [
+    args.searchQuery,
+    args.facultyId ?? 'all',
+    args.sortColumn,
+    args.sortDirection,
+    args.page,
+    args.pageSize
+  ].join('|')
+}
+
+function putCache(
+  cache: Map<string, GetUnmatchedSubjectsResponse>,
+  key: string,
+  value: GetUnmatchedSubjectsResponse
+) {
+  cache.set(key, value)
+  while (cache.size > MAX_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value
+    if (!oldestKey) break
+    cache.delete(oldestKey)
+  }
+}
+
 export default function UnmatchedSubjectsDialog({
   open,
   onClose,
   onSelect
 }: UnmatchedSubjectsDialogProps) {
+  const initialSettings = useMemo(() => loadDialogSettings(), [])
   const [searchDraft, setSearchDraft] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
-  const [facultyId, setFacultyId] = useState<number | null>(null)
-  const [sortColumn, setSortColumn] = useState<UnmatchedSubjectSortColumn>('faculty')
-  const [sortDirection, setSortDirection] = useState<UnmatchedSubjectSortDirection>('asc')
+  const [facultyId, setFacultyId] = useState<number | null>(initialSettings.facultyId)
+  const [sortColumn, setSortColumn] = useState<UnmatchedSubjectSortColumn>(initialSettings.sortColumn)
+  const [sortDirection, setSortDirection] = useState<UnmatchedSubjectSortDirection>(initialSettings.sortDirection)
   const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(20)
+  const [pageSize, setPageSize] = useState(initialSettings.pageSize)
   const [data, setData] = useState<GetUnmatchedSubjectsResponse | null>(null)
   const [selectedRow, setSelectedRow] = useState<UnmatchedSubjectRow | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const requestIdRef = useRef(0)
+  const queryCacheRef = useRef(new Map<string, GetUnmatchedSubjectsResponse>())
 
   const { windowState, windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
     defaultState: DEFAULT_WINDOW,
@@ -93,16 +193,26 @@ export default function UnmatchedSubjectsDialog({
   useEffect(() => {
     if (!open) return
 
+    const settings = loadDialogSettings()
     setSearchDraft('')
     setSearchQuery('')
-    setFacultyId(null)
-    setSortColumn('faculty')
-    setSortDirection('asc')
+    setFacultyId(settings.facultyId)
+    setSortColumn(settings.sortColumn)
+    setSortDirection(settings.sortDirection)
     setPage(1)
-    setPageSize(20)
+    setPageSize(settings.pageSize)
     setSelectedRow(null)
     setError('')
   }, [open])
+
+  useEffect(() => {
+    saveDialogSettings({
+      facultyId,
+      sortColumn,
+      sortDirection,
+      pageSize
+    })
+  }, [facultyId, pageSize, sortColumn, sortDirection])
 
   useEffect(() => {
     if (!open) return
@@ -130,6 +240,21 @@ export default function UnmatchedSubjectsDialog({
     if (!open) return
 
     const requestId = ++requestIdRef.current
+    const cacheKey = makeCacheKey({ searchQuery, facultyId, sortColumn, sortDirection, page, pageSize })
+    const cached = queryCacheRef.current.get(cacheKey)
+
+    if (cached) {
+      setLoading(false)
+      setError('')
+      setData(cached)
+      setSelectedRow((current) => (
+        current && cached.rows.some((row) => sameRow(current, row))
+          ? current
+          : null
+      ))
+      return
+    }
+
     setLoading(true)
     setError('')
 
@@ -149,6 +274,7 @@ export default function UnmatchedSubjectsDialog({
         return
       }
 
+      putCache(queryCacheRef.current, cacheKey, result.data)
       setData(result.data)
       setSelectedRow((current) => (
         current && result.data.rows.some((row) => sameRow(current, row))
@@ -169,6 +295,14 @@ export default function UnmatchedSubjectsDialog({
   }, [facultyId, open, page, pageSize, searchQuery, sortColumn, sortDirection])
 
   const pages = useMemo(() => pageItems(page, data?.pageCount ?? 1), [data?.pageCount, page])
+  const facultyOptions = useMemo<UnmatchedSubjectFaculty[]>(() => {
+    const byId = new Map<number, UnmatchedSubjectFaculty>()
+    for (const item of data?.faculties ?? []) byId.set(item.id, item)
+    if (facultyId && !byId.has(facultyId)) {
+      byId.set(facultyId, { id: facultyId, shortName: null })
+    }
+    return Array.from(byId.values()).sort((left, right) => left.id - right.id)
+  }, [data?.faculties, facultyId])
 
   if (!open) return null
 
@@ -221,28 +355,11 @@ export default function UnmatchedSubjectsDialog({
           </button>
         </div>
 
-        <div className="shrink-0 border-b border-[#d6dbe2] bg-[#fffdf2] px-3 py-3">
-          <label htmlFor="unmatched-subject-search" className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-[#475569]">
-            Поиск
-          </label>
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94a3b8]" aria-hidden="true" />
-            <input
-              id="unmatched-subject-search"
-              type="text"
-              value={searchDraft}
-              onChange={(event) => setSearchDraft(event.target.value)}
-              placeholder="Название предмета"
-              className="h-9 w-full rounded-sm border border-[#aeb8c4] bg-white pl-9 pr-3 text-sm text-[#111827] shadow-sm focus:border-[#d8a600] focus:outline-none focus:ring-1 focus:ring-[#f3d36b]"
-            />
-          </div>
-        </div>
-
         <div className="min-h-0 flex-1 overflow-auto">
           <table className="w-full border-collapse text-sm">
             <thead className="sticky top-0 z-10 bg-[#f8fafc] text-left text-xs uppercase tracking-wide text-[#475569] shadow-[0_1px_0_#dbe4ee]">
               <tr>
-                <th className="w-[190px] border-r border-[#e2e8f0] px-3 py-2">
+                <th className="w-[230px] border-r border-[#e2e8f0] px-3 py-2">
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
@@ -262,21 +379,35 @@ export default function UnmatchedSubjectsDialog({
                       aria-label="Фильтр по факультету"
                     >
                       <option value="">Все</option>
-                      {(data?.faculties ?? []).map((id) => (
-                        <option key={id} value={id}>{id}</option>
+                      {facultyOptions.map((faculty) => (
+                        <option key={faculty.id} value={faculty.id}>{facultyOptionLabel(faculty)}</option>
                       ))}
                     </select>
                   </div>
                 </th>
                 <th className="px-3 py-2">
-                  <button
-                    type="button"
-                    onClick={() => changeSort('subject')}
-                    className="inline-flex cursor-pointer items-center font-semibold hover:text-[#2f6f9f]"
-                  >
-                    Название предмета
-                    <SortMark active={sortColumn === 'subject'} direction={sortDirection} />
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => changeSort('subject')}
+                      className="inline-flex shrink-0 cursor-pointer items-center font-semibold hover:text-[#2f6f9f]"
+                    >
+                      Название предмета
+                      <SortMark active={sortColumn === 'subject'} direction={sortDirection} />
+                    </button>
+                    <div className="relative ml-auto w-full max-w-[360px] normal-case">
+                      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#94a3b8]" aria-hidden="true" />
+                      <input
+                        id="unmatched-subject-search"
+                        type="text"
+                        value={searchDraft}
+                        onChange={(event) => setSearchDraft(event.target.value)}
+                        placeholder="Поиск по названию"
+                        className="h-7 w-full rounded-sm border border-[#cbd5e1] bg-white pl-8 pr-2 text-xs font-medium text-[#111827] shadow-sm outline-none placeholder:text-[#94a3b8] focus:border-[#d8a600] focus:ring-1 focus:ring-[#f3d36b]"
+                        aria-label="Поиск по названию предмета"
+                      />
+                    </div>
+                  </div>
                 </th>
               </tr>
             </thead>
@@ -322,8 +453,13 @@ export default function UnmatchedSubjectsDialog({
                       selected ? oneCSelectedRowClassName : 'bg-white hover:bg-[#fff8d9] focus:bg-[#fff8d9]'
                     }`}
                   >
-                    <td className="border-r border-[#eef2f7] px-3 py-2 align-top font-semibold tabular-nums text-[#0b2b50]">
-                      {row.facultyId ?? '—'}
+                    <td className="border-r border-[#eef2f7] px-3 py-2 align-top text-[#0b2b50]">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="shrink-0 font-semibold tabular-nums">{row.facultyId ?? '—'}</span>
+                        {row.facultyShortName ? (
+                          <span className="truncate text-xs font-semibold text-[#64748b]">{row.facultyShortName}</span>
+                        ) : null}
+                      </div>
                     </td>
                     <td className="px-3 py-2 align-top text-[#111827]">
                       {row.subjectName}

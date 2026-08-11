@@ -58,7 +58,13 @@ export type UnmatchedSubjectSortDirection = 'asc' | 'desc'
 
 export type UnmatchedSubjectRow = {
   facultyId: number | null
+  facultyShortName: string | null
   subjectName: string
+}
+
+export type UnmatchedSubjectFaculty = {
+  id: number
+  shortName: string | null
 }
 
 export type GetUnmatchedSubjectsInput = {
@@ -72,7 +78,7 @@ export type GetUnmatchedSubjectsInput = {
 
 export type GetUnmatchedSubjectsResponse = {
   rows: UnmatchedSubjectRow[]
-  faculties: number[]
+  faculties: UnmatchedSubjectFaculty[]
   total: number
   page: number
   pageSize: number
@@ -188,7 +194,7 @@ export async function getUnmatchedSubjects(input: GetUnmatchedSubjectsInput = {}
       .input('offset', sql.Int, offset)
       .input('page_size', sql.Int, pageSize)
       .query(`
-        SELECT source.faculty_id, source.subject_name
+        SELECT source.faculty_id, source.faculty_short_name, source.subject_name
         INTO #unmatched_subjects
         FROM (
           ${baseSql}
@@ -199,13 +205,13 @@ export async function getUnmatchedSubjects(input: GetUnmatchedSubjectsInput = {}
         WHERE (@search = N'' OR subject_name LIKE N'%' + @search + N'%' ESCAPE N'~')
           AND (@faculty_id IS NULL OR faculty_id = @faculty_id);
 
-        SELECT DISTINCT faculty_id
+        SELECT DISTINCT faculty_id, faculty_short_name
         FROM #unmatched_subjects
         WHERE faculty_id IS NOT NULL
           AND (@search = N'' OR subject_name LIKE N'%' + @search + N'%' ESCAPE N'~')
         ORDER BY faculty_id;
 
-        SELECT faculty_id, subject_name
+        SELECT faculty_id, faculty_short_name, subject_name
         FROM #unmatched_subjects
         WHERE (@search = N'' OR subject_name LIKE N'%' + @search + N'%' ESCAPE N'~')
           AND (@faculty_id IS NULL OR faculty_id = @faculty_id)
@@ -220,11 +226,19 @@ export async function getUnmatchedSubjects(input: GetUnmatchedSubjectsInput = {}
     const facultyRowsRaw: any[] = recordsets[1] ?? []
     const rows = rowsRaw.map((row: any): UnmatchedSubjectRow => ({
       facultyId: Number.isFinite(Number(row.faculty_id)) ? Number(row.faculty_id) : null,
+      facultyShortName: String(row.faculty_short_name ?? '').trim() || null,
       subjectName: String(row.subject_name ?? '').trim()
     })).filter((row: UnmatchedSubjectRow) => row.subjectName)
     const faculties = facultyRowsRaw
-      .map((row: any) => Number(row.faculty_id))
-      .filter((value): value is number => Number.isFinite(value) && value > 0)
+      .map((row: any): UnmatchedSubjectFaculty | null => {
+        const id = Number(row.faculty_id)
+        if (!Number.isFinite(id) || id <= 0) return null
+        return {
+          id,
+          shortName: String(row.faculty_short_name ?? '').trim() || null
+        }
+      })
+      .filter((value): value is UnmatchedSubjectFaculty => value != null)
 
     return {
       ok: true,
