@@ -163,15 +163,15 @@ export default function SearchClient({ initialHealth }: { initialHealth: Semanti
       <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
         <div className="border-b border-slate-200 bg-gradient-to-r from-slate-950 via-slate-900 to-sky-950 px-6 py-7 text-white md:px-8">
           <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-            <div className="max-w-3xl">
+            <div className="min-w-0 flex-1">
               <div className="mb-3 flex items-center gap-2 text-sm font-medium text-sky-200">
                 <FlaskConical size={17} aria-hidden="true" />
                 Лаборатория семантического поиска
               </div>
-              <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Поиск соответствий предметов в Учебном плане → Педнагрузка</h1>
+              <h1 className="text-2xl font-semibold tracking-tight md:text-3xl lg:whitespace-nowrap">Поиск соответствий предметов в Учебном плане → Педнагрузка</h1>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               <HealthPill health={health} />
               <button
                 type="button"
@@ -190,7 +190,7 @@ export default function SearchClient({ initialHealth }: { initialHealth: Semanti
           <form onSubmit={submit} className="space-y-4">
             <div>
               <label htmlFor="semantic-query" className="mb-2 block text-sm font-semibold text-slate-800">
-                Название предмета в NewStud
+                Название предмета в Учебном плане
               </label>
               <div className="relative">
                 <Search className="pointer-events-none absolute left-4 top-4 text-slate-400" size={19} aria-hidden="true" />
