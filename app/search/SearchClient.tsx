@@ -168,7 +168,7 @@ export default function SearchClient({ initialHealth }: { initialHealth: Semanti
                 <FlaskConical size={17} aria-hidden="true" />
                 Лаборатория семантического поиска
               </div>
-              <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Поиск соответствий NewStud → Педнагрузка</h1>
+              <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Поиск соответствий предметов в Учебном плане → Педнагрузка</h1>
             </div>
 
             <div className="flex items-center gap-2">
