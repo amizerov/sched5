@@ -630,7 +630,6 @@ export default function SearchClient({ initialHealth }: { initialHealth: Semanti
                   >
                     Выбрать предмет без точного соответствия
                   </button>
-                  <span className="shrink-0">{query.length}/1000</span>
                 </div>
 
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center lg:justify-end">
