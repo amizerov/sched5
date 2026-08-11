@@ -26,6 +26,7 @@ import {
   type SemanticSearchActionResult,
   type SemanticSearchResult
 } from './actions'
+import UnmatchedSubjectsDialog from './UnmatchedSubjectsDialog'
 
 const SAMPLE_QUERY = 'морфологическое и систематическое разнообразие позвоночных. часть 1'
 const BGE_M3_MODEL_URL = 'https://huggingface.co/BAAI/bge-m3'
@@ -135,6 +136,7 @@ export default function SearchClient({ initialHealth }: { initialHealth: Semanti
   const [forceSemantic, setForceSemantic] = useState(true)
   const [health, setHealth] = useState(initialHealth)
   const [result, setResult] = useState<SemanticSearchActionResult | null>(null)
+  const [isUnmatchedDialogOpen, setIsUnmatchedDialogOpen] = useState(false)
   const [isSearching, startSearch] = useTransition()
   const [isRefreshing, startRefresh] = useTransition()
 
@@ -208,10 +210,10 @@ export default function SearchClient({ initialHealth }: { initialHealth: Semanti
               <div className="mt-2 flex items-center justify-between gap-3 text-xs text-slate-400">
                 <button
                   type="button"
-                  onClick={() => setQuery(SAMPLE_QUERY)}
+                  onClick={() => setIsUnmatchedDialogOpen(true)}
                   className="font-medium text-sky-700 hover:text-sky-900"
                 >
-                  Подставить тестовый пример
+                  Выбрать предмет без точного соответствия
                 </button>
                 <span>{query.length}/1000</span>
               </div>
@@ -396,6 +398,15 @@ export default function SearchClient({ initialHealth }: { initialHealth: Semanti
           </div>
         </section>
       ) : null}
+
+      <UnmatchedSubjectsDialog
+        open={isUnmatchedDialogOpen}
+        onClose={() => setIsUnmatchedDialogOpen(false)}
+        onSelect={(subjectName) => {
+          setQuery(subjectName)
+          setResult(null)
+        }}
+      />
     </div>
   )
 }

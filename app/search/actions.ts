@@ -1,8 +1,13 @@
 'use server'
 
+import { readFile } from 'fs/promises'
+import path from 'path'
 import { getSessionFromCookies } from '@/lib/auth/session'
+import { getDbPool, sql } from '@/lib/db'
 
 const EMBEDDING_SERVICE_URL = (process.env.EMBEDDING_SERVICE_URL || 'http://127.0.0.1:8001').replace(/\/$/, '')
+const DEFAULT_UNMATCHED_PAGE_SIZE = 20
+const MAX_UNMATCHED_PAGE_SIZE = 100
 
 export type SemanticHealth = {
   ok: boolean
@@ -48,6 +53,38 @@ export type SemanticSearchActionResult =
   | { ok: true; data: SemanticSearchResponse; elapsedMs: number }
   | { ok: false; error: string; details?: string; elapsedMs: number }
 
+export type UnmatchedSubjectSortColumn = 'faculty' | 'subject'
+export type UnmatchedSubjectSortDirection = 'asc' | 'desc'
+
+export type UnmatchedSubjectRow = {
+  facultyId: number | null
+  subjectName: string
+}
+
+export type GetUnmatchedSubjectsInput = {
+  search?: string
+  facultyId?: number | null
+  sortColumn?: UnmatchedSubjectSortColumn
+  sortDirection?: UnmatchedSubjectSortDirection
+  page?: number
+  pageSize?: number
+}
+
+export type GetUnmatchedSubjectsResponse = {
+  rows: UnmatchedSubjectRow[]
+  faculties: number[]
+  total: number
+  page: number
+  pageSize: number
+  pageCount: number
+}
+
+export type GetUnmatchedSubjectsActionResult =
+  | { ok: true; data: GetUnmatchedSubjectsResponse }
+  | { ok: false; error: string; details?: string }
+
+let unmatchedSubjectsSqlPromise: Promise<string> | null = null
+
 async function requireSession() {
   const session = await getSessionFromCookies()
   if (!session?.userId) {
@@ -77,6 +114,136 @@ function errorDetails(payload: unknown): string | undefined {
     }
   }
   return String(payload)
+}
+
+async function loadUnmatchedSubjectsSql(): Promise<string> {
+  if (!unmatchedSubjectsSqlPromise) {
+    unmatchedSubjectsSqlPromise = readFile(
+      path.join(process.cwd(), 'sql', 'get_unmatched_subjects.sql'),
+      'utf8'
+    )
+  }
+
+  return unmatchedSubjectsSqlPromise
+}
+
+function stripTrailingOrderBy(source: string): string {
+  const trimmed = source.trim().replace(/;+$/g, '')
+  const marker = '\nORDER BY'
+  const upper = trimmed.toUpperCase()
+  const index = upper.lastIndexOf(marker)
+
+  return index >= 0 ? trimmed.slice(0, index).trim() : trimmed
+}
+
+function escapeLike(value: string): string {
+  return value.replace(/([~%_\[\]])/g, '~$1')
+}
+
+function normalizePageSize(value: number | undefined): number {
+  const parsed = Math.trunc(Number(value))
+  if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_UNMATCHED_PAGE_SIZE
+  return Math.min(MAX_UNMATCHED_PAGE_SIZE, parsed)
+}
+
+function normalizePage(value: number | undefined): number {
+  const parsed = Math.trunc(Number(value))
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1
+}
+
+function normalizeFacultyId(value: number | null | undefined): number | null {
+  const parsed = Math.trunc(Number(value))
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+}
+
+function unmatchedSubjectsOrderBy(
+  column: UnmatchedSubjectSortColumn | undefined,
+  direction: UnmatchedSubjectSortDirection | undefined
+): string {
+  const dir = direction === 'desc' ? 'DESC' : 'ASC'
+
+  if (column === 'faculty') {
+    return `CASE WHEN faculty_id IS NULL THEN 1 ELSE 0 END, faculty_id ${dir}, subject_name ASC`
+  }
+
+  return `subject_name ${dir}, CASE WHEN faculty_id IS NULL THEN 1 ELSE 0 END, faculty_id ASC`
+}
+
+export async function getUnmatchedSubjects(input: GetUnmatchedSubjectsInput = {}): Promise<GetUnmatchedSubjectsActionResult> {
+  await requireSession()
+
+  const baseSql = stripTrailingOrderBy(await loadUnmatchedSubjectsSql())
+  const search = escapeLike(String(input.search ?? '').trim().slice(0, 400))
+  const facultyId = normalizeFacultyId(input.facultyId)
+  const page = normalizePage(input.page)
+  const pageSize = normalizePageSize(input.pageSize)
+  const offset = (page - 1) * pageSize
+  const orderBy = unmatchedSubjectsOrderBy(input.sortColumn, input.sortDirection)
+
+  try {
+    const pool = await getDbPool()
+    const result = await pool.request()
+      .input('search', sql.NVarChar(400), search)
+      .input('faculty_id', sql.Int, facultyId)
+      .input('offset', sql.Int, offset)
+      .input('page_size', sql.Int, pageSize)
+      .query(`
+        SELECT source.faculty_id, source.subject_name
+        INTO #unmatched_subjects
+        FROM (
+          ${baseSql}
+        ) AS source;
+
+        SELECT COUNT_BIG(1) AS total_count
+        FROM #unmatched_subjects
+        WHERE (@search = N'' OR subject_name LIKE N'%' + @search + N'%' ESCAPE N'~')
+          AND (@faculty_id IS NULL OR faculty_id = @faculty_id);
+
+        SELECT DISTINCT faculty_id
+        FROM #unmatched_subjects
+        WHERE faculty_id IS NOT NULL
+          AND (@search = N'' OR subject_name LIKE N'%' + @search + N'%' ESCAPE N'~')
+        ORDER BY faculty_id;
+
+        SELECT faculty_id, subject_name
+        FROM #unmatched_subjects
+        WHERE (@search = N'' OR subject_name LIKE N'%' + @search + N'%' ESCAPE N'~')
+          AND (@faculty_id IS NULL OR faculty_id = @faculty_id)
+        ORDER BY ${orderBy}
+        OFFSET @offset ROWS FETCH NEXT @page_size ROWS ONLY;
+      `)
+
+    const recordsets = result.recordsets as any[]
+    const totalRaw = recordsets[0]?.[0]?.total_count
+    const total = Number(totalRaw ?? 0)
+    const rowsRaw: any[] = recordsets[2] ?? []
+    const facultyRowsRaw: any[] = recordsets[1] ?? []
+    const rows = rowsRaw.map((row: any): UnmatchedSubjectRow => ({
+      facultyId: Number.isFinite(Number(row.faculty_id)) ? Number(row.faculty_id) : null,
+      subjectName: String(row.subject_name ?? '').trim()
+    })).filter((row: UnmatchedSubjectRow) => row.subjectName)
+    const faculties = facultyRowsRaw
+      .map((row: any) => Number(row.faculty_id))
+      .filter((value): value is number => Number.isFinite(value) && value > 0)
+
+    return {
+      ok: true,
+      data: {
+        rows,
+        faculties,
+        total,
+        page,
+        pageSize,
+        pageCount: Math.max(1, Math.ceil(total / pageSize))
+      }
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      error: 'Не удалось загрузить предметы без точного соответствия.',
+      details: error instanceof Error ? error.message : String(error)
+    }
+  }
 }
 
 export async function getSemanticSearchHealth(): Promise<SemanticHealth> {
