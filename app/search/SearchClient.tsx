@@ -3,7 +3,6 @@
 import { FormEvent, useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import {
   AlertCircle,
-  BadgeCheck,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -33,6 +32,15 @@ import UnmatchedSubjectsDialog from './UnmatchedSubjectsDialog'
 
 const SAMPLE_QUERY = 'морфологическое и систематическое разнообразие позвоночных. часть 1'
 const BGE_M3_MODEL_URL = 'https://huggingface.co/BAAI/bge-m3'
+const SEMANTIC_FLOW_STEPS = [
+  'Учебный план',
+  'нормализация названия',
+  'BGE-M3',
+  'поиск по векторам',
+  'TOP-N кандидатов',
+  'Subject_ID',
+  'ПЛАН → ФАКТ преподавателей'
+]
 
 type SearchSourceSubject = {
   subjectName: string
@@ -734,31 +742,56 @@ export default function SearchClient({ initialHealth }: { initialHealth: Semanti
       ) : null}
 
       {!result ? (
-        <section className="grid gap-4 md:grid-cols-3">
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <BadgeCheck className="text-violet-600" size={22} />
-            <h2 className="mt-3 font-semibold text-slate-900">Exact сначала</h2>
-            <p className="mt-1 text-sm leading-6 text-slate-500">Если точное нормализованное название существует, сервис может вернуть его без запуска модели.</p>
-          </div>
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <Sparkles className="text-sky-600" size={22} />
-            <h2 className="mt-3 font-semibold text-slate-900">
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:p-6">
+          <h2 className="text-lg font-semibold text-slate-950">Модель и архитектура семантического поиска</h2>
+
+          <div className="mt-4 grid gap-6 text-sm leading-6 text-slate-600 lg:grid-cols-2">
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">Модель</h3>
               <a
                 href={BGE_M3_MODEL_URL}
                 target="_blank"
                 rel="noreferrer"
-                className="text-sky-700 underline-offset-4 hover:text-sky-900 hover:underline"
+                className="mt-2 inline-flex font-mono text-sm font-semibold text-sky-700 underline-offset-4 hover:text-sky-900 hover:underline"
               >
-                BGE-M3
-              </a>{' '}
-              затем
-            </h2>
-            <p className="mt-1 text-sm leading-6 text-slate-500">Для неточного совпадения запрос сравнивается с 70 802 векторами классификатора Педнагрузки.</p>
+                BAAI/bge-m3
+              </a>
+              <p className="mt-2">
+                Мультиязычная embedding-модель хорошо работает с русскими названиями дисциплин. Название предмета
+                преобразуется в вектор размерности <span className="font-semibold tabular-nums text-slate-900">{health.dimension ?? 1024}</span>,
+                после чего выполняется поиск наиболее близких названий в подготовленном индексе Педнагрузки.
+              </p>
+              <p className="mt-2">
+                Сейчас в поисковом индексе: <span className="font-semibold tabular-nums text-slate-900">{health.title_count?.toLocaleString('ru-RU') ?? '70 802'}</span> названия.
+              </p>
+            </div>
+
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">Архитектура</h3>
+              <div className="mt-2 font-mono text-sm font-semibold text-slate-900">
+                sched5 → embedding-service → индекс предметов → Subject_ID
+              </div>
+              <p className="mt-2">
+                Поиск вынесен в отдельный Python-сервис <span className="font-mono font-semibold text-slate-900">embedding-service</span>.
+                Основное приложение sched5 передает ему название дисциплины и получает список наиболее похожих предметов
+                с оценкой близости и <span className="font-mono font-semibold text-slate-900">Subject_ID</span>.
+              </p>
+              <p className="mt-2">
+                <span className="font-mono font-semibold text-slate-900">embedding-service</span> работает с локально подготовленными
+                данными и векторным индексом; на каждый поисковый запрос он не обращается непосредственно к рабочей БД Педнагрузки.
+              </p>
+            </div>
           </div>
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <Database className="text-emerald-600" size={22} />
-            <h2 className="mt-3 font-semibold text-slate-900">Subject_ID на выходе</h2>
-            <p className="mt-1 text-sm leading-6 text-slate-500">Дальше sched5 сможет использовать найденные Subject_ID для существующей логики ПЛАН → ФАКТ преподавателей.</p>
+
+          <div className="mt-5 border-t border-slate-100 pt-4">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-700 md:text-sm">
+              {SEMANTIC_FLOW_STEPS.map((step, index) => (
+                <div key={step} className="flex items-center gap-2">
+                  {index > 0 ? <span className="text-slate-300">→</span> : null}
+                  <span className="rounded-full bg-slate-100 px-3 py-1.5 ring-1 ring-inset ring-slate-200">{step}</span>
+                </div>
+              ))}
+            </div>
           </div>
         </section>
       ) : null}
