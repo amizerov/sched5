@@ -28,6 +28,7 @@ import {
 } from './actions'
 
 const SAMPLE_QUERY = 'морфологическое и систематическое разнообразие позвоночных. часть 1'
+const BGE_M3_MODEL_URL = 'https://huggingface.co/BAAI/bge-m3'
 
 function formatScore(score: number | null) {
   return score == null ? '—' : score.toFixed(6)
@@ -261,7 +262,16 @@ export default function SearchClient({ initialHealth }: { initialHealth: Semanti
               <dl className="space-y-3 text-sm">
                 <div className="flex items-center justify-between gap-3">
                   <dt className="text-slate-500">Модель</dt>
-                  <dd className="font-medium text-slate-800">{health.model ?? 'BGE-M3'}</dd>
+                  <dd className="font-medium text-slate-800">
+                    <a
+                      href={BGE_M3_MODEL_URL}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-sky-700 underline-offset-4 hover:text-sky-900 hover:underline"
+                    >
+                      {health.model ?? 'BGE-M3'}
+                    </a>
+                  </dd>
                 </div>
                 <div className="flex items-center justify-between gap-3">
                   <dt className="text-slate-500">Устройство</dt>
@@ -366,7 +376,17 @@ export default function SearchClient({ initialHealth }: { initialHealth: Semanti
           </div>
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <Sparkles className="text-sky-600" size={22} />
-            <h2 className="mt-3 font-semibold text-slate-900">BGE-M3 затем</h2>
+            <h2 className="mt-3 font-semibold text-slate-900">
+              <a
+                href={BGE_M3_MODEL_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="text-sky-700 underline-offset-4 hover:text-sky-900 hover:underline"
+              >
+                BGE-M3
+              </a>{' '}
+              затем
+            </h2>
             <p className="mt-1 text-sm leading-6 text-slate-500">Для неточного совпадения запрос сравнивается с 70 802 векторами классификатора Педнагрузки.</p>
           </div>
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
