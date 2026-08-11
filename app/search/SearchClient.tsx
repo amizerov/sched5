@@ -193,15 +193,15 @@ export default function SearchClient({ initialHealth }: { initialHealth: Semanti
                 Название предмета в Учебном плане
               </label>
               <div className="relative">
-                <Search className="pointer-events-none absolute left-4 top-4 text-slate-400" size={19} aria-hidden="true" />
-                <textarea
+                <Search className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={19} aria-hidden="true" />
+                <input
                   id="semantic-query"
+                  type="text"
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
-                  rows={3}
                   maxLength={1000}
                   placeholder="Например: Морфологическое и систематическое разнообразие позвоночных. Часть 1"
-                  className="w-full resize-y rounded-2xl border border-slate-300 bg-white py-3.5 pl-12 pr-4 text-[15px] leading-6 text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
+                  className="h-12 w-full rounded-2xl border border-slate-300 bg-white py-0 pl-12 pr-4 text-[15px] leading-none text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
                 />
               </div>
               <div className="mt-2 flex items-center justify-between gap-3 text-xs text-slate-400">
