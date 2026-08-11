@@ -169,9 +169,6 @@ export default function SearchClient({ initialHealth }: { initialHealth: Semanti
                 Лаборатория семантического поиска
               </div>
               <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Поиск соответствий NewStud → Педнагрузка</h1>
-              <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-300">
-                Введите название дисциплины и посмотрите, какие записи классификатора Педнагрузки находит BGE-M3. Score — косинусное сходство, а не вероятность совпадения.
-              </p>
             </div>
 
             <div className="flex items-center gap-2">
