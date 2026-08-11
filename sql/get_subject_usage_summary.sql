@@ -13,7 +13,7 @@ SELECT DISTINCT
     pair.node.value('@nfirm[1]', 'int') AS nfirm
 FROM
 (
-    SELECT TRY_CONVERT(xml, COALESCE(NULLIF(@pairs_xml, N''), N'<pairs />')) AS document_xml
+    SELECT CONVERT(xml, COALESCE(NULLIF(@pairs_xml, N''), N'<pairs />')) AS document_xml
 ) AS pairs_document
 CROSS APPLY pairs_document.document_xml.nodes('/pairs/pair') AS pair(node)
 WHERE pair.node.value('@subjectId[1]', 'int') > 0
