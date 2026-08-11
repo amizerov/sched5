@@ -7,18 +7,15 @@ CREATE TABLE #subject_usage_pairs
     PRIMARY KEY CLUSTERED (subject_id, nfirm)
 );
 
+DECLARE @pairs_document xml = TRY_CONVERT(xml, COALESCE(NULLIF(@pairs_xml, N''), N'<pairs />'));
+
 INSERT INTO #subject_usage_pairs (subject_id, nfirm)
 SELECT DISTINCT
-    source.subject_id,
-    source.nfirm
-FROM OPENJSON(COALESCE(NULLIF(@pairs_json, N''), N'[]'))
-WITH
-(
-    subject_id int '$.subjectId',
-    nfirm int '$.nfirm'
-) AS source
-WHERE source.subject_id > 0
-  AND source.nfirm > 0;
+    pair.node.value('@subjectId[1]', 'int') AS subject_id,
+    pair.node.value('@nfirm[1]', 'int') AS nfirm
+FROM @pairs_document.nodes('/pairs/pair') AS pair(node)
+WHERE pair.node.value('@subjectId[1]', 'int') > 0
+  AND pair.node.value('@nfirm[1]', 'int') > 0;
 
 IF @subject_id IS NOT NULL
    AND @nfirm IS NOT NULL

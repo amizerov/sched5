@@ -371,7 +371,9 @@ function ResultCard({
               Загружаем контекст Педнагрузки...
             </div>
           ) : usageError ? (
-            <div className="mt-2 text-sm text-rose-700">Контекст Педнагрузки не загрузился.</div>
+            <div className="mt-2 text-sm text-rose-700">
+              Контекст Педнагрузки не загрузился: {usageError}
+            </div>
           ) : (
             <div className="mt-2 text-sm text-slate-500">Контекст Педнагрузки не найден.</div>
           )}

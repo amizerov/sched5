@@ -261,6 +261,12 @@ function normalizeSubjectUsagePairs(pairs: SubjectUsagePair[] | undefined): Subj
   return Array.from(unique.values()).slice(0, 100)
 }
 
+function subjectUsagePairsXml(pairs: SubjectUsagePair[]): string {
+  return `<pairs>${pairs.map((pair) => (
+    `<pair subjectId="${pair.subjectId}" nfirm="${pair.nfirm}" />`
+  )).join('')}</pairs>`
+}
+
 function unmatchedSubjectsOrderBy(
   column: UnmatchedSubjectSortColumn | undefined,
   direction: UnmatchedSubjectSortDirection | undefined
@@ -373,7 +379,7 @@ export async function getSubjectUsageSummaries(input: {
     const pool = await getDbPool()
     const query = await loadSqlFile('get_subject_usage_summary.sql')
     const result = await pool.request()
-      .input('pairs_json', sql.NVarChar(sql.MAX), JSON.stringify(pairs))
+      .input('pairs_xml', sql.NVarChar(sql.MAX), subjectUsagePairsXml(pairs))
       .input('subject_id', sql.Int, null)
       .input('nfirm', sql.Int, null)
       .input('source_nfirm', sql.Int, normalizeFacultyId(input.sourceFacultyId))
