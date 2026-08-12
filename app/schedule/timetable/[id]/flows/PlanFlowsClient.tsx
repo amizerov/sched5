@@ -62,6 +62,18 @@ function isPlanFlowsReturnState(value: unknown): value is PlanFlowsReturnState {
     && (candidate.clusterOffset == null || (typeof candidate.clusterOffset === 'number' && Number.isFinite(candidate.clusterOffset)))
 }
 
+function loadPlanFlowsReturnState(timetableId: number): PlanFlowsReturnState | null {
+  try {
+    const saved = window.sessionStorage.getItem(returnStateStorageKey(timetableId))
+    if (!saved) return null
+    const parsed: unknown = JSON.parse(saved)
+    return isPlanFlowsReturnState(parsed) ? parsed : null
+  } catch (returnStateError) {
+    console.warn('Failed to restore plan flow position', returnStateError)
+    return null
+  }
+}
+
 function peopleLabel(value: number): string {
   const mod10 = value % 10
   const mod100 = value % 100
@@ -170,6 +182,9 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
   const [restoredTypeFilterKey, setRestoredTypeFilterKey] = useState<string | null>(null)
   const typeFilterRef = useRef<HTMLDivElement>(null)
   const expandedKeyRef = useRef<string | null>(null)
+  const pendingReturnStateRef = useRef<PlanFlowsReturnState | null>(null)
+  const isScrollRestorationReadyRef = useRef(false)
+  const latestScrollYRef = useRef(0)
 
   useEffect(() => {
     if (!isTypeFilterOpen) return
@@ -219,22 +234,30 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
   }, [isSortRestored, sort])
 
   useEffect(() => {
+    isScrollRestorationReadyRef.current = false
+    latestScrollYRef.current = window.scrollY
+    pendingReturnStateRef.current = loadPlanFlowsReturnState(data.timetableId)
+  }, [data.timetableId])
+
+  useEffect(() => {
     let animationFrame = 0
-    let latestScrollY = window.scrollY
 
     const saveLatestScroll = () => {
       animationFrame = 0
-      savePlanFlowsReturnState(data.timetableId, expandedKeyRef.current, latestScrollY)
+      if (!isScrollRestorationReadyRef.current) return
+      savePlanFlowsReturnState(data.timetableId, expandedKeyRef.current, latestScrollYRef.current)
     }
 
     const handleScroll = () => {
-      latestScrollY = window.scrollY
+      latestScrollYRef.current = window.scrollY
+      if (!isScrollRestorationReadyRef.current) return
       if (!animationFrame) animationFrame = window.requestAnimationFrame(saveLatestScroll)
     }
 
     const saveBeforePointerNavigation = () => {
-      latestScrollY = window.scrollY
-      savePlanFlowsReturnState(data.timetableId, expandedKeyRef.current, latestScrollY)
+      latestScrollYRef.current = window.scrollY
+      if (!isScrollRestorationReadyRef.current) return
+      savePlanFlowsReturnState(data.timetableId, expandedKeyRef.current, latestScrollYRef.current)
     }
 
     const saveBeforeKeyboardNavigation = (event: KeyboardEvent) => {
@@ -246,7 +269,8 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
         window.cancelAnimationFrame(animationFrame)
         animationFrame = 0
       }
-      savePlanFlowsReturnState(data.timetableId, expandedKeyRef.current, latestScrollY)
+      if (!isScrollRestorationReadyRef.current) return
+      savePlanFlowsReturnState(data.timetableId, expandedKeyRef.current, latestScrollYRef.current)
     }
 
     const saveWhenHidden = () => {
@@ -369,18 +393,12 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
   useEffect(() => {
     if (!isSortRestored || restoredTypeFilterKey !== currentTypeFilterStorageKey) return
 
-    let savedState: PlanFlowsReturnState | null = null
-    try {
-      const saved = window.sessionStorage.getItem(returnStateStorageKey(data.timetableId))
-      if (saved) {
-        const parsed: unknown = JSON.parse(saved)
-        if (isPlanFlowsReturnState(parsed)) savedState = parsed
-      }
-    } catch (returnStateError) {
-      console.warn('Failed to restore plan flow position', returnStateError)
+    const savedState = pendingReturnStateRef.current
+    if (!savedState) {
+      latestScrollYRef.current = window.scrollY
+      isScrollRestorationReadyRef.current = true
+      return
     }
-
-    if (!savedState) return
 
     const restoredState = savedState
     const restoredClusterKey = restoredState.clusterKey
@@ -400,6 +418,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
         ? window.scrollY + restoredCluster.getBoundingClientRect().top - restoredState.clusterOffset
         : restoredState.scrollY
       window.scrollTo({ top: Math.max(0, targetScrollY), behavior: 'auto' })
+      latestScrollYRef.current = window.scrollY
       frameCount += 1
       if (frameCount < 4) {
         animationFrame = window.requestAnimationFrame(restorePosition)
@@ -410,6 +429,8 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
           preventScroll: true
         })
       }
+      latestScrollYRef.current = window.scrollY
+      isScrollRestorationReadyRef.current = true
     }
     animationFrame = window.requestAnimationFrame(restorePosition)
 
@@ -566,6 +587,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
       defaultPrepodName: defaultTeacher?.prepodName ?? null,
       defaultPrepodLoadKey: null
     })
+    isScrollRestorationReadyRef.current = false
     router.push(seriesId == null ? '/schedule/series/new' : `/schedule/series/${seriesId}`)
   }
 
