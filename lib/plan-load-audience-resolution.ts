@@ -83,7 +83,7 @@ export async function resolvePlanLoadAudienceAssignments(
       (load.sourceAudienceIds ?? [])
         .map(positiveId)
         .filter((id): id is number => id != null)
-    ))
+    )).sort((left, right) => left - right)
     return loadAudienceIds.map((audienceId) => ({
       ...load,
       audienceId,
@@ -102,7 +102,7 @@ export async function resolvePlanLoadAudienceAssignments(
       (load.sourceAudienceIds ?? [])
         .map(positiveId)
         .filter((id): id is number => id != null)
-    ))
+    )).sort((left, right) => left - right)
     const resolvedAudienceId = loadAudienceIds[0] ?? positiveId(load.audienceId)
     if (resolvedAudienceId == null && !load.preserveWithoutAudience) return []
     return [{

@@ -18,6 +18,9 @@ export interface StudentHourCoverage {
   plannedStudentHours: number
   coveredStudentHours: number
   coveragePercent: number | null
+  fulfilledStudentHours: number
+  fulfillmentPercent: number | null
+  excessStudentHours: number
 }
 
 export function calculateStudentHourCoverage(input: {
@@ -37,7 +40,7 @@ export function calculateStudentHourCoverage(input: {
 
   for (const contribution of input.series) {
     const actualHours = Number.isFinite(contribution.actualHours)
-      ? Math.min(requiredHours, Math.max(0, contribution.actualHours))
+      ? Math.max(0, contribution.actualHours)
       : 0
     if (actualHours <= 0) continue
 
@@ -47,19 +50,31 @@ export function calculateStudentHourCoverage(input: {
       if (!targetStudentIds.has(studentId)) continue
       hoursByStudentId.set(
         studentId,
-        Math.min(requiredHours, (hoursByStudentId.get(studentId) ?? 0) + actualHours)
+        (hoursByStudentId.get(studentId) ?? 0) + actualHours
       )
     }
   }
 
-  const uniqueCoveredStudentHours = Array.from(hoursByStudentId.values())
+  const coveredStudentHours = Array.from(hoursByStudentId.values())
+    .reduce((sum, studentHours) => sum + studentHours, 0)
+  const fulfilledStudentHours = Array.from(hoursByStudentId.values())
     .reduce((sum, studentHours) => sum + Math.min(requiredHours, studentHours), 0)
-  const coveredStudentHours = Math.min(plannedStudentHours, uniqueCoveredStudentHours)
   const coveragePercent = plannedStudentHours > 0
-    ? Math.min(100, Math.max(0, Math.round((coveredStudentHours / plannedStudentHours) * 100)))
+    ? Math.max(0, Math.round((coveredStudentHours / plannedStudentHours) * 100))
     : null
+  const fulfillmentPercent = plannedStudentHours > 0
+    ? Math.min(100, Math.max(0, Math.round((fulfilledStudentHours / plannedStudentHours) * 100)))
+    : null
+  const excessStudentHours = Math.max(0, coveredStudentHours - fulfilledStudentHours)
 
-  return { plannedStudentHours, coveredStudentHours, coveragePercent }
+  return {
+    plannedStudentHours,
+    coveredStudentHours,
+    coveragePercent,
+    fulfilledStudentHours,
+    fulfillmentPercent,
+    excessStudentHours
+  }
 }
 
 export function summarizeLoadCoverage(items: LoadCoverageItem[]): LoadCoverageSummary {
@@ -72,7 +87,7 @@ export function summarizeLoadCoverage(items: LoadCoverageItem[]): LoadCoverageSu
     return sum + (Number.isFinite(value) && value > 0 ? value : 0)
   }, 0)
   const coveragePercent = plannedStudentHours > 0
-    ? Math.min(100, Math.max(0, Math.round((coveredStudentHours / plannedStudentHours) * 100)))
+    ? Math.max(0, Math.round((coveredStudentHours / plannedStudentHours) * 100))
     : null
 
   return { plannedStudentHours, coveredStudentHours, coveragePercent }

@@ -16,7 +16,7 @@ import type {
   PlanLoadKind
 } from './plan-flow-types'
 
-type LoadPlanFlowsInput = {
+export type LoadPlanFlowsInput = {
   timetableId: number
   timetableName: string
   facultyId: number
@@ -42,26 +42,37 @@ type NewStudPlanFlowData = {
 
 const fetchLoadsSql = readFileSync(path.join(process.cwd(), 'sql', 'fetch_plan_flow_loads.sql'), 'utf8')
 const fetchRuntimeSqlPath = path.join(process.cwd(), 'sql', 'fetch_plan_flow_runtime.sql')
+const fetchCoverageSqlPath = path.join(process.cwd(), 'sql', 'fetch_plan_flow_coverage.sql')
 const productionFetchRuntimeSql = process.env.NODE_ENV === 'production'
   ? readFileSync(fetchRuntimeSqlPath, 'utf8')
   : null
+const productionFetchCoverageSql = process.env.NODE_ENV === 'production'
+  ? readFileSync(fetchCoverageSqlPath, 'utf8')
+  : null
 
-function getFetchRuntimeSql(): string {
-  const sqlFile = productionFetchRuntimeSql
-    ?? readFileSync(fetchRuntimeSqlPath, 'utf8')
+function getApplicationSql(sqlPath: string, productionSql: string | null): string {
+  const sqlFile = productionSql ?? readFileSync(sqlPath, 'utf8')
 
   const markerPattern = /^-- APP_QUERY_BEGIN\s*$/m
   const markerMatch = markerPattern.exec(sqlFile)
 
   if (!markerMatch || markerMatch.index == null) {
     throw new Error(
-      `В ${path.basename(fetchRuntimeSqlPath)} отсутствует отдельная строка -- APP_QUERY_BEGIN`
+      `В ${path.basename(sqlPath)} отсутствует отдельная строка -- APP_QUERY_BEGIN`
     )
   }
 
   return sqlFile
     .slice(markerMatch.index + markerMatch[0].length)
     .trim()
+}
+
+function getFetchRuntimeSql(): string {
+  return getApplicationSql(fetchRuntimeSqlPath, productionFetchRuntimeSql)
+}
+
+function getFetchCoverageSql(): string {
+  return getApplicationSql(fetchCoverageSqlPath, productionFetchCoverageSql)
 }
 
 function positiveInt(value: unknown): number | null {
@@ -136,6 +147,117 @@ async function loadNewStudPlanFlowData(
     rawLoadRows: rawLoadRows.map((row) => ({ ...row })),
     listenerRows: listenerRows.map((row) => ({ ...row }))
   }
+}
+
+export type PlanFlowCoverageSummary = {
+  plannedStudentHours: number
+  coveredStudentHours: number
+  coveragePercent: number | null
+}
+
+/**
+ * Рассчитывает только сводное покрытие плана. Для карточек планов не нужен
+ * тяжёлый runtime-набор редактора: преподаватели, названия составов, группы,
+ * серии и слоты не загружаются.
+ */
+export async function loadPlanFlowCoverageSummary(
+  input: LoadPlanFlowsInput
+): Promise<PlanFlowCoverageSummary> {
+  const totalStartedAt = performance.now()
+  const yearEnter = input.academicYearStart - input.kurs + 1
+  const numTerm = (input.kurs - 1) * 2 + input.semestr
+  const { rawLoadRows, listenerRows } = await loadNewStudPlanFlowData(
+    input.facultyId,
+    input.educPlanId,
+    yearEnter,
+    numTerm
+  )
+
+  const targetStudentIdsBySubPlanId = new Map<number, Set<number>>()
+  for (const row of listenerRows) {
+    const subPlanId = positiveInt(row.sub_plan_id)
+    const studentId = positiveInt(row.student_id)
+    if (!subPlanId || !studentId) continue
+    const studentIds = targetStudentIdsBySubPlanId.get(subPlanId) ?? new Set<number>()
+    studentIds.add(studentId)
+    targetStudentIdsBySubPlanId.set(subPlanId, studentIds)
+  }
+
+  const runtimeStartedAt = performance.now()
+  const pool = await getMsuSchedDbPool()
+  const runtime = await pool.request()
+    .input('nfirm', sql.Int, input.facultyId)
+    .input('timetable_id', sql.Int, input.timetableId)
+    .input('educ_plan_id', sql.Int, input.educPlanId)
+    .input('year_enter', sql.Int, yearEnter)
+    .input('num_term', sql.Int, numTerm)
+    .query(getFetchCoverageSql())
+  if (process.env.NODE_ENV === 'development') {
+    console.log(`[plan-flow-coverage] runtime: ${(performance.now() - runtimeStartedAt).toFixed(1)} ms`, {
+      educPlanId: input.educPlanId,
+      rowCount: runtime.recordset?.length ?? 0
+    })
+  }
+
+  const contributionsByLoad = new Map<string, Map<number, { actualHours: number; studentIds: Set<number> }>>()
+  for (const row of (runtime.recordset ?? []) as Record<string, unknown>[]) {
+    const compTermId = positiveInt(row.comp_term_id)
+    const classTypeId = positiveInt(row.class_type_id)
+    const seriesId = positiveInt(row.series_id)
+    if (!compTermId || !classTypeId || !seriesId) continue
+    const loadKey = makeLoadKey(compTermId, classTypeId)
+    const contributions = contributionsByLoad.get(loadKey) ?? new Map()
+    const contribution = contributions.get(seriesId) ?? {
+      actualHours: Math.max(0, valueNumber(row.actual_hours)),
+      studentIds: new Set<number>()
+    }
+    const studentId = positiveInt(row.student_id)
+    if (studentId) contribution.studentIds.add(studentId)
+    contributions.set(seriesId, contribution)
+    contributionsByLoad.set(loadKey, contributions)
+  }
+
+  let plannedStudentHours = 0
+  let coveredStudentHours = 0
+  for (const row of rawLoadRows) {
+    const subjectId = Number(row.subject_id)
+    const resolution = classifyPlanLoadResolution({
+      substitute: row.substitute == null ? null : Number(row.substitute),
+      specialTreatmentId: row.special_treatment_id == null ? null : Number(row.special_treatment_id),
+      subjectOrderSubst: row.subject_order_subst == null ? null : Number(row.subject_order_subst),
+      supProperty: row.sup_property == null ? null : Number(row.sup_property),
+      subjectId
+    })
+    if (!resolution.isSchedulable) continue
+
+    const compTermId = Number(row.comp_term_id)
+    const classTypeId = Number(row.class_type_id)
+    const requiredHours = Math.max(0, valueNumber(row.hours_per_week))
+      * Math.max(0, Math.trunc(valueNumber(row.weeks_count)))
+    const targetStudentIds = targetStudentIdsBySubPlanId.get(Number(row.sub_plan_id)) ?? []
+    const coverage = calculateStudentHourCoverage({
+      requiredHours,
+      targetStudentIds,
+      series: contributionsByLoad.get(makeLoadKey(compTermId, classTypeId))?.values() ?? []
+    })
+    plannedStudentHours += coverage.plannedStudentHours
+    coveredStudentHours += coverage.coveredStudentHours
+  }
+
+  const summary = {
+    plannedStudentHours,
+    coveredStudentHours,
+    coveragePercent: plannedStudentHours > 0
+      ? Math.round((coveredStudentHours / plannedStudentHours) * 100)
+      : null
+  }
+  if (process.env.NODE_ENV === 'development') {
+    console.log(`[plan-flow-coverage] total: ${(performance.now() - totalStartedAt).toFixed(1)} ms`, {
+      educPlanId: input.educPlanId,
+      loadCount: rawLoadRows.length
+    })
+  }
+  return summary
 }
 
 export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlowsPageData> {
@@ -267,7 +389,7 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
         seriesAudienceAssignments.set(seriesId, positiveInt(link.audience_id))
       }
       const coverage = seriesCoverage.get(seriesId) ?? {
-        actualHours: Math.min(requiredHours, Math.max(0, valueNumber(link.actual_hours))),
+        actualHours: Math.max(0, valueNumber(link.actual_hours)),
         studentIds: new Set<number>()
       }
       const studentId = positiveInt(link.student_id)
@@ -324,20 +446,28 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
         targetStudentIdsCount: targetStudentIds.length
       })
     }
-    const { plannedStudentHours, coveredStudentHours, coveragePercent } = calculateStudentHourCoverage({
+    const {
+      plannedStudentHours,
+      coveredStudentHours,
+      coveragePercent,
+      fulfilledStudentHours
+    } = calculateStudentHourCoverage({
       requiredHours,
       targetStudentIds,
       series: seriesCoverage.values()
     })
     const coveredHours = targetStudentIds.length > 0
-      ? Math.min(requiredHours, coveredStudentHours / targetStudentIds.length)
+      ? coveredStudentHours / targetStudentIds.length
       : 0
-    const remainingHours = Math.max(0, requiredHours - coveredHours)
+    const fulfilledHours = targetStudentIds.length > 0
+      ? fulfilledStudentHours / targetStudentIds.length
+      : 0
+    const remainingHours = Math.max(0, requiredHours - fulfilledHours)
     const coverageStatus = !resolution.isSchedulable
       ? 'not_applicable'
       : coveredStudentHours <= 0
         ? 'uncovered'
-        : coveredStudentHours >= plannedStudentHours
+        : fulfilledStudentHours >= plannedStudentHours
           ? 'covered'
           : 'partial'
     const listenerGroups = Array.from(listenerGroupsBySubPlanId.get(subPlanId)?.values() ?? []).map((group) => ({

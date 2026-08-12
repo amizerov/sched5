@@ -18,9 +18,11 @@
 
 Общая заполненность рабочего расписания показывается компактно в информационной строке рядом с учебным годом и семестром. Отдельная полоса прогресса не выводится. Сервер повторно проверяет `is_working = 1`; для нерабочего контейнера показатель не рассчитывается.
 
-После загрузки списка для каждого показанного плана асинхронно выполняется тот же канонический расчёт, который используется на странице плановых нагрузок. Суммируются `plannedStudentHours` и `coveredStudentHours` всех планируемых нагрузок, затем вычисляется `round(covered / planned × 100)` с ограничением 100%. Поэтому значение «Заполнено» в таблице совпадает с общим процентом внутри плана. До завершения расчёта отображается «рассчитывается…», при отсутствии планируемых студенто-часов — тире.
+После загрузки списка для каждого показанного плана асинхронно выполняется тот же канонический расчёт, который используется на странице плановых нагрузок. Суммируются `plannedStudentHours` и `coveredStudentHours` всех планируемых нагрузок, затем вычисляется `round(covered / planned × 100)`. Значение может быть выше 100%, если один и тот же контингент получил лишние часы. Поэтому значение «Заполнено» в таблице совпадает с общим процентом внутри плана. До завершения расчёта отображается «рассчитывается…», при отсутствии планируемых студенто-часов — тире.
 
-Оба показателя используют серверный поток `loadPlanFlows()` и его SQL-файлы `sql/fetch_plan_flow_loads.sql` и `sql/fetch_plan_flow_runtime.sql`. Планы обрабатываются не более чем по два одновременно; отдельная упрощённая формула или таблица покрытия не создаются.
+Оба показателя используют ту же формулу студенто-часов, что и рабочий план, но для списка планов работает облегчённый поток `loadPlanFlowCoverageSummary()`. Нормативы и целевые студенты читаются из `sql/fetch_plan_flow_loads.sql`; динамические связи, участники составов и фактические часы — коротким `sql/fetch_plan_flow_coverage.sql`. Он не загружает преподавателей, названия составов, группы и слоты серий. Планы обрабатываются не более чем по два одновременно, а одинаковые одновременные запросы объединяются.
+
+Процент не хранится в отдельном поле: он меняется при создании и удалении серий, отмене и ручном изменении занятий, а также при изменении состава. Статическая часть из `NewStud` кэшируется; динамическая часть пересчитывается коротким запросом, чтобы не показывать устаревшее значение.
 
 ## Доступ и роли
 
@@ -231,6 +233,43 @@ ORDER BY ep.Name_Plan;
 ```
 
 Полная производственная версия с определением уровня образования находится в `sql/fetch_active_educ_plans.sql`.
+
+### Облегчённый runtime покрытия
+
+Ниже — сокращённая диагностика рабочего набора. Точный запрос приложения, включая раскрытие дочерних составов, находится в `sql/fetch_plan_flow_coverage.sql` и содержит такой же блок `DECLARE`.
+
+```sql
+DECLARE @timetable_id int = 2204;
+DECLARE @nfirm int = 5;
+DECLARE @educ_plan_id int = 866;
+DECLARE @year_enter int = 2025;
+DECLARE @num_term int = 1;
+
+SELECT DISTINCT
+    planLoad.id AS link_id,
+    planLoad.series_id,
+    planLoad.comp_term_id,
+    planLoad.class_type_id,
+    COALESCE(seriesAudience.audience_id, planLoad.audience_id) AS audience_id
+INTO #CoverageLinks
+FROM msu_sched.dbo.x_Series_PlanLoad AS planLoad
+JOIN msu_sched.dbo.Series AS seriesRow
+  ON seriesRow.id = planLoad.series_id
+LEFT JOIN msu_sched.dbo.x_Series_Audience AS seriesAudience
+  ON seriesAudience.series_id = planLoad.series_id
+WHERE seriesRow.timetable_id = @timetable_id
+  AND planLoad.nfirm = @nfirm
+  AND planLoad.educ_plan_id = @educ_plan_id
+  AND planLoad.year_enter = @year_enter
+  AND planLoad.num_term = @num_term;
+
+SELECT
+    COUNT(*) AS assignment_count,
+    COUNT(DISTINCT series_id) AS series_count
+FROM #CoverageLinks;
+
+DROP TABLE #CoverageLinks;
+```
 
 ## Диаграмма участвующих таблиц
 

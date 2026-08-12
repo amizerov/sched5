@@ -6,7 +6,7 @@ import { resolveRoomLabelById } from '@/lib/rooms'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata'
 import type { AudienceSummary } from '@/lib/audienceTypes'
 import type { CommonSeriesPlanLoadInput } from '@/lib/plan-flow-types'
-import { deleteSeriesPlanLoadLinks, upsertSeriesPlanLoadLink } from '@/lib/seriesPlanLoads'
+import { deleteSeriesPlanLoadLinks, lockSeriesPlanLoadAssignments, upsertSeriesPlanLoadLink } from '@/lib/seriesPlanLoads'
 import { selectPlanLoadsRequiringValidation, validatePlanLoadAudienceAssignments, validatePlanLoadsForScheduling } from '@/lib/plan-load-validation'
 import { resolvePlanLoadAudienceAssignments } from '@/lib/plan-load-audience-resolution'
 import { checkPlacement } from '@/lib/schedule-placement-db'
@@ -1189,6 +1189,17 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         planLoads: planLoadsToValidate
       })
       if (assignmentsValidationError) throw new Error(assignmentsValidationError)
+      await lockSeriesPlanLoadAssignments(tx, planLoadsForSave.map((planLoad) => ({
+        timetableId: Number(data.series.timetableId),
+        facultyId: planLoad.nfirm,
+        educPlanId: Number(data.series.educPlanId),
+        subPlanId: planLoad.subPlanId,
+        compTermId: planLoad.compTermId,
+        subjectId: planLoad.subjectId,
+        classTypeId: planLoad.classTypeId,
+        yearEnter: planLoad.yearEnter,
+        numTerm: planLoad.numTerm
+      })))
     }
 
     const metadataColumns = await getSeriesMetadataColumns()
@@ -1388,6 +1399,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       for (const planLoad of planLoadsForSave) {
         await upsertSeriesPlanLoadLink(tx, {
           seriesId: idNum,
+          timetableId: Number(data.series.timetableId),
           facultyId: planLoad.nfirm,
           educPlanId: Number(data.series.educPlanId),
           subPlanId: planLoad.subPlanId,

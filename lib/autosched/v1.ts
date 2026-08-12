@@ -1160,6 +1160,7 @@ async function createSeriesInTransaction(args: {
   await syncSeriesTemplate(args.transaction, { seriesId, template })
   await upsertSeriesPlanLoadLink(args.transaction, {
     seriesId,
+    timetableId: args.input.timetableId,
     facultyId: args.input.facultyId,
     educPlanId: args.input.educPlanId,
     subPlanId: args.input.subPlanId,

@@ -16,16 +16,18 @@ import {
   appendScheduleAuditEvent,
   getTimetableAuditSnapshot
 } from '@/lib/schedule-audit'
-import { loadPlanFlows } from '@/lib/load-plan-flows'
+import { loadPlanFlowCoverageSummary } from '@/lib/load-plan-flows'
 
 const MSU_SCHED = 'msu_sched.dbo'
 let fetchActiveEducPlansSql: string | null = null
 let getTermDatesSql: string | null = null
 let setWorkingTimetableSql: string | null = null
-const planFlowRequests = new Map<string, ReturnType<typeof loadPlanFlows>>()
+const planFlowCoverageRequests = new Map<string, ReturnType<typeof loadPlanFlowCoverageSummary>>()
 const APP_QUERY_MARKER = '-- APP_QUERY_START'
 
-function loadPlanFlowsShared(input: Parameters<typeof loadPlanFlows>[0]): ReturnType<typeof loadPlanFlows> {
+function loadPlanFlowCoverageSummaryShared(
+  input: Parameters<typeof loadPlanFlowCoverageSummary>[0]
+): ReturnType<typeof loadPlanFlowCoverageSummary> {
   const key = [
     input.timetableId,
     input.facultyId,
@@ -34,14 +36,14 @@ function loadPlanFlowsShared(input: Parameters<typeof loadPlanFlows>[0]): Return
     input.kurs,
     input.semestr
   ].join('|')
-  const existing = planFlowRequests.get(key)
+  const existing = planFlowCoverageRequests.get(key)
   if (existing) return existing
 
-  let request: ReturnType<typeof loadPlanFlows>
-  request = loadPlanFlows(input).finally(() => {
-    if (planFlowRequests.get(key) === request) planFlowRequests.delete(key)
+  let request: ReturnType<typeof loadPlanFlowCoverageSummary>
+  request = loadPlanFlowCoverageSummary(input).finally(() => {
+    if (planFlowCoverageRequests.get(key) === request) planFlowCoverageRequests.delete(key)
   })
-  planFlowRequests.set(key, request)
+  planFlowCoverageRequests.set(key, request)
   return request
 }
 
@@ -382,29 +384,6 @@ export interface WorkingTimetableCoverage {
   plannedStudentHours: number
   coveredStudentHours: number
   coveragePercent: number | null
-}
-
-function summarizePlanFlowCoverage(data: Awaited<ReturnType<typeof loadPlanFlows>>): {
-  plannedStudentHours: number
-  coveredStudentHours: number
-  coveragePercent: number | null
-} {
-  const loads = data.clusters.flatMap((cluster) => cluster.loads)
-  const plannedStudentHours = loads.reduce(
-    (sum, load) => sum + Math.max(0, load.plannedStudentHours ?? 0),
-    0
-  )
-  const coveredStudentHours = loads.reduce(
-    (sum, load) => sum + Math.max(0, load.coveredStudentHours ?? 0),
-    0
-  )
-  return {
-    plannedStudentHours,
-    coveredStudentHours,
-    coveragePercent: plannedStudentHours > 0
-      ? Math.min(100, Math.round((coveredStudentHours / plannedStudentHours) * 100))
-      : null
-  }
 }
 
 export async function setWorkingTimetable(input: {
@@ -952,7 +931,7 @@ export async function loadEducPlanCoveragesForTimetable(params: {
       const index = cursor++
       const educPlanId = educPlanIds[index]
       try {
-        const data = await loadPlanFlowsShared({
+        const summary = await loadPlanFlowCoverageSummaryShared({
           timetableId,
           timetableName: params.timetableName ?? '',
           facultyId,
@@ -962,7 +941,6 @@ export async function loadEducPlanCoveragesForTimetable(params: {
           kurs,
           semestr
         })
-        const summary = summarizePlanFlowCoverage(data)
         results[index] = {
           educPlanId,
           ...summary
@@ -1020,7 +998,7 @@ export async function loadWorkingTimetableCoverage(
     while (cursor < jobs.length) {
       const job = jobs[cursor++]
       try {
-        const data = await loadPlanFlowsShared({
+        const summary = await loadPlanFlowCoverageSummaryShared({
           timetableId,
           timetableName: timetable.name,
           facultyId: timetable.nFirm as number,
@@ -1030,7 +1008,6 @@ export async function loadWorkingTimetableCoverage(
           kurs: job.kurs,
           semestr: timetable.semestr
         })
-        const summary = summarizePlanFlowCoverage(data)
         plannedStudentHours += summary.plannedStudentHours
         coveredStudentHours += summary.coveredStudentHours
       } catch (error) {
@@ -1045,7 +1022,7 @@ export async function loadWorkingTimetableCoverage(
     plannedStudentHours,
     coveredStudentHours,
     coveragePercent: !hasFailedPlan && plannedStudentHours > 0
-      ? Math.min(100, Math.round((coveredStudentHours / plannedStudentHours) * 100))
+      ? Math.round((coveredStudentHours / plannedStudentHours) * 100)
       : null
   }
 }

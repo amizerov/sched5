@@ -1,0 +1,108 @@
+/*
+  Облегчённый runtime-запрос для процентов покрытия в списке учебных планов.
+  Он не загружает преподавателей, названия составов, группы и слоты серий.
+*/
+DECLARE @timetable_id int = 2204;
+DECLARE @nfirm int = 5;
+DECLARE @educ_plan_id int = 866;
+DECLARE @year_enter int = 2025;
+DECLARE @num_term int = 1;
+
+-- APP_QUERY_BEGIN
+
+SET NOCOUNT ON;
+
+SELECT DISTINCT
+    planLoad.id AS link_id,
+    planLoad.series_id,
+    planLoad.comp_term_id,
+    planLoad.class_type_id,
+    COALESCE(seriesAudience.audience_id, planLoad.audience_id) AS audience_id
+INTO #CoverageLinks
+FROM dbo.x_Series_PlanLoad AS planLoad
+INNER JOIN dbo.Series AS seriesRow
+    ON seriesRow.id = planLoad.series_id
+LEFT JOIN dbo.x_Series_Audience AS seriesAudience
+    ON seriesAudience.series_id = planLoad.series_id
+WHERE seriesRow.timetable_id = @timetable_id
+  AND planLoad.nfirm = @nfirm
+  AND planLoad.educ_plan_id = @educ_plan_id
+  AND planLoad.year_enter = @year_enter
+  AND planLoad.num_term = @num_term;
+
+CREATE CLUSTERED INDEX IX_CoverageLinks_Load
+    ON #CoverageLinks(comp_term_id, class_type_id, series_id, audience_id);
+
+SELECT
+    scheduleRow.series_id,
+    CAST(SUM(DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt) / 45.0) AS decimal(10, 2)) AS actual_hours
+INTO #CoverageSeriesHours
+FROM dbo.Schedule AS scheduleRow
+INNER JOIN
+(
+    SELECT DISTINCT series_id
+    FROM #CoverageLinks
+) AS relevantSeries
+    ON relevantSeries.series_id = scheduleRow.series_id
+WHERE ISNULL(scheduleRow.is_cancelled, 0) = 0
+GROUP BY scheduleRow.series_id;
+
+CREATE UNIQUE CLUSTERED INDEX IX_CoverageSeriesHours
+    ON #CoverageSeriesHours(series_id);
+
+SELECT DISTINCT
+    sourceRow.link_id,
+    sourceRow.audience_id,
+    sourceRow.student_id
+INTO #CoverageStudents
+FROM
+(
+    SELECT
+        coverageLink.link_id,
+        coverageLink.audience_id,
+        member.student_id
+    FROM #CoverageLinks AS coverageLink
+    INNER JOIN dbo.AudienceMember AS member
+        ON member.audience_id = coverageLink.audience_id
+       AND (member.valid_from IS NULL OR member.valid_from <= SYSUTCDATETIME())
+       AND (member.valid_to IS NULL OR member.valid_to >= SYSUTCDATETIME())
+
+    UNION ALL
+
+    SELECT
+        coverageLink.link_id,
+        coverageLink.audience_id,
+        childMember.student_id
+    FROM #CoverageLinks AS coverageLink
+    INNER JOIN dbo.AudiencePart AS part
+        ON part.parent_audience_id = coverageLink.audience_id
+    INNER JOIN dbo.AudienceMember AS childMember
+        ON childMember.audience_id = part.child_audience_id
+       AND (childMember.valid_from IS NULL OR childMember.valid_from <= SYSUTCDATETIME())
+       AND (childMember.valid_to IS NULL OR childMember.valid_to >= SYSUTCDATETIME())
+) AS sourceRow;
+
+CREATE UNIQUE CLUSTERED INDEX IX_CoverageStudents
+    ON #CoverageStudents(link_id, audience_id, student_id);
+
+SELECT
+    coverageLink.comp_term_id,
+    coverageLink.class_type_id,
+    coverageLink.series_id,
+    ISNULL(seriesHours.actual_hours, 0) AS actual_hours,
+    student.student_id
+FROM #CoverageLinks AS coverageLink
+LEFT JOIN #CoverageSeriesHours AS seriesHours
+    ON seriesHours.series_id = coverageLink.series_id
+LEFT JOIN #CoverageStudents AS student
+    ON student.link_id = coverageLink.link_id
+   AND student.audience_id = coverageLink.audience_id
+ORDER BY
+    coverageLink.comp_term_id,
+    coverageLink.class_type_id,
+    coverageLink.series_id,
+    student.student_id;
+
+DROP TABLE #CoverageStudents;
+DROP TABLE #CoverageSeriesHours;
+DROP TABLE #CoverageLinks;

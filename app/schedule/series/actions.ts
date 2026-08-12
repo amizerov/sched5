@@ -672,6 +672,7 @@ function buildPlannedLoadsWithSeries(
       const plannedStudentHours = calculatedCoverage.plannedStudentHours
       const coveredStudentHours = calculatedCoverage.coveredStudentHours
       const coveragePercent = calculatedCoverage.coveragePercent
+      const fulfilledStudentHours = calculatedCoverage.fulfilledStudentHours
 
       return {
         compTermId: subject.Component_ID ?? null,
@@ -693,7 +694,7 @@ function buildPlannedLoadsWithSeries(
         resolutionReason: subject.resolutionReason,
         isSchedulable: subject.isSchedulable,
         coverageStatus: subject.isSchedulable
-          ? (coveragePercent != null && coveragePercent >= 100 ? 'covered' : (coveredStudentHours ?? 0) > 0 ? 'partial' : 'uncovered')
+          ? (fulfilledStudentHours >= plannedStudentHours ? 'covered' : coveredStudentHours > 0 ? 'partial' : 'uncovered')
           : 'not_applicable',
         defaultPrepodId: null,
         defaultPrepodName: null,

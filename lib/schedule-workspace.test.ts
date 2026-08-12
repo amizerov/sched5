@@ -55,5 +55,14 @@ test('working plan restores scroll after sorting and type filter state are ready
   assert.match(source, /restoredCluster\.getBoundingClientRect\(\)\.top - restoredState\.clusterOffset/)
   assert.match(source, /window\.scrollTo\(\{ top: Math\.max\(0, targetScrollY\), behavior: 'auto' \}\)/)
   assert.match(editor, /router\.push\(planFlowReturnHref, \{ scroll: false \}\)/)
+  assert.match(editor, /const planFlowReturnHref = activePlanFlow && seriesCtx\.planFlow[\s\S]*?deleteSeries\(editSeriesId\)[\s\S]*?router\.push\(planFlowReturnHref, \{ scroll: false \}\)/)
   assert.match(editor, /scroll=\{activePlanFlow && seriesCtx\.planFlow \? false : undefined\}/)
+})
+
+test('working plan visibly warns about coverage above one hundred percent', () => {
+  const source = readFileSync('app/schedule/timetable/[id]/flows/PlanFlowsClient.tsx', 'utf8')
+  assert.match(source, /<ErrorCloud[\s\S]*?title="Превышение плановой нагрузки"/)
+  assert.match(source, /overloadedLoadCount: loads\.filter\(\(load\) => \(load\.coveragePercent \?\? 0\) > 100\)\.length/)
+  assert.match(source, /сверх плана/)
+  assert.doesNotMatch(source, /<div[\s\S]*?role="alert"[\s\S]*?превышение плановой нагрузки/)
 })

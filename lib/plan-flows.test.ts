@@ -131,7 +131,10 @@ test('wrong people do not cover a plan load', () => {
   assert.deepEqual(coverage, {
     plannedStudentHours: 72,
     coveredStudentHours: 0,
-    coveragePercent: 0
+    coveragePercent: 0,
+    fulfilledStudentHours: 0,
+    fulfillmentPercent: 0,
+    excessStudentHours: 0
   })
 })
 
@@ -145,7 +148,7 @@ test('a subset covers only its target students', () => {
   assert.equal(coverage.coveragePercent, 50)
 })
 
-test('overlapping series are capped independently per target student', () => {
+test('overlapping series expose excess while fulfillment stays capped per student', () => {
   const coverage = calculateStudentHourCoverage({
     requiredHours: 36,
     targetStudentIds: [1, 2, 3, 4],
@@ -154,8 +157,27 @@ test('overlapping series are capped independently per target student', () => {
       { actualHours: 36, studentIds: [2, 3] }
     ]
   })
-  assert.equal(coverage.coveredStudentHours, 108)
-  assert.equal(coverage.coveragePercent, 75)
+  assert.equal(coverage.coveredStudentHours, 144)
+  assert.equal(coverage.coveragePercent, 100)
+  assert.equal(coverage.fulfilledStudentHours, 108)
+  assert.equal(coverage.fulfillmentPercent, 75)
+  assert.equal(coverage.excessStudentHours, 36)
+})
+
+test('duplicate series for the same audience expose two hundred percent coverage', () => {
+  const coverage = calculateStudentHourCoverage({
+    requiredHours: 36,
+    targetStudentIds: [1, 2],
+    series: [
+      { actualHours: 36, studentIds: [1, 2] },
+      { actualHours: 36, studentIds: [1, 2] }
+    ]
+  })
+  assert.equal(coverage.coveredStudentHours, 144)
+  assert.equal(coverage.coveragePercent, 200)
+  assert.equal(coverage.fulfilledStudentHours, 72)
+  assert.equal(coverage.fulfillmentPercent, 100)
+  assert.equal(coverage.excessStudentHours, 72)
 })
 
 test('two PlanLoads in one series are covered independently', () => {

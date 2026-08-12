@@ -4,7 +4,7 @@ import { getDbPool, getMsuSchedDbPool } from '@/lib/db';
 import { syncSeriesAudiences } from '@/lib/audiences'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata';
 import { getSubjects } from '@/lib/subjects';
-import { upsertSeriesPlanLoadLink } from '@/lib/seriesPlanLoads'
+import { lockSeriesPlanLoadAssignments, upsertSeriesPlanLoadLink } from '@/lib/seriesPlanLoads'
 import { validatePlanLoadAudienceAssignments, validatePlanLoadsForScheduling } from '@/lib/plan-load-validation'
 import { resolvePlanLoadAudienceAssignments } from '@/lib/plan-load-audience-resolution'
 import type { CommonSeriesPlanLoadInput } from '@/lib/plan-flow-types'
@@ -1628,6 +1628,22 @@ export async function saveSeriesToDatabase(
           })
         )
         if (assignmentsValidationError) throw new Error(assignmentsValidationError)
+        await runSeriesSaveStage(
+          diagnosticId,
+          'sql.lockSeriesPlanLoadAssignments',
+          { planLoadCount: planLoadsForSave.length },
+          () => lockSeriesPlanLoadAssignments(transaction, planLoadsForSave!.map((planLoad) => ({
+            timetableId: Number(seriesData.timetableId),
+            facultyId: planLoad.nfirm,
+            educPlanId: Number(seriesData.educPlanId),
+            subPlanId: planLoad.subPlanId,
+            compTermId: planLoad.compTermId,
+            subjectId: planLoad.subjectId,
+            classTypeId: planLoad.classTypeId,
+            yearEnter: planLoad.yearEnter,
+            numTerm: planLoad.numTerm
+          })))
+        )
       }
 
       // 1. Сохраняем серию в таблицу Series
@@ -1829,6 +1845,7 @@ export async function saveSeriesToDatabase(
             },
             () => upsertSeriesPlanLoadLink(transaction, {
               seriesId,
+              timetableId: Number(timetableId),
               facultyId: planLoad.nfirm,
               educPlanId: Number(educPlanId),
               subPlanId: planLoad.subPlanId,
@@ -1869,6 +1886,7 @@ export async function saveSeriesToDatabase(
           { seriesId, compTermId: componentId, subPlanId: Number(subPlanId) },
           () => upsertSeriesPlanLoadLink(transaction, {
             seriesId,
+            timetableId: Number(timetableId),
             facultyId: seriesData.facultetId,
             educPlanId: Number(educPlanId),
             subPlanId: Number(subPlanId),

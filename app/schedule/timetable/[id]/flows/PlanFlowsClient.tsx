@@ -6,6 +6,7 @@ import { ListFilter } from 'lucide-react'
 import { loadPlanFlowsAction } from './actions'
 import PlanFlowsHelpDialog from './PlanFlowsHelpDialog'
 import { createSeriesEditorSessionKey, useSeriesContext } from '@/app/schedule/SeriesContext'
+import { ErrorCloud } from '@/components/InfoCloud'
 import type { PlanFlowCluster, PlanFlowsPageData } from '@/lib/plan-flow-types'
 import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
 
@@ -148,7 +149,7 @@ function coveragePercent(cluster: PlanFlowCluster): number | null {
   const planned = cluster.loads.reduce((sum, load) => sum + Math.max(0, load.plannedStudentHours ?? 0), 0)
   if (planned <= 0) return null
   const covered = cluster.loads.reduce((sum, load) => sum + Math.max(0, load.coveredStudentHours ?? 0), 0)
-  return Math.min(100, Math.round((covered / planned) * 100))
+  return Math.round((covered / planned) * 100)
 }
 
 function isSortState(value: unknown): value is SortState {
@@ -177,6 +178,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
   const [sort, setSort] = useState<SortState>(DEFAULT_SORT)
   const [isSortRestored, setIsSortRestored] = useState(false)
   const [isHelpOpen, setIsHelpOpen] = useState(false)
+  const [isOvercoverageAlertVisible, setIsOvercoverageAlertVisible] = useState(true)
   const [selectedTypeNames, setSelectedTypeNames] = useState<string[] | null>(null)
   const [isTypeFilterOpen, setIsTypeFilterOpen] = useState(false)
   const [restoredTypeFilterKey, setRestoredTypeFilterKey] = useState<string | null>(null)
@@ -304,9 +306,14 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
     const covered = loads.reduce((sum, load) => sum + Math.max(0, load.coveredStudentHours ?? 0), 0)
     return {
       studentCount: studentIds.size,
-      coveragePercent: planned > 0 ? Math.min(100, Math.round((covered / planned) * 100)) : null
+      coveragePercent: planned > 0 ? Math.round((covered / planned) * 100) : null,
+      overloadedLoadCount: loads.filter((load) => (load.coveragePercent ?? 0) > 100).length
     }
   }, [data.clusters])
+
+  useEffect(() => {
+    setIsOvercoverageAlertVisible(planSummary.overloadedLoadCount > 0)
+  }, [data.educPlanId, data.timetableId, planSummary.overloadedLoadCount])
 
   const typeOptions = useMemo(() => Array.from(new Set(
     data.clusters.map((cluster) => cluster.classTypeName)
@@ -593,6 +600,14 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
 
   return (
     <section className="mx-auto w-full max-w-[1220px] px-4 py-6">
+      <ErrorCloud
+        isVisible={isOvercoverageAlertVisible && planSummary.overloadedLoadCount > 0}
+        title="Превышение плановой нагрузки"
+        message={planSummary.overloadedLoadCount === 1
+          ? 'Одна нагрузка получила больше 100% запланированных студенто-часов. Проверьте выделенную строку и связанные серии.'
+          : `Нагрузок с покрытием больше 100%: ${planSummary.overloadedLoadCount}. Проверьте выделенные строки и связанные серии.`}
+        onClose={() => setIsOvercoverageAlertVisible(false)}
+      />
       <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-center gap-3">
@@ -628,10 +643,10 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
         <div className="mt-3 flex items-center gap-3 border-t border-[#e2e8f0] pt-3">
           <div>
             <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Покрытие нагрузок всего уч. плана</span>
-            <span className="text-sm font-semibold text-[#020817]">{planSummary.coveragePercent == null ? '—' : `${planSummary.coveragePercent}%`}</span>
+            <span className={`text-sm font-semibold ${(planSummary.coveragePercent ?? 0) > 100 ? 'text-[#b54708]' : 'text-[#020817]'}`}>{planSummary.coveragePercent == null ? '—' : `${planSummary.coveragePercent}%`}</span>
           </div>
           <div className="h-2 w-full max-w-[220px] overflow-hidden rounded-full bg-[#e2e8f0]">
-            <div className="h-full rounded-full bg-[#3b7fb3]" style={{ width: `${planSummary.coveragePercent ?? 0}%` }} />
+            <div className={`h-full rounded-full ${(planSummary.coveragePercent ?? 0) > 100 ? 'bg-[#f79009]' : 'bg-[#3b7fb3]'}`} style={{ width: `${Math.min(100, planSummary.coveragePercent ?? 0)}%` }} />
           </div>
         </div>
       </div>
@@ -721,6 +736,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                 const isInMainSubPlan = cluster.loads.some((load) => load.subPlanNum === 0)
                 const unresolvedLoad = cluster.loads.find((load) => load.resolutionState !== 'schedulable') ?? null
                 const isUnresolved = unresolvedLoad != null
+                const hasOvercoverage = cluster.loads.some((load) => (load.coveragePercent ?? 0) > 100)
                 const subPlans = subPlanSummary(cluster)
                 return (
                   <Fragment key={cluster.key}>
@@ -728,7 +744,9 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                       id={`${CLUSTER_ROW_ID_PREFIX}${cluster.key}`}
                       className={isUnresolved
                         ? 'cursor-default border-l-4 border-l-[#cbd5e1] bg-[#f1f5f9] text-[#64748b]'
-                        : `cursor-pointer border-l-4 transition-colors ${isExpanded ? 'border-l-[#3b7fb3] bg-[#edf4fb]' : 'border-l-transparent hover:border-l-[#3b7fb3] hover:bg-[#f8fafc]'}`}
+                        : hasOvercoverage
+                          ? 'cursor-pointer border-l-4 border-l-[#d92d20] bg-[#fff4ed] transition-colors hover:bg-[#ffeadf]'
+                          : `cursor-pointer border-l-4 transition-colors ${isExpanded ? 'border-l-[#3b7fb3] bg-[#edf4fb]' : 'border-l-transparent hover:border-l-[#3b7fb3] hover:bg-[#f8fafc]'}`}
                       onClick={() => {
                         if (!isUnresolved) toggleExpanded(cluster.key)
                       }}
@@ -782,7 +800,12 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                         <div className="text-[#475569]">{cluster.weeksCount} нед</div>
                       </td>
                       <td className="whitespace-nowrap px-4 py-4 text-sm text-[#020817]">
-                        <div>{percent == null ? '—' : `${percent}%`}</div>
+                        <div className={(percent ?? 0) > 100 ? 'font-semibold text-[#b54708]' : undefined}>{percent == null ? '—' : `${percent}%`}</div>
+                        {hasOvercoverage ? (
+                          <div className="mt-1 inline-flex rounded-full bg-[#fee4e2] px-2 py-0.5 text-xs font-semibold text-[#b42318]">
+                            {percent != null && percent > 100 ? `+${percent - 100}% сверх плана` : 'Есть превышение'}
+                          </div>
+                        ) : null}
                         <div className="mt-1 text-xs text-[#64748b]">{seriesLabel(cluster.existingSeries.length)}</div>
                       </td>
                     </tr>
@@ -967,9 +990,14 @@ export default function PlanFlowsClient({ timetableId }: { timetableId: number }
   if (error || !data) {
     return (
       <section className="mx-auto w-full max-w-[900px] px-4 py-10">
+        <ErrorCloud
+          isVisible={Boolean(error)}
+          message={error}
+          onClose={() => setError('')}
+        />
         <div className="rounded-xl border border-[#dbe3ec] bg-white px-6 py-12 text-center shadow-sm">
-          <h1 className="text-xl font-semibold text-[#020817]">Не удалось открыть плановые нагрузки</h1>
-          <p className="mx-auto mt-2 max-w-2xl text-sm text-[#64748b]">{error || 'Контекст учебного плана отсутствует.'}</p>
+          <h1 className="text-xl font-semibold text-[#020817]">Плановые нагрузки недоступны</h1>
+          <p className="mx-auto mt-2 max-w-2xl text-sm text-[#64748b]">Вернитесь к учебным планам и повторите переход.</p>
           <button
             type="button"
             onClick={() => router.push(`/schedule/timetable/${timetableId}`)}

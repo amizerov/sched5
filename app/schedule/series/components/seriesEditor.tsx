@@ -2398,6 +2398,10 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
 
   const confirmDeleteSeries = () => {
     if (!editSeriesId) return
+    const planFlowReturnHref = activePlanFlow && seriesCtx.planFlow
+      ? seriesCtx.planFlow.originHref
+      : null
+    const deletedSeriesId = Number(editSeriesId)
 
     startDeleteTransition(async () => {
       const result = await deleteSeries(editSeriesId)
@@ -2408,8 +2412,29 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
 
       setIsDeleteSeriesAlertOpen(false)
       setOperationMessage('Серия удалена')
+      if (planFlowReturnHref) {
+        setSeriesCtx((current) => current.planFlow
+          ? {
+              planFlow: {
+                ...current.planFlow,
+                seriesId: null,
+                loads: current.planFlow.loads.map((load) => ({
+                  ...load,
+                  linkedSeriesIds: load.linkedSeriesIds?.filter((seriesId) => seriesId !== deletedSeriesId),
+                  seriesAudienceAssignments: load.seriesAudienceAssignments?.filter(
+                    (assignment) => assignment.seriesId !== deletedSeriesId
+                  )
+                }))
+              }
+            }
+          : {})
+      }
       setTimeout(() => {
-        router.push('/schedule/series')
+        if (planFlowReturnHref) {
+          router.push(planFlowReturnHref, { scroll: false })
+        } else {
+          router.push('/schedule/series')
+        }
       }, 600)
     })
   }
