@@ -1984,7 +1984,11 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
               }
             : {})
         }
-        router.push(planFlowReturnHref ?? `/schedule/series/${result.seriesId}?view=list`)
+        if (planFlowReturnHref) {
+          router.push(planFlowReturnHref, { scroll: false })
+        } else {
+          router.push(`/schedule/series/${result.seriesId}?view=list`)
+        }
       } else {
         router.push('/schedule/series')
       }
@@ -2456,6 +2460,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
               href={activePlanFlow && seriesCtx.planFlow
                 ? seriesCtx.planFlow.originHref
                 : '/schedule/series'}
+              scroll={activePlanFlow && seriesCtx.planFlow ? false : undefined}
               className="inline-flex items-center rounded-md text-sm font-semibold text-[#475569] transition-colors hover:text-[#020817] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
             >
               ← Назад
