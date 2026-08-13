@@ -1,8 +1,9 @@
 /*
 Подбор преподавателей для создаваемой серии.
 
+Во всех разделах нагрузка адресована выбранному факультету через Target_Dept_Num.
 План выбранного учебного года и фактическая история прошлых лет делятся
-на четыре раздела: выбранный факультет и другие факультеты для каждого источника.
+по Dept_Num связанной записи преподавателя: выбранный или другой факультет.
 В каждом разделе выбирается ровно один лучший уровень exact -> compatible -> other.
 
 Фактическая история загружается только по запросу и никогда не влияет на план.
@@ -25,8 +26,9 @@ DECLARE @include_history bit = 1; -- приложение передаёт 0 д�
 /*
 Контроль для «Философии»: задайте @subject_name = N'Философия',
 @newstud_subject_id = NULL и @include_history = 1. Строки с Section_Code 1 и 3
-должны иметь Last_Subject_Faculty_Id = @faculty_nfirm, строки 2 и 4 — другой
-факультет, а история (3 и 4) — Source_Year строго меньше @academic_year_start.
+должны иметь Current_Faculty_Id = @faculty_nfirm, строки 2 и 4 — другой
+Current_Faculty_Id. Во всех строках Last_Subject_Faculty_Id = @faculty_nfirm,
+а история (3 и 4) имеет Source_Year строго меньше @academic_year_start.
 */
 
 -- APP_QUERY_BEGIN
@@ -219,6 +221,7 @@ INNER JOIN #SubjectCandidates AS candidate
 INNER JOIN nagruzka.dbo.Educ_Year AS educ_year
     ON educ_year.Prk_Educ_Year = activity.Fk_Educ_Year
 WHERE activity.Plan_Fact IN (1, 2)
+  AND activity.Target_Dept_Num = @faculty_nfirm
   AND (
         educ_year.Start_Year = @academic_year_start
         OR (
@@ -236,19 +239,18 @@ CREATE NONCLUSTERED INDEX IX_Activity_Target
     ON #Activity(target_faculty, source_year, plan_fact)
     INCLUDE (teacher_id, activity_match_level, rec_number);
 
-/* План рабочего года: выбранный факультет и остальные факультеты. */
+/* План рабочего года: преподаватели выбранного и других факультетов. */
 SELECT @plan_faculty_match_level = MIN(activity.activity_match_level)
 FROM #Activity AS activity
 WHERE activity.plan_fact = 1
   AND activity.source_year = @academic_year_start
-  AND activity.target_faculty = @faculty_nfirm;
+  AND activity.provider_department = @faculty_nfirm;
 
 SELECT @plan_other_match_level = MIN(activity.activity_match_level)
 FROM #Activity AS activity
 WHERE activity.plan_fact = 1
   AND activity.source_year = @academic_year_start
-  AND activity.target_faculty IS NOT NULL
-  AND activity.target_faculty <> @faculty_nfirm;
+  AND activity.provider_department <> @faculty_nfirm;
 
 /* Факт прошлых лет загружается отдельно для тех же двух областей. */
 IF @include_history = 1
@@ -256,14 +258,13 @@ BEGIN
     SELECT @history_faculty_match_level = MIN(activity.activity_match_level)
     FROM #Activity AS activity
     WHERE activity.plan_fact = 2
-      AND activity.target_faculty = @faculty_nfirm
+      AND activity.provider_department = @faculty_nfirm
       AND activity.source_year < @academic_year_start;
 
     SELECT @history_other_match_level = MIN(activity.activity_match_level)
     FROM #Activity AS activity
     WHERE activity.plan_fact = 2
-      AND activity.target_faculty IS NOT NULL
-      AND activity.target_faculty <> @faculty_nfirm
+      AND activity.provider_department <> @faculty_nfirm
       AND activity.source_year < @academic_year_start;
 END;
 
@@ -271,6 +272,7 @@ CREATE TABLE #SelectedActivity
 (
     section_code tinyint NOT NULL,
     teacher_id int NOT NULL,
+    provider_department int NOT NULL,
     source_year int NOT NULL,
     target_faculty int NULL,
     rec_number int NOT NULL,
@@ -285,6 +287,7 @@ BEGIN
     SELECT
         1,
         activity.teacher_id,
+        activity.provider_department,
         activity.source_year,
         activity.target_faculty,
         activity.rec_number,
@@ -294,7 +297,7 @@ BEGIN
     FROM #Activity AS activity
     WHERE activity.plan_fact = 1
       AND activity.source_year = @academic_year_start
-      AND activity.target_faculty = @faculty_nfirm
+      AND activity.provider_department = @faculty_nfirm
       AND activity.activity_match_level = @plan_faculty_match_level;
 END;
 
@@ -304,6 +307,7 @@ BEGIN
     SELECT
         2,
         activity.teacher_id,
+        activity.provider_department,
         activity.source_year,
         activity.target_faculty,
         activity.rec_number,
@@ -313,8 +317,7 @@ BEGIN
     FROM #Activity AS activity
     WHERE activity.plan_fact = 1
       AND activity.source_year = @academic_year_start
-      AND activity.target_faculty IS NOT NULL
-      AND activity.target_faculty <> @faculty_nfirm
+      AND activity.provider_department <> @faculty_nfirm
       AND activity.activity_match_level = @plan_other_match_level;
 END;
 
@@ -324,6 +327,7 @@ BEGIN
     SELECT
         3,
         activity.teacher_id,
+        activity.provider_department,
         activity.source_year,
         activity.target_faculty,
         activity.rec_number,
@@ -332,7 +336,7 @@ BEGIN
         activity.id_confirmed
     FROM #Activity AS activity
     WHERE activity.plan_fact = 2
-      AND activity.target_faculty = @faculty_nfirm
+      AND activity.provider_department = @faculty_nfirm
       AND activity.activity_match_level = @history_faculty_match_level
       AND activity.source_year < @academic_year_start;
 END;
@@ -343,6 +347,7 @@ BEGIN
     SELECT
         4,
         activity.teacher_id,
+        activity.provider_department,
         activity.source_year,
         activity.target_faculty,
         activity.rec_number,
@@ -351,25 +356,27 @@ BEGIN
         activity.id_confirmed
     FROM #Activity AS activity
     WHERE activity.plan_fact = 2
-      AND activity.target_faculty IS NOT NULL
-      AND activity.target_faculty <> @faculty_nfirm
+      AND activity.provider_department <> @faculty_nfirm
       AND activity.activity_match_level = @history_other_match_level
       AND activity.source_year < @academic_year_start;
 END;
 
 CREATE TABLE #CandidateTeachers
 (
-    teacher_id int NOT NULL PRIMARY KEY
+    teacher_id int NOT NULL,
+    department_id int NOT NULL,
+    PRIMARY KEY (teacher_id, department_id)
 );
 
-INSERT INTO #CandidateTeachers (teacher_id)
-SELECT DISTINCT teacher_id FROM #SelectedActivity;
+INSERT INTO #CandidateTeachers (teacher_id, department_id)
+SELECT DISTINCT teacher_id, provider_department FROM #SelectedActivity;
 
 CREATE TABLE #CurrentPosition
 (
-    teacher_id int NOT NULL PRIMARY KEY,
+    teacher_id int NOT NULL,
     department_id int NOT NULL,
-    post_name nvarchar(500) NULL
+    post_name nvarchar(500) NULL,
+    PRIMARY KEY (teacher_id, department_id)
 );
 
 ;WITH RankedPosition AS
@@ -380,9 +387,8 @@ CREATE TABLE #CurrentPosition
         LTRIM(RTRIM(post.Name_Post)) AS post_name,
         ROW_NUMBER() OVER
         (
-            PARTITION BY position.Fk_Teacher
+            PARTITION BY position.Fk_Teacher, position.Dept_Num
             ORDER BY
-                CASE WHEN position.Dept_Num = @faculty_nfirm THEN 0 ELSE 1 END,
                 ISNULL(position.Date_Post, CONVERT(datetime, '19000101', 112)) DESC,
                 position.Fk_Post DESC,
                 position.Rec_No DESC
@@ -390,6 +396,7 @@ CREATE TABLE #CurrentPosition
     FROM nagruzka.dbo.Teacher_Position AS position
     INNER JOIN #CandidateTeachers AS candidate
         ON candidate.teacher_id = position.Fk_Teacher
+       AND candidate.department_id = position.Dept_Num
     LEFT JOIN nagruzka.dbo.Post AS post
         ON post.Prk_Post = position.Fk_Post
     WHERE ISNULL(position.Is_Current, 0) = 1
@@ -406,7 +413,7 @@ WHERE row_number = 1;
         activity.*,
         ROW_NUMBER() OVER
         (
-            PARTITION BY activity.section_code, activity.teacher_id
+            PARTITION BY activity.section_code, activity.teacher_id, activity.provider_department
             ORDER BY activity.source_year DESC, activity.id_confirmed DESC, activity.rec_number DESC
         ) AS row_number
     FROM #SelectedActivity AS activity
@@ -416,11 +423,12 @@ SectionStats AS
     SELECT
         section_code,
         teacher_id,
+        provider_department,
         MIN(source_year) AS first_year,
         MAX(source_year) AS last_year,
         COUNT(DISTINCT source_year) AS count_years
     FROM #SelectedActivity
-    GROUP BY section_code, teacher_id
+    GROUP BY section_code, teacher_id, provider_department
 )
 SELECT
     chosen.section_code AS Section_Code,
@@ -455,8 +463,13 @@ FROM RankedSection AS chosen
 INNER JOIN SectionStats AS stats
     ON stats.section_code = chosen.section_code
    AND stats.teacher_id = chosen.teacher_id
-INNER JOIN #CurrentPosition AS position ON position.teacher_id = chosen.teacher_id
-INNER JOIN nagruzka.dbo.Teacher AS teacher ON teacher.Prk_Teacher = chosen.teacher_id
+   AND stats.provider_department = chosen.provider_department
+INNER JOIN #CurrentPosition AS position
+    ON position.teacher_id = chosen.teacher_id
+   AND position.department_id = chosen.provider_department
+INNER JOIN nagruzka.dbo.Teacher AS teacher
+    ON teacher.Prk_Teacher = chosen.teacher_id
+   AND teacher.Dept_Num = chosen.provider_department
 LEFT JOIN nagruzka.dbo.Department AS department ON department.Dept_Num = position.department_id
 LEFT JOIN NewStud.dbo.Firm AS firm ON firm.NFirm = position.department_id
 LEFT JOIN nagruzka.dbo.Department AS target_department ON target_department.Dept_Num = chosen.target_faculty
