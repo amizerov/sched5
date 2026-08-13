@@ -378,7 +378,10 @@ function GroupsContent() {
   }, [course, educLevelId, formEducId, numTerm, planId, query, subPlanId, timetableId, yearEnter])
 
   return (
-    <AppShell mainClassName="px-6 py-6">
+    <AppShell
+      pageClassName="h-dvh min-h-0 overflow-hidden"
+      mainClassName="flex h-full min-h-0 flex-col px-6 py-5"
+    >
       <div className="mb-3">
         <div>
           <p className="mt-0.5 text-sm text-[#667a96]">
@@ -464,18 +467,20 @@ function GroupsContent() {
           </button>
         )}
       />
-      <TableGroups
-        groups={registry}
-        totalCount={registryTotal}
-        loading={registryLoading}
-        selectedFac={selectedFaculty?.id ?? null}
-        query={query}
-        onOpen={setEditingAudienceId}
-        onQueryChange={setQuery}
-        onCreate={() => setCreateOpen(true)}
-        createDisabled={!selectedFaculty?.id || typeof timetableId !== 'number'}
-        createDisabledReason={typeof timetableId !== 'number' ? 'Сначала выберите расписание' : undefined}
-      />
+      <div className="min-h-0 flex-1">
+        <TableGroups
+          groups={registry}
+          totalCount={registryTotal}
+          loading={registryLoading}
+          selectedFac={selectedFaculty?.id ?? null}
+          query={query}
+          onOpen={setEditingAudienceId}
+          onQueryChange={setQuery}
+          onCreate={() => setCreateOpen(true)}
+          createDisabled={!selectedFaculty?.id || typeof timetableId !== 'number'}
+          createDisabledReason={typeof timetableId !== 'number' ? 'Сначала выберите расписание' : undefined}
+        />
+      </div>
       {registryTotal > 50 ? (
         <div className="mt-3 flex items-center justify-end gap-3 text-sm text-[#64748b]">
           <span>{registryOffset + 1}–{Math.min(registryOffset + 50, registryTotal)} из {registryTotal}</span>

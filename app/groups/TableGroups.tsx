@@ -95,7 +95,7 @@ export default function TableGroups({ groups, totalCount, loading, selectedFac, 
 
   if (loading) {
     return (
-      <div className="rounded-lg border border-[var(--app-border)] bg-white/92 py-12 text-center shadow-[var(--app-shadow-lg)]">
+      <div className="flex h-full min-h-0 flex-col items-center justify-center rounded-lg border border-[var(--app-border)] bg-white/92 py-12 text-center shadow-[var(--app-shadow-lg)]">
         <div className="mx-auto h-9 w-9 animate-spin rounded-full border-2 border-[#dbeafe] border-b-[#3b7fb3]" />
         <p className="mt-3 text-sm font-medium text-[#667a96]">Загрузка сохранённых составов...</p>
       </div>
@@ -103,12 +103,12 @@ export default function TableGroups({ groups, totalCount, loading, selectedFac, 
   }
 
   if (selectedFac == null) {
-    return <div className="rounded-lg border border-[var(--app-border)] bg-white/92 px-6 py-12 text-center text-[#667a96]">Выберите факультет, чтобы увидеть составы слушателей.</div>
+    return <div className="flex h-full min-h-0 items-center justify-center rounded-lg border border-[var(--app-border)] bg-white/92 px-6 py-12 text-center text-[#667a96]">Выберите факультет, чтобы увидеть составы слушателей.</div>
   }
 
   return (
-    <section className="overflow-hidden rounded-lg border border-[var(--app-border)] bg-white/92 shadow-[var(--app-shadow-lg)]">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e8edf3] px-5 py-3">
+    <section className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-[var(--app-border)] bg-white/92 shadow-[var(--app-shadow-lg)]">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[#e8edf3] px-5 py-3">
         <h3 className="text-lg font-bold text-[#0b2b50]">Сохранённые составы</h3> Всего: {totalCount}
         <div className="flex min-w-0 flex-1 items-center justify-end gap-3">
           <input
@@ -136,7 +136,7 @@ export default function TableGroups({ groups, totalCount, loading, selectedFac, 
           <p className="mt-2 text-sm text-[#667a96]">Измените фильтры или создайте новый состав.</p>
         </div>
       ) : (
-        <div className="max-h-[calc(100vh-380px)] overflow-x-hidden overflow-y-auto">
+        <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
           <table className="w-full table-fixed border-collapse text-sm">
             <thead className="sticky top-0 z-10 bg-[#f8fafc] text-left text-xs font-bold uppercase tracking-wide text-[#667a96] shadow-[0_1px_0_#e2e8f0]">
               <tr>
