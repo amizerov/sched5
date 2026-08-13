@@ -1474,7 +1474,21 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                             const checked = selectedContextGroupIds.has(group.groupId)
                             const usedInAudiences = groupUsageById[group.groupId] ?? []
                             return (
-                              <tr key={group.groupId} className={checked ? 'bg-[#eaf3fb]' : 'bg-white hover:bg-[#f8fbff]'}>
+                              <tr
+                                key={group.groupId}
+                                tabIndex={0}
+                                aria-selected={checked}
+                                onClick={(event) => {
+                                  if ((event.target as HTMLElement).closest('button, input, a, [role="button"]')) return
+                                  void toggleContextGroup(group, !checked)
+                                }}
+                                onKeyDown={(event) => {
+                                  if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
+                                  event.preventDefault()
+                                  void toggleContextGroup(group, !checked)
+                                }}
+                                className={`cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#3b82b6] ${checked ? 'bg-[#eaf3fb]' : 'bg-white hover:bg-[#f8fbff]'}`}
+                              >
                                 <td className="px-3 py-2 text-center"><input type="checkbox" checked={checked} onChange={(event) => void toggleContextGroup(group, event.target.checked)} /></td>
                                 <td className="px-3 py-2">
                                   <label className="block cursor-pointer">
@@ -1497,7 +1511,21 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                               (member.memberSource === 'group' || member.memberSource === 'group_and_individual')
                             )
                             return (
-                              <tr key={student.studentId} className={checked ? 'bg-[#eaf3fb]' : 'bg-white hover:bg-[#f8fbff]'}>
+                              <tr
+                                key={student.studentId}
+                                tabIndex={0}
+                                aria-selected={checked}
+                                onClick={(event) => {
+                                  if ((event.target as HTMLElement).closest('button, input, a, [role="button"]')) return
+                                  toggleMember(student, !checked)
+                                }}
+                                onKeyDown={(event) => {
+                                  if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
+                                  event.preventDefault()
+                                  toggleMember(student, !checked)
+                                }}
+                                className={`cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#3b82b6] ${checked ? 'bg-[#eaf3fb]' : 'bg-white hover:bg-[#f8fbff]'}`}
+                              >
                                 <td className="px-3 py-2 text-center"><input type="checkbox" checked={checked} onChange={(event) => toggleMember(student, event.target.checked)} /></td>
                                 <td className="px-3 py-2">
                                   <span className="block truncate font-semibold text-[#0b2b50]">{student.label}</span>
