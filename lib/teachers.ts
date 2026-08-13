@@ -52,6 +52,7 @@ export interface Teacher {
   Last_Academic_Year?: string | null
   Count_Years: number
   Post_Name?: string | null
+  Chair_Name?: string | null
   current_dept_num?: string | null
   Dept_Source?: string | null
   Current_Faculty_Id?: number | null
@@ -77,6 +78,7 @@ export interface TeacherDisplay {
   firstAcademicYear: string | null
   lastAcademicYear: string | null
   postName: string | null
+  chairName: string | null
   currentDeptNum: string | null
   deptSource: 'requested' | 'fallback' | null
   currentFacultyId: number | null
@@ -475,6 +477,9 @@ async function fetchTeachersForDiscipline(
             : null,
         postName: typeof teacher.Post_Name === 'string' && teacher.Post_Name.trim()
           ? teacher.Post_Name.trim()
+          : null,
+        chairName: typeof teacher.Chair_Name === 'string' && teacher.Chair_Name.trim()
+          ? teacher.Chair_Name.trim()
           : null,
         currentDeptNum: teacher.current_dept_num != null ? String(teacher.current_dept_num) : null,
         deptSource,

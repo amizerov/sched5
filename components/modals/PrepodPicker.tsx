@@ -191,6 +191,13 @@ function TeacherRow({
   classTypeLabel: string
   onSelect: () => void
 }) {
+  const chairLabel = teacher.chairName
+    ? /^(кафедра|каф\.)\s/iu.test(teacher.chairName)
+      ? teacher.chairName
+      : `кафедра ${teacher.chairName}`
+    : null
+  const positionDetails = [teacher.postName, chairLabel].filter(Boolean).join(' · ')
+
   return (
     <button
       type="button"
@@ -210,9 +217,9 @@ function TeacherRow({
           {teacher.fullName}
         </div>
 
-        {teacher.postName && (
+        {positionDetails && (
           <div className="mt-0.5 text-xs leading-tight text-gray-500">
-            {teacher.postName}
+            {positionDetails}
           </div>
         )}
 
@@ -729,7 +736,7 @@ export default function PrepodPicker({
 
           <div className="flex-1 space-y-2 overflow-y-auto px-2 py-2">
             <SectionBlock
-              title="Преподаватели по рабочему плану с этого факультета"
+              title="Преподаватели по плану с этого факультета"
               state={s1}
               canToggle={false}
               showFacultyInfo
@@ -742,7 +749,7 @@ export default function PrepodPicker({
             />
 
             <SectionBlock
-              title="Преподаватели по рабочему плану другого факультета"
+              title="Преподаватели по плану с другого факультета"
               state={s2}
               canToggle
               onToggle={() => setS2((current) => ({ ...current, open: !current.open }))}

@@ -71,3 +71,15 @@ test('единый результат помечает четыре раздел
     )
   }
 })
+
+test('кафедра берётся из актуальной должности того же подразделения преподавателя', () => {
+  assert.match(
+    applicationQuery,
+    /candidate\.department_id = position\.Dept_Num/,
+  )
+  assert.match(
+    applicationQuery,
+    /LEFT JOIN nagruzka\.dbo\.Chair AS chair\s+ON chair\.Prk_Chair_Id = position\.Fk_Chair_Id\s+AND chair\.Dept_Num = position\.Dept_Num/,
+  )
+  assert.match(applicationQuery, /position\.chair_name AS Chair_Name/)
+})

@@ -376,6 +376,7 @@ CREATE TABLE #CurrentPosition
     teacher_id int NOT NULL,
     department_id int NOT NULL,
     post_name nvarchar(500) NULL,
+    chair_name nvarchar(500) NULL,
     PRIMARY KEY (teacher_id, department_id)
 );
 
@@ -385,6 +386,7 @@ CREATE TABLE #CurrentPosition
         position.Fk_Teacher,
         position.Dept_Num,
         LTRIM(RTRIM(post.Name_Post)) AS post_name,
+        LTRIM(RTRIM(chair.Name_Chair)) AS chair_name,
         ROW_NUMBER() OVER
         (
             PARTITION BY position.Fk_Teacher, position.Dept_Num
@@ -399,10 +401,13 @@ CREATE TABLE #CurrentPosition
        AND candidate.department_id = position.Dept_Num
     LEFT JOIN nagruzka.dbo.Post AS post
         ON post.Prk_Post = position.Fk_Post
+    LEFT JOIN nagruzka.dbo.Chair AS chair
+        ON chair.Prk_Chair_Id = position.Fk_Chair_Id
+       AND chair.Dept_Num = position.Dept_Num
     WHERE ISNULL(position.Is_Current, 0) = 1
 )
-INSERT INTO #CurrentPosition (teacher_id, department_id, post_name)
-SELECT Fk_Teacher, Dept_Num, post_name
+INSERT INTO #CurrentPosition (teacher_id, department_id, post_name, chair_name)
+SELECT Fk_Teacher, Dept_Num, post_name, chair_name
 FROM RankedPosition
 WHERE row_number = 1;
 
@@ -443,6 +448,7 @@ SELECT
     CONCAT(stats.last_year, N'/', stats.last_year + 1) AS Last_Academic_Year,
     stats.count_years AS Count_Years,
     position.post_name AS Post_Name,
+    position.chair_name AS Chair_Name,
     position.department_id AS Current_Faculty_Id,
     COALESCE(LTRIM(RTRIM(firm.Firm_Name)), LTRIM(RTRIM(department.Dept_Name))) AS Current_Faculty_Name,
     chosen.source_year AS Last_Subject_Faculty_Year,
