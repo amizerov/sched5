@@ -34,6 +34,7 @@ export const HELP_NAVIGATION: HelpNavigationGroup[] = [
       { id: 'timetable-editor', title: 'Параметры рабочего расписания и учебные планы', navTitle: 'Редактор расписания', file: 'user-guide/timetable-editor.md', href: '/help/user-guide/timetable-editor', apiSlug: 'timetable-editor' },
       { id: 'plan-flows', title: 'Рабочий план: плановые нагрузки учебного плана', navTitle: 'Плановые нагрузки', file: 'user-guide/plan-flows.md', href: '/help/user-guide/plan-flows', apiSlug: 'plan-flows' },
       { id: 'series-editor', title: 'Создание и редактирование серии занятий', navTitle: 'Редактор серии', file: 'user-guide/series-editor.md', href: '/help/user-guide/series-editor', apiSlug: 'series-editor' },
+      { id: 'lesson-editor', title: 'Добавление и редактирование отдельного занятия', navTitle: 'Редактор занятия', file: 'user-guide/lesson-editor.md', href: '/help/user-guide/lesson-editor', apiSlug: 'lesson-editor' },
       { id: 'schedule-board', title: 'Шахматка фактического расписания', navTitle: 'Шахматка', file: 'user-guide/schedule-board.md', href: '/help/user-guide/schedule-board', apiSlug: 'schedule-board' },
       { id: 'groups', title: 'Составы слушателей', navTitle: 'Составы слушателей', file: 'user-guide/groups.md', href: '/help/user-guide/groups', apiSlug: 'groups' },
       { id: 'audience-editor', title: 'Редактор состава слушателей', navTitle: 'Редактор состава', file: 'user-guide/audience-editor.md', href: '/help/user-guide/audience-editor', apiSlug: 'audience-editor' },

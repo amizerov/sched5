@@ -22,6 +22,7 @@ DECLARE @class_type_id int = 1; -- лекция
 DECLARE @academic_year_start int = 2025;
 DECLARE @years_back int = 10;
 DECLARE @include_history bit = 1; -- приложение передаёт 0 до раскрытия раздела истории
+DECLARE @resolve_subject_only bit = 0; -- 1: вернуть только пары Subject_ID + NFirm
 
 /*
 Контроль для «Философии»: задайте @subject_name = N'Философия',
@@ -157,6 +158,17 @@ WHERE
 
 IF NOT EXISTS (SELECT 1 FROM #SubjectCandidates)
     THROW 50007, N'fetch_teachers_for_discipline: точное соответствие дисциплины в nagruzka не найдено.', 1;
+
+IF @resolve_subject_only = 1
+BEGIN
+    SELECT
+        candidate.subject_id AS Subject_Id,
+        candidate.subject_owner_nfirm AS Subject_Owner_NFirm
+    FROM #SubjectCandidates AS candidate
+    ORDER BY candidate.subject_owner_nfirm, candidate.subject_id;
+
+    RETURN;
+END;
 
 CREATE TABLE #Activity
 (
@@ -496,3 +508,10 @@ SELECT
     CASE @history_faculty_match_level WHEN 1 THEN 'exact' WHEN 2 THEN 'compatible' WHEN 3 THEN 'subject_any' END AS History_Activity_Match_Code,
     CASE @plan_other_match_level WHEN 1 THEN 'exact' WHEN 2 THEN 'compatible' WHEN 3 THEN 'subject_any' END AS Other_Faculty_Activity_Match_Code,
     CASE @history_other_match_level WHEN 1 THEN 'exact' WHEN 2 THEN 'compatible' WHEN 3 THEN 'subject_any' END AS History_Other_Faculty_Activity_Match_Code;
+
+/* Служебный результат для потребителей канонического сопоставления NewStud -> nagruzka. */
+SELECT
+    candidate.subject_id AS Subject_Id,
+    candidate.subject_owner_nfirm AS Subject_Owner_NFirm
+FROM #SubjectCandidates AS candidate
+ORDER BY candidate.subject_owner_nfirm, candidate.subject_id;

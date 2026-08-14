@@ -48,6 +48,7 @@ import {
   MANUAL_OVERRIDE_MASK,
   type TemplateApplyMode
 } from '@/lib/manual-overrides'
+import { getTeachingChairs, type TeachingChairsResult } from '@/lib/teachers'
 
 // Типы данных на основе структуры БД
 interface ScheduleFormData {
@@ -531,6 +532,10 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   }, [])
 
   const [termDates, setTermDates] = useState<TermDatesResult | null>(null)
+  const [teachingChairs, setTeachingChairs] = useState<TeachingChairsResult>({
+    source: null,
+    chairNames: []
+  })
   const [isTermDatesLoading, setIsTermDatesLoading] = useState(false)
   const [subPlanStudentCount, setSubPlanStudentCount] = useState<number | null>(null)
   const [subPlanNumber, setSubPlanNumber] = useState<string | null>(null)
@@ -743,6 +748,46 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         : { ...prev, typeBusiness: typeBusinessId }
     ))
   }, [seriesCtx.typeBusinessId])
+
+  useEffect(() => {
+    const facultyId = Number(formData.facultetId)
+    const academicYearStart = Number(seriesCtx.academicYearStart)
+    const subjectName = formData.subject.trim()
+    const subjectId = formData.subjectId ?? seriesCtx.subjectId ?? null
+
+    if (
+      !Number.isInteger(facultyId)
+      || facultyId <= 0
+      || !Number.isInteger(academicYearStart)
+      || academicYearStart < 1900
+      || !subjectName
+    ) {
+      setTeachingChairs({ source: null, chairNames: [] })
+      return
+    }
+
+    let cancelled = false
+    setTeachingChairs({ source: null, chairNames: [] })
+
+    getTeachingChairs(facultyId, subjectName, subjectId, academicYearStart)
+      .then((result) => {
+        if (!cancelled) setTeachingChairs(result)
+      })
+      .catch((error) => {
+        console.error('Failed to load teaching chairs', error)
+        if (!cancelled) setTeachingChairs({ source: null, chairNames: [] })
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [
+    formData.facultetId,
+    formData.subject,
+    formData.subjectId,
+    seriesCtx.academicYearStart,
+    seriesCtx.subjectId
+  ])
 
   useEffect(() => {
     const cachedSubPlanId = Number(seriesCtx.subPlanId)
@@ -2467,6 +2512,13 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   const plannedWeeklyHours = Number(formData.hours) || 0
   const plannedSemesterHours = Number(formData.totalHours) || (plannedWeeklyHours > 0 ? plannedWeeklyHours * formData.weeks : 0)
   const placedHours = calcPlacedHours(selectedTemplateSlots, formData.weeks, formData.startWeek, formData.skipWeeks)
+  const teachingChairsLabel = teachingChairs.chairNames.length === 1
+    ? teachingChairs.source === 'plan'
+      ? 'Занятия ведут преподаватели кафедры:'
+      : 'Ранее занятия вели преподаватели кафедры:'
+    : teachingChairs.source === 'plan'
+      ? 'Занятия ведут преподаватели кафедр:'
+      : 'Ранее занятия вели преподаватели кафедр:'
 
   return (
     <>
@@ -2556,6 +2608,15 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
                 <span className="font-semibold text-[#020817]">{formData.hours || '0'} ч/нед × {formData.weeks} нед = {formData.totalHours || '0'} ч</span>
               </span>
             </div>
+
+            {teachingChairs.chairNames.length > 0 ? (
+              <div className="mt-1 min-w-0 text-sm text-[#020817]">
+                <span className="font-semibold text-[#64748b]">{teachingChairsLabel}</span>{' '}
+                <span className="font-semibold text-[#020817]">
+                  {teachingChairs.chairNames.join(', ')}
+                </span>
+              </div>
+            ) : null}
         </div>
 
         {currentStep === 'template' ? (

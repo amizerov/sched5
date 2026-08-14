@@ -1,9 +1,11 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { CircleHelp } from 'lucide-react';
 import PrepodPicker from './PrepodPicker';
 import RoomPicker from './RoomPicker';
 import AudiencePicker from './AudiencePicker';
+import HelpDocumentDialog from './HelpDocumentDialog';
 import Alert from '@/components/Alert';
 import {
   oneCFooterClassName,
@@ -106,6 +108,7 @@ export default function LessonPicker({
     storageKey: 'lessonPicker'
   });
   const [deleteAlert, setDeleteAlert] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submissionErrors, setSubmissionErrors] = useState<string[]>([]);
   
@@ -269,8 +272,12 @@ export default function LessonPicker({
 
   // Закрытие по Escape
   useEffect(() => {
+    if (!isOpen) setHelpOpen(false);
+  }, [isOpen]);
+
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isAudiencePickerOpen && !isPrepodPickerOpen && !isRoomPickerOpen) {
+      if (e.key === 'Escape' && !helpOpen && !isAudiencePickerOpen && !isPrepodPickerOpen && !isRoomPickerOpen) {
         onClose();
       }
     };
@@ -279,7 +286,7 @@ export default function LessonPicker({
       document.addEventListener('keydown', handleKeyDown);
       return () => document.removeEventListener('keydown', handleKeyDown);
     }
-  }, [isAudiencePickerOpen, isOpen, isPrepodPickerOpen, isRoomPickerOpen, onClose]);
+  }, [helpOpen, isAudiencePickerOpen, isOpen, isPrepodPickerOpen, isRoomPickerOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -303,13 +310,27 @@ export default function LessonPicker({
           <h3 className="text-lg font-semibold text-[#111827]">
             {editingLesson ? 'Редактировать занятие' : 'Добавить занятие'}
           </h3>
-          <button
-            onClick={onClose}
-            className="flex h-7 w-7 cursor-pointer items-center justify-center text-xl font-bold text-[#475569] hover:bg-[#ece7cf] hover:text-[#111827]"
-            type="button"
-          >
-            ×
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onMouseDown={(event) => event.stopPropagation()}
+              onClick={() => setHelpOpen(true)}
+              aria-label="Открыть справку по редактору занятия"
+              title="Справка по редактору занятия"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded text-[#2f6f9f] hover:bg-[#e9f3fa] hover:text-[#0b2b50] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]"
+            >
+              <CircleHelp className="h-[18px] w-[18px]" aria-hidden="true" />
+            </button>
+            <button
+              onMouseDown={(event) => event.stopPropagation()}
+              onClick={onClose}
+              aria-label="Закрыть редактор занятия"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center text-xl font-bold text-[#475569] hover:bg-[#ece7cf] hover:text-[#111827]"
+              type="button"
+            >
+              ×
+            </button>
+          </div>
         </div>
 
         {/* Содержимое формы */}
@@ -618,6 +639,14 @@ export default function LessonPicker({
         cancelText="Отмена"
         onConfirm={confirmDelete}
         onCancel={cancelDelete}
+      />
+      <HelpDocumentDialog
+        open={helpOpen}
+        onClose={() => setHelpOpen(false)}
+        title="Справка: добавление и редактирование занятия"
+        summary="Поля занятия, проверки размещения, ручные изменения, удаление и технический поток"
+        slug="lesson-editor"
+        frameTitle="Справка по редактору отдельного занятия"
       />
     </div>
   );

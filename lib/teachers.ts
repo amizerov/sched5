@@ -6,6 +6,7 @@ import { getDbPool, sql } from '@/lib/db'
 
 let fetchTeachersForDisciplineSqlPromise: Promise<string> | null = null
 let findSimilarTeacherSubjectsSqlPromise: Promise<string> | null = null
+let fetchTeachingChairsSqlPromise: Promise<string> | null = null
 const EMBEDDING_SERVICE_URL = (process.env.EMBEDDING_SERVICE_URL || 'http://127.0.0.1:8001').replace(/\/$/, '')
 
 function getApplicationQuery(sqlFile: string, fileName: string): string {
@@ -37,6 +38,17 @@ function getFindSimilarTeacherSubjectsSql(): Promise<string> {
   }
 
   return findSimilarTeacherSubjectsSqlPromise
+}
+
+function getFetchTeachingChairsSql(): Promise<string> {
+  if (!fetchTeachingChairsSqlPromise) {
+    fetchTeachingChairsSqlPromise = readFile(
+      path.join(process.cwd(), 'sql', 'fetch_teaching_chairs.sql'),
+      'utf8',
+    ).then((sqlFile) => getApplicationQuery(sqlFile, 'fetch_teaching_chairs.sql'))
+  }
+
+  return fetchTeachingChairsSqlPromise
 }
 
 export interface Teacher {
@@ -127,6 +139,7 @@ export interface TeacherSearchResult {
   historicalTeachers: TeacherDisplay[]
   historicalOtherFacultyTeachers: TeacherDisplay[]
   resolution: TeacherSearchResolution | null
+  resolvedSubjects: NagruzkaSubjectRef[]
   suggestions: TeacherSubjectSuggestion[]
   error: string | null
 }
@@ -168,9 +181,24 @@ interface SemanticSearchPayload {
   results?: SemanticSearchItem[]
 }
 
-type NagruzkaSubjectRef = {
+export type NagruzkaSubjectRef = {
   subjectId: number
   subjectNfirm: number
+}
+
+export interface TeachingChairsResult {
+  source: 'plan' | 'history' | null
+  chairNames: string[]
+}
+
+interface NagruzkaSubjectRow {
+  Subject_Id?: number | null
+  Subject_Owner_NFirm?: number | null
+}
+
+interface TeachingChairRow {
+  Chair_Name?: string | null
+  Source_Code?: string | null
 }
 
 function asActivityMatch(value: unknown): TeacherActivityMatch {
@@ -310,6 +338,7 @@ async function trySemanticTeacherFallback(
   subjectId: number | null | undefined,
   classTypeId: number | null | undefined,
   academicYearStart: number | null | undefined,
+  resolveSubjectOnly = false,
 ): Promise<TeacherSearchResult | null> {
   const suggestions = await findSemanticTeacherSubjects(subjectName)
 
@@ -325,9 +354,13 @@ async function trySemanticTeacherFallback(
         subjectId: suggestion.subjectId,
         subjectNfirm: suggestion.subjectNfirm,
       },
+      resolveSubjectOnly,
     )
 
-    if (!result.error && result.teachers.length > 0) {
+    if (
+      !result.error
+      && (resolveSubjectOnly ? result.resolvedSubjects.length > 0 : result.teachers.length > 0)
+    ) {
       return {
         ...result,
         suggestions: [],
@@ -384,6 +417,7 @@ async function fetchTeachersForDiscipline(
   academicYearStart?: number | null,
   includeHistory = false,
   nagruzkaSubject?: NagruzkaSubjectRef | null,
+  resolveSubjectOnly = false,
 ): Promise<TeacherSearchResult> {
   try {
     const pool = await getDbPool()
@@ -433,6 +467,7 @@ async function fetchTeachersForDiscipline(
       )
       .input('years_back', sql.Int, 10)
       .input('include_history', sql.Bit, includeHistory)
+      .input('resolve_subject_only', sql.Bit, resolveSubjectOnly)
       .input(
         'academic_year_start',
         sql.Int,
@@ -443,6 +478,31 @@ async function fetchTeachersForDiscipline(
       .query(query)
 
     const recordsets = Object.values(result.recordsets)
+    if (resolveSubjectOnly) {
+      const resolvedSubjects = ((recordsets[0] ?? []) as NagruzkaSubjectRow[])
+        .map((row) => ({
+          subjectId: Number(row.Subject_Id),
+          subjectNfirm: Number(row.Subject_Owner_NFirm),
+        }))
+        .filter((subject) => (
+          Number.isInteger(subject.subjectId)
+          && subject.subjectId > 0
+          && Number.isInteger(subject.subjectNfirm)
+          && subject.subjectNfirm > 0
+        ))
+
+      return {
+        teachers: [],
+        otherFacultyTeachers: [],
+        historicalTeachers: [],
+        historicalOtherFacultyTeachers: [],
+        resolution: null,
+        resolvedSubjects,
+        suggestions: [],
+        error: null,
+      }
+    }
+
     const mapTeachers = (rows: Teacher[]): TeacherDisplay[] => rows.map((teacher: Teacher) => {
       const lastName = teacher.Last_Name?.trim() ?? ''
       const firstName = teacher.First_Name?.trim() ?? ''
@@ -534,6 +594,17 @@ async function fetchTeachersForDiscipline(
       otherFacultyActivityMatch: asNullableActivityMatch(rawResolution?.Other_Faculty_Activity_Match_Code),
       historyOtherFacultyActivityMatch: asNullableActivityMatch(rawResolution?.History_Other_Faculty_Activity_Match_Code),
     }
+    const resolvedSubjects = ((recordsets[2] ?? []) as NagruzkaSubjectRow[])
+      .map((row) => ({
+        subjectId: Number(row.Subject_Id),
+        subjectNfirm: Number(row.Subject_Owner_NFirm),
+      }))
+      .filter((subject) => (
+        Number.isInteger(subject.subjectId)
+        && subject.subjectId > 0
+        && Number.isInteger(subject.subjectNfirm)
+        && subject.subjectNfirm > 0
+      ))
 
     return {
       teachers: teachers.sort((a, b) => a.initials.localeCompare(b.initials, 'ru')),
@@ -547,6 +618,7 @@ async function fetchTeachersForDiscipline(
         return yearDifference || a.initials.localeCompare(b.initials, 'ru')
       }),
       resolution,
+      resolvedSubjects,
       suggestions: [],
       error: null,
     }
@@ -563,6 +635,7 @@ async function fetchTeachersForDiscipline(
           subjectId,
           classTypeId,
           academicYearStart,
+          resolveSubjectOnly,
         )
         if (semanticResult) return semanticResult
       } catch (semanticError) {
@@ -582,8 +655,71 @@ async function fetchTeachersForDiscipline(
       historicalTeachers: [],
       historicalOtherFacultyTeachers: [],
       resolution: null,
+      resolvedSubjects: [],
       suggestions,
       error: getTeacherSearchErrorMessage(errorNumber, error),
     }
   }
+}
+
+export async function getTeachingChairs(
+  facultyId: number,
+  subjectName: string,
+  subjectId?: number | null,
+  academicYearStart?: number | null,
+): Promise<TeachingChairsResult> {
+  const normalizedFacultyId = Number(facultyId)
+  const normalizedAcademicYearStart = Number(academicYearStart)
+  const normalizedSubjectName = String(subjectName ?? '').trim()
+
+  if (
+    !Number.isInteger(normalizedFacultyId)
+    || normalizedFacultyId <= 0
+    || !Number.isInteger(normalizedAcademicYearStart)
+    || normalizedAcademicYearStart < 1900
+    || !normalizedSubjectName
+  ) {
+    return { source: null, chairNames: [] }
+  }
+
+  const subjectResolution = await fetchTeachersForDiscipline(
+    normalizedFacultyId,
+    normalizedSubjectName,
+    subjectId,
+    null,
+    normalizedAcademicYearStart,
+    false,
+    null,
+    true,
+  )
+
+  if (subjectResolution.error || subjectResolution.resolvedSubjects.length === 0) {
+    return { source: null, chairNames: [] }
+  }
+
+  const subjectDocument = `<subjects>${subjectResolution.resolvedSubjects
+    .map((subject) => `<subject id="${subject.subjectId}" nfirm="${subject.subjectNfirm}" />`)
+    .join('')}</subjects>`
+  const pool = await getDbPool()
+  const query = await getFetchTeachingChairsSql()
+  const result = await pool
+    .request()
+    .input('faculty_nfirm', sql.Int, normalizedFacultyId)
+    .input('academic_year_start', sql.Int, normalizedAcademicYearStart)
+    .input('subject_ids_xml', sql.NVarChar(sql.MAX), subjectDocument)
+    .query(query)
+
+  const rows = (result.recordset ?? []) as TeachingChairRow[]
+  const chairNames = Array.from(new Set(
+    rows
+      .map((row) => String(row.Chair_Name ?? '').trim())
+      .filter(Boolean),
+  )).sort((left, right) => left.localeCompare(right, 'ru'))
+  const source = rows.some((row) => row.Source_Code === 'plan')
+    ? 'plan'
+    : rows.some((row) => row.Source_Code === 'history')
+      ? 'history'
+      : null
+
+  return { source, chairNames }
 }

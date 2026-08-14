@@ -83,3 +83,14 @@ test('кафедра берётся из актуальной должности
   )
   assert.match(applicationQuery, /position\.chair_name AS Chair_Name/)
 })
+
+test('каноническое сопоставление возвращает найденные пары дисциплины для повторного использования', () => {
+  assert.match(
+    applicationQuery,
+    /candidate\.subject_id AS Subject_Id,\s+candidate\.subject_owner_nfirm AS Subject_Owner_NFirm\s+FROM #SubjectCandidates AS candidate/,
+  )
+  assert.match(
+    applicationQuery,
+    /IF @resolve_subject_only = 1[\s\S]*?FROM #SubjectCandidates AS candidate[\s\S]*?RETURN;/,
+  )
+})

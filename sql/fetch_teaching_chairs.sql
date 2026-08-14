@@ -1,0 +1,106 @@
+/*
+Кафедры, читающие дисциплину в контексте редактора серии.
+
+@subject_ids_xml содержит уже сопоставленные PrepodPicker пары дисциплины
+nagruzka (Subject_Name.Prk_Subject_Id + NFirm). Этот запрос не выполняет
+самостоятельный поиск дисциплины по названию.
+*/
+
+DECLARE @faculty_nfirm int = 5;
+DECLARE @academic_year_start int = 2025;
+DECLARE @subject_ids_xml nvarchar(max) = N'<subjects><subject id="22022" nfirm="5" /></subjects>';
+
+-- APP_QUERY_BEGIN
+
+SET NOCOUNT ON;
+
+IF @faculty_nfirm IS NULL OR @faculty_nfirm <= 0
+    THROW 50001, N'fetch_teaching_chairs: некорректный @faculty_nfirm.', 1;
+
+IF @academic_year_start IS NULL OR @academic_year_start < 1900
+    THROW 50011, N'fetch_teaching_chairs: некорректный @academic_year_start.', 1;
+
+DECLARE @subject_document xml = CONVERT(xml, @subject_ids_xml);
+
+CREATE TABLE #ResolvedSubject
+(
+    subject_id int NOT NULL,
+    subject_nfirm int NOT NULL,
+    PRIMARY KEY (subject_id, subject_nfirm)
+);
+
+INSERT INTO #ResolvedSubject (subject_id, subject_nfirm)
+SELECT DISTINCT
+    subject_node.node.value('@id', 'int'),
+    subject_node.node.value('@nfirm', 'int')
+FROM @subject_document.nodes('/subjects/subject') AS subject_node(node)
+WHERE subject_node.node.value('@id', 'int') > 0
+  AND subject_node.node.value('@nfirm', 'int') > 0;
+
+CREATE TABLE #TeachingChair
+(
+    chair_name nvarchar(400) NOT NULL PRIMARY KEY,
+    source_code varchar(10) NOT NULL
+);
+
+CREATE TABLE #RelevantEducYear
+(
+    educ_year_id int NOT NULL PRIMARY KEY
+);
+
+INSERT INTO #RelevantEducYear (educ_year_id)
+SELECT educ_year.Prk_Educ_Year
+FROM nagruzka.dbo.Educ_Year AS educ_year
+WHERE educ_year.Start_Year = @academic_year_start;
+
+INSERT INTO #TeachingChair (chair_name, source_code)
+SELECT DISTINCT
+    LTRIM(RTRIM(CONVERT(nvarchar(400), chair.Name_Chair))),
+    'plan'
+FROM #ResolvedSubject AS subject
+CROSS JOIN #RelevantEducYear AS educ_year
+INNER JOIN nagruzka.dbo.Teacher_Activity AS activity
+    ON activity.Fk_Subject_Id = subject.subject_id
+   AND activity.NFirm = subject.subject_nfirm
+   AND activity.Fk_Educ_Year = educ_year.educ_year_id
+INNER JOIN nagruzka.dbo.Chair AS chair
+    ON chair.Dept_Num = activity.Dept_Num
+   AND chair.Prk_Chair_Id = activity.Chair_id
+WHERE activity.Plan_Fact = 1
+  AND activity.Target_Dept_Num = @faculty_nfirm
+  AND NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(400), chair.Name_Chair))), N'') IS NOT NULL
+OPTION (FORCE ORDER, LOOP JOIN, RECOMPILE);
+
+IF NOT EXISTS (SELECT 1 FROM #TeachingChair)
+BEGIN
+    TRUNCATE TABLE #RelevantEducYear;
+
+    INSERT INTO #RelevantEducYear (educ_year_id)
+    SELECT educ_year.Prk_Educ_Year
+    FROM nagruzka.dbo.Educ_Year AS educ_year
+    WHERE educ_year.Start_Year < @academic_year_start;
+
+    INSERT INTO #TeachingChair (chair_name, source_code)
+    SELECT DISTINCT
+        LTRIM(RTRIM(CONVERT(nvarchar(400), chair.Name_Chair))),
+        'history'
+    FROM #ResolvedSubject AS subject
+    CROSS JOIN #RelevantEducYear AS educ_year
+    INNER JOIN nagruzka.dbo.Teacher_Activity AS activity
+        ON activity.Fk_Subject_Id = subject.subject_id
+       AND activity.NFirm = subject.subject_nfirm
+       AND activity.Fk_Educ_Year = educ_year.educ_year_id
+    INNER JOIN nagruzka.dbo.Chair AS chair
+        ON chair.Dept_Num = activity.Dept_Num
+       AND chair.Prk_Chair_Id = activity.Chair_id
+    WHERE activity.Plan_Fact = 2
+      AND activity.Target_Dept_Num = @faculty_nfirm
+      AND NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(400), chair.Name_Chair))), N'') IS NOT NULL
+    OPTION (FORCE ORDER, LOOP JOIN, RECOMPILE);
+END;
+
+SELECT
+    chair_name AS Chair_Name,
+    source_code AS Source_Code
+FROM #TeachingChair
+ORDER BY chair_name;
