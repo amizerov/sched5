@@ -179,3 +179,17 @@ test('runtime SQL уточняет уровень плана через Sub_Plan
   assert.doesNotMatch(source, /level_by_id/i)
   assert.doesNotMatch(source, /code_1c\s*=\s*type_spec/i)
 })
+
+test('редактор не затирает найденные планы при наложении канонических формы и уровня', () => {
+  const source = readFileSync('app/schedule/audiences/components/AudienceManager.tsx', 'utf8')
+  const start = source.indexOf('const canonicalEducationContext')
+  const end = source.indexOf('\n  const partOptions', start)
+  const canonicalContextSource = source.slice(start, end)
+
+  assert.notEqual(start, -1)
+  assert.notEqual(end, -1)
+  assert.match(canonicalContextSource, /const persistedContext = loadedDetail\?\.educationContext \?\? null/)
+  assert.match(canonicalContextSource, /plans: persistedContext\?\.plans \?\? \[\]/)
+  assert.match(canonicalContextSource, /warnings: persistedContext\?\.warnings \?\? \[\]/)
+  assert.doesNotMatch(canonicalContextSource, /plans:\s*\[\]/)
+})

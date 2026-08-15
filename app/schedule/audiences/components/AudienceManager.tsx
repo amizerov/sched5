@@ -647,7 +647,8 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   const canonicalEducationContext = useMemo<DerivedAudienceEducationContext | null>(() => {
     const educationLevelId = createContext?.educationLevelId ?? loadedDetail?.educationLevelId ?? null
     const educationFormId = createContext?.educationFormId ?? loadedDetail?.educationFormId ?? null
-    if (!educationLevelId || !educationFormId) return loadedDetail?.educationContext ?? null
+    const persistedContext = loadedDetail?.educationContext ?? null
+    if (!educationLevelId || !educationFormId) return persistedContext
     return {
       educationLevelId,
       educationFormId,
@@ -661,8 +662,8 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         id: educationFormId,
         name: createContext?.educationFormName ?? loadedDetail?.educationFormName ?? String(educationFormId)
       }],
-      plans: [],
-      warnings: []
+      plans: persistedContext?.plans ?? [],
+      warnings: persistedContext?.warnings ?? []
     }
   }, [
     createContext?.educationFormId,
