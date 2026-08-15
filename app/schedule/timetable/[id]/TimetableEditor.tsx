@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState, useTransition } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import type { TimetableDetails } from '../actions'
@@ -217,6 +218,23 @@ export default function TimetableEditorClient(props: {
             fillAvailableHeight={hasExpandedDescription}
           />
         </>
+      ) : null}
+
+      {!isDialog ? (
+        <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-bold text-[#020817]">Контекст расписания</h1>
+            <p className="mt-1 text-sm font-medium text-[#64748b]">
+              {props.timetable.name} · ID {props.timetable.id} · Учебный год {props.timetable.academicYear} · Семестр {props.timetable.semestr === 1 ? 'Осенний' : 'Весенний'}
+            </p>
+          </div>
+          <Link
+            href="/schedule/timetable"
+            className="text-sm font-medium text-[#315f85] hover:underline"
+          >
+            ← Назад
+          </Link>
+        </div>
       ) : null}
 
       {props.timetable.isWorking && !isDialog ? (
