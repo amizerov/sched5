@@ -72,16 +72,17 @@ test('единый результат помечает четыре раздел
   }
 })
 
-test('кафедра берётся из актуальной должности того же подразделения преподавателя', () => {
+test('кафедра берётся из конкретной записи нагрузки, а не из должности преподавателя', () => {
   assert.match(
     applicationQuery,
-    /candidate\.department_id = position\.Dept_Num/,
+    /activity\.Chair_id/,
   )
   assert.match(
     applicationQuery,
-    /LEFT JOIN nagruzka\.dbo\.Chair AS chair\s+ON chair\.Prk_Chair_Id = position\.Fk_Chair_Id\s+AND chair\.Dept_Num = position\.Dept_Num/,
+    /LEFT JOIN nagruzka\.dbo\.Chair AS chair\s+ON chair\.Prk_Chair_Id = chosen\.chair_id\s+AND chair\.Dept_Num = chosen\.provider_department/,
   )
-  assert.match(applicationQuery, /position\.chair_name AS Chair_Name/)
+  assert.match(applicationQuery, /LTRIM\(RTRIM\(chair\.Name_Chair\)\) AS Chair_Name/)
+  assert.doesNotMatch(applicationQuery, /position\.Fk_Chair_Id/)
 })
 
 test('каноническое сопоставление возвращает найденные пары дисциплины для повторного использования', () => {

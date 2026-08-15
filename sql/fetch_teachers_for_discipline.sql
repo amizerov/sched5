@@ -174,6 +174,7 @@ CREATE TABLE #Activity
 (
     teacher_id           int NOT NULL,
     provider_department  int NOT NULL,
+    chair_id             int NULL,
     target_faculty       int NULL,
     rec_number           int NOT NULL,
     source_year          int NOT NULL,
@@ -189,6 +190,7 @@ INSERT INTO #Activity
 (
     teacher_id,
     provider_department,
+    chair_id,
     target_faculty,
     rec_number,
     source_year,
@@ -202,6 +204,7 @@ INSERT INTO #Activity
 SELECT
     activity.Fk_Teacher,
     activity.Dept_Num,
+    activity.Chair_id,
     activity.Target_Dept_Num,
     activity.Rec_Number,
     educ_year.Start_Year,
@@ -285,6 +288,7 @@ CREATE TABLE #SelectedActivity
     section_code tinyint NOT NULL,
     teacher_id int NOT NULL,
     provider_department int NOT NULL,
+    chair_id int NULL,
     source_year int NOT NULL,
     target_faculty int NULL,
     rec_number int NOT NULL,
@@ -300,6 +304,7 @@ BEGIN
         1,
         activity.teacher_id,
         activity.provider_department,
+        activity.chair_id,
         activity.source_year,
         activity.target_faculty,
         activity.rec_number,
@@ -320,6 +325,7 @@ BEGIN
         2,
         activity.teacher_id,
         activity.provider_department,
+        activity.chair_id,
         activity.source_year,
         activity.target_faculty,
         activity.rec_number,
@@ -340,6 +346,7 @@ BEGIN
         3,
         activity.teacher_id,
         activity.provider_department,
+        activity.chair_id,
         activity.source_year,
         activity.target_faculty,
         activity.rec_number,
@@ -360,6 +367,7 @@ BEGIN
         4,
         activity.teacher_id,
         activity.provider_department,
+        activity.chair_id,
         activity.source_year,
         activity.target_faculty,
         activity.rec_number,
@@ -388,7 +396,6 @@ CREATE TABLE #CurrentPosition
     teacher_id int NOT NULL,
     department_id int NOT NULL,
     post_name nvarchar(500) NULL,
-    chair_name nvarchar(500) NULL,
     PRIMARY KEY (teacher_id, department_id)
 );
 
@@ -398,7 +405,6 @@ CREATE TABLE #CurrentPosition
         position.Fk_Teacher,
         position.Dept_Num,
         LTRIM(RTRIM(post.Name_Post)) AS post_name,
-        LTRIM(RTRIM(chair.Name_Chair)) AS chair_name,
         ROW_NUMBER() OVER
         (
             PARTITION BY position.Fk_Teacher, position.Dept_Num
@@ -413,13 +419,10 @@ CREATE TABLE #CurrentPosition
        AND candidate.department_id = position.Dept_Num
     LEFT JOIN nagruzka.dbo.Post AS post
         ON post.Prk_Post = position.Fk_Post
-    LEFT JOIN nagruzka.dbo.Chair AS chair
-        ON chair.Prk_Chair_Id = position.Fk_Chair_Id
-       AND chair.Dept_Num = position.Dept_Num
     WHERE ISNULL(position.Is_Current, 0) = 1
 )
-INSERT INTO #CurrentPosition (teacher_id, department_id, post_name, chair_name)
-SELECT Fk_Teacher, Dept_Num, post_name, chair_name
+INSERT INTO #CurrentPosition (teacher_id, department_id, post_name)
+SELECT Fk_Teacher, Dept_Num, post_name
 FROM RankedPosition
 WHERE row_number = 1;
 
@@ -460,7 +463,7 @@ SELECT
     CONCAT(stats.last_year, N'/', stats.last_year + 1) AS Last_Academic_Year,
     stats.count_years AS Count_Years,
     position.post_name AS Post_Name,
-    position.chair_name AS Chair_Name,
+    LTRIM(RTRIM(chair.Name_Chair)) AS Chair_Name,
     position.department_id AS Current_Faculty_Id,
     COALESCE(LTRIM(RTRIM(firm.Firm_Name)), LTRIM(RTRIM(department.Dept_Name))) AS Current_Faculty_Name,
     chosen.source_year AS Last_Subject_Faculty_Year,
@@ -490,6 +493,9 @@ INNER JOIN nagruzka.dbo.Teacher AS teacher
    AND teacher.Dept_Num = chosen.provider_department
 LEFT JOIN nagruzka.dbo.Department AS department ON department.Dept_Num = position.department_id
 LEFT JOIN NewStud.dbo.Firm AS firm ON firm.NFirm = position.department_id
+LEFT JOIN nagruzka.dbo.Chair AS chair
+    ON chair.Prk_Chair_Id = chosen.chair_id
+   AND chair.Dept_Num = chosen.provider_department
 LEFT JOIN nagruzka.dbo.Department AS target_department ON target_department.Dept_Num = chosen.target_faculty
 LEFT JOIN NewStud.dbo.Firm AS target_firm ON target_firm.NFirm = chosen.target_faculty
 WHERE chosen.row_number = 1
