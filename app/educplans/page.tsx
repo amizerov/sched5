@@ -4,6 +4,8 @@ import { Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, typ
 import Link from 'next/link'
 import AppShell from '@/components/AppShell'
 import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
+import { listTimetablesByFaculty, type TimetableRow } from '@/app/schedule/timetable/actions'
+import { loadTimetableCourse, saveTimetableCourse } from '@/lib/timetable-course-context'
 import {
 	fetchActivePlans,
 	fetchEducPlanDictionaries,
@@ -53,22 +55,14 @@ type PlanModalGeometry = {
 const PLAN_MODAL_GEOMETRY_STORAGE_KEY = 'educplans.planModal.geometry'
 const PLAN_MODAL_MIN_WIDTH = 640
 const PLAN_MODAL_MIN_HEIGHT = 420
-function currentYearStart(): number {
-	const now = new Date()
-	const month = now.getMonth()
-	const year = now.getFullYear()
-	// Если январь-июнь (весенний семестр), то учебный год начался в прошлом году
-	return month < 7 ? year - 1 : year
+function parseAcademicYearStart(value: string): number | null {
+	const year = Number.parseInt(value.trim().slice(0, 4), 10)
+	return Number.isFinite(year) && year > 1900 ? year : null
 }
 
-function defaultSemester(): '1' | '2' {
-	const month = new Date().getMonth()
-	return month >= 7 ? '1' : '2'
-}
-
-function buildYearOptions(): number[] {
-	const start = currentYearStart()
-	return Array.from({ length: 5 }, (_, idx) => start - idx)
+function buildYearOptions(anchorYear: number | null): number[] {
+	if (anchorYear == null) return []
+	return Array.from({ length: 5 }, (_, idx) => anchorYear - idx)
 }
 
 function readPlanModalGeometry(): { position: { left: number; top: number } | null; size: { width: number; height: number } | null } {
@@ -737,9 +731,13 @@ function PlanModal({
 function EducPlansContent() {
 	const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
 	const [isLoadingFaculty, setIsLoadingFaculty] = useState(true)
+	const [workingTimetable, setWorkingTimetable] = useState<TimetableRow | null>(null)
+	const [isLoadingScheduleContext, setIsLoadingScheduleContext] = useState(false)
+	const [scheduleContextError, setScheduleContextError] = useState('')
+	const [isScheduleContextResolved, setIsScheduleContextResolved] = useState(false)
 
 	const [yearStart, setYearStart] = useState<string>('')
-	const [semester, setSemester] = useState<'1' | '2'>(defaultSemester())
+	const [semester, setSemester] = useState<'1' | '2'>('1')
 	const [planType, setPlanType] = useState<string>('')
 	const [course, setCourse] = useState<string>('1')
 	const [formEduc, setFormEduc] = useState<string>('')
@@ -761,7 +759,11 @@ function EducPlansContent() {
 
 	const selectedPlanIdRef = useRef<number | null>(null)
 
-	const yearOptions = useMemo(() => buildYearOptions(), [])
+	const workingAcademicYearStart = useMemo(
+		() => workingTimetable ? parseAcademicYearStart(workingTimetable.academicYear) : null,
+		[workingTimetable]
+	)
+	const yearOptions = useMemo(() => buildYearOptions(workingAcademicYearStart), [workingAcademicYearStart])
 	const activePlanDetails = useMemo(
 		() => plans.find((plan) => plan.planId === activePlan?.id) ?? null,
 		[activePlan?.id, plans]
@@ -806,6 +808,72 @@ function EducPlansContent() {
 
 	useEffect(() => {
 		let cancelled = false
+		setWorkingTimetable(null)
+		setScheduleContextError('')
+		setIsScheduleContextResolved(false)
+		setIsLoadingScheduleContext(false)
+		setPlans([])
+		setIsLoadingPlans(false)
+
+		if (!selectedFaculty) {
+			setYearStart('')
+			setIsScheduleContextResolved(true)
+			return
+		}
+
+		setIsLoadingScheduleContext(true)
+		listTimetablesByFaculty(selectedFaculty.id)
+			.then((result) => {
+				if (cancelled) return
+				if (!result.success) {
+					setYearStart('')
+					setScheduleContextError(result.message)
+					return
+				}
+
+				const timetable = result.rows.find((row) => row.isWorking) ?? null
+				if (!timetable) {
+					setYearStart('')
+					setScheduleContextError('Для выбранного факультета не назначено рабочее расписание.')
+					return
+				}
+
+				const academicYearStart = parseAcademicYearStart(timetable.academicYear)
+				if (academicYearStart == null) {
+					setYearStart('')
+					setScheduleContextError(`В рабочем расписании «${timetable.name}» некорректно указан учебный год.`)
+					return
+				}
+
+				setWorkingTimetable(timetable)
+				setYearStart(String(academicYearStart))
+				setSemester(String(timetable.semestr) as '1' | '2')
+				setCourse(String(loadTimetableCourse(timetable.id)))
+			})
+			.catch((error) => {
+				if (cancelled) return
+				console.error('Failed to load working timetable context', error)
+				setYearStart('')
+				setScheduleContextError('Не удалось загрузить контекст рабочего расписания.')
+			})
+			.finally(() => {
+				if (cancelled) return
+				setIsLoadingScheduleContext(false)
+				setIsScheduleContextResolved(true)
+			})
+
+		return () => {
+			cancelled = true
+		}
+	}, [selectedFaculty])
+
+	useEffect(() => {
+		if (!workingTimetable || !isScheduleContextResolved) return
+		saveTimetableCourse(workingTimetable.id, course)
+	}, [workingTimetable, isScheduleContextResolved, course])
+
+	useEffect(() => {
+		let cancelled = false
 
 		fetchEducPlanDictionaries()
 			.then((dictionaries) => {
@@ -823,12 +891,6 @@ function EducPlansContent() {
 			cancelled = true
 		}
 	}, [])
-
-	useEffect(() => {
-		if (!yearStart && yearOptions.length) {
-			setYearStart(String(yearOptions[0]))
-		}
-	}, [yearOptions, yearStart])
 
 	useEffect(() => {
 		const options = COURSE_OPTIONS[planType] ?? COURSE_OPTIONS['1']
@@ -862,7 +924,7 @@ function EducPlansContent() {
 	}, [isPlanModalOpen])
 
 	useEffect(() => {
-		if (!selectedFaculty) return
+		if (!selectedFaculty || !workingTimetable || !isScheduleContextResolved) return
 		if (!yearStart) return
 		const educLevelParam = planType ? Number(planType) : null
 		const formEducParam = formEduc ? Number(formEduc) : null
@@ -888,7 +950,7 @@ function EducPlansContent() {
 			})
 			.catch(() => setPlansError('Не удалось загрузить учебные планы'))
 			.finally(() => setIsLoadingPlans(false))
-	}, [selectedFaculty, yearStart, semester, planType, course, formEduc])
+	}, [selectedFaculty, workingTimetable, isScheduleContextResolved, yearStart, semester, planType, course, formEduc])
 
 	const handlePlanRowClick = (plan: StudyPlanRow) => {
 		if (!selectedFaculty) return
@@ -989,15 +1051,36 @@ function EducPlansContent() {
 	return (
 		<>
 			<AppShell mainClassName="px-4 pb-8 pt-6">
-				<div className={`${cardClassName} p-6`}>
-					<div className="mb-6 grid grid-cols-1 gap-3 md:grid-cols-[130px_110px_160px_minmax(180px,1fr)_minmax(180px,1fr)] md:items-end md:gap-4">
-					<div className="flex flex-col">
-						<label className="mb-1 block text-xs font-medium text-[#475569]">Учебный год</label>
+				<div className="mx-auto w-full max-w-[1080px]">
+					{isLoadingScheduleContext ? (
+						<div className="mb-3 px-1 text-sm text-[#64748b]">
+							Загрузка контекста рабочего расписания...
+						</div>
+					) : workingTimetable ? (
+						<div className="mb-3 flex flex-wrap gap-x-1 px-1 text-sm text-[#667a96]">
+							<span>Учебный год: <strong className="font-semibold text-[#17395f]">{workingTimetable.academicYear}</strong></span>
+							<span aria-hidden="true">·</span>
+							<span>Семестр: <strong className="font-semibold text-[#17395f]">{workingTimetable.semestr === 1 ? 'Осенний' : 'Весенний'}</strong></span>
+							<span aria-hidden="true">·</span>
+							<span>Курс: <strong className="font-semibold text-[#17395f]">{course}</strong></span>
+						</div>
+					) : scheduleContextError ? (
+						<div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-[#f3c7c7] bg-[#fff7f7] px-4 py-3 text-sm text-[#991b1b]">
+							<span>{scheduleContextError}</span>
+							<Link className="font-semibold text-[#2f6f9f] underline underline-offset-2" href="/schedule/timetable">
+								Перейти к расписаниям
+							</Link>
+						</div>
+					) : null}
+					<div className={`${cardClassName} mb-3 p-3`}>
+						<div className="grid grid-cols-1 gap-3 md:grid-cols-[130px_110px_160px_minmax(180px,1fr)_minmax(180px,1fr)] md:items-end md:gap-3">
+						<div className="flex flex-col">
+						<label className="mb-1 block text-xs font-semibold uppercase text-[#667a96]">Учебный год</label>
 						<select
 							className={inputClassName}
 							value={yearStart}
 							onChange={(e) => setYearStart(e.target.value)}
-							disabled={!selectedFaculty}
+							disabled={!workingTimetable || isLoadingScheduleContext}
 						>
 							{yearOptions.map((year) => (
 								<option key={year} value={year}>
@@ -1008,12 +1091,12 @@ function EducPlansContent() {
 					</div>
 
 					<div className="flex flex-col">
-						<label className="mb-1 block text-xs font-medium text-[#475569]">Курс</label>
+						<label className="mb-1 block text-xs font-semibold uppercase text-[#667a96]">Курс</label>
 						<select
 							className={inputClassName}
 							value={course}
 							onChange={(e) => setCourse(e.target.value)}
-							disabled={!selectedFaculty}
+							disabled={!workingTimetable || isLoadingScheduleContext}
 						>
 							{(COURSE_OPTIONS[planType] ?? COURSE_OPTIONS['1']).map((value) => (
 								<option key={value} value={value}>
@@ -1024,12 +1107,12 @@ function EducPlansContent() {
 					</div>
 
 					<div className="flex flex-col">
-						<label className="mb-1 block text-xs font-medium text-[#475569]">Семестр</label>
+						<label className="mb-1 block text-xs font-semibold uppercase text-[#667a96]">Семестр</label>
 						<select
 							className={inputClassName}
 							value={semester}
 							onChange={(e) => setSemester(e.target.value as '1' | '2')}
-							disabled={!selectedFaculty}
+							disabled={!workingTimetable || isLoadingScheduleContext}
 						>
 							<option value="1">1 (осенний)</option>
 							<option value="2">2 (весенний)</option>
@@ -1037,12 +1120,12 @@ function EducPlansContent() {
 					</div>
 
 					<div className="flex flex-col">
-						<label className="mb-1 block text-xs font-medium text-[#475569]">Уровень образования</label>
+						<label className="mb-1 block text-xs font-semibold uppercase text-[#667a96]">Уровень образования</label>
 						<select
 							className={inputClassName}
 							value={planType}
 							onChange={(e) => setPlanType(e.target.value)}
-							disabled={!selectedFaculty}
+							disabled={!workingTimetable || isLoadingScheduleContext}
 						>
 							<option value="">Все</option>
 							{educLevelOptions.map((option) => (
@@ -1054,12 +1137,12 @@ function EducPlansContent() {
 					</div>
 
 					<div className="flex flex-col">
-						<label className="mb-1 block text-xs font-medium text-[#475569]">Форма обучения</label>
+						<label className="mb-1 block text-xs font-semibold uppercase text-[#667a96]">Форма обучения</label>
 						<select
 							className={inputClassName}
 							value={formEduc}
 							onChange={(e) => setFormEduc(e.target.value)}
-							disabled={!selectedFaculty}
+							disabled={!workingTimetable || isLoadingScheduleContext}
 						>
 							<option value="">Все</option>
 							{formOptions.map((option) => (
@@ -1070,10 +1153,18 @@ function EducPlansContent() {
 						</select>
 					</div>
 
-				</div>
+						</div>
+					</div>
 
-				<div className="overflow-hidden rounded-lg border border-[#e2e8f0] bg-white">
-						{isLoadingPlans ? (
+					<div className={cardClassName + ' overflow-hidden'}>
+						{isLoadingScheduleContext ? (
+							<div className="py-12 text-center text-sm text-[#64748b]">Загрузка контекста расписания...</div>
+						) : scheduleContextError ? (
+							<div className="py-12 text-center">
+								<h3 className="mb-2 text-xl font-medium text-gray-900">Рабочее расписание не определено</h3>
+								<p className="text-gray-500">Сначала выберите рабочее расписание факультета.</p>
+							</div>
+						) : isLoadingPlans ? (
 							<div className="text-center py-12">
 								<div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600 mx-auto mb-3"></div>
 								<p className="text-gray-600">Загрузка учебных планов...</p>

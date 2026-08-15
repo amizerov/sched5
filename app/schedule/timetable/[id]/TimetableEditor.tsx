@@ -18,6 +18,7 @@ import {
   type TimetableFormState,
   toAcademicYearString
 } from '../components/details'
+import { getTimetableCourseStorageKey, normalizeTimetableCourse, saveTimetableCourse } from '@/lib/timetable-course-context'
 
 function computeNumTerm(kurs: number, semestr: number): number {
   const k = Number(kurs)
@@ -25,16 +26,6 @@ function computeNumTerm(kurs: number, semestr: number): number {
   if (!Number.isFinite(k) || k < 1) return NaN
   if (!Number.isFinite(s) || (s !== 1 && s !== 2)) return NaN
   return (k - 1) * 2 + s
-}
-
-function normalizeKurs(value: unknown): number {
-  const numeric = typeof value === 'number' ? value : Number.parseInt(String(value ?? ''), 10)
-  if (!Number.isFinite(numeric)) return 1
-  return Math.min(6, Math.max(1, Math.trunc(numeric)))
-}
-
-function getKursStorageKey(timetableId: number): string {
-  return `sched5.timetable.${timetableId}.kurs.v1`
 }
 
 export default function TimetableEditorClient(props: {
@@ -105,10 +96,10 @@ export default function TimetableEditorClient(props: {
   useEffect(() => {
     if (typeof window === 'undefined' || !isSeriesContextHydrated) return
 
-    const storageKey = getKursStorageKey(props.timetable.id)
+    const storageKey = getTimetableCourseStorageKey(props.timetable.id)
 
     if (seriesContext.timetableId === props.timetable.id && seriesContext.kurs != null) {
-      setKurs(normalizeKurs(seriesContext.kurs))
+      setKurs(normalizeTimetableCourse(seriesContext.kurs))
       setIsKursHydrated(true)
       return
     }
@@ -116,7 +107,7 @@ export default function TimetableEditorClient(props: {
     try {
       const stored = window.sessionStorage.getItem(storageKey)
       if (stored != null) {
-        setKurs(normalizeKurs(stored))
+        setKurs(normalizeTimetableCourse(stored))
         setIsKursHydrated(true)
         return
       }
@@ -125,7 +116,7 @@ export default function TimetableEditorClient(props: {
     }
 
     if (seriesContext.kurs != null) {
-      setKurs(normalizeKurs(seriesContext.kurs))
+      setKurs(normalizeTimetableCourse(seriesContext.kurs))
     }
     setIsKursHydrated(true)
   }, [isSeriesContextHydrated, props.timetable.id, seriesContext.timetableId, seriesContext.kurs])
@@ -133,11 +124,7 @@ export default function TimetableEditorClient(props: {
   useEffect(() => {
     if (typeof window === 'undefined' || !isKursHydrated) return
 
-    try {
-      window.sessionStorage.setItem(getKursStorageKey(props.timetable.id), String(normalizeKurs(kurs)))
-    } catch {
-      // ignore storage errors
-    }
+    saveTimetableCourse(props.timetable.id, kurs)
   }, [isKursHydrated, props.timetable.id, kurs])
 
   useEffect(() => {

@@ -32,6 +32,7 @@ export const HELP_NAVIGATION: HelpNavigationGroup[] = [
       { id: 'user-guide', title: 'Руководство пользователя', navTitle: 'Обзор раздела', file: 'user-guide/index.md', href: '/help/user-guide' },
       { id: 'timetable-list', title: 'Список расписаний факультета', navTitle: 'Список расписаний', file: 'user-guide/timetable-list.md', href: '/help/user-guide/timetable-list', apiSlug: 'timetable-list' },
       { id: 'timetable-editor', title: 'Параметры рабочего расписания и учебные планы', navTitle: 'Редактор расписания', file: 'user-guide/timetable-editor.md', href: '/help/user-guide/timetable-editor', apiSlug: 'timetable-editor' },
+      { id: 'educplans', title: 'Учебные планы факультета', navTitle: 'Учебные планы', file: 'user-guide/educplans.md', href: '/help/user-guide/educplans' },
       { id: 'plan-flows', title: 'Рабочий план: плановые нагрузки учебного плана', navTitle: 'Плановые нагрузки', file: 'user-guide/plan-flows.md', href: '/help/user-guide/plan-flows', apiSlug: 'plan-flows' },
       { id: 'series-editor', title: 'Создание и редактирование серии занятий', navTitle: 'Редактор серии', file: 'user-guide/series-editor.md', href: '/help/user-guide/series-editor', apiSlug: 'series-editor' },
       { id: 'lesson-editor', title: 'Добавление и редактирование отдельного занятия', navTitle: 'Редактор занятия', file: 'user-guide/lesson-editor.md', href: '/help/user-guide/lesson-editor', apiSlug: 'lesson-editor' },
