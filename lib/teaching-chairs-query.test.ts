@@ -11,6 +11,10 @@ const source = readFileSync(
 const applicationQuery = source.slice(
   source.indexOf('-- APP_QUERY_BEGIN') + '-- APP_QUERY_BEGIN'.length,
 )
+const teachersSource = readFileSync(
+  path.join(process.cwd(), 'lib', 'teachers.ts'),
+  'utf8',
+)
 
 test('кафедры используют готовое сопоставление дисциплины из PrepodPicker', () => {
   assert.match(applicationQuery, /DECLARE @subject_document xml = CONVERT\(xml, @subject_ids_xml\)/)
@@ -44,4 +48,9 @@ test('вместе с кафедрой возвращается факульте
   assert.match(applicationQuery, /UPDATE teaching_chair[\s\S]*?firm\.NFirm = teaching_chair\.faculty_id/)
   assert.match(applicationQuery, /faculty_name AS Faculty_Name/)
   assert.doesNotMatch(applicationQuery, /firm\.NFirm = activity\.Dept_Num/)
+})
+
+test('текущий факультет не дублируется в шапке контекста серии', () => {
+  assert.match(teachersSource, /Faculty_Id\?: number \| null/)
+  assert.match(teachersSource, /rowFacultyId !== normalizedFacultyId/)
 })

@@ -199,6 +199,7 @@ interface NagruzkaSubjectRow {
 
 interface TeachingChairRow {
   Chair_Name?: string | null
+  Faculty_Id?: number | null
   Faculty_Name?: string | null
   Source_Code?: string | null
 }
@@ -719,6 +720,10 @@ export async function getTeachingChairs(
   )).sort((left, right) => left.localeCompare(right, 'ru'))
   const facultyNames = Array.from(new Set(
     rows
+      .filter((row) => {
+        const rowFacultyId = Number(row.Faculty_Id)
+        return !Number.isInteger(rowFacultyId) || rowFacultyId !== normalizedFacultyId
+      })
       .map((row) => String(row.Faculty_Name ?? '').trim())
       .filter(Boolean),
   )).sort((left, right) => left.localeCompare(right, 'ru'))
