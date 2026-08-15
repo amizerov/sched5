@@ -3,7 +3,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import { Archive, Pencil } from 'lucide-react'
 import AppShell from '@/components/AppShell'
+import Alert from '@/components/Alert'
 import { OperationMessageCloud } from '@/components/InfoCloud'
 import FacultyPicker from '@/components/modals/FacultyPicker'
 import { Faculty } from '@/app/groups/actions'
@@ -12,6 +14,7 @@ import { loadFacultyFromSession, saveFacultyToSession, type SelectedFaculty } fr
 import {
   listTimetablesByFaculty,
   loadWorkingTimetableCoverage,
+  archiveTimetable,
   setWorkingTimetable,
   type Semestr,
   type TimetableDetails,
@@ -49,11 +52,14 @@ export default function TimetableListPage() {
   const [isLoadingList, setIsLoadingList] = useState(false)
   const [listError, setListError] = useState('')
   const [editorTimetableId, setEditorTimetableId] = useState<number | null>(null)
+  const [archiveCandidate, setArchiveCandidate] = useState<TimetableRow | null>(null)
+  const [isArchiving, setIsArchiving] = useState(false)
   const [operationMessage, setOperationMessage] = useState('')
   const [workingCoveragePercent, setWorkingCoveragePercent] = useState<number | null | undefined>(undefined)
 
   const [yearFilter, setYearFilter] = useState<string>('')
   const [semesterFilter, setSemesterFilter] = useState<'' | Semestr>('')
+  const [showArchived, setShowArchived] = useState(false)
 
   useEffect(() => {
     const faculty = loadFacultyFromSession()
@@ -104,11 +110,12 @@ export default function TimetableListPage() {
 
   const filteredRows = useMemo(() => {
     return rows.filter((r) => {
+      if (!showArchived && r.status === 'archived') return false
       if (yearFilter && r.academicYear !== yearFilter) return false
       if (semesterFilter && r.semestr !== semesterFilter) return false
       return true
     })
-  }, [rows, yearFilter, semesterFilter])
+  }, [rows, showArchived, yearFilter, semesterFilter])
   const workingTimetable = useMemo(() => rows.find((row) => row.isWorking) ?? null, [rows])
   const activeTimetables = useMemo(() => rows.filter((row) => row.status === 'active'), [rows])
 
@@ -199,6 +206,20 @@ export default function TimetableListPage() {
       timetableName: selected.name
     })
     return result
+  }
+
+  const confirmArchiveTimetable = async () => {
+    if (!archiveCandidate) return
+    setIsArchiving(true)
+    try {
+      const result = await archiveTimetable(archiveCandidate.id)
+      setOperationMessage(result.message)
+      if (!result.success) return
+      setArchiveCandidate(null)
+      refresh()
+    } finally {
+      setIsArchiving(false)
+    }
   }
 
   if (isLoadingFaculty) {
@@ -333,6 +354,16 @@ export default function TimetableListPage() {
               </select>
             </div>
 
+            <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-[#475569]">
+              <input
+                type="checkbox"
+                checked={showArchived}
+                onChange={(event) => setShowArchived(event.target.checked)}
+                className="h-4 w-4 cursor-pointer rounded border-[#94a3b8] accent-[#3b7fb3]"
+              />
+              Показать архивные
+            </label>
+
             <button
               type="button"
               onClick={() => router.push('/schedule/timetable/new')}
@@ -389,7 +420,14 @@ export default function TimetableListPage() {
                     >
                       <td className="px-6 py-4">
                         <div className="text-sm font-semibold text-[#020817]">{t.name}</div>
-                        <div className="mt-1 text-xs text-[#64748b]">ID: {t.id}</div>
+                        <div className="mt-1 flex items-center gap-2 text-xs text-[#64748b]">
+                          <span>ID: {t.id}</span>
+                          {t.isWorking ? (
+                            <span className="inline-flex rounded-full bg-[#dceef8] px-2 py-0.5 font-bold text-[#245f8a]">
+                              В работе
+                            </span>
+                          ) : null}
+                        </div>
                       </td>
                       <td className="px-6 py-4">
                         <div className="text-sm text-[#020817]">{t.academicYear}</div>
@@ -404,17 +442,35 @@ export default function TimetableListPage() {
                         {t.createdAt ? new Date(t.createdAt).toLocaleDateString('ru-RU') : '-'}
                       </td>
                       <td className="px-6 py-4 text-right">
+                        <div className="inline-flex items-center gap-2">
                         <button
                           type="button"
                           onClick={(event) => {
                             event.stopPropagation()
                             setEditorTimetableId(t.id)
                           }}
-                          className="inline-flex h-9 items-center rounded-md border border-[#7aa9c9] bg-white px-3 text-xs font-semibold text-[#245f8a] transition-colors hover:bg-[#eef7fc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
-                          title="Редактировать свойства расписания"
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-[#7aa9c9] bg-white text-[#245f8a] transition-colors hover:bg-[#eef7fc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
+                          title="Редактировать"
+                          aria-label="Редактировать расписание"
                         >
-                          Редактировать
+                          <Pencil className="h-4 w-4" aria-hidden="true" />
                         </button>
+                        {t.status !== 'archived' ? (
+                          <button
+                            type="button"
+                            disabled={t.isWorking || isArchiving}
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              setArchiveCandidate(t)
+                            }}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-[#cbd5e1] bg-white text-[#64748b] transition-colors hover:border-[#d6a756] hover:bg-[#fff8e8] hover:text-[#9a6700] focus:outline-none focus:ring-2 focus:ring-[#d6a756] focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40"
+                            title={t.isWorking ? 'Рабочее расписание нельзя отправить в архив' : 'В архив'}
+                            aria-label="В архив"
+                          >
+                            <Archive className="h-4 w-4" aria-hidden="true" />
+                          </button>
+                        ) : null}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -438,6 +494,18 @@ export default function TimetableListPage() {
         onSaved={refresh}
         onDeleted={refresh}
         onMakeWorking={makeTimetableWorking}
+      />
+      <Alert
+        isOpen={Boolean(archiveCandidate)}
+        title="Отправить расписание в архив?"
+        message={archiveCandidate
+          ? `Расписание «${archiveCandidate.name}» будет скрыто из обычного списка. Его можно будет увидеть, включив «Показать архивные».`
+          : ''}
+        confirmText="В архив"
+        type="warning"
+        isPending={isArchiving}
+        onConfirm={() => void confirmArchiveTimetable()}
+        onCancel={() => setArchiveCandidate(null)}
       />
       <OperationMessageCloud
         isVisible={Boolean(operationMessage)}
