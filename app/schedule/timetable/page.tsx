@@ -267,34 +267,37 @@ export default function TimetableListPage() {
         </div>
 
         <section className="mb-6 grid gap-4 lg:grid-cols-2">
-          <div className="rounded-lg border border-[#b9d5e8] bg-[#f4f9fc] px-5 py-4 shadow-sm">
-            <div className="text-xs font-semibold uppercase tracking-[0.08em] text-[#2f78a8]">Рабочее расписание</div>
-            {workingTimetable ? (
-              <>
-                <div className="mt-1 text-base font-bold text-[#0b2b50]">{workingTimetable.name}</div>
-                <div className="mt-1 text-sm text-[#475569]">
-                  {workingTimetable.academicYear} · {semestrLabel(workingTimetable.semestr)} · ID {workingTimetable.id}
+          {workingTimetable ? (
+            <Link
+              href={`/schedule/timetable/${workingTimetable.id}`}
+              className="block cursor-pointer rounded-lg border border-[#b9d5e8] bg-[#f4f9fc] px-5 py-4 text-left shadow-sm transition-colors hover:border-[#7aa9c9] hover:bg-[#eef7fc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
+              title="Открыть учебные планы рабочего расписания"
+            >
+              <div className="text-xs font-semibold uppercase tracking-[0.08em] text-[#2f78a8]">Рабочее расписание</div>
+              <div className="mt-1 text-base font-bold text-[#0b2b50]">{workingTimetable.name}</div>
+              <div className="mt-1 text-sm text-[#475569]">
+                {workingTimetable.academicYear} · {semestrLabel(workingTimetable.semestr)} · ID {workingTimetable.id}
+              </div>
+              <div className="mt-3 flex items-center gap-3 text-sm text-[#315f85]">
+                <span className="font-semibold">
+                  Заполненность: {workingCoveragePercent === undefined ? 'рассчитывается…' : workingCoveragePercent == null ? '—' : `${workingCoveragePercent}%`}
+                </span>
+                <div className="h-1.5 w-28 overflow-hidden rounded-full bg-[#dbe5ef]">
+                  <div
+                    className="h-full rounded-full bg-[#3b82b6]"
+                    style={{ width: `${workingCoveragePercent ?? 0}%` }}
+                  />
                 </div>
-                <div className="mt-3 flex items-center gap-3 text-sm text-[#315f85]">
-                  <span className="font-semibold">
-                    Заполненность: {workingCoveragePercent === undefined ? 'рассчитывается…' : workingCoveragePercent == null ? '—' : `${workingCoveragePercent}%`}
-                  </span>
-                  <div className="h-1.5 w-28 overflow-hidden rounded-full bg-[#dbe5ef]">
-                    <div
-                      className="h-full rounded-full bg-[#3b82b6]"
-                      style={{ width: `${workingCoveragePercent ?? 0}%` }}
-                    />
-                  </div>
-                </div>
-                <p className="mt-2 text-xs leading-5 text-[#64748b]">Его открывают шахматка, редактор нагрузок и создание серий.</p>
-              </>
-            ) : (
-              <>
-                <div className="mt-1 font-semibold text-[#0b2b50]">Не назначено</div>
-                <p className="mt-2 text-sm text-[#64748b]">Назначьте одно из расписаний ниже, чтобы продолжить планирование.</p>
-              </>
-            )}
-          </div>
+              </div>
+              <p className="mt-2 text-xs leading-5 text-[#64748b]">Его открывают шахматка, редактор нагрузок и создание серий.</p>
+            </Link>
+          ) : (
+            <div className="rounded-lg border border-[#b9d5e8] bg-[#f4f9fc] px-5 py-4 shadow-sm">
+              <div className="text-xs font-semibold uppercase tracking-[0.08em] text-[#2f78a8]">Рабочее расписание</div>
+              <div className="mt-1 font-semibold text-[#0b2b50]">Не назначено</div>
+              <p className="mt-2 text-sm text-[#64748b]">Назначьте одно из расписаний ниже, чтобы продолжить планирование.</p>
+            </div>
+          )}
 
           <div className="rounded-lg border border-[#e2e8f0] bg-white px-5 py-4 shadow-sm">
             <div className="text-xs font-semibold uppercase tracking-[0.08em] text-[#64748b]">Действующее расписание</div>
