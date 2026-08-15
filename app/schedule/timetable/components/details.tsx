@@ -74,6 +74,8 @@ export function TimetableDetailsForm(props: {
 	coveragePercent: number | null | undefined
 	showHeader?: boolean
 	readOnly?: boolean
+	inlineDescription?: boolean
+	fillAvailableHeight?: boolean
 }) {
 	const [isDescriptionOpen, setIsDescriptionOpen] = useState(false)
 	const [descriptionDraft, setDescriptionDraft] = useState('')
@@ -100,7 +102,7 @@ export function TimetableDetailsForm(props: {
 	}
 
 	return (
-		<>
+		<div className={props.fillAvailableHeight ? 'flex min-h-0 flex-1 flex-col' : ''}>
 			{props.showHeader !== false ? <div className="flex items-start justify-between gap-4 px-1">
 				<div>
 					<h1 className="text-2xl font-bold leading-8 text-black">Параметры расписания ID: {props.timetable.id}</h1>
@@ -142,8 +144,8 @@ export function TimetableDetailsForm(props: {
 				autoCloseDelay={15000}
 			/>
 
-			<div className="mt-5 rounded-xl border border-[#dbe3ec] bg-white px-5 pb-5 pt-1 shadow-sm">
-			<div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-[minmax(260px,1fr)_180px_160px] lg:items-end">
+			<div className="mt-5 shrink-0 rounded-xl border border-[#dbe3ec] bg-white px-5 pb-5 pt-1 shadow-sm">
+			<div className={`mt-3 grid grid-cols-1 gap-3 lg:items-end ${props.inlineDescription ? 'lg:grid-cols-[minmax(260px,1fr)_160px]' : 'lg:grid-cols-[minmax(260px,1fr)_180px_160px]'}`}>
 				<div>
 					<label className={labelClassName}>Название расписания</label>
 					<input
@@ -154,7 +156,7 @@ export function TimetableDetailsForm(props: {
 					/>
 				</div>
 
-				<div>
+				{!props.inlineDescription ? <div>
 					<label className={labelClassName}>Описание</label>
 					<button
 						type="button"
@@ -164,7 +166,7 @@ export function TimetableDetailsForm(props: {
 					>
 						Описание
 					</button>
-				</div>
+				</div> : null}
 
 				<div>
 					<label className={labelClassName}>Статус</label>
@@ -206,6 +208,19 @@ export function TimetableDetailsForm(props: {
 			</div>
 			
 			</div>
+
+			{props.inlineDescription ? (
+				<label className="mt-4 flex min-h-[140px] flex-1 flex-col text-sm font-medium text-[#334155]">
+					Описание
+					<textarea
+						className={`${textareaClassName} mt-1 min-h-0 flex-1 resize-none disabled:cursor-not-allowed disabled:bg-gray-100`}
+						value={props.form.description}
+						onChange={(event) => props.setForm((current) => ({ ...current, description: event.target.value }))}
+						disabled={props.readOnly}
+						placeholder="Описание расписания"
+					/>
+				</label>
+			) : null}
 
 			{isDescriptionOpen ? (
 				<div
@@ -251,7 +266,7 @@ export function TimetableDetailsForm(props: {
 					</div>
 				</div>
 			) : null}
-		</>
+		</div>
 	)
 }
 

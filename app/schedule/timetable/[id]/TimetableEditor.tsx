@@ -66,6 +66,7 @@ export default function TimetableEditorClient(props: {
   const nFirm = props.timetable.nFirm ?? null
   const isDialog = props.mode === 'dialog'
   const isReadOnly = props.timetable.status === 'archived'
+  const hasExpandedDescription = isDialog && !props.timetable.isWorking
 
   const isDirty = useMemo(() => {
     return form.name !== initialState.name || form.description !== initialState.description || form.status !== initialState.status
@@ -188,7 +189,11 @@ export default function TimetableEditorClient(props: {
   }
 
   return (
-    <section className={isDialog ? 'w-full py-4' : 'mx-auto w-full max-w-[1120px] py-6'}>
+    <section className={isDialog
+      ? props.timetable.isWorking
+        ? 'h-full w-full overflow-y-auto py-4'
+        : 'flex h-full min-h-0 w-full flex-col py-4'
+      : 'mx-auto w-full max-w-[1120px] py-6'}>
       {isReadOnly ? (
         <div className="mb-4 rounded-lg border border-[#dbe3ec] bg-[#f8fafc] px-4 py-3 text-sm text-[#52657d]">
           Архивное расписание доступно только для просмотра. Его свойства и содержимое нельзя изменить.
@@ -208,6 +213,8 @@ export default function TimetableEditorClient(props: {
         coveragePercent={workingCoveragePercent}
         showHeader={!isDialog}
         readOnly={isReadOnly}
+        inlineDescription={hasExpandedDescription}
+        fillAvailableHeight={hasExpandedDescription}
       />
 
       {props.timetable.isWorking ? (
@@ -227,11 +234,7 @@ export default function TimetableEditorClient(props: {
           <div className="py-10 text-center text-sm text-[#64748b]">Восстановление выбранного курса…</div>
         )}
         </div>
-      ) : (
-        <div className="mt-5 rounded-xl border border-[#dbe3ec] bg-[#f8fafc] px-5 py-4 text-sm text-[#52657d] shadow-sm">
-          Учебные планы и переходы к нагрузкам доступны для рабочего расписания. Назначить его рабочим можно в списке расписаний.
-        </div>
-      )}
+      ) : null}
 
       <Alert
         isOpen={isDeleteAlertOpen}

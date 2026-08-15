@@ -126,7 +126,7 @@ export default function TimetableEditorDialog({
           </button>
         </header>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">
+        <div className="min-h-0 flex-1 overflow-hidden px-5 pb-5">
           {isLoading ? (
             <div className="flex min-h-[320px] items-center justify-center">
               <div className="text-center">
