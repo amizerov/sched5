@@ -19,6 +19,7 @@ import {
   type TimetableRow
 } from './actions'
 import TimetableHelpDialog from './components/TimetableHelpDialog'
+import TimetableEditorDialog from './components/TimetableEditorDialog'
 import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
 
 const SEMESTER_OPTIONS = ['Осенний', 'Весенний'] as const
@@ -48,6 +49,7 @@ export default function TimetableListPage() {
   const [isLoadingList, setIsLoadingList] = useState(false)
   const [listError, setListError] = useState('')
   const [workingCandidate, setWorkingCandidate] = useState<TimetableRow | null>(null)
+  const [editorTimetableId, setEditorTimetableId] = useState<number | null>(null)
   const [operationMessage, setOperationMessage] = useState('')
   const [workingCoveragePercent, setWorkingCoveragePercent] = useState<number | null | undefined>(undefined)
   const [isSwitching, startSwitching] = useTransition()
@@ -136,11 +138,7 @@ export default function TimetableListPage() {
   }, [workingTimetable])
 
   const openTimetable = (timetable: TimetableRow) => {
-    if (!timetable.isWorking) {
-      if (timetable.status !== 'archived') setWorkingCandidate(timetable)
-      return
-    }
-    router.push(`/schedule/timetable/${timetable.id}`)
+    setEditorTimetableId(timetable.id)
   }
 
   const handleFacultySelect = (faculty: Faculty) => {
@@ -149,6 +147,7 @@ export default function TimetableListPage() {
     setYearFilter('')
     setSemesterFilter('')
     setRows([])
+    setEditorTimetableId(null)
     setIsFacultyModalOpen(false)
   }
 
@@ -378,13 +377,16 @@ export default function TimetableListPage() {
                   {filteredRows.map((t) => (
                     <tr
                       key={t.id}
-                      className={`${t.status === 'archived' ? 'cursor-default opacity-75' : 'cursor-pointer'} transition-colors hover:bg-[#f8fafc]`}
-                      title={t.isWorking
-                        ? 'Открыть рабочее расписание'
-                        : t.status === 'archived'
-                          ? 'Архивное расписание недоступно для редактирования'
-                          : 'Сначала назначьте расписание рабочим'}
+                      className={`${t.status === 'archived' ? 'opacity-75' : ''} cursor-pointer transition-colors hover:bg-[#f8fafc] focus:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#3b82b6]`}
+                      title={t.status === 'archived' ? 'Открыть архивное расписание для просмотра' : 'Открыть редактор расписания'}
                       onClick={() => openTimetable(t)}
+                      tabIndex={0}
+                      onKeyDown={(event) => {
+                        if (event.target !== event.currentTarget) return
+                        if (event.key !== 'Enter' && event.key !== ' ') return
+                        event.preventDefault()
+                        openTimetable(t)
+                      }}
                     >
                       <td className="px-6 py-4">
                         <div className="text-sm font-semibold text-[#020817]">{t.name}</div>
@@ -436,6 +438,13 @@ export default function TimetableListPage() {
         selectedFacName={selectedFaculty.name}
       />
       {isHelpOpen ? <TimetableHelpDialog open onClose={() => setIsHelpOpen(false)} /> : null}
+      <TimetableEditorDialog
+        open={editorTimetableId != null}
+        timetableId={editorTimetableId}
+        onClose={() => setEditorTimetableId(null)}
+        onSaved={refresh}
+        onDeleted={refresh}
+      />
       <Alert
         isOpen={Boolean(workingCandidate)}
         title="Сменить рабочее расписание?"

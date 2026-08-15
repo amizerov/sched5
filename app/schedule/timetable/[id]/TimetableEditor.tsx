@@ -30,6 +30,9 @@ function computeNumTerm(kurs: number, semestr: number): number {
 
 export default function TimetableEditorClient(props: {
   timetable: TimetableDetails
+  mode?: 'page' | 'dialog'
+  onSaved?: () => void
+  onDeleted?: () => void
 }) {
   const router = useRouter()
   const { state: seriesContext, isHydrated: isSeriesContextHydrated } = useSeriesContext()
@@ -61,6 +64,8 @@ export default function TimetableEditorClient(props: {
   const academicYearStart = useMemo(() => form.yearStart, [form.yearStart])
   const semestr = useMemo(() => form.semestr, [form.semestr])
   const nFirm = props.timetable.nFirm ?? null
+  const isDialog = props.mode === 'dialog'
+  const isReadOnly = props.timetable.status === 'archived'
 
   const isDirty = useMemo(() => {
     return form.name !== initialState.name || form.description !== initialState.description || form.status !== initialState.status
@@ -159,6 +164,7 @@ export default function TimetableEditorClient(props: {
 
       if (res.rowVersion) setExpectedRowVersion(res.rowVersion)
       setMessage(res.message)
+      props.onSaved?.()
       router.refresh()
     })
   }
@@ -176,12 +182,18 @@ export default function TimetableEditorClient(props: {
         return
       }
       setIsDeleteAlertOpen(false)
-      router.push('/schedule/timetable')
+      if (props.onDeleted) props.onDeleted()
+      else router.push('/schedule/timetable')
     })
   }
 
   return (
-    <section className="mx-auto w-full max-w-[1120px] py-6">
+    <section className={isDialog ? 'w-full py-4' : 'mx-auto w-full max-w-[1120px] py-6'}>
+      {isReadOnly ? (
+        <div className="mb-4 rounded-lg border border-[#dbe3ec] bg-[#f8fafc] px-4 py-3 text-sm text-[#52657d]">
+          Архивное расписание доступно только для просмотра. Его свойства и содержимое нельзя изменить.
+        </div>
+      ) : null}
       <TimetableDetailsForm
         timetable={props.timetable}
         form={form}
@@ -194,9 +206,12 @@ export default function TimetableEditorClient(props: {
         onDelete={remove}
         onOpenHistory={() => setIsAuditOpen(true)}
         coveragePercent={workingCoveragePercent}
+        showHeader={!isDialog}
+        readOnly={isReadOnly}
       />
 
-      <div className="mt-5 rounded-xl border border-[#dbe3ec] bg-white p-5 shadow-sm">
+      {props.timetable.isWorking ? (
+        <div className="mt-5 rounded-xl border border-[#dbe3ec] bg-white p-5 shadow-sm">
         {isKursHydrated ? (
           <EducPlansTable
             timetableId={props.timetable.id}
@@ -211,7 +226,12 @@ export default function TimetableEditorClient(props: {
         ) : (
           <div className="py-10 text-center text-sm text-[#64748b]">Восстановление выбранного курса…</div>
         )}
-      </div>
+        </div>
+      ) : (
+        <div className="mt-5 rounded-xl border border-[#dbe3ec] bg-[#f8fafc] px-5 py-4 text-sm text-[#52657d] shadow-sm">
+          Учебные планы и переходы к нагрузкам доступны для рабочего расписания. Назначить его рабочим можно в списке расписаний.
+        </div>
+      )}
 
       <Alert
         isOpen={isDeleteAlertOpen}

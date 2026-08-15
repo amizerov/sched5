@@ -72,6 +72,8 @@ export function TimetableDetailsForm(props: {
 	onDelete: () => void
 	onOpenHistory: () => void
 	coveragePercent: number | null | undefined
+	showHeader?: boolean
+	readOnly?: boolean
 }) {
 	const [isDescriptionOpen, setIsDescriptionOpen] = useState(false)
 	const [descriptionDraft, setDescriptionDraft] = useState('')
@@ -87,6 +89,7 @@ export function TimetableDetailsForm(props: {
 	}, [isDescriptionOpen])
 
 	const openDescription = () => {
+		if (props.readOnly) return
 		setDescriptionDraft(props.form.description || '')
 		setIsDescriptionOpen(true)
 	}
@@ -98,7 +101,7 @@ export function TimetableDetailsForm(props: {
 
 	return (
 		<>
-			<div className="flex items-start justify-between gap-4 px-1">
+			{props.showHeader !== false ? <div className="flex items-start justify-between gap-4 px-1">
 				<div>
 					<h1 className="text-2xl font-bold leading-8 text-black">Параметры расписания ID: {props.timetable.id}</h1>
 					<div className="mt-0.5 text-xs font-medium uppercase tracking-wide text-[#94a3b8]">{props.timetable.facultyName ?? '—'} ID: {props.timetable.facultetId ?? '—'}</div>
@@ -119,7 +122,17 @@ export function TimetableDetailsForm(props: {
 						История изменений
 					</button>
 				</div>
-			</div>
+			</div> : (
+				<div className="flex justify-end px-1">
+					<button
+						type="button"
+						onClick={props.onOpenHistory}
+						className="text-[11px] font-normal text-[#a0aec0] transition-colors hover:text-[#64748b] focus:outline-none focus:underline"
+					>
+						История изменений
+					</button>
+				</div>
+			)}
 
 			<OperationMessageCloud
 				isVisible={!!props.message}
@@ -137,6 +150,7 @@ export function TimetableDetailsForm(props: {
 						className={fieldClassName}
 						value={props.form.name}
 						onChange={(e) => props.setForm((s) => ({ ...s, name: e.target.value }))}
+						disabled={props.readOnly}
 					/>
 				</div>
 
@@ -145,6 +159,7 @@ export function TimetableDetailsForm(props: {
 					<button
 						type="button"
 						onClick={openDescription}
+						disabled={props.readOnly}
 						className={`${secondaryButtonClassName} w-full`}
 					>
 						Описание
@@ -157,6 +172,7 @@ export function TimetableDetailsForm(props: {
 						className={fieldClassName}
 						value={props.form.status}
 						onChange={(e) => props.setForm((s) => ({ ...s, status: e.target.value as TimetableStatus }))}
+						disabled={props.readOnly}
 					>
 						<option value="draft">{statusLabel('draft')}</option>
 						<option value="active">{statusLabel('active')}</option>
@@ -174,14 +190,14 @@ export function TimetableDetailsForm(props: {
 				<div className="ml-auto flex shrink-0 gap-2">
 				<button
 					onClick={props.onDelete}
-					disabled={props.isPending}
+					disabled={props.isPending || props.readOnly}
 					className={`${secondaryButtonClassName} w-full md:w-auto`}
 				>
 					Удалить
 				</button>
 				<button
 					onClick={props.onSave}
-					disabled={props.isPending || !props.isDirty}
+					disabled={props.isPending || !props.isDirty || props.readOnly}
 					className={`${primaryButtonClassName} w-full md:w-auto`}
 				>
 					{props.isPending ? 'Сохранение…' : 'Сохранить'}
