@@ -85,6 +85,17 @@ test('кафедра берётся из конкретной записи на�
   assert.doesNotMatch(applicationQuery, /position\.Fk_Chair_Id/)
 })
 
+test('отсутствие текущей должности не исключает преподавателя из истории', () => {
+  assert.match(
+    applicationQuery,
+    /LEFT JOIN #CurrentPosition AS position\s+ON position\.teacher_id = chosen\.teacher_id/,
+  )
+  assert.match(applicationQuery, /chosen\.provider_department AS Current_Faculty_Id/)
+  assert.match(applicationQuery, /department\.Dept_Num = chosen\.provider_department/)
+  assert.match(applicationQuery, /firm\.NFirm = chosen\.provider_department/)
+  assert.doesNotMatch(applicationQuery, /INNER JOIN #CurrentPosition AS position/)
+})
+
 test('каноническое сопоставление возвращает найденные пары дисциплины для повторного использования', () => {
   assert.match(
     applicationQuery,
@@ -94,4 +105,15 @@ test('каноническое сопоставление возвращает �
     applicationQuery,
     /IF @resolve_subject_only = 1[\s\S]*?FROM #SubjectCandidates AS candidate[\s\S]*?RETURN;/,
   )
+})
+
+test('диалог показывает и ищет кафедру и факультет преподавателя', () => {
+  const picker = readFileSync(
+    path.join(process.cwd(), 'components', 'modals', 'PrepodPicker.tsx'),
+    'utf8',
+  )
+
+  assert.match(picker, /Факультет:\s*<\/span>/)
+  assert.match(picker, /teacher\.chairName \?\? ''/)
+  assert.match(picker, /teacher\.currentFacultyName \?\? ''/)
 })

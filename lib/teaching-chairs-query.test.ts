@@ -38,3 +38,10 @@ test('история используется только при отсутст
   assert.match(applicationQuery, /activity\.Plan_Fact = 2/)
   assert.match(applicationQuery, /WHERE educ_year\.Start_Year < @academic_year_start/)
 })
+
+test('вместе с кафедрой возвращается факультет записи нагрузки', () => {
+  assert.match(applicationQuery, /activity\.Dept_Num,\s+CAST\(NULL AS nvarchar\(500\)\)/)
+  assert.match(applicationQuery, /UPDATE teaching_chair[\s\S]*?firm\.NFirm = teaching_chair\.faculty_id/)
+  assert.match(applicationQuery, /faculty_name AS Faculty_Name/)
+  assert.doesNotMatch(applicationQuery, /firm\.NFirm = activity\.Dept_Num/)
+})

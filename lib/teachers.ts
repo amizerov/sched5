@@ -189,6 +189,7 @@ export type NagruzkaSubjectRef = {
 export interface TeachingChairsResult {
   source: 'plan' | 'history' | null
   chairNames: string[]
+  facultyNames: string[]
 }
 
 interface NagruzkaSubjectRow {
@@ -198,6 +199,7 @@ interface NagruzkaSubjectRow {
 
 interface TeachingChairRow {
   Chair_Name?: string | null
+  Faculty_Name?: string | null
   Source_Code?: string | null
 }
 
@@ -679,7 +681,7 @@ export async function getTeachingChairs(
     || normalizedAcademicYearStart < 1900
     || !normalizedSubjectName
   ) {
-    return { source: null, chairNames: [] }
+    return { source: null, chairNames: [], facultyNames: [] }
   }
 
   const subjectResolution = await fetchTeachersForDiscipline(
@@ -694,7 +696,7 @@ export async function getTeachingChairs(
   )
 
   if (subjectResolution.error || subjectResolution.resolvedSubjects.length === 0) {
-    return { source: null, chairNames: [] }
+    return { source: null, chairNames: [], facultyNames: [] }
   }
 
   const subjectDocument = `<subjects>${subjectResolution.resolvedSubjects
@@ -715,11 +717,16 @@ export async function getTeachingChairs(
       .map((row) => String(row.Chair_Name ?? '').trim())
       .filter(Boolean),
   )).sort((left, right) => left.localeCompare(right, 'ru'))
+  const facultyNames = Array.from(new Set(
+    rows
+      .map((row) => String(row.Faculty_Name ?? '').trim())
+      .filter(Boolean),
+  )).sort((left, right) => left.localeCompare(right, 'ru'))
   const source = rows.some((row) => row.Source_Code === 'plan')
     ? 'plan'
     : rows.some((row) => row.Source_Code === 'history')
       ? 'history'
       : null
 
-  return { source, chairNames }
+  return { source, chairNames, facultyNames }
 }

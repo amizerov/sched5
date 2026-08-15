@@ -464,7 +464,7 @@ SELECT
     stats.count_years AS Count_Years,
     position.post_name AS Post_Name,
     LTRIM(RTRIM(chair.Name_Chair)) AS Chair_Name,
-    position.department_id AS Current_Faculty_Id,
+    chosen.provider_department AS Current_Faculty_Id,
     COALESCE(LTRIM(RTRIM(firm.Firm_Name)), LTRIM(RTRIM(department.Dept_Name))) AS Current_Faculty_Name,
     chosen.source_year AS Last_Subject_Faculty_Year,
     chosen.target_faculty AS Last_Subject_Faculty_Id,
@@ -485,14 +485,14 @@ INNER JOIN SectionStats AS stats
     ON stats.section_code = chosen.section_code
    AND stats.teacher_id = chosen.teacher_id
    AND stats.provider_department = chosen.provider_department
-INNER JOIN #CurrentPosition AS position
+LEFT JOIN #CurrentPosition AS position
     ON position.teacher_id = chosen.teacher_id
    AND position.department_id = chosen.provider_department
 INNER JOIN nagruzka.dbo.Teacher AS teacher
     ON teacher.Prk_Teacher = chosen.teacher_id
    AND teacher.Dept_Num = chosen.provider_department
-LEFT JOIN nagruzka.dbo.Department AS department ON department.Dept_Num = position.department_id
-LEFT JOIN NewStud.dbo.Firm AS firm ON firm.NFirm = position.department_id
+LEFT JOIN nagruzka.dbo.Department AS department ON department.Dept_Num = chosen.provider_department
+LEFT JOIN NewStud.dbo.Firm AS firm ON firm.NFirm = chosen.provider_department
 LEFT JOIN nagruzka.dbo.Chair AS chair
     ON chair.Prk_Chair_Id = chosen.chair_id
    AND chair.Dept_Num = chosen.provider_department

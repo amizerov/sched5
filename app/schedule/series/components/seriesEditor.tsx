@@ -534,7 +534,8 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   const [termDates, setTermDates] = useState<TermDatesResult | null>(null)
   const [teachingChairs, setTeachingChairs] = useState<TeachingChairsResult>({
     source: null,
-    chairNames: []
+    chairNames: [],
+    facultyNames: []
   })
   const [isTermDatesLoading, setIsTermDatesLoading] = useState(false)
   const [subPlanStudentCount, setSubPlanStudentCount] = useState<number | null>(null)
@@ -762,12 +763,12 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       || academicYearStart < 1900
       || !subjectName
     ) {
-      setTeachingChairs({ source: null, chairNames: [] })
+      setTeachingChairs({ source: null, chairNames: [], facultyNames: [] })
       return
     }
 
     let cancelled = false
-    setTeachingChairs({ source: null, chairNames: [] })
+    setTeachingChairs({ source: null, chairNames: [], facultyNames: [] })
 
     getTeachingChairs(facultyId, subjectName, subjectId, academicYearStart)
       .then((result) => {
@@ -775,7 +776,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       })
       .catch((error) => {
         console.error('Failed to load teaching chairs', error)
-        if (!cancelled) setTeachingChairs({ source: null, chairNames: [] })
+        if (!cancelled) setTeachingChairs({ source: null, chairNames: [], facultyNames: [] })
       })
 
     return () => {
@@ -2519,6 +2520,9 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     : teachingChairs.source === 'plan'
       ? 'Занятия ведут преподаватели кафедр:'
       : 'Ранее занятия вели преподаватели кафедр:'
+  const teachingFacultiesLabel = teachingChairs.facultyNames.length === 1
+    ? 'Факультет:'
+    : 'Факультеты:'
 
   return (
     <>
@@ -2615,6 +2619,15 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
                 <span className="font-semibold text-[#020817]">
                   {teachingChairs.chairNames.join(', ')}
                 </span>
+                {teachingChairs.facultyNames.length > 0 ? (
+                  <>
+                    <span className="text-[#64748b]">; </span>
+                    <span className="font-semibold text-[#64748b]">{teachingFacultiesLabel}</span>{' '}
+                    <span className="font-semibold text-[#020817]">
+                      {teachingChairs.facultyNames.join(', ')}
+                    </span>
+                  </>
+                ) : null}
               </div>
             ) : null}
         </div>

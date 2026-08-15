@@ -231,7 +231,7 @@ function TeacherRow({
 
         {showFacultyInfo && teacher.currentFacultyName && (
           <div className="mt-0.5 text-xs leading-tight text-amber-700">
-            <span className="font-medium">Числится: </span>
+            <span className="font-medium">Факультет: </span>
             {teacher.currentFacultyName}
           </div>
         )}
@@ -294,7 +294,9 @@ function SectionBlock({
     ? state.teachers.filter(
         (teacher) =>
           teacher.fullName.toLowerCase().includes(normalizedSearch) ||
-          (teacher.postName ?? '').toLowerCase().includes(normalizedSearch),
+          (teacher.postName ?? '').toLowerCase().includes(normalizedSearch) ||
+          (teacher.chairName ?? '').toLowerCase().includes(normalizedSearch) ||
+          (teacher.currentFacultyName ?? '').toLowerCase().includes(normalizedSearch),
       )
     : state.teachers
 

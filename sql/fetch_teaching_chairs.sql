@@ -39,8 +39,11 @@ WHERE subject_node.node.value('@id', 'int') > 0
 
 CREATE TABLE #TeachingChair
 (
-    chair_name nvarchar(400) NOT NULL PRIMARY KEY,
-    source_code varchar(10) NOT NULL
+    chair_name nvarchar(400) NOT NULL,
+    faculty_id int NOT NULL,
+    faculty_name nvarchar(500) NULL,
+    source_code varchar(10) NOT NULL,
+    PRIMARY KEY (chair_name, faculty_id)
 );
 
 CREATE TABLE #RelevantEducYear
@@ -53,9 +56,11 @@ SELECT educ_year.Prk_Educ_Year
 FROM nagruzka.dbo.Educ_Year AS educ_year
 WHERE educ_year.Start_Year = @academic_year_start;
 
-INSERT INTO #TeachingChair (chair_name, source_code)
+INSERT INTO #TeachingChair (chair_name, faculty_id, faculty_name, source_code)
 SELECT DISTINCT
     LTRIM(RTRIM(CONVERT(nvarchar(400), chair.Name_Chair))),
+    activity.Dept_Num,
+    CAST(NULL AS nvarchar(500)),
     'plan'
 FROM #ResolvedSubject AS subject
 CROSS JOIN #RelevantEducYear AS educ_year
@@ -80,9 +85,11 @@ BEGIN
     FROM nagruzka.dbo.Educ_Year AS educ_year
     WHERE educ_year.Start_Year < @academic_year_start;
 
-    INSERT INTO #TeachingChair (chair_name, source_code)
+    INSERT INTO #TeachingChair (chair_name, faculty_id, faculty_name, source_code)
     SELECT DISTINCT
         LTRIM(RTRIM(CONVERT(nvarchar(400), chair.Name_Chair))),
+        activity.Dept_Num,
+        CAST(NULL AS nvarchar(500)),
         'history'
     FROM #ResolvedSubject AS subject
     CROSS JOIN #RelevantEducYear AS educ_year
@@ -99,8 +106,21 @@ BEGIN
     OPTION (FORCE ORDER, LOOP JOIN, RECOMPILE);
 END;
 
+UPDATE teaching_chair
+SET faculty_name = COALESCE(
+    LTRIM(RTRIM(firm.Firm_Name)),
+    LTRIM(RTRIM(department.Dept_Name))
+)
+FROM #TeachingChair AS teaching_chair
+LEFT JOIN NewStud.dbo.Firm AS firm
+    ON firm.NFirm = teaching_chair.faculty_id
+LEFT JOIN nagruzka.dbo.Department AS department
+    ON department.Dept_Num = teaching_chair.faculty_id;
+
 SELECT
     chair_name AS Chair_Name,
+    faculty_id AS Faculty_Id,
+    faculty_name AS Faculty_Name,
     source_code AS Source_Code
 FROM #TeachingChair
-ORDER BY chair_name;
+ORDER BY faculty_name, chair_name;
