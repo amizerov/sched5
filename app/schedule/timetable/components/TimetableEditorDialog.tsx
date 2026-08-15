@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import TimetableEditorClient from '../[id]/TimetableEditor'
 import { getTimetableById, type TimetableDetails } from '../actions'
+import Alert from '@/components/Alert'
 import ScheduleAuditDialog from '@/components/ScheduleAuditDialog'
 import {
   ResizeHandles,
@@ -22,6 +23,7 @@ type TimetableEditorDialogProps = {
   onClose: () => void
   onSaved: () => void
   onDeleted: () => void
+  onMakeWorking: (timetable: TimetableDetails) => Promise<{ success: boolean; message: string }>
 }
 
 export default function TimetableEditorDialog({
@@ -29,7 +31,8 @@ export default function TimetableEditorDialog({
   timetableId,
   onClose,
   onSaved,
-  onDeleted
+  onDeleted,
+  onMakeWorking
 }: TimetableEditorDialogProps) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const openerRef = useRef<HTMLElement | null>(null)
@@ -37,6 +40,8 @@ export default function TimetableEditorDialog({
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState('')
   const [isAuditOpen, setIsAuditOpen] = useState(false)
+  const [isWorkingAlertOpen, setIsWorkingAlertOpen] = useState(false)
+  const [isMakingWorking, setIsMakingWorking] = useState(false)
   const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
     defaultState: { x: 80, y: 32, width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT },
     minWidth: MIN_WIDTH,
@@ -70,6 +75,8 @@ export default function TimetableEditorDialog({
       setTimetable(null)
       setError('')
       setIsAuditOpen(false)
+      setIsWorkingAlertOpen(false)
+      setIsMakingWorking(false)
       return
     }
     void loadTimetable()
@@ -87,6 +94,19 @@ export default function TimetableEditorDialog({
       openerRef.current?.focus()
     }
   }, [open])
+
+  const confirmMakeWorking = async () => {
+    if (!timetable) return
+    setIsMakingWorking(true)
+    try {
+      const result = await onMakeWorking(timetable)
+      if (!result.success) return
+      setIsWorkingAlertOpen(false)
+      onClose()
+    } finally {
+      setIsMakingWorking(false)
+    }
+  }
 
   if (!open || !timetableId) return null
 
@@ -166,6 +186,11 @@ export default function TimetableEditorDialog({
               key={timetable.id}
               timetable={timetable}
               mode="dialog"
+              onCancel={onClose}
+              onMakeWorking={!timetable.isWorking && timetable.status !== 'archived'
+                ? () => setIsWorkingAlertOpen(true)
+                : undefined}
+              isMakingWorking={isMakingWorking}
               onSaved={() => {
                 onSaved()
                 onClose()
@@ -187,6 +212,18 @@ export default function TimetableEditorDialog({
           />
         ) : null}
       </div>
+      <Alert
+        isOpen={isWorkingAlertOpen}
+        title="Сменить рабочее расписание?"
+        message={timetable
+          ? `Шахматка и все редакторы переключатся на «${timetable.name}» (${timetable.academicYear}, ${timetable.semestr === 1 ? 'Осенний' : 'Весенний'}). Действующее расписание и его занятия не изменятся.`
+          : ''}
+        confirmText="Сделать рабочим"
+        type="info"
+        isPending={isMakingWorking}
+        onConfirm={() => void confirmMakeWorking()}
+        onCancel={() => setIsWorkingAlertOpen(false)}
+      />
     </div>
   )
 }

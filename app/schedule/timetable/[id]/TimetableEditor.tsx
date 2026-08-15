@@ -34,6 +34,9 @@ export default function TimetableEditorClient(props: {
   mode?: 'page' | 'dialog'
   onSaved?: () => void
   onDeleted?: () => void
+  onCancel?: () => void
+  onMakeWorking?: () => void
+  isMakingWorking?: boolean
 }) {
   const router = useRouter()
   const { state: seriesContext, isHydrated: isSeriesContextHydrated } = useSeriesContext()
@@ -210,6 +213,9 @@ export default function TimetableEditorClient(props: {
             isDirty={isDirty}
             onSave={save}
             onDelete={remove}
+            onCancel={props.onCancel}
+            onMakeWorking={props.onMakeWorking}
+            isMakingWorking={props.isMakingWorking}
             onOpenHistory={() => setIsAuditOpen(true)}
             coveragePercent={props.timetable.isWorking ? workingCoveragePercent : null}
             showHeader={false}

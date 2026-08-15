@@ -1,10 +1,9 @@
 'use client'
 
-import { useEffect, useMemo, useState, useTransition } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import AppShell from '@/components/AppShell'
-import Alert from '@/components/Alert'
 import { OperationMessageCloud } from '@/components/InfoCloud'
 import FacultyPicker from '@/components/modals/FacultyPicker'
 import { Faculty } from '@/app/groups/actions'
@@ -15,6 +14,7 @@ import {
   loadWorkingTimetableCoverage,
   setWorkingTimetable,
   type Semestr,
+  type TimetableDetails,
   type TimetableStatus,
   type TimetableRow
 } from './actions'
@@ -48,11 +48,9 @@ export default function TimetableListPage() {
   const [rows, setRows] = useState<TimetableRow[]>([])
   const [isLoadingList, setIsLoadingList] = useState(false)
   const [listError, setListError] = useState('')
-  const [workingCandidate, setWorkingCandidate] = useState<TimetableRow | null>(null)
   const [editorTimetableId, setEditorTimetableId] = useState<number | null>(null)
   const [operationMessage, setOperationMessage] = useState('')
   const [workingCoveragePercent, setWorkingCoveragePercent] = useState<number | null | undefined>(undefined)
-  const [isSwitching, startSwitching] = useTransition()
 
   const [yearFilter, setYearFilter] = useState<string>('')
   const [semesterFilter, setSemesterFilter] = useState<'' | Semestr>('')
@@ -152,56 +150,55 @@ export default function TimetableListPage() {
     setIsFacultyModalOpen(false)
   }
 
-  const confirmWorkingTimetable = () => {
-    if (!selectedFaculty || !workingCandidate) return
-    const selected = workingCandidate
+  const makeTimetableWorking = async (selected: TimetableDetails) => {
+    if (!selectedFaculty) {
+      return { success: false, message: 'Факультет не выбран' }
+    }
 
-    startSwitching(async () => {
-      const result = await setWorkingTimetable({
-        nFirm: selectedFaculty.id,
-        timetableId: selected.id
-      })
-      setOperationMessage(result.message)
-      if (!result.success) return
-
-      setRows((current) => current.map((row) => ({
-        ...row,
-        isWorking: row.id === selected.id,
-        workingSelectedAt: row.id === selected.id ? new Date().toISOString() : null
-      })))
-      setSeriesContext({
-        source: 'subplan',
-        planFlow: null,
-        faculty: selectedFaculty,
-        academicYearStart: Number.parseInt(selected.academicYear.slice(0, 4), 10) || null,
-        semestr: selected.semestr,
-        kurs: null,
-        formEducId: null,
-        formEducName: null,
-        typeBusinessId: null,
-        typeBusinessName: null,
-        educPlanId: null,
-        educPlanName: null,
-        subPlanId: null,
-        subPlanName: null,
-        subPlanNumber: null,
-        studentCount: null,
-        subjectId: null,
-        subjectName: null,
-        lessonTypeId: null,
-        lessonTypeName: null,
-        compTermId: null,
-        hoursPerWeek: null,
-        weeksCount: null,
-        totalHours: null,
-        defaultPrepodId: null,
-        defaultPrepodName: null,
-        defaultPrepodLoadKey: null,
-        timetableId: selected.id,
-        timetableName: selected.name
-      })
-      setWorkingCandidate(null)
+    const result = await setWorkingTimetable({
+      nFirm: selectedFaculty.id,
+      timetableId: selected.id
     })
+    setOperationMessage(result.message)
+    if (!result.success) return result
+
+    setRows((current) => current.map((row) => ({
+      ...row,
+      isWorking: row.id === selected.id,
+      workingSelectedAt: row.id === selected.id ? new Date().toISOString() : null
+    })))
+    setSeriesContext({
+      source: 'subplan',
+      planFlow: null,
+      faculty: selectedFaculty,
+      academicYearStart: Number.parseInt(selected.academicYear.slice(0, 4), 10) || null,
+      semestr: selected.semestr,
+      kurs: null,
+      formEducId: null,
+      formEducName: null,
+      typeBusinessId: null,
+      typeBusinessName: null,
+      educPlanId: null,
+      educPlanName: null,
+      subPlanId: null,
+      subPlanName: null,
+      subPlanNumber: null,
+      studentCount: null,
+      subjectId: null,
+      subjectName: null,
+      lessonTypeId: null,
+      lessonTypeName: null,
+      compTermId: null,
+      hoursPerWeek: null,
+      weeksCount: null,
+      totalHours: null,
+      defaultPrepodId: null,
+      defaultPrepodName: null,
+      defaultPrepodLoadKey: null,
+      timetableId: selected.id,
+      timetableName: selected.name
+    })
+    return result
   }
 
   if (isLoadingFaculty) {
@@ -370,7 +367,6 @@ export default function TimetableListPage() {
                     <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-[#64748b]">Название расписания</th>
                     <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-[#64748b]">Год / семестр</th>
                     <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-[#64748b]">Статус</th>
-                    <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-[#64748b]">Рабочий контекст</th>
                     <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-[#64748b]">Создано</th>
                     <th className="px-6 py-3 text-right text-xs font-semibold uppercase text-[#64748b]">Действия</th>
                   </tr>
@@ -403,25 +399,6 @@ export default function TimetableListPage() {
                         <span className="inline-flex rounded-full bg-[#f1f5f9] px-2 py-1 text-xs font-semibold text-[#334155]">
                           {statusLabel(t.status)}
                         </span>
-                      </td>
-                      <td className="px-6 py-4 text-sm">
-                        {t.isWorking ? (
-                          <span className="inline-flex rounded-full bg-[#dceef8] px-2.5 py-1 text-xs font-bold text-[#245f8a]">
-                            Сейчас в работе
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={t.status === 'archived' || isSwitching}
-                            onClick={(event) => {
-                              event.stopPropagation()
-                              setWorkingCandidate(t)
-                            }}
-                            className="inline-flex h-9 items-center rounded-md border border-[#7aa9c9] bg-white px-3 text-xs font-semibold text-[#245f8a] transition-colors hover:bg-[#eef7fc] disabled:cursor-not-allowed disabled:border-[#d7e0e9] disabled:text-[#94a3b8]"
-                          >
-                            Сделать рабочим
-                          </button>
-                        )}
                       </td>
                       <td className="px-6 py-4 text-sm text-[#64748b]">
                         {t.createdAt ? new Date(t.createdAt).toLocaleDateString('ru-RU') : '-'}
@@ -460,18 +437,7 @@ export default function TimetableListPage() {
         onClose={() => setEditorTimetableId(null)}
         onSaved={refresh}
         onDeleted={refresh}
-      />
-      <Alert
-        isOpen={Boolean(workingCandidate)}
-        title="Сменить рабочее расписание?"
-        message={workingCandidate
-          ? `Шахматка и все редакторы переключатся на «${workingCandidate.name}» (${workingCandidate.academicYear}, ${semestrLabel(workingCandidate.semestr)}). Действующее расписание и его занятия не изменятся.`
-          : ''}
-        confirmText="Сделать рабочим"
-        type="info"
-        isPending={isSwitching}
-        onConfirm={confirmWorkingTimetable}
-        onCancel={() => setWorkingCandidate(null)}
+        onMakeWorking={makeTimetableWorking}
       />
       <OperationMessageCloud
         isVisible={Boolean(operationMessage)}

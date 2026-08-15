@@ -70,6 +70,9 @@ export function TimetableDetailsForm(props: {
 	isDirty: boolean
 	onSave: () => void
 	onDelete: () => void
+	onCancel?: () => void
+	onMakeWorking?: () => void
+	isMakingWorking?: boolean
 	onOpenHistory: () => void
 	coveragePercent: number | null | undefined
 	showHeader?: boolean
@@ -179,22 +182,16 @@ export function TimetableDetailsForm(props: {
 					<span><span className="mr-1 text-xs font-semibold uppercase tracking-wider text-[#64748b]">Семестр</span><span className="font-semibold">{currentSemesterLabel}</span></span>
 					<span><span className="mr-1 text-xs font-semibold uppercase tracking-wider text-[#64748b]">Заполненность</span><span className="font-semibold">{props.coveragePercent === undefined ? 'рассчитывается…' : props.coveragePercent == null ? '—' : `${props.coveragePercent}%`}</span></span>
 				</div>
-				<div className="ml-auto flex shrink-0 gap-2">
-				<button
-					onClick={props.onDelete}
-					disabled={props.isPending || props.readOnly}
-					className={`${secondaryButtonClassName} w-full md:w-auto`}
-				>
-					Удалить
-				</button>
-				<button
-					onClick={props.onSave}
-					disabled={props.isPending || !props.isDirty || props.readOnly}
-					className={`${primaryButtonClassName} w-full md:w-auto`}
-				>
-					{props.isPending ? 'Сохранение…' : 'Сохранить'}
-				</button>
-				</div>
+				{props.onMakeWorking ? (
+					<button
+						type="button"
+						onClick={props.onMakeWorking}
+						disabled={props.isPending || props.isMakingWorking || props.readOnly}
+						className={`${secondaryButtonClassName} ml-auto shrink-0`}
+					>
+						{props.isMakingWorking ? 'Назначение…' : 'Сделать рабочим'}
+					</button>
+				) : null}
 			</div>
 			
 			</div>
@@ -210,6 +207,39 @@ export function TimetableDetailsForm(props: {
 						placeholder="Описание расписания"
 					/>
 				</label>
+			) : null}
+
+			{props.inlineDescription ? (
+				<div className="mt-4 flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[#e2e8f0] pt-4">
+					<button
+						type="button"
+						onClick={props.onDelete}
+						disabled={props.isPending || props.readOnly}
+						className={secondaryButtonClassName}
+					>
+						Удалить
+					</button>
+					<div className="ml-auto flex gap-2">
+						{props.onCancel ? (
+							<button
+								type="button"
+								onClick={props.onCancel}
+								disabled={props.isPending || props.isMakingWorking}
+								className={secondaryButtonClassName}
+							>
+								Отмена
+							</button>
+						) : null}
+						<button
+							type="button"
+							onClick={props.onSave}
+							disabled={props.isPending || !props.isDirty || props.readOnly}
+							className={primaryButtonClassName}
+						>
+							{props.isPending ? 'Сохранение…' : 'Сохранить'}
+						</button>
+					</div>
+				</div>
 			) : null}
 
 			{isDescriptionOpen ? (
