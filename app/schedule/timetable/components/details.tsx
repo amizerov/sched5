@@ -124,17 +124,7 @@ export function TimetableDetailsForm(props: {
 						История изменений
 					</button>
 				</div>
-			</div> : (
-				<div className="flex justify-end px-1">
-					<button
-						type="button"
-						onClick={props.onOpenHistory}
-						className="text-[11px] font-normal text-[#a0aec0] transition-colors hover:text-[#64748b] focus:outline-none focus:underline"
-					>
-						История изменений
-					</button>
-				</div>
-			)}
+			</div> : null}
 
 			<OperationMessageCloud
 				isVisible={!!props.message}

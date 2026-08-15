@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import TimetableEditorClient from '../[id]/TimetableEditor'
 import { getTimetableById, type TimetableDetails } from '../actions'
+import ScheduleAuditDialog from '@/components/ScheduleAuditDialog'
 import {
   ResizeHandles,
   oneCHeaderClassName,
@@ -35,6 +36,7 @@ export default function TimetableEditorDialog({
   const [timetable, setTimetable] = useState<TimetableDetails | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState('')
+  const [isAuditOpen, setIsAuditOpen] = useState(false)
   const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
     defaultState: { x: 80, y: 32, width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT },
     minWidth: MIN_WIDTH,
@@ -67,6 +69,7 @@ export default function TimetableEditorDialog({
     if (!open) {
       setTimetable(null)
       setError('')
+      setIsAuditOpen(false)
       return
     }
     void loadTimetable()
@@ -115,15 +118,26 @@ export default function TimetableEditorDialog({
               {timetable?.name ?? 'Загрузка расписания…'}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Закрыть редактор расписания"
-            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-xl text-[#64748b] hover:bg-white hover:text-[#020817]"
-            data-no-window-drag
-          >
-            ×
-          </button>
+          <div className="flex shrink-0 flex-col items-end">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Закрыть редактор расписания"
+              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-xl text-[#64748b] hover:bg-white hover:text-[#020817]"
+              data-no-window-drag
+            >
+              ×
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsAuditOpen(true)}
+              disabled={!timetable}
+              className="text-[11px] font-normal text-[#a0aec0] transition-colors hover:text-[#64748b] focus:outline-none focus:underline disabled:cursor-not-allowed disabled:opacity-50"
+              data-no-window-drag
+            >
+              История изменений
+            </button>
+          </div>
         </header>
 
         <div className="min-h-0 flex-1 overflow-hidden px-5 pb-5">
@@ -165,6 +179,13 @@ export default function TimetableEditorDialog({
         </div>
 
         <ResizeHandles onResizeMouseDown={handleResizeMouseDown} />
+        {timetable ? (
+          <ScheduleAuditDialog
+            open={isAuditOpen}
+            onClose={() => setIsAuditOpen(false)}
+            timetableId={timetable.id}
+          />
+        ) : null}
       </div>
     </div>
   )
