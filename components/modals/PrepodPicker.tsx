@@ -236,13 +236,6 @@ function TeacherRow({
           </div>
         )}
 
-        {showFacultyInfo && teacher.lastSubjectFacultyName && (
-          <div className="mt-0.5 text-xs leading-tight text-gray-400">
-            <span className="font-medium">Нагрузка: </span>
-            {teacher.lastSubjectFacultyName}
-          </div>
-        )}
-
       </div>
 
       <div className="flex items-start justify-center px-1 py-1.5 pt-2">
