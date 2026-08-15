@@ -66,7 +66,7 @@ export default function TimetableEditorClient(props: {
   const nFirm = props.timetable.nFirm ?? null
   const isDialog = props.mode === 'dialog'
   const isReadOnly = props.timetable.status === 'archived'
-  const hasExpandedDescription = isDialog && !props.timetable.isWorking
+  const hasExpandedDescription = isDialog
 
   const isDirty = useMemo(() => {
     return form.name !== initialState.name || form.description !== initialState.description || form.status !== initialState.status
@@ -79,7 +79,7 @@ export default function TimetableEditorClient(props: {
   useEffect(() => {
     let cancelled = false
     if (!props.timetable.isWorking) {
-      setWorkingCoveragePercent(undefined)
+      setWorkingCoveragePercent(null)
       return
     }
 
@@ -190,9 +190,7 @@ export default function TimetableEditorClient(props: {
 
   return (
     <section className={isDialog
-      ? props.timetable.isWorking
-        ? 'h-full w-full overflow-y-auto py-4'
-        : 'flex h-full min-h-0 w-full flex-col py-4'
+      ? 'flex h-full min-h-0 w-full flex-col py-4'
       : 'mx-auto w-full max-w-[1120px] py-6'}>
       {isReadOnly ? (
         <div className="mb-4 rounded-lg border border-[#dbe3ec] bg-[#f8fafc] px-4 py-3 text-sm text-[#52657d]">
@@ -210,14 +208,14 @@ export default function TimetableEditorClient(props: {
         onSave={save}
         onDelete={remove}
         onOpenHistory={() => setIsAuditOpen(true)}
-        coveragePercent={workingCoveragePercent}
+        coveragePercent={props.timetable.isWorking ? workingCoveragePercent : null}
         showHeader={!isDialog}
         readOnly={isReadOnly}
         inlineDescription={hasExpandedDescription}
         fillAvailableHeight={hasExpandedDescription}
       />
 
-      {props.timetable.isWorking ? (
+      {props.timetable.isWorking && !isDialog ? (
         <div className="mt-5 rounded-xl border border-[#dbe3ec] bg-white p-5 shadow-sm">
         {isKursHydrated ? (
           <EducPlansTable

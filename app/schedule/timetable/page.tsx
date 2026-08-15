@@ -138,7 +138,8 @@ export default function TimetableListPage() {
   }, [workingTimetable])
 
   const openTimetable = (timetable: TimetableRow) => {
-    setEditorTimetableId(timetable.id)
+    if (!timetable.isWorking) return
+    router.push(`/schedule/timetable/${timetable.id}`)
   }
 
   const handleFacultySelect = (faculty: Faculty) => {
@@ -371,17 +372,19 @@ export default function TimetableListPage() {
                     <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-[#64748b]">Статус</th>
                     <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-[#64748b]">Рабочий контекст</th>
                     <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-[#64748b]">Создано</th>
+                    <th className="px-6 py-3 text-right text-xs font-semibold uppercase text-[#64748b]">Действия</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#e2e8f0] bg-white">
                   {filteredRows.map((t) => (
                     <tr
                       key={t.id}
-                      className={`${t.status === 'archived' ? 'opacity-75' : ''} cursor-pointer transition-colors hover:bg-[#f8fafc] focus:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#3b82b6]`}
-                      title={t.status === 'archived' ? 'Открыть архивное расписание для просмотра' : 'Открыть редактор расписания'}
-                      onClick={() => openTimetable(t)}
-                      tabIndex={0}
+                      className={`${t.status === 'archived' ? 'opacity-75' : ''} ${t.isWorking ? 'cursor-pointer hover:bg-[#f8fafc] focus:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#3b82b6]' : ''} transition-colors`}
+                      title={t.isWorking ? 'Открыть страницу рабочего расписания' : undefined}
+                      onClick={t.isWorking ? () => openTimetable(t) : undefined}
+                      tabIndex={t.isWorking ? 0 : undefined}
                       onKeyDown={(event) => {
+                        if (!t.isWorking) return
                         if (event.target !== event.currentTarget) return
                         if (event.key !== 'Enter' && event.key !== ' ') return
                         event.preventDefault()
@@ -422,6 +425,19 @@ export default function TimetableListPage() {
                       </td>
                       <td className="px-6 py-4 text-sm text-[#64748b]">
                         {t.createdAt ? new Date(t.createdAt).toLocaleDateString('ru-RU') : '-'}
+                      </td>
+                      <td className="px-6 py-4 text-right">
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            setEditorTimetableId(t.id)
+                          }}
+                          className="inline-flex h-9 items-center rounded-md border border-[#7aa9c9] bg-white px-3 text-xs font-semibold text-[#245f8a] transition-colors hover:bg-[#eef7fc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
+                          title="Редактировать свойства расписания"
+                        >
+                          Редактировать
+                        </button>
                       </td>
                     </tr>
                   ))}
