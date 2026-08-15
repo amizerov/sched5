@@ -45,7 +45,7 @@
 | Документ | Страница или функция |
 |---|---|
 | [`user-guide/timetable-list.md`](user-guide/timetable-list.md) | Список и жизненный цикл расписаний |
-| [`user-guide/timetable-editor.md`](user-guide/timetable-editor.md) | Параметры расписания и учебные планы |
+| [`user-guide/timetable-editor.md`](user-guide/timetable-editor.md) | Учебные планы и свойства расписания |
 | [`user-guide/plan-flows.md`](user-guide/plan-flows.md) | Плановые нагрузки и покрытие |
 | [`user-guide/series-editor.md`](user-guide/series-editor.md) | Создание и безопасное изменение серии |
 | [`user-guide/schedule-board.md`](user-guide/schedule-board.md) | Фактическая шахматка |

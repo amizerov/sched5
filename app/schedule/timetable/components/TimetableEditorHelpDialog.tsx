@@ -13,10 +13,10 @@ export default function TimetableEditorHelpDialog({
     <HelpDocumentDialog
       open={open}
       onClose={onClose}
-      title="Справка: параметры расписания и учебные планы"
+      title="Справка: учебные планы и свойства расписания"
       summary="Логика, маршруты, SQL и схема данных экрана"
       slug="timetable-editor"
-      frameTitle="Справка по редактору расписания"
+      frameTitle="Справка по учебным планам"
     />
   )
 }

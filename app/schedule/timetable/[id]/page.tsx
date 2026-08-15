@@ -8,7 +8,7 @@ function parseId(value: string): number {
 	return Number.isFinite(n) ? n : NaN
 }
 
-export default async function TimetableEditorPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function TimetablePlansPage({ params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params
 	const idNum = parseId(id)
 	if (!Number.isFinite(idNum) || idNum <= 0) notFound()

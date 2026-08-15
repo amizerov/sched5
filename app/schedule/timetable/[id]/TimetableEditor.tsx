@@ -78,7 +78,7 @@ export default function TimetableEditorClient(props: {
 
   useEffect(() => {
     let cancelled = false
-    if (!props.timetable.isWorking) {
+    if (!isDialog || !props.timetable.isWorking) {
       setWorkingCoveragePercent(null)
       return
     }
@@ -97,7 +97,7 @@ export default function TimetableEditorClient(props: {
     return () => {
       cancelled = true
     }
-  }, [props.timetable.id, props.timetable.isWorking])
+  }, [isDialog, props.timetable.id, props.timetable.isWorking])
 
   useEffect(() => {
     if (typeof window === 'undefined' || !isSeriesContextHydrated) return
@@ -192,31 +192,35 @@ export default function TimetableEditorClient(props: {
     <section className={isDialog
       ? 'flex h-full min-h-0 w-full flex-col py-4'
       : 'mx-auto w-full max-w-[1120px] py-6'}>
-      {isReadOnly ? (
-        <div className="mb-4 rounded-lg border border-[#dbe3ec] bg-[#f8fafc] px-4 py-3 text-sm text-[#52657d]">
-          Архивное расписание доступно только для просмотра. Его свойства и содержимое нельзя изменить.
-        </div>
+      {isDialog ? (
+        <>
+          {isReadOnly ? (
+            <div className="mb-4 rounded-lg border border-[#dbe3ec] bg-[#f8fafc] px-4 py-3 text-sm text-[#52657d]">
+              Архивное расписание доступно только для просмотра. Его свойства и содержимое нельзя изменить.
+            </div>
+          ) : null}
+          <TimetableDetailsForm
+            timetable={props.timetable}
+            form={form}
+            setForm={setForm}
+            message={message}
+            onCloseMessage={() => setMessage('')}
+            isPending={isPending}
+            isDirty={isDirty}
+            onSave={save}
+            onDelete={remove}
+            onOpenHistory={() => setIsAuditOpen(true)}
+            coveragePercent={props.timetable.isWorking ? workingCoveragePercent : null}
+            showHeader={false}
+            readOnly={isReadOnly}
+            inlineDescription={hasExpandedDescription}
+            fillAvailableHeight={hasExpandedDescription}
+          />
+        </>
       ) : null}
-      <TimetableDetailsForm
-        timetable={props.timetable}
-        form={form}
-        setForm={setForm}
-        message={message}
-        onCloseMessage={() => setMessage('')}
-        isPending={isPending}
-        isDirty={isDirty}
-        onSave={save}
-        onDelete={remove}
-        onOpenHistory={() => setIsAuditOpen(true)}
-        coveragePercent={props.timetable.isWorking ? workingCoveragePercent : null}
-        showHeader={!isDialog}
-        readOnly={isReadOnly}
-        inlineDescription={hasExpandedDescription}
-        fillAvailableHeight={hasExpandedDescription}
-      />
 
       {props.timetable.isWorking && !isDialog ? (
-        <div className="mt-5 rounded-xl border border-[#dbe3ec] bg-white p-5 shadow-sm">
+        <div className="rounded-xl border border-[#dbe3ec] bg-white p-5 shadow-sm">
         {isKursHydrated ? (
           <EducPlansTable
             timetableId={props.timetable.id}
@@ -234,29 +238,33 @@ export default function TimetableEditorClient(props: {
         </div>
       ) : null}
 
-      <Alert
-        isOpen={isDeleteAlertOpen}
-        title="Удалить расписание?"
-        message={`Расписание "${form.name || props.timetable.name}" будет удалено. Это действие нельзя отменить.`}
-        type="danger"
-        confirmText="Удалить"
-        cancelText="Отмена"
-        isPending={isPending}
-        onConfirm={confirmRemove}
-        onCancel={() => setIsDeleteAlertOpen(false)}
-      />
-      <ConcurrencyConflictDialog
-        isOpen={conflictEntity != null}
-        entity={conflictEntity}
-        onReload={() => window.location.reload()}
-        onStay={() => setConflictEntity(null)}
-      />
+      {isDialog ? (
+        <>
+          <Alert
+            isOpen={isDeleteAlertOpen}
+            title="Удалить расписание?"
+            message={`Расписание "${form.name || props.timetable.name}" будет удалено. Это действие нельзя отменить.`}
+            type="danger"
+            confirmText="Удалить"
+            cancelText="Отмена"
+            isPending={isPending}
+            onConfirm={confirmRemove}
+            onCancel={() => setIsDeleteAlertOpen(false)}
+          />
+          <ConcurrencyConflictDialog
+            isOpen={conflictEntity != null}
+            entity={conflictEntity}
+            onReload={() => window.location.reload()}
+            onStay={() => setConflictEntity(null)}
+          />
+          <ScheduleAuditDialog
+            open={isAuditOpen}
+            onClose={() => setIsAuditOpen(false)}
+            timetableId={props.timetable.id}
+          />
+        </>
+      ) : null}
       {isHelpOpen ? <TimetableEditorHelpDialog open onClose={() => setIsHelpOpen(false)} /> : null}
-      <ScheduleAuditDialog
-        open={isAuditOpen}
-        onClose={() => setIsAuditOpen(false)}
-        timetableId={props.timetable.id}
-      />
     </section>
   )
 }
