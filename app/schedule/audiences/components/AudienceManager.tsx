@@ -25,6 +25,7 @@ import {
 } from '../actions'
 import type {
   AudienceDetail,
+  AudienceSaveResult,
   AudienceSummary,
   AudienceStructurePreview,
   AudienceType,
@@ -54,6 +55,8 @@ type EditorState = {
   members: SourceStudentSummary[]
   partIds: number[]
 }
+
+type AudienceDuplicateWarning = Extract<AudienceSaveResult, { code: 'AUDIENCE_DUPLICATE' }>
 
 type AudienceGroupUsage = {
   id: number
@@ -528,6 +531,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  const [duplicateWarning, setDuplicateWarning] = useState<AudienceDuplicateWarning | null>(null)
 
   const [groupQuery, setGroupQuery] = useState('')
   const [groupOptions, setGroupOptions] = useState<SourceGroupSummary[]>([])
@@ -877,6 +881,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     structurePreviewStartedRef.current = false
     setMessage('')
     setError('')
+    setDuplicateWarning(null)
     setDetailLoading(true)
     try {
       const detail = await getAudienceDetailAction(id)
@@ -937,6 +942,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     setEditor(emptyEditor)
     setMessage('')
     setError('')
+    setDuplicateWarning(null)
     setStudentQuery('')
     setGroupQuery('')
     setStructurePreview(null)
@@ -1150,6 +1156,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     setSaving(true)
     setError('')
     setMessage('')
+    setDuplicateWarning(null)
     try {
       const expectedCount = editor.expectedCount.trim() ? Number(editor.expectedCount) : null
       const sourceGroupMemberIds = Array.from(new Set(
@@ -1158,7 +1165,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       const individualMemberIds = editor.members
         .filter((member) => member.memberSource === 'individual' || member.memberSource === 'group_and_individual')
         .map((member) => member.studentId)
-      const saved = await saveAudienceAction({
+      const result = await saveAudienceAction({
         id: editor.id,
         name: editor.name,
         shortName: editor.name,
@@ -1195,6 +1202,15 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         memberIds: editor.members.map((member) => member.studentId),
         partAudienceIds: editor.type === 'stream' ? editor.partIds : []
       })
+      if (!result.ok) {
+        if (result.code === 'AUDIENCE_DUPLICATE') {
+          setDuplicateWarning(result)
+        } else {
+          setError(result.message)
+        }
+        return
+      }
+      const saved = result.audience
       setSelectedId(saved.id)
       const selectedGroups = selectedGroupStateFromDetail(saved, contextGroups)
       participantsGroupsInitializedForAudienceRef.current = saved.id
@@ -1278,7 +1294,10 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                     </span>
                     <input
                       value={editor.name}
-                      onChange={(event) => setEditor((current) => ({ ...current, name: event.target.value }))}
+                      onChange={(event) => {
+                        setDuplicateWarning(null)
+                        setEditor((current) => ({ ...current, name: event.target.value }))
+                      }}
                       className="mt-1 h-11 w-full rounded-md border border-[#cbd5e1] px-3 text-sm font-normal outline-none focus:border-[#3b82b6] focus:ring-2 focus:ring-[#3b82b6]/25"
                     />
                   </label>
@@ -1321,7 +1340,10 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                 </span>
                 <input
                   value={editor.name}
-                  onChange={(event) => setEditor((current) => ({ ...current, name: event.target.value }))}
+                  onChange={(event) => {
+                    setDuplicateWarning(null)
+                    setEditor((current) => ({ ...current, name: event.target.value }))
+                  }}
                   className="mt-1 w-full rounded-md border border-[#cbd5e1] px-3 py-2 text-sm font-normal outline-none focus:border-[#3b82b6] focus:ring-2 focus:ring-[#3b82b6]/25"
                 />
               </label>
@@ -1384,15 +1406,32 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                     Участники
                   </button>
                 </div>
-                <div className="mt-4 flex shrink-0 items-center justify-between gap-4">
-                  <div>
-                    {editor.id ? <button type="button" onClick={remove} disabled={saving} className="h-11 cursor-pointer whitespace-nowrap rounded-md border border-red-200 bg-white px-4 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50">Удалить</button> : null}
-                  </div>
-                  <div className="flex shrink-0 flex-nowrap gap-2">
-                    <button type="button" onClick={onCancel} disabled={saving} className="h-11 cursor-pointer whitespace-nowrap rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#334155] hover:bg-[#f8fafc] disabled:opacity-50">Отмена</button>
-                    <button type="button" onClick={save} disabled={saving} className="h-11 cursor-pointer whitespace-nowrap rounded-md bg-[#3b7fb3] px-5 text-sm font-semibold text-white hover:bg-[#2f6f9f] disabled:opacity-50">
-                      {saving ? 'Сохранение...' : 'Сохранить'}
-                    </button>
+                <div className="mt-4 shrink-0">
+                  {duplicateWarning ? (
+                    <div className="mb-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900" role="alert">
+                      <div>
+                        Состав с таким названием уже существует: {duplicateWarning.existingMemberCount}{' '}
+                        {pluralCount(duplicateWarning.existingMemberCount, 'студент', 'студента', 'студентов')}.
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void openAudience(duplicateWarning.existingAudienceId)}
+                        className="mt-1 cursor-pointer font-semibold text-[#2f6f9f] underline underline-offset-2 hover:text-[#245b84]"
+                      >
+                        Открыть существующий состав
+                      </button>
+                    </div>
+                  ) : null}
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      {editor.id ? <button type="button" onClick={remove} disabled={saving} className="h-11 cursor-pointer whitespace-nowrap rounded-md border border-red-200 bg-white px-4 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50">Удалить</button> : null}
+                    </div>
+                    <div className="flex shrink-0 flex-nowrap gap-2">
+                      <button type="button" onClick={onCancel} disabled={saving} className="h-11 cursor-pointer whitespace-nowrap rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#334155] hover:bg-[#f8fafc] disabled:opacity-50">Отмена</button>
+                      <button type="button" onClick={save} disabled={saving} className="h-11 cursor-pointer whitespace-nowrap rounded-md bg-[#3b7fb3] px-5 text-sm font-semibold text-white hover:bg-[#2f6f9f] disabled:opacity-50">
+                        {saving ? 'Сохранение...' : 'Сохранить'}
+                      </button>
+                    </div>
                   </div>
                 </div>
               </>

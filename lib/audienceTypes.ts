@@ -378,3 +378,21 @@ export interface AudienceUpsertInput {
   individualMemberIds?: number[]
   partAudienceIds?: number[]
 }
+
+export type AudienceSaveResult =
+  | {
+      ok: true
+      audience: AudienceDetail
+    }
+  | {
+      ok: false
+      code: 'AUDIENCE_DUPLICATE'
+      message: string
+      existingAudienceId: number
+      existingMemberCount: number
+    }
+  | {
+      ok: false
+      code: 'AUDIENCE_VALIDATION'
+      message: string
+    }

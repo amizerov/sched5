@@ -21,6 +21,7 @@ import type {
   AudienceRelationsSummary,
   AudienceSeverity,
   AudienceScopeType,
+  AudienceSaveResult,
   AudienceSeriesUsageSummary,
   AudienceSplitKind,
   AudienceSourceSummary,
@@ -898,7 +899,7 @@ async function validateAudienceParts(executor: DbExecutor, audienceId: number | 
   if (!safePartAudienceIds.length) return
 
   if (audienceId != null && safePartAudienceIds.includes(audienceId)) {
-    throw new Error('Состав не может содержать сам себя')
+    throw new AudienceValidationError('Состав не может содержать сам себя')
   }
 
   const nested = await requestOf(executor)
@@ -912,7 +913,7 @@ async function validateAudienceParts(executor: DbExecutor, audienceId: number | 
     `)
 
   if (nested.recordset?.length) {
-    throw new Error('Поддерживается только один уровень вложенности составов')
+    throw new AudienceValidationError('Поддерживается только один уровень вложенности составов')
   }
 }
 
@@ -2622,13 +2623,15 @@ export async function getAudienceById(audienceId: number): Promise<AudienceDetai
   return getAudienceByIdFromExecutor(pool, normalizedId)
 }
 
-export async function saveAudience(input: AudienceUpsertInput): Promise<AudienceDetail> {
+class AudienceValidationError extends Error {}
+
+export async function saveAudienceResult(input: AudienceUpsertInput): Promise<AudienceSaveResult> {
   if (!(await hasAudienceTables())) {
     throw new Error('Схема составов слушателей не создана. Сначала выполните sql/create_audience_tables.sql')
   }
 
   const name = String(input.name ?? '').trim()
-  if (!name) throw new Error('Название состава обязательно')
+  if (!name) return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Название состава обязательно' }
 
   const type = normalizeAudienceType(input.type)
   const facultyId = Number(input.facultyId)
@@ -2657,16 +2660,16 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
   let educationLevelIdForWrite = lockedEducationLevelId
 
   if (type === 'group' && normalizedBaseGroupId == null) {
-    throw new Error('Для академической группы нужно выбрать базовую группу')
+    return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Для академической группы нужно выбрать базовую группу' }
   }
   if (type === 'subgroup' && (normalizedBaseGroupId == null || memberIds.length === 0)) {
-    throw new Error('Для подгруппы нужно выбрать базовую академическую группу и хотя бы одного студента')
+    return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Для подгруппы нужно выбрать базовую академическую группу и хотя бы одного студента' }
   }
   if (type === 'stream' && partAudienceIds.length === 0 && memberIds.length === 0 && expectedCount == null) {
-    throw new Error('Для потока добавьте группы, студентов, дочерний состав или укажите ожидаемую численность')
+    return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Для потока добавьте группы, студентов, дочерний состав или укажите ожидаемую численность' }
   }
   if (type === 'virtual' && normalizedAudienceId == null && !input.allowEmpty && memberIds.length === 0 && partAudienceIds.length === 0 && expectedCount == null) {
-    throw new Error('Для произвольного состава добавьте студентов, дочерний состав или ожидаемую численность')
+    return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Для произвольного состава добавьте студентов, дочерний состав или ожидаемую численность' }
   }
 
   const pool = await getDbPool()
@@ -2684,7 +2687,7 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
     let structure: AudienceStructurePreview | null = null
     if (lockEducationToPlan) {
       if (!normalizedFacultyId || !timetableId || !educPlanId || !lockedEducationFormId || !lockedEducationLevelId) {
-        throw new Error('Не удалось определить уровень и форму обучения по текущему учебному плану серии')
+        throw new AudienceValidationError('Не удалось определить уровень и форму обучения по текущему учебному плану серии')
       }
       structure = await previewAudienceStructureFromExecutor(transaction, {
         audienceId: normalizedAudienceId,
@@ -2699,12 +2702,12 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
         partAudienceIds
       })
       if (!structure.isCompatible) {
-        throw new Error(structure.incompatibilityReason ?? 'Планы участников несовместимы с текущим учебным планом серии')
+        throw new AudienceValidationError(structure.incompatibilityReason ?? 'Планы участников несовместимы с текущим учебным планом серии')
       }
       educationFormIdForWrite = normalizeOptionalId(structure.educationContext.educationFormId)
       educationLevelIdForWrite = normalizeOptionalId(structure.educationContext.educationLevelId)
       if (!educationFormIdForWrite || !educationLevelIdForWrite) {
-        throw new Error('Не удалось получить канонический уровень или форму обучения текущего учебного плана')
+        throw new AudienceValidationError('Не удалось получить канонический уровень или форму обучения текущего учебного плана')
       }
     }
 
@@ -2739,9 +2742,16 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
         normalizeAudienceName(row.name) === normalizeAudienceName(name)
       ))
       if (duplicate) {
-        throw new Error(
-          `Состав «${String(duplicate.name).trim()}» уже существует: ${Number(duplicate.member_count) || 0} участника(ов) (ID ${Number(duplicate.id)}). Откройте существующий состав или сохраните под другим именем.`
-        )
+        const existingAudienceId = Number(duplicate.id)
+        const existingMemberCount = Number(duplicate.member_count) || 0
+        await transaction.rollback()
+        return {
+          ok: false,
+          code: 'AUDIENCE_DUPLICATE',
+          message: `Состав «${String(duplicate.name).trim()}» уже существует`,
+          existingAudienceId,
+          existingMemberCount
+        }
       }
 
       const insertResult = await requestOf(transaction)
@@ -2855,11 +2865,23 @@ export async function saveAudience(input: AudienceUpsertInput): Promise<Audience
 
     const detail = await getAudienceById(persistedId)
     if (!detail) throw new Error('Не удалось загрузить сохраненный состав слушателей')
-    return detail
+    return { ok: true, audience: detail }
   } catch (error) {
     await transaction.rollback()
+    if (error instanceof AudienceValidationError) {
+      return { ok: false, code: 'AUDIENCE_VALIDATION', message: error.message }
+    }
     throw error
   }
+}
+
+export async function saveAudience(input: AudienceUpsertInput): Promise<AudienceDetail> {
+  const result = await saveAudienceResult(input)
+  if (result.ok) return result.audience
+  if (result.code === 'AUDIENCE_DUPLICATE') {
+    throw new AudienceValidationError(`${result.message}: ${result.existingMemberCount} участника(ов) (ID ${result.existingAudienceId})`)
+  }
+  throw new AudienceValidationError(result.message)
 }
 
 export async function deleteAudience(audienceId: number): Promise<void> {

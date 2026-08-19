@@ -20,7 +20,7 @@ import {
   listCompatibleAudiencesForSeries,
   listAudiences,
   previewAudienceStructure,
-  saveAudience,
+  saveAudienceResult,
   searchEligibleStudentsForAudienceSource,
   searchAudienceOptions,
   searchSourceGroupsForSeries,
@@ -35,6 +35,7 @@ import type {
   AudienceSummary,
   AudienceStructurePreview,
   AudienceStructurePreviewInput,
+  AudienceSaveResult,
   AudienceUpsertInput,
   CreateAudienceFromGroupInput,
   CreateAudienceFromGroupsInput,
@@ -62,8 +63,8 @@ export async function getAudienceRelationsAction(audienceId: number, timetableId
   return getAudienceRelations(audienceId, timetableId)
 }
 
-export async function saveAudienceAction(input: AudienceUpsertInput): Promise<AudienceDetail> {
-  return saveAudience(input)
+export async function saveAudienceAction(input: AudienceUpsertInput): Promise<AudienceSaveResult> {
+  return saveAudienceResult(input)
 }
 
 export async function previewAudienceStructureAction(
