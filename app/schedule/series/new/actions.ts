@@ -18,6 +18,7 @@ import { appendScheduleAuditEvent, getSeriesAuditSnapshot } from '@/lib/schedule
 import { fetchBellSchemes } from '@/lib/bell-schemes'
 import type { BellSchedule } from '@/components/BellScheme'
 import { normalizeSeriesPlacementMode, type SeriesPlacementMode } from '@/lib/series-placement-mode'
+import { normalizeSeriesSlotIdForSave } from '@/lib/series-slot-identity'
 
 let getTermDatesSql: string | null = null
 let checkCompTermVariableDisciplineSql: string | null = null
@@ -1264,6 +1265,7 @@ function normalizeTemplateSlots(slots: SeriesTemplateSlot[] | null | undefined):
 
   return (slots ?? [])
     .map((slot) => ({
+      id: normalizeSeriesSlotIdForSave(slot?.id),
       placementMode: normalizeSeriesPlacementMode(slot?.placementMode),
       day: Number(slot?.day),
       slot: Number(slot?.slot),
@@ -1426,7 +1428,7 @@ export async function syncSeriesTemplate(
     await transaction
       .request()
       .input('series_id', sql.Int, seriesId)
-      .input('requested_slot_id', sql.Int, Number.isFinite(Number(slot.id)) && Number(slot.id) > 0 ? Math.trunc(Number(slot.id)) : null)
+      .input('requested_slot_id', sql.Int, slot.id ?? null)
       .input('placement_mode', sql.VarChar(10), normalizeSeriesPlacementMode(slot.placementMode))
       .input('day_of_week', sql.TinyInt, slot.day)
       .input('slot_index', sql.TinyInt, slot.slot)
@@ -1451,15 +1453,17 @@ export async function syncSeriesTemplate(
             FROM msu_sched.dbo.SeriesSlot WITH (UPDLOCK, HOLDLOCK)
             WHERE id = @requested_slot_id
               AND series_id = @series_id;
-          END
 
-          IF @existing_slot_id IS NULL
-          BEGIN
-            SELECT @existing_slot_id = id
-            FROM msu_sched.dbo.SeriesSlot WITH (UPDLOCK, HOLDLOCK)
-            WHERE series_id = @series_id
-              AND day_of_week = @day_of_week
-              AND slot_index = @slot_index;
+            IF @existing_slot_id IS NULL
+            BEGIN
+              RAISERROR(
+                N'Размещение %d не принадлежит редактируемой серии или больше не существует.',
+                16,
+                1,
+                @requested_slot_id
+              );
+              RETURN;
+            END
           END
 
           IF @existing_slot_id IS NOT NULL
