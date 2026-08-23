@@ -2,9 +2,11 @@
 
 import { useMemo } from 'react'
 import { occupiesPair } from '@/lib/schedule-grid-occupancy'
+import type { SeriesPlacementMode } from '@/lib/series-placement-mode'
 
 export interface ScheduleSlot {
   id?: number | null
+  placementMode?: SeriesPlacementMode | null
   day: number
   slot: number
   isSelected: boolean
@@ -35,7 +37,7 @@ interface ScheduleGridProps {
   candidateSkipWeeks: number
   defaultLessonDurationMinutes?: number
   onToggleSlot: (day: number, slot: number, auditoriya?: string, roomId?: number | null) => void
-  onOpenAuditoriumModal: (day: number, slot: number, startTime?: string, endTime?: string) => void
+  onOpenAuditoriumModal: (day: number, slot: number, startTime?: string, endTime?: string, placementMode?: SeriesPlacementMode) => void
   onMoveSlot: (fromDay: number, fromSlot: number, toDay: number, toSlot: number, suggestedStartWeek?: number) => void
 }
 
@@ -110,7 +112,7 @@ export default function ScheduleGrid({ viewMode, weekTemplate, timeSlots, teache
     const durationMinutes = Math.max(5, Math.min(GRID_MINUTES, Math.round(defaultLessonDurationMinutes / 5) * 5))
     const startMinutes = Math.max(START_HOUR * 60, Math.min((END_HOUR * 60) - durationMinutes, Math.round(rawMinutes / 30) * 30))
     const endMinutes = startMinutes + durationMinutes
-    onOpenAuditoriumModal(day, freeSlot.slot, minutesToTime(startMinutes), minutesToTime(endMinutes))
+    onOpenAuditoriumModal(day, freeSlot.slot, minutesToTime(startMinutes), minutesToTime(endMinutes), 'free')
   }
 
   if (viewMode === 'pairs') {
@@ -158,7 +160,7 @@ export default function ScheduleGrid({ viewMode, weekTemplate, timeSlots, teache
                           <button
                             type="button"
                             className={`flex h-full min-h-[38px] w-full flex-col gap-1 overflow-hidden rounded-md border p-1 text-[9px] font-semibold leading-3 ${isBusy ? 'border-[#dbe3ec] bg-white text-[#475569]' : 'items-center justify-center border-[#e2e8f0] bg-white text-[#94a3b8] hover:border-[#6aa5dc] hover:text-[#1769aa]'}`}
-                            onClick={() => onOpenAuditoriumModal(dayIndex, slotIndex, pair.startTime, pair.endTime)}
+                            onClick={() => onOpenAuditoriumModal(dayIndex, slotIndex, pair.startTime, pair.endTime, 'pair')}
                             title={busyLabels.join('\n') || `Добавить: ${day}, ${slotIndex + 1} пара`}
                           >
                             {pairBusyBlocks.length > 0 ? pairBusyBlocks.map((block) => {

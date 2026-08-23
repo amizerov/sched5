@@ -13,6 +13,7 @@ import { checkPlacement } from '@/lib/schedule-placement-db'
 import { buildPlacementCheck, type PlacementCheck } from '@/lib/schedule-placement'
 import type { LessonRecord } from '../components/LessonsTable'
 import { ensureTeacherRefs, enrichTemplateSlotsWithResolvedRooms, syncSeriesTemplate, type SeriesTemplateSlot, type SeriesWeekParity } from '../new/actions'
+import { normalizeSeriesPlacementMode } from '@/lib/series-placement-mode'
 import sql from 'mssql'
 import { authorize } from '@/lib/auth/authorization'
 import {
@@ -607,6 +608,16 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         `
       )
 
+    const placementModeColumnRes = await pool.request().query(`
+      SELECT CASE
+        WHEN COL_LENGTH(N'${MSU_SCHED}.SeriesSlot', N'placement_mode') IS NULL THEN 0
+        ELSE 1
+      END AS has_placement_mode
+    `)
+    const placementModeSelect = Number(placementModeColumnRes.recordset?.[0]?.has_placement_mode) === 1
+      ? 'ss.placement_mode'
+      : 'CAST(NULL AS VARCHAR(10))'
+
     const templateSlotsRes = await pool
       .request()
       .input('series_id', sql.Int, idNum)
@@ -616,6 +627,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         BEGIN
           SELECT
             ss.id AS series_slot_id,
+            ${placementModeSelect} AS placement_mode,
             ss.day_of_week,
             ss.slot_index,
             ss.paraNum_id,
@@ -640,6 +652,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
           SELECT
             CAST(NULL AS TINYINT) AS day_of_week,
             CAST(NULL AS INT) AS series_slot_id,
+            CAST(NULL AS VARCHAR(10)) AS placement_mode,
             CAST(NULL AS TINYINT) AS slot_index,
             CAST(NULL AS INT) AS paraNum_id,
             CAST(NULL AS INT) AS para_number,
@@ -733,6 +746,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
     const templateSlots: SeriesTemplateSlot[] = (templateSlotsRes.recordset || [])
       .map((slotRow: any) => ({
         id: slotRow?.series_slot_id == null ? null : Number(slotRow.series_slot_id),
+        placementMode: normalizeSeriesPlacementMode(slotRow?.placement_mode),
         day: slotRow?.day_of_week == null ? NaN : Number(slotRow.day_of_week),
         slot: slotRow?.para_number == null ? (slotRow?.slot_index == null ? NaN : Number(slotRow.slot_index)) : Number(slotRow.para_number) - 1,
         paraNumId: slotRow?.paraNum_id == null ? null : Number(slotRow.paraNum_id),

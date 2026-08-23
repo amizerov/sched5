@@ -17,6 +17,7 @@ import { authorize } from '@/lib/auth/authorization'
 import { appendScheduleAuditEvent, getSeriesAuditSnapshot } from '@/lib/schedule-audit'
 import { fetchBellSchemes } from '@/lib/bell-schemes'
 import type { BellSchedule } from '@/components/BellScheme'
+import { normalizeSeriesPlacementMode, type SeriesPlacementMode } from '@/lib/series-placement-mode'
 
 let getTermDatesSql: string | null = null
 let checkCompTermVariableDisciplineSql: string | null = null
@@ -838,6 +839,7 @@ export async function getSubjectHours(args: {
 
 export interface SeriesTemplateSlot {
   id?: number | null
+  placementMode?: SeriesPlacementMode | null
   day: number
   slot: number
   paraNumId?: number | null
@@ -1262,6 +1264,7 @@ function normalizeTemplateSlots(slots: SeriesTemplateSlot[] | null | undefined):
 
   return (slots ?? [])
     .map((slot) => ({
+      placementMode: normalizeSeriesPlacementMode(slot?.placementMode),
       day: Number(slot?.day),
       slot: Number(slot?.slot),
       paraNumId: slot?.paraNumId == null ? null : Number(slot.paraNumId),
@@ -1424,6 +1427,7 @@ export async function syncSeriesTemplate(
       .request()
       .input('series_id', sql.Int, seriesId)
       .input('requested_slot_id', sql.Int, Number.isFinite(Number(slot.id)) && Number(slot.id) > 0 ? Math.trunc(Number(slot.id)) : null)
+      .input('placement_mode', sql.VarChar(10), normalizeSeriesPlacementMode(slot.placementMode))
       .input('day_of_week', sql.TinyInt, slot.day)
       .input('slot_index', sql.TinyInt, slot.slot)
       .input('paraNum_id', sql.Int, Number.isFinite(Number(slot.paraNumId)) && Number(slot.paraNumId) > 0 ? Math.trunc(Number(slot.paraNumId)) : slot.slot + 1)
@@ -1473,6 +1477,17 @@ export async function syncSeriesTemplate(
                 is_active = 1,
                 updated_at = SYSUTCDATETIME()
             WHERE id = @existing_slot_id;
+
+            IF COL_LENGTH(N'msu_sched.dbo.SeriesSlot', N'placement_mode') IS NOT NULL
+            BEGIN
+              EXEC sp_executesql
+                N'UPDATE msu_sched.dbo.SeriesSlot
+                  SET placement_mode = @placement_mode
+                  WHERE id = @id',
+                N'@id INT, @placement_mode VARCHAR(10)',
+                @id = @existing_slot_id,
+                @placement_mode = @placement_mode;
+            END
 
             IF COL_LENGTH(N'msu_sched.dbo.SeriesSlot', N'start_week') IS NOT NULL
             BEGIN
@@ -1544,11 +1559,18 @@ export async function syncSeriesTemplate(
             SET @values += N', @slot_comment';
           END
 
+          IF COL_LENGTH(N'msu_sched.dbo.SeriesSlot', N'placement_mode') IS NOT NULL
+          BEGIN
+            SET @columns += N', placement_mode';
+            SET @values += N', @placement_mode';
+          END
+
           DECLARE @sql NVARCHAR(MAX) = N'INSERT INTO msu_sched.dbo.SeriesSlot (' + @columns + N') VALUES (' + @values + N');';
           EXEC sp_executesql
             @sql,
-            N'@series_id INT, @day_of_week TINYINT, @slot_index TINYINT, @paraNum_id INT, @para_num INT, @start_time NVARCHAR(5), @end_time NVARCHAR(5), @room_id INT, @room_name NVARCHAR(200), @bellSchema_id INT, @slot_start_week INT, @slot_end_week INT, @slot_skip_weeks TINYINT, @slot_comment NVARCHAR(500)',
+            N'@series_id INT, @placement_mode VARCHAR(10), @day_of_week TINYINT, @slot_index TINYINT, @paraNum_id INT, @para_num INT, @start_time NVARCHAR(5), @end_time NVARCHAR(5), @room_id INT, @room_name NVARCHAR(200), @bellSchema_id INT, @slot_start_week INT, @slot_end_week INT, @slot_skip_weeks TINYINT, @slot_comment NVARCHAR(500)',
             @series_id = @series_id,
+            @placement_mode = @placement_mode,
             @day_of_week = @day_of_week,
             @slot_index = @slot_index,
             @paraNum_id = @paraNum_id,

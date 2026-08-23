@@ -55,6 +55,7 @@ import {
   parseSeriesEditorDraft,
   SERIES_EDITOR_DRAFT_VERSION
 } from '@/lib/series-editor-draft'
+import { normalizeSeriesPlacementMode, type SeriesPlacementMode } from '@/lib/series-placement-mode'
 
 // Типы данных на основе структуры БД
 interface ScheduleFormData {
@@ -265,6 +266,7 @@ function restoreDraftWeekTemplate(value: unknown[][]): ScheduleSlot[][] {
         ...(source as Partial<ScheduleSlot>),
         day,
         slot,
+        placementMode: normalizeSeriesPlacementMode((source as Partial<ScheduleSlot>).placementMode),
         isSelected: Boolean((source as Partial<ScheduleSlot>).isSelected)
       }
     }
@@ -311,6 +313,7 @@ function buildWeekTemplateFromLessons(lessons: LessonRecord[], timeSlots: TimeSl
     template[dayIndex][slotIndex] = {
       day: dayIndex,
       slot: slotIndex,
+      placementMode: null,
       isSelected: true,
       startTime: lesson.startTime,
       endTime: lesson.endTime,
@@ -331,6 +334,7 @@ function buildWeekTemplateFromTemplateSlots(templateSlots: SeriesTemplateSlot[])
 
     template[templateSlot.day][templateSlot.slot] = {
       id: templateSlot.id ?? null,
+      placementMode: normalizeSeriesPlacementMode(templateSlot.placementMode),
       day: templateSlot.day,
       slot: templateSlot.slot,
       isSelected: true,
@@ -516,6 +520,7 @@ type SaveSeriesRecordsResult = 'saved' | 'conflict' | 'failed'
 type PlacementDraft = {
   day: number
   slot: number
+  placementMode: SeriesPlacementMode | null
   startTime: string
   endTime: string
   startWeek: number
@@ -1488,12 +1493,15 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   const [isAddLessonPickerOpen, setIsAddLessonPickerOpen] = useState(false)
 
   // Функция для открытия модального окна выбора аудитории
-  const openAuditoriumModal = (day: number, slot: number, suggestedStartTime?: string, suggestedEndTime?: string) => {
+  const openAuditoriumModal = (day: number, slot: number, suggestedStartTime?: string, suggestedEndTime?: string, suggestedPlacementMode?: SeriesPlacementMode) => {
     const existingSlot = weekTemplate[day]?.[slot]
     setModalContext({ day, slot })
     setPlacementDraft({
       day,
       slot,
+      placementMode: existingSlot?.isSelected
+        ? normalizeSeriesPlacementMode(existingSlot.placementMode)
+        : suggestedPlacementMode ?? null,
       startTime: existingSlot?.startTime || suggestedStartTime || getCurrentTimeSlots()[slot]?.startTime || '08:00',
       endTime: existingSlot?.endTime || suggestedEndTime || getCurrentTimeSlots()[slot]?.endTime || '09:30',
       startWeek: normalizeStartWeek(existingSlot?.startWeek ?? formData.startWeek, formData.weeks),
@@ -1618,6 +1626,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     if (!targetSlot) return
 
     targetSlot.isSelected = true
+    targetSlot.placementMode = placementDraft.placementMode
     targetSlot.startTime = placementDraft.startTime
     targetSlot.endTime = placementDraft.endTime
     targetSlot.auditoriya = placementDraft.auditoriya
@@ -1936,6 +1945,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       if (newTemplate[day][slot].isSelected && !auditoriya) {
         // Если слот уже выбран и аудитория не передана, снимаем выбор
         newTemplate[day][slot].isSelected = false
+        newTemplate[day][slot].placementMode = null
         newTemplate[day][slot].auditoriya = undefined
         newTemplate[day][slot].roomId = null
         newTemplate[day][slot].startTime = undefined
@@ -1974,6 +1984,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       nextTemplate[fromDay][fromSlot] = {
         day: fromDay,
         slot: fromSlot,
+        placementMode: null,
         isSelected: false
       }
       return nextTemplate
@@ -2649,6 +2660,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       .filter((slot) => slot.isSelected)
       .map((slot) => ({
         id: slot.id ?? null,
+        placementMode: normalizeSeriesPlacementMode(slot.placementMode),
         day: slot.day,
         slot: slot.slot,
         paraNumId: slot.slot + 1,
@@ -3460,9 +3472,9 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
                   </div>
                   <div className="text-sm font-semibold text-[#020817]">Время занятия
                     <div className="mt-1 flex h-9 items-center gap-2">
-                      <input aria-label="Время начала" type="time" step={300} value={placementDraft.startTime} disabled={!isFreeTimeGrid} onChange={(event) => setPlacementDraft((current) => current ? { ...current, startTime: event.target.value } : current)} className="h-9 min-w-0 flex-1 rounded-md border border-[#cbd5e1] px-2 font-normal text-[#020817] disabled:bg-[#f1f5f9] disabled:text-[#64748b]" />
+                      <input aria-label="Время начала" type="time" step={300} value={placementDraft.startTime} disabled={placementDraft.placementMode !== 'free'} onChange={(event) => setPlacementDraft((current) => current ? { ...current, startTime: event.target.value } : current)} className="h-9 min-w-0 flex-1 rounded-md border border-[#cbd5e1] px-2 font-normal text-[#020817] disabled:bg-[#f1f5f9] disabled:text-[#64748b]" />
                       <span className="text-[#64748b]">—</span>
-                      <input aria-label="Время окончания" type="time" step={300} value={placementDraft.endTime} disabled={!isFreeTimeGrid} onChange={(event) => setPlacementDraft((current) => current ? { ...current, endTime: event.target.value } : current)} className="h-9 min-w-0 flex-1 rounded-md border border-[#cbd5e1] px-2 font-normal text-[#020817] disabled:bg-[#f1f5f9] disabled:text-[#64748b]" />
+                      <input aria-label="Время окончания" type="time" step={300} value={placementDraft.endTime} disabled={placementDraft.placementMode !== 'free'} onChange={(event) => setPlacementDraft((current) => current ? { ...current, endTime: event.target.value } : current)} className="h-9 min-w-0 flex-1 rounded-md border border-[#cbd5e1] px-2 font-normal text-[#020817] disabled:bg-[#f1f5f9] disabled:text-[#64748b]" />
                     </div>
                   </div>
                 </div>
