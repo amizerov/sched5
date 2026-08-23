@@ -177,6 +177,7 @@ export type RoomRegularBusySlotsResult =
   | { success: false; message: string; slots: [] }
 
 export interface StudentRegularConflict {
+  sourceSlotId: number
   studentId: number
   studentName: string
   seriesId: number
@@ -186,11 +187,17 @@ export interface StudentRegularConflict {
 }
 
 export interface StudentRegularBusySlot {
+  sourceSlotId: number
+  seriesId: number
+  seriesName: string
   day: number
   slot: number
   paraNum: number | null
   startTime: string
   endTime: string
+  startWeek: number | null
+  endWeek: number | null
+  skipWeeks: number | null
   busyStudentCount: number
   selectedStudentCount: number
   conflictingSeriesCount: number
@@ -416,14 +423,14 @@ export async function getStudentRegularBusySlots(input: {
       .query(await getStudentRegularBusySlotsSqlText())
 
     const recordsets = result.recordsets as unknown as any[][]
-    const conflictsByCell = new Map<string, StudentRegularConflict[]>()
+    const occupancyDetailsBySourceSlot = new Map<number, StudentRegularConflict[]>()
 
     for (const row of recordsets[1] ?? []) {
-      const day = Number(row.day_of_week)
-      const slot = Number(row.slot_index)
-      const key = `${day}:${slot}`
-      const conflicts = conflictsByCell.get(key) ?? []
-      conflicts.push({
+      const sourceSlotId = Number(row.source_slot_id)
+      if (!Number.isSafeInteger(sourceSlotId) || sourceSlotId <= 0) continue
+      const details = occupancyDetailsBySourceSlot.get(sourceSlotId) ?? []
+      details.push({
+        sourceSlotId,
         studentId: Number(row.student_id),
         studentName: String(row.student_name ?? '').trim(),
         seriesId: Number(row.series_id),
@@ -431,28 +438,37 @@ export async function getStudentRegularBusySlots(input: {
         audienceId: Number(row.root_audience_id),
         audienceName: String(row.conflicting_audience_name ?? '').trim()
       })
-      conflictsByCell.set(key, conflicts)
+      occupancyDetailsBySourceSlot.set(sourceSlotId, details)
     }
 
     return {
       success: true,
       slots: (recordsets[0] ?? []).map((row: any) => {
+        const sourceSlotId = Number(row.source_slot_id)
         const day = Number(row.day_of_week)
         const slot = Number(row.slot_index)
         return {
+          sourceSlotId,
+          seriesId: Number(row.series_id),
+          seriesName: String(row.series_name ?? '').trim(),
           day,
           slot,
           paraNum: row.para_num == null ? null : Number(row.para_num),
           startTime: toHHmm(row.start_time),
           endTime: toHHmm(row.end_time),
+          startWeek: row.start_week == null ? null : Number(row.start_week),
+          endWeek: row.end_week == null ? null : Number(row.end_week),
+          skipWeeks: row.skip_weeks == null ? null : Number(row.skip_weeks),
           busyStudentCount: Number(row.busy_student_count) || 0,
           selectedStudentCount: Number(row.selected_student_count) || 0,
           conflictingSeriesCount: Number(row.conflicting_series_count) || 0,
           conflictingAudienceCount: Number(row.conflicting_audience_count) || 0,
-          conflicts: conflictsByCell.get(`${day}:${slot}`) ?? []
+          conflicts: occupancyDetailsBySourceSlot.get(sourceSlotId) ?? []
         }
       }).filter((slot) => (
-        Number.isInteger(slot.day)
+        Number.isSafeInteger(slot.sourceSlotId)
+        && slot.sourceSlotId > 0
+        && Number.isInteger(slot.day)
         && slot.day >= 0
         && slot.day <= 5
         && Number.isInteger(slot.slot)

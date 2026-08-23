@@ -1,8 +1,8 @@
 /*
   Регулярные клетки, занятые студентами выбранных составов.
 
-  Первый result set возвращает агрегированную занятость клеток.
-  Второй result set возвращает студентов и конфликтующие серии для подсказки.
+  Первый result set возвращает атомарную занятость по каждому SeriesSlot.
+  Второй result set возвращает занятых студентов и источник занятости для подсказки.
 */
 
 DECLARE @timetable_id INT = 2204;
@@ -88,13 +88,17 @@ WHERE @timetable_start_date IS NOT NULL
       )
 OPTION (MAXRECURSION 100);
 
-CREATE TABLE #StudentConflicts
+CREATE TABLE #StudentOccupancy
 (
+    source_slot_id INT NOT NULL,
     day_of_week TINYINT NOT NULL,
     slot_index TINYINT NOT NULL,
     para_num INT NULL,
     start_time TIME(0) NOT NULL,
     end_time TIME(0) NOT NULL,
+    start_week INT NULL,
+    end_week INT NULL,
+    skip_weeks TINYINT NULL,
     series_id INT NOT NULL,
     series_name NVARCHAR(200) NOT NULL,
     root_audience_id INT NOT NULL,
@@ -165,24 +169,32 @@ ExistingSeriesStudents AS
             OR CONVERT(DATE, member.valid_to) >= @timetable_start_date
           )
 )
-INSERT INTO #StudentConflicts
+INSERT INTO #StudentOccupancy
 (
+    source_slot_id,
     day_of_week,
     slot_index,
     para_num,
     start_time,
     end_time,
+    start_week,
+    end_week,
+    skip_weeks,
     series_id,
     series_name,
     root_audience_id,
     student_id
 )
 SELECT DISTINCT
+    slot.id,
     slot.day_of_week,
     slot.slot_index,
     slot.para_num,
     slot.start_time,
     slot.end_time,
+    slot.start_week,
+    slot.end_week,
+    slot.skip_weeks,
     existing.series_id,
     existing.series_name,
     existing.root_audience_id,
@@ -201,40 +213,61 @@ SELECT @selected_student_count = COUNT(*)
 FROM #SelectedStudents;
 
 SELECT
-    conflict.day_of_week,
-    conflict.slot_index,
-    MIN(conflict.para_num) AS para_num,
-    MIN(conflict.start_time) AS start_time,
-    MAX(conflict.end_time) AS end_time,
+    occupancy.source_slot_id,
+    occupancy.series_id,
+    occupancy.series_name,
+    occupancy.day_of_week,
+    occupancy.slot_index,
+    occupancy.para_num,
+    occupancy.start_time,
+    occupancy.end_time,
+    occupancy.start_week,
+    occupancy.end_week,
+    occupancy.skip_weeks,
     CAST(1 AS BIT) AS is_busy,
-    COUNT(DISTINCT conflict.student_id) AS busy_student_count,
+    COUNT(DISTINCT occupancy.student_id) AS busy_student_count,
     @selected_student_count AS selected_student_count,
-    COUNT(DISTINCT conflict.series_id) AS conflicting_series_count,
-    COUNT(DISTINCT conflict.root_audience_id) AS conflicting_audience_count
-FROM #StudentConflicts AS conflict
+    COUNT(DISTINCT occupancy.series_id) AS conflicting_series_count,
+    COUNT(DISTINCT occupancy.root_audience_id) AS conflicting_audience_count
+FROM #StudentOccupancy AS occupancy
 GROUP BY
-    conflict.day_of_week,
-    conflict.slot_index
+    occupancy.source_slot_id,
+    occupancy.series_id,
+    occupancy.series_name,
+    occupancy.day_of_week,
+    occupancy.slot_index,
+    occupancy.para_num,
+    occupancy.start_time,
+    occupancy.end_time,
+    occupancy.start_week,
+    occupancy.end_week,
+    occupancy.skip_weeks
 ORDER BY
-    conflict.day_of_week,
-    conflict.slot_index;
+    occupancy.day_of_week,
+    occupancy.start_time,
+    occupancy.end_time,
+    occupancy.source_slot_id;
 
 SELECT DISTINCT
-    conflict.day_of_week,
-    conflict.slot_index,
-    conflict.student_id,
+    occupancy.source_slot_id,
+    occupancy.day_of_week,
+    occupancy.slot_index,
+    occupancy.start_time,
+    occupancy.end_time,
+    occupancy.student_id,
     student.Name AS student_name,
-    conflict.series_id,
-    conflict.series_name,
-    conflict.root_audience_id,
+    occupancy.series_id,
+    occupancy.series_name,
+    occupancy.root_audience_id,
     audience.Name AS conflicting_audience_name
-FROM #StudentConflicts AS conflict
+FROM #StudentOccupancy AS occupancy
 INNER JOIN dbo.Student AS student
-    ON student.id = conflict.student_id
+    ON student.id = occupancy.student_id
 LEFT JOIN dbo.Audience AS audience
-    ON audience.id = conflict.root_audience_id
+    ON audience.id = occupancy.root_audience_id
 ORDER BY
-    conflict.day_of_week,
-    conflict.slot_index,
+    occupancy.day_of_week,
+    occupancy.start_time,
+    occupancy.source_slot_id,
     student.Name,
-    conflict.series_name;
+    occupancy.series_name;
