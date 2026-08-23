@@ -17,7 +17,7 @@ test('SQL занятости преподавателя читает актив�
   assert.doesNotMatch(sql, /dbo\.Schedule AS/i)
 })
 
-test('редактор серии загружает и показывает регулярную занятость преподавателей', () => {
+test('редактор серии загружает регулярную занятость преподавателей с точным временем', () => {
   const editor = read('app/schedule/series/components/seriesEditor.tsx')
   const grid = read('app/schedule/series/components/ScheduleGrid.tsx')
   const actions = read('app/schedule/series/new/actions.ts')
@@ -25,11 +25,25 @@ test('редактор серии загружает и показывает р�
   assert.match(editor, /getTeacherRegularBusySlots\(/)
   assert.match(editor, /excludeSeriesId: isEditMode/)
   assert.match(editor, /teacherBusySlots=\{teacherBusySlots\}/)
-  assert.match(grid, /teacherBusy\.length > 0/)
-  assert.match(grid, /препод занят/)
-  assert.match(grid, /препод через неделю/)
-  assert.match(editor, /findAlternatingStartWeek\(busyTeachers/)
+  assert.match(grid, /teacherBusySlots\.forEach/)
+  assert.match(grid, /Преподаватель занят/)
+  assert.match(grid, /occupiesPair\(busy, dayIndex, slotIndex\)/)
+  assert.match(actions, /startTime: toHHmm\(row\.start_time\)/)
+  assert.match(actions, /value\.getHours\(\)/)
+  assert.match(actions, /value\.getMinutes\(\)/)
+  assert.doesNotMatch(actions, /value\.getUTCHours\(\)/)
+  assert.doesNotMatch(actions, /value\.getUTCMinutes\(\)/)
   assert.match(actions, /getTeacherRegularBusySlots[\s\S]*?getMsuSchedDbPool\(\)/)
+})
+
+test('режим пар показывает одну и ту же занятость во всех схемах звонков', () => {
+  const grid = read('app/schedule/series/components/ScheduleGrid.tsx')
+
+  assert.match(grid, /teacherBusySlots\.some\(\(busy\) => occupiesPair/)
+  assert.match(grid, /roomBusySlots\.some\(\(busy\) => occupiesPair/)
+  assert.match(grid, /studentBusySlots[\s\S]*?\.filter\(\(busy\) => occupiesPair/)
+  assert.doesNotMatch(grid, /busy\.startTime === pair\.startTime/)
+  assert.doesNotMatch(grid, /busy\.endTime === pair\.endTime/)
 })
 
 test('SQL и редактор показывают регулярную занятость выбранной аудитории', () => {
@@ -46,7 +60,7 @@ test('SQL и редактор показывают регулярную заня
   assert.match(actions, /getRoomRegularBusySlots[\s\S]*?getMsuSchedDbPool\(\)/)
   assert.match(editor, /getRoomRegularBusySlots\(/)
   assert.match(editor, /roomBusySlots=\{roomBusySlots\}/)
-  assert.match(grid, /аудитория занята/)
+  assert.match(grid, /Аудитория занята/)
 })
 
 test('SQL и редактор показывают студентов, занятых в регулярных сериях', () => {
@@ -66,6 +80,6 @@ test('SQL и редактор показывают студентов, заня�
   assert.match(actions, /getStudentRegularBusySlots[\s\S]*?getMsuSchedDbPool\(\)/)
   assert.match(editor, /getStudentRegularBusySlots\(/)
   assert.match(editor, /studentBusySlots=\{studentBusySlots\}/)
-  assert.match(grid, /студенты заняты/)
-  assert.match(grid, /formatStudentBusyTitle/)
+  assert.match(grid, /Студенты заняты/)
+  assert.match(grid, /studentBusySlots\.forEach/)
 })

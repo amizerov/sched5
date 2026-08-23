@@ -15,6 +15,8 @@ import { classifyPlanLoadResolution, getPlanLoadCreationError } from '@/lib/plan
 import { checkPlacement } from '@/lib/schedule-placement-db'
 import { authorize } from '@/lib/auth/authorization'
 import { appendScheduleAuditEvent, getSeriesAuditSnapshot } from '@/lib/schedule-audit'
+import { fetchBellSchemes } from '@/lib/bell-schemes'
+import type { BellSchedule } from '@/components/BellScheme'
 
 let getTermDatesSql: string | null = null
 let checkCompTermVariableDisciplineSql: string | null = null
@@ -144,6 +146,8 @@ export interface TeacherRegularBusySlot {
   day: number
   slot: number
   paraNum: number | null
+  startTime: string
+  endTime: string
   startWeek: number | null
   endWeek: number | null
   skipWeeks: number
@@ -162,6 +166,8 @@ export interface RoomRegularBusySlot {
   day: number
   slot: number
   paraNum: number | null
+  startTime: string
+  endTime: string
   seriesId: number
   seriesName: string
 }
@@ -183,6 +189,8 @@ export interface StudentRegularBusySlot {
   day: number
   slot: number
   paraNum: number | null
+  startTime: string
+  endTime: string
   busyStudentCount: number
   selectedStudentCount: number
   conflictingSeriesCount: number
@@ -193,6 +201,18 @@ export interface StudentRegularBusySlot {
 export type StudentRegularBusySlotsResult =
   | { success: true; slots: StudentRegularBusySlot[] }
   | { success: false; message: string; slots: [] }
+
+export type BellSchedulesResult =
+  | { success: true; schedules: BellSchedule[] }
+  | { success: false; message: string; schedules: [] }
+
+function toHHmm(value: unknown): string {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return `${String(value.getHours()).padStart(2, '0')}:${String(value.getMinutes()).padStart(2, '0')}`
+  }
+  const match = String(value ?? '').match(/(\d{1,2}):(\d{2})/)
+  return match ? `${match[1].padStart(2, '0')}:${match[2]}` : ''
+}
 
 function positiveIds(values: Array<number | string | null | undefined>): number[] {
   return Array.from(new Set(values
@@ -206,6 +226,28 @@ function prepodIdsXml(values: number[]): string {
 
 function audienceIdsXml(values: number[]): string {
   return `<ids>${values.map((value) => `<audience id="${value}" />`).join('')}</ids>`
+}
+
+export async function getBellSchedules(input: { timetableId: number }): Promise<BellSchedulesResult> {
+  try {
+    const timetableId = Number(input.timetableId)
+    if (!Number.isSafeInteger(timetableId) || timetableId <= 0) {
+      return { success: false, message: 'Не выбрано расписание.', schedules: [] }
+    }
+    await authorize({ permission: 'schedule.edit', resource: { type: 'timetable', id: timetableId } })
+    const schemes = await fetchBellSchemes(false)
+    return {
+      success: true,
+      schedules: schemes.filter((scheme) => scheme.timeSlots.length > 0).map((scheme) => ({
+        id: scheme.id,
+        name: scheme.name,
+        timeSlots: scheme.timeSlots.map((slot) => ({ startTime: slot.startTime, endTime: slot.endTime }))
+      }))
+    }
+  } catch (error) {
+    console.error('getBellSchedules error:', error)
+    return { success: false, message: error instanceof Error ? error.message : 'Не удалось загрузить схемы звонков.', schedules: [] }
+  }
 }
 
 export async function getTeacherRegularBusySlots(input: {
@@ -244,6 +286,8 @@ export async function getTeacherRegularBusySlots(input: {
         day: Number(row.day_of_week),
         slot: Number(row.slot_index),
         paraNum: row.para_num == null ? null : Number(row.para_num),
+        startTime: toHHmm(row.start_time),
+        endTime: toHHmm(row.end_time),
         startWeek: row.start_week == null ? null : Number(row.start_week),
         endWeek: row.end_week == null ? null : Number(row.end_week),
         skipWeeks: row.skip_weeks == null ? 0 : Number(row.skip_weeks),
@@ -315,6 +359,8 @@ export async function getRoomRegularBusySlots(input: {
         day: Number(row.day_of_week),
         slot: Number(row.slot_index),
         paraNum: row.para_num == null ? null : Number(row.para_num),
+        startTime: toHHmm(row.start_time),
+        endTime: toHHmm(row.end_time),
         seriesId: Number(row.series_id),
         seriesName: String(row.series_name ?? '').trim()
       })).filter((slot) => (
@@ -397,6 +443,8 @@ export async function getStudentRegularBusySlots(input: {
           day,
           slot,
           paraNum: row.para_num == null ? null : Number(row.para_num),
+          startTime: toHHmm(row.start_time),
+          endTime: toHHmm(row.end_time),
           busyStudentCount: Number(row.busy_student_count) || 0,
           selectedStudentCount: Number(row.selected_student_count) || 0,
           conflictingSeriesCount: Number(row.conflicting_series_count) || 0,

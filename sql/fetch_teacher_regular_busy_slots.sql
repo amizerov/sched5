@@ -30,6 +30,8 @@ SELECT DISTINCT
     ss.day_of_week,
     ss.slot_index,
     ss.para_num,
+    ss.start_time,
+    ss.end_time,
     ss.start_week,
     ss.end_week,
     ss.skip_weeks,

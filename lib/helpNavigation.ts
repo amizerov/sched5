@@ -35,6 +35,7 @@ export const HELP_NAVIGATION: HelpNavigationGroup[] = [
       { id: 'educplans', title: 'Учебные планы факультета', navTitle: 'Учебные планы', file: 'user-guide/educplans.md', href: '/help/user-guide/educplans' },
       { id: 'plan-flows', title: 'Рабочий план: плановые нагрузки учебного плана', navTitle: 'Плановые нагрузки', file: 'user-guide/plan-flows.md', href: '/help/user-guide/plan-flows', apiSlug: 'plan-flows' },
       { id: 'series-editor', title: 'Создание и редактирование серии занятий', navTitle: 'Редактор серии', file: 'user-guide/series-editor.md', href: '/help/user-guide/series-editor', apiSlug: 'series-editor' },
+      { id: 'bell-schemes', title: 'Справочник схем звонков', navTitle: 'Схемы звонков', file: 'user-guide/bell-schemes.md', href: '/help/user-guide/bell-schemes', apiSlug: 'bell-schemes' },
       { id: 'lesson-editor', title: 'Добавление и редактирование отдельного занятия', navTitle: 'Редактор занятия', file: 'user-guide/lesson-editor.md', href: '/help/user-guide/lesson-editor', apiSlug: 'lesson-editor' },
       { id: 'schedule-board', title: 'Шахматка фактического расписания', navTitle: 'Шахматка', file: 'user-guide/schedule-board.md', href: '/help/user-guide/schedule-board', apiSlug: 'schedule-board' },
       { id: 'groups', title: 'Составы слушателей', navTitle: 'Составы слушателей', file: 'user-guide/groups.md', href: '/help/user-guide/groups', apiSlug: 'groups' },

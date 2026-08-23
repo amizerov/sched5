@@ -48,6 +48,7 @@
 | [`user-guide/timetable-editor.md`](user-guide/timetable-editor.md) | Учебные планы и свойства расписания |
 | [`user-guide/plan-flows.md`](user-guide/plan-flows.md) | Плановые нагрузки и покрытие |
 | [`user-guide/series-editor.md`](user-guide/series-editor.md) | Создание и безопасное изменение серии |
+| [`user-guide/bell-schemes.md`](user-guide/bell-schemes.md) | Справочник вариантов времени пар |
 | [`user-guide/schedule-board.md`](user-guide/schedule-board.md) | Фактическая шахматка |
 | [`user-guide/groups.md`](user-guide/groups.md) | Реестр составов слушателей |
 | [`user-guide/audience-editor.md`](user-guide/audience-editor.md) | Создание и изменение состава |

@@ -12,7 +12,7 @@ export interface BellSchedule {
 }
 
 // Схемы звонков
-const BELL_SCHEDULES: BellSchedule[] = [
+export const DEFAULT_BELL_SCHEDULES: BellSchedule[] = [
   {
     id: 1,
     name: 'Стандартная схема',
@@ -28,27 +28,30 @@ const BELL_SCHEDULES: BellSchedule[] = [
 ];
 
 interface BellSchemeProps {
-  selectedSchedule: number;
-  onScheduleChange: (scheduleId: number) => void;
+  selectedSchedule: number | 'free';
+  onScheduleChange: (scheduleId: number | 'free') => void;
+  schedules?: BellSchedule[];
   className?: string;
 }
 
 export default function BellScheme({
   selectedSchedule,
   onScheduleChange,
+  schedules = DEFAULT_BELL_SCHEDULES,
   className = ""
 }: BellSchemeProps) {
   return (
     <div className={`flex items-center gap-2 ${className}`}>
       <label className="text-sm font-semibold leading-4 text-[#020817]">
-        Схема<br />звонков:
+        Режим<br />сетки:
       </label>
       <select
         value={selectedSchedule}
-        onChange={(e) => onScheduleChange(Number.parseInt(e.target.value, 10) || 1)}
+        onChange={(e) => onScheduleChange(e.target.value === 'free' ? 'free' : (Number.parseInt(e.target.value, 10) || 1))}
         className="h-[34px] w-[160px] cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-2 text-sm text-[#020817] shadow-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
       >
-        {BELL_SCHEDULES.map(schedule => (
+        <option value="free">Свободная сетка</option>
+        {schedules.map(schedule => (
           <option key={schedule.id} value={schedule.id}>
             {schedule.name}
           </option>
@@ -59,7 +62,7 @@ export default function BellScheme({
 }
 
 // Утилитарная функция для получения временных слотов по ID схемы
-export function getTimeSlotsByScheduleId(scheduleId: number): TimeSlot[] {
-  const schedule = BELL_SCHEDULES.find(s => s.id === scheduleId);
-  return schedule ? schedule.timeSlots : BELL_SCHEDULES[0].timeSlots;
+export function getTimeSlotsByScheduleId(scheduleId: number, schedules: BellSchedule[] = DEFAULT_BELL_SCHEDULES): TimeSlot[] {
+  const schedule = schedules.find(s => s.id === scheduleId);
+  return schedule ? schedule.timeSlots : (schedules[0]?.timeSlots ?? DEFAULT_BELL_SCHEDULES[0].timeSlots);
 }

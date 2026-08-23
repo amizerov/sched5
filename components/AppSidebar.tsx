@@ -31,7 +31,7 @@ const navigation: NavigationItem[] = [
   { href: '/groups', label: 'Группы', icon: Users },
   { href: '/audfond', label: 'Аудиторный фонд', icon: Building2 },
   { href: '/reports', label: 'Отчёты', icon: BarChart3, disabled: true },
-  { href: '/settings', label: 'Настройки', icon: Settings, disabled: true }
+  { href: '/settings/bell-schemes', label: 'Настройки', icon: Settings }
 ]
 
 function isActivePath(pathname: string, href: string): boolean {

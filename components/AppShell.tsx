@@ -4,7 +4,7 @@ import AppFooter from './AppFooter'
 import AppHeader from './AppHeader'
 import AppSidebar from './AppSidebar'
 
-type AppShellWidth = 'default' | 'wide'
+type AppShellWidth = 'default' | 'wide' | 'full'
 
 type AppShellProps = {
   children: ReactNode
@@ -17,7 +17,8 @@ type AppShellProps = {
 
 const SHELL_WIDTH_CLASSNAME: Record<AppShellWidth, string> = {
   default: 'max-w-[1120px]',
-  wide: 'max-w-[1400px]'
+  wide: 'max-w-[1400px]',
+  full: 'max-w-none'
 }
 
 export default function AppShell({

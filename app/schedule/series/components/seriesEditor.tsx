@@ -4,7 +4,7 @@ import { useState, useTransition, useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import AppShell from '@/components/AppShell'
-import { validateScheduleData, saveSeriesToDatabase, SeriesData, getSubjectHours, getTermDates, getRoomRegularBusySlots, getStudentRegularBusySlots, getTeacherRegularBusySlots, type RoomRegularBusySlot, type SeriesTemplateSlot, type StudentRegularBusySlot, type SubjectHoursData, type TeacherRegularBusySlot, type TermDatesResult } from '../new/actions'
+import { validateScheduleData, saveSeriesToDatabase, SeriesData, getBellSchedules, getSubjectHours, getTermDates, getRoomRegularBusySlots, getStudentRegularBusySlots, getTeacherRegularBusySlots, type RoomRegularBusySlot, type SeriesTemplateSlot, type StudentRegularBusySlot, type SubjectHoursData, type TeacherRegularBusySlot, type TermDatesResult } from '../new/actions'
 import { getSubPlanSummaryById } from '../actions'
 import type { SubPlanRow } from '@/app/educplans/actions'
 import { checkLessonPlacementAction, deleteSeries, loadSeriesForEdit, saveSeriesEdits } from '../[id]/actions'
@@ -27,8 +27,7 @@ import ScheduleAuditDialog from '@/components/ScheduleAuditDialog'
 import { ValidationErrorCloud, OperationMessageCloud } from '@/components/InfoCloud'
 import LessonsTable, { LessonRecord } from './LessonsTable'
 import ScheduleGrid, { ScheduleSlot, TimeSlot } from './ScheduleGrid'
-import { findAlternatingStartWeek } from '@/lib/series-alternating-placement'
-import BellScheme, { getTimeSlotsByScheduleId } from '@/components/BellScheme'
+import BellScheme, { DEFAULT_BELL_SCHEDULES, getTimeSlotsByScheduleId, type BellSchedule } from '@/components/BellScheme'
 import type { AudienceSummary } from '../../../../lib/audienceTypes'
 import { useSeriesContext } from '../../SeriesContext'
 import {
@@ -49,6 +48,12 @@ import {
   type TemplateApplyMode
 } from '@/lib/manual-overrides'
 import { getTeachingChairs, type TeachingChairsResult } from '@/lib/teachers'
+import { academicHoursToMinutes, durationToAcademicHours } from '@/lib/academic-hours'
+import {
+  buildSeriesEditorDraftStorageKey,
+  parseSeriesEditorDraft,
+  SERIES_EDITOR_DRAFT_VERSION
+} from '@/lib/series-editor-draft'
 
 // Типы данных на основе структуры БД
 interface ScheduleFormData {
@@ -247,6 +252,43 @@ function createEmptyWeekTemplate(): ScheduleSlot[][] {
   )
 }
 
+function restoreDraftWeekTemplate(value: unknown[][]): ScheduleSlot[][] {
+  const template = createEmptyWeekTemplate()
+
+  for (let day = 0; day < template.length; day += 1) {
+    for (let slot = 0; slot < template[day].length; slot += 1) {
+      const source = value[day]?.[slot]
+      if (!source || typeof source !== 'object' || Array.isArray(source)) continue
+      template[day][slot] = {
+        ...template[day][slot],
+        ...(source as Partial<ScheduleSlot>),
+        day,
+        slot,
+        isSelected: Boolean((source as Partial<ScheduleSlot>).isSelected)
+      }
+    }
+  }
+
+  return template
+}
+
+function restoreDraftPlanLoadAssignments(value: Record<string, unknown>): Record<string, PlanLoadEditorAssignment> {
+  return Object.fromEntries(Object.entries(value).flatMap(([key, assignment]) => {
+    if (!assignment || typeof assignment !== 'object' || Array.isArray(assignment)) return []
+    const candidate = assignment as Partial<PlanLoadEditorAssignment>
+    const audienceId = Number(candidate.audienceId)
+    const sourceAudienceIds = Array.isArray(candidate.sourceAudienceIds)
+      ? candidate.sourceAudienceIds
+        .map(Number)
+        .filter((id) => Number.isSafeInteger(id) && id > 0)
+      : []
+    return [[key, {
+      audienceId: Number.isSafeInteger(audienceId) && audienceId > 0 ? audienceId : null,
+      sourceAudienceIds
+    }]]
+  }))
+}
+
 function buildWeekTemplateFromLessons(lessons: LessonRecord[], timeSlots: TimeSlot[]): ScheduleSlot[][] {
   const template = createEmptyWeekTemplate()
 
@@ -257,15 +299,20 @@ function buildWeekTemplateFromLessons(lessons: LessonRecord[], timeSlots: TimeSl
     const dayIndex = (date.getDay() + 6) % 7
     if (dayIndex < 0 || dayIndex > 5) continue
 
-    const slotIndex = timeSlots.findIndex(
+    let slotIndex = timeSlots.findIndex(
       (slot) => slot.startTime === lesson.startTime && slot.endTime === lesson.endTime
     )
+    if (slotIndex < 0 || template[dayIndex][slotIndex]?.isSelected) {
+      slotIndex = template[dayIndex].findIndex((slot) => !slot.isSelected)
+    }
     if (slotIndex < 0 || slotIndex > 5) continue
 
     template[dayIndex][slotIndex] = {
       day: dayIndex,
       slot: slotIndex,
       isSelected: true,
+      startTime: lesson.startTime,
+      endTime: lesson.endTime,
       auditoriya: lesson.auditoriya || undefined,
       roomId: lesson.roomId ?? null
     }
@@ -286,6 +333,8 @@ function buildWeekTemplateFromTemplateSlots(templateSlots: SeriesTemplateSlot[])
       day: templateSlot.day,
       slot: templateSlot.slot,
       isSelected: true,
+      startTime: templateSlot.startTime,
+      endTime: templateSlot.endTime,
       auditoriya: templateSlot.auditoriya || undefined,
       roomId: templateSlot.roomId ?? null,
       startWeek: templateSlot.startWeek ?? null,
@@ -367,11 +416,15 @@ function countWeeks(startWeek: number, endWeek: number, weekPattern: number): nu
   return count
 }
 
-function calcSlotHours(slot: Pick<ScheduleSlot, 'startWeek' | 'endWeek' | 'skipWeeks'>, semesterWeeks: number, fallbackStartWeek: number, fallbackSkipWeeks: number): number {
+function calcSlotHours(slot: Pick<ScheduleSlot, 'startWeek' | 'endWeek' | 'skipWeeks' | 'startTime' | 'endTime'>, semesterWeeks: number, fallbackStartWeek: number, fallbackSkipWeeks: number): number {
   const endWeek = normalizeStartWeek(slot.endWeek ?? semesterWeeks, semesterWeeks)
   const startWeek = normalizeStartWeek(slot.startWeek ?? fallbackStartWeek, endWeek)
   const skipWeeks = normalizeSkipWeeks(slot.skipWeeks ?? fallbackSkipWeeks)
-  return 2 * countWeeks(startWeek, endWeek, skipWeeks)
+  const [startHour, startMinute] = String(slot.startTime ?? '').split(':').map(Number)
+  const [endHour, endMinute] = String(slot.endTime ?? '').split(':').map(Number)
+  const durationMinutes = (endHour * 60 + endMinute) - (startHour * 60 + startMinute)
+  const academicHours = durationToAcademicHours(durationMinutes) || 2
+  return academicHours * countWeeks(startWeek, endWeek, skipWeeks)
 }
 
 function calcPlacedHours(slots: ScheduleSlot[], semesterWeeks: number, fallbackStartWeek: number, fallbackSkipWeeks: number): number {
@@ -462,6 +515,8 @@ type SaveSeriesRecordsResult = 'saved' | 'conflict' | 'failed'
 type PlacementDraft = {
   day: number
   slot: number
+  startTime: string
+  endTime: string
   startWeek: number
   endWeek: number
   skipWeeks: number
@@ -615,7 +670,25 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   const [persistedPlanLoads, setPersistedPlanLoads] = useState<CommonSeriesPlanLoadInput[]>([])
   const planLoadAssignmentsContextRef = useRef<string | null>(null)
   const [selectedBellSchedule, setSelectedBellSchedule] = useState<number>(1)
+  const [isFreeTimeGrid, setIsFreeTimeGrid] = useState(true)
+  const [bellSchedules, setBellSchedules] = useState<BellSchedule[]>(DEFAULT_BELL_SCHEDULES)
+  const [weekTemplate, setWeekTemplate] = useState<ScheduleSlot[][]>(() => createEmptyWeekTemplate())
+  const [draftReadyStorageKey, setDraftReadyStorageKey] = useState<string | null>(null)
+  const restoredDraftStorageKeyRef = useRef<string | null>(null)
+  const bellSchemeAlignmentCheckedRef = useRef(false)
   const lessonTypeDropdownRef = useRef<HTMLDivElement | null>(null)
+
+  const creationDraftStorageKey = !isEditMode && isSeriesContextHydrated
+    ? buildSeriesEditorDraftStorageKey({
+        timetableId: seriesCtx.timetableId,
+        educPlanId: formData.educPlanId ?? seriesCtx.educPlanId,
+        subPlanId: seriesCtx.subPlanId,
+        compTermId: formData.componentId ?? seriesCtx.compTermId,
+        subjectId: formData.subjectId ?? seriesCtx.subjectId,
+        lessonTypeId: seriesCtx.lessonTypeId,
+        planFlowClusterKey: activePlanFlow ? seriesCtx.planFlow?.clusterKey : null
+      })
+    : null
 
   const currentPlanFlowSeriesId = isEditMode && Number.isFinite(Number(editSeriesId))
     ? Number(editSeriesId)
@@ -711,7 +784,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
 
     if (seriesCtx.hoursPerWeek != null) {
       patch.hours = String(seriesCtx.hoursPerWeek)
-      if (!isEditMode) patch.skipWeeks = Number(seriesCtx.hoursPerWeek) === 1 ? 1 : 0
+      if (!isEditMode) patch.skipWeeks = 0
     }
 
     if (seriesCtx.weeksCount != null) {
@@ -738,6 +811,97 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     setFormData((prev) => ({ ...prev, ...patch }))
     setIsContextApplied(true)
   }, [isContextApplied, isEditMode, isSeriesContextHydrated, seriesCtx])
+
+  useEffect(() => {
+    if (isEditMode || !isContextApplied || !creationDraftStorageKey) return
+    if (restoredDraftStorageKeyRef.current === creationDraftStorageKey) return
+
+    let draft = null
+    try {
+      draft = parseSeriesEditorDraft(window.sessionStorage.getItem(creationDraftStorageKey))
+    } catch {
+      draft = null
+    }
+
+    if (draft) {
+      const audiences = draft.audiences.filter((audience): audience is AudienceSummary => (
+        Boolean(audience)
+        && typeof audience === 'object'
+        && !Array.isArray(audience)
+        && Number.isSafeInteger(Number((audience as { id?: unknown }).id))
+        && typeof (audience as { name?: unknown }).name === 'string'
+      ))
+      setFormData((prev) => ({
+        ...prev,
+        prepods: draft.prepods,
+        prepodIds: draft.prepodIds,
+        audiences,
+        groups: draft.groups,
+        groupIds: draft.groupIds,
+        groupStudentCounts: draft.groupStudentCounts,
+        auditoriya: draft.auditoriya,
+        auditoriyaRoomId: draft.auditoriyaRoomId,
+        startWeek: normalizeStartWeek(draft.startWeek, prev.weeks),
+        skipWeeks: normalizeSkipWeeks(draft.skipWeeks)
+      }))
+      setSelectedBellSchedule(draft.selectedBellSchedule)
+      setIsFreeTimeGrid(draft.isFreeTimeGrid)
+      setWeekTemplate(restoreDraftWeekTemplate(draft.weekTemplate))
+      setPlanLoadAssignments(restoreDraftPlanLoadAssignments(draft.planLoadAssignments))
+    }
+
+    restoredDraftStorageKeyRef.current = creationDraftStorageKey
+    setDraftReadyStorageKey(creationDraftStorageKey)
+  }, [creationDraftStorageKey, isContextApplied, isEditMode])
+
+  useEffect(() => {
+    if (
+      isEditMode
+      || !creationDraftStorageKey
+      || draftReadyStorageKey !== creationDraftStorageKey
+    ) return
+
+    try {
+      window.sessionStorage.setItem(creationDraftStorageKey, JSON.stringify({
+        version: SERIES_EDITOR_DRAFT_VERSION,
+        savedAt: new Date().toISOString(),
+        selectedBellSchedule,
+        isFreeTimeGrid,
+        prepods: formData.prepods,
+        prepodIds: formData.prepodIds,
+        audiences: formData.audiences,
+        groups: formData.groups,
+        groupIds: formData.groupIds,
+        groupStudentCounts: formData.groupStudentCounts,
+        auditoriya: formData.auditoriya,
+        auditoriyaRoomId: formData.auditoriyaRoomId,
+        startWeek: formData.startWeek,
+        skipWeeks: formData.skipWeeks,
+        weekTemplate,
+        planLoadAssignments
+      }))
+    } catch {
+      // The form stays usable when browser storage is unavailable.
+    }
+  }, [
+    creationDraftStorageKey,
+    draftReadyStorageKey,
+    formData.audiences,
+    formData.auditoriya,
+    formData.auditoriyaRoomId,
+    formData.groupIds,
+    formData.groupStudentCounts,
+    formData.groups,
+    formData.prepodIds,
+    formData.prepods,
+    formData.skipWeeks,
+    formData.startWeek,
+    isEditMode,
+    isFreeTimeGrid,
+    planLoadAssignments,
+    selectedBellSchedule,
+    weekTemplate
+  ])
 
   useEffect(() => {
     const typeBusinessId = Number(seriesCtx.typeBusinessId)
@@ -872,6 +1036,20 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   }, [seriesCtx.timetableName])
 
   useEffect(() => {
+    const timetableId = Number(seriesCtx.timetableId)
+    if (!Number.isSafeInteger(timetableId) || timetableId <= 0) return
+    let cancelled = false
+    getBellSchedules({ timetableId }).then((result) => {
+      if (cancelled || !result.success || result.schedules.length === 0) return
+      setBellSchedules(result.schedules)
+      setSelectedBellSchedule((current) => result.schedules.some((scheme) => scheme.id === current)
+        ? current
+        : result.schedules[0].id)
+    })
+    return () => { cancelled = true }
+  }, [seriesCtx.timetableId])
+
+  useEffect(() => {
     if (!editSeriesId || isEditSeriesLoaded || !formData.facultetId) return
 
     let cancelled = false
@@ -898,7 +1076,15 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
 
         const loadedTemplate = data.templateSlots?.length
           ? buildWeekTemplateFromTemplateSlots(data.templateSlots)
-          : buildWeekTemplateFromLessons(loadedLessons, getTimeSlotsByScheduleId(nextBellScheduleId))
+          : buildWeekTemplateFromLessons(loadedLessons, getTimeSlotsByScheduleId(nextBellScheduleId, bellSchedules))
+        const loadedBellSlots = getTimeSlotsByScheduleId(nextBellScheduleId, bellSchedules)
+        const isLoadedTemplateBellAligned = loadedTemplate
+          .flat()
+          .filter((slot) => slot.isSelected)
+          .every((slot) => (
+            slot.startTime === loadedBellSlots[slot.slot]?.startTime
+            && slot.endTime === loadedBellSlots[slot.slot]?.endTime
+          ))
         const loadedRooms = new Map<string, { name: string; roomId: number | null }>()
         for (const slot of loadedTemplate.flat()) {
           if (!slot.isSelected || !slot.auditoriya) continue
@@ -967,6 +1153,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         }
 
         setSelectedBellSchedule(nextBellScheduleId)
+        setIsFreeTimeGrid(!isLoadedTemplateBellAligned)
         setLessonRecords(loadedLessons)
         setSeriesRowVersion(data.series.rowVersion ?? null)
         setExpectedLessonVersions(loadedLessons.flatMap((lesson) => (
@@ -1186,8 +1373,16 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     })
   }, [termDates])
 
-  // Шаблонная неделя расписания
-  const [weekTemplate, setWeekTemplate] = useState<ScheduleSlot[][]>(() => createEmptyWeekTemplate())
+  useEffect(() => {
+    if (!isEditMode || !isEditSeriesLoaded || bellSchemeAlignmentCheckedRef.current) return
+    const selectedScheme = bellSchedules.find((scheme) => scheme.id === selectedBellSchedule)
+    if (!selectedScheme) return
+    bellSchemeAlignmentCheckedRef.current = true
+    setIsFreeTimeGrid(!weekTemplate.flat().filter((slot) => slot.isSelected).every((slot) => (
+      slot.startTime === selectedScheme.timeSlots[slot.slot]?.startTime
+      && slot.endTime === selectedScheme.timeSlots[slot.slot]?.endTime
+    )))
+  }, [bellSchedules, isEditMode, isEditSeriesLoaded, selectedBellSchedule, weekTemplate])
   const [teacherBusySlots, setTeacherBusySlots] = useState<TeacherRegularBusySlot[]>([])
   const [roomBusySlots, setRoomBusySlots] = useState<RoomRegularBusySlot[]>([])
   const [studentBusySlots, setStudentBusySlots] = useState<StudentRegularBusySlot[]>([])
@@ -1282,19 +1477,15 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   const [isAddLessonPickerOpen, setIsAddLessonPickerOpen] = useState(false)
 
   // Функция для открытия модального окна выбора аудитории
-  const openAuditoriumModal = (day: number, slot: number) => {
+  const openAuditoriumModal = (day: number, slot: number, suggestedStartTime?: string, suggestedEndTime?: string) => {
     const existingSlot = weekTemplate[day]?.[slot]
-    const busyTeachers = teacherBusySlots.filter((busySlot) => busySlot.day === day && busySlot.slot === slot)
-    const hasHardResourceBusy = roomBusySlots.some((busySlot) => busySlot.day === day && busySlot.slot === slot)
-      || studentBusySlots.some((busySlot) => busySlot.day === day && busySlot.slot === slot)
-    const suggestedStartWeek = !existingSlot?.isSelected && !hasHardResourceBusy
-      ? findAlternatingStartWeek(busyTeachers, formData.weeks, formData.skipWeeks)
-      : null
     setModalContext({ day, slot })
     setPlacementDraft({
       day,
       slot,
-      startWeek: normalizeStartWeek(existingSlot?.startWeek ?? suggestedStartWeek ?? formData.startWeek, formData.weeks),
+      startTime: existingSlot?.startTime || suggestedStartTime || getCurrentTimeSlots()[slot]?.startTime || '08:00',
+      endTime: existingSlot?.endTime || suggestedEndTime || getCurrentTimeSlots()[slot]?.endTime || '09:30',
+      startWeek: normalizeStartWeek(existingSlot?.startWeek ?? formData.startWeek, formData.weeks),
       endWeek: normalizeStartWeek(existingSlot?.endWeek ?? formData.weeks, formData.weeks),
       skipWeeks: normalizeSkipWeeks(existingSlot?.skipWeeks ?? formData.skipWeeks),
       auditoriya: existingSlot?.auditoriya || formData.auditoriya,
@@ -1394,6 +1585,16 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       return
     }
 
+    const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/
+    if (!timePattern.test(placementDraft.startTime) || !timePattern.test(placementDraft.endTime)) {
+      setOperationMessage('Укажите корректное время начала и окончания занятия')
+      return
+    }
+    if (placementDraft.endTime <= placementDraft.startTime) {
+      setOperationMessage('Время окончания должно быть позже времени начала')
+      return
+    }
+
     const startWeek = normalizeStartWeek(placementDraft.startWeek, formData.weeks)
     const endWeek = normalizeStartWeek(placementDraft.endWeek, formData.weeks)
     if (endWeek < startWeek) {
@@ -1406,6 +1607,8 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     if (!targetSlot) return
 
     targetSlot.isSelected = true
+    targetSlot.startTime = placementDraft.startTime
+    targetSlot.endTime = placementDraft.endTime
     targetSlot.auditoriya = placementDraft.auditoriya
     targetSlot.roomId = placementDraft.roomId
     targetSlot.startWeek = startWeek
@@ -1556,7 +1759,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         weeks: nextWeeks,
         componentWeeksCount: hasComponentWeeks ? nextWeeks : null,
         startWeek: nextStartWeek,
-        skipWeeks: currentHours === 1 ? 1 : 0,
+        skipWeeks: 0,
         // Очищаем преподавателей, аудиторию и группы при смене предмета
         ...(subjectChanged ? {
           prepods: [],
@@ -1621,7 +1824,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         ...prev,
         [field]: value,
         hours: hours.toString(),
-        skipWeeks: hours === 1 ? 1 : 0,
+        skipWeeks: 0,
         totalHours: hours > 0 ? String(hours * prev.weeks) : ''
       }));
       setLessonRecords(prev => prev.map((lesson) => ({ ...lesson, lessonType: value })))
@@ -1637,21 +1840,35 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   }
 
   const getCurrentTimeSlots = (): TimeSlot[] => {
-    return getTimeSlotsByScheduleId(selectedBellSchedule)
+    return getTimeSlotsByScheduleId(selectedBellSchedule, bellSchedules)
+  }
+
+  const handleGridModeChange = (selection: number | 'free') => {
+    if (selection === 'free') {
+      setIsFreeTimeGrid(true)
+      return
+    }
+
+    const nextTimeSlots = getTimeSlotsByScheduleId(selection, bellSchedules)
+    setSelectedBellSchedule(selection)
+    setIsFreeTimeGrid(false)
+    setWeekTemplate((current) => current.map((daySlots) => daySlots.map((slot) => (
+      slot.isSelected && nextTimeSlots[slot.slot]
+        ? {
+            ...slot,
+            startTime: nextTimeSlots[slot.slot].startTime,
+            endTime: nextTimeSlots[slot.slot].endTime
+          }
+        : slot
+    ))))
   }
 
   const resolveTemplateAuditoriyaForRecord = (record: LessonRecord): string => {
     const dayIndex = getWeekdayIndex(record.date)
     if (dayIndex == null) return record.auditoriya
-
-    const currentTimeSlots = getCurrentTimeSlots()
-    const slotIndex = currentTimeSlots.findIndex(
-      (slot) => slot.startTime === record.startTime && slot.endTime === record.endTime
-    )
-
-    if (slotIndex < 0) return record.auditoriya
-
-    const templateSlot = weekTemplate[dayIndex]?.[slotIndex]
+    const templateSlot = weekTemplate[dayIndex]?.find((slot) => (
+      slot.isSelected && slot.startTime === record.startTime && slot.endTime === record.endTime
+    ))
     if (!templateSlot?.isSelected || !templateSlot.auditoriya) return record.auditoriya
 
     return templateSlot.auditoriya
@@ -1660,15 +1877,9 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   const resolveTemplateRoomIdForRecord = (record: LessonRecord): number | null | undefined => {
     const dayIndex = getWeekdayIndex(record.date)
     if (dayIndex == null) return record.roomId
-
-    const currentTimeSlots = getCurrentTimeSlots()
-    const slotIndex = currentTimeSlots.findIndex(
-      (slot) => slot.startTime === record.startTime && slot.endTime === record.endTime
-    )
-
-    if (slotIndex < 0) return record.roomId
-
-    const templateSlot = weekTemplate[dayIndex]?.[slotIndex]
+    const templateSlot = weekTemplate[dayIndex]?.find((slot) => (
+      slot.isSelected && slot.startTime === record.startTime && slot.endTime === record.endTime
+    ))
     if (!templateSlot?.isSelected) return record.roomId
 
     return templateSlot.roomId ?? null
@@ -1709,6 +1920,8 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         newTemplate[day][slot].isSelected = false
         newTemplate[day][slot].auditoriya = undefined
         newTemplate[day][slot].roomId = null
+        newTemplate[day][slot].startTime = undefined
+        newTemplate[day][slot].endTime = undefined
         newTemplate[day][slot].startWeek = null
         newTemplate[day][slot].endWeek = null
         newTemplate[day][slot].skipWeeks = null
@@ -1756,12 +1969,15 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     mode: TemplateApplyMode = 'template-safe'
   ): { series: SeriesLesson[]; records: LessonRecord[] } => {
     const selectedSlots = template.flat().filter((slot) => slot.isSelected)
-    const currentTimeSlots = getCurrentTimeSlots()
     const generatedSeries: SeriesLesson[] = []
 
     selectedSlots.forEach((slot) => {
-      const slotTimes = currentTimeSlots[slot.slot]
-      if (!slotTimes) return
+      const fallbackTimes = getCurrentTimeSlots()[slot.slot]
+      const slotTimes = {
+        startTime: slot.startTime || fallbackTimes?.startTime || '',
+        endTime: slot.endTime || fallbackTimes?.endTime || ''
+      }
+      if (!slotTimes.startTime || !slotTimes.endTime) return
 
       const slotStartWeek = normalizeStartWeek(slot.startWeek ?? formData.startWeek, formData.weeks)
       const slotEndWeek = normalizeStartWeek(slot.endWeek ?? formData.weeks, formData.weeks)
@@ -2008,6 +2224,15 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         return 'failed'
       }
 
+      if (creationDraftStorageKey) {
+        try {
+          window.sessionStorage.removeItem(creationDraftStorageKey)
+        } catch {
+          // The database save has already succeeded; storage cleanup is best-effort.
+        }
+      }
+      restoredDraftStorageKeyRef.current = null
+      setDraftReadyStorageKey(null)
       setOperationMessage(result.message)
       if (result.seriesId) {
         const planFlowReturnHref = activePlanFlow && seriesCtx.planFlow
@@ -2401,7 +2626,6 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   };
 
   const buildTemplatePayload = () => {
-    const currentTimeSlots = getCurrentTimeSlots()
     const slots: SeriesTemplateSlot[] = weekTemplate
       .flat()
       .filter((slot) => slot.isSelected)
@@ -2410,8 +2634,8 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         day: slot.day,
         slot: slot.slot,
         paraNumId: slot.slot + 1,
-        startTime: currentTimeSlots[slot.slot]?.startTime || '',
-        endTime: currentTimeSlots[slot.slot]?.endTime || '',
+        startTime: slot.startTime || getCurrentTimeSlots()[slot.slot]?.startTime || '',
+        endTime: slot.endTime || getCurrentTimeSlots()[slot.slot]?.endTime || '',
         auditoriya: slot.auditoriya || '',
         roomId: slot.roomId ?? null,
         startWeek: slot.startWeek ?? formData.startWeek,
@@ -2487,7 +2711,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
 
   if (isLoading) {
     return (
-      <AppShell mainClassName="flex items-center justify-center px-4 py-12">
+      <AppShell pageClassName="h-[100dvh] min-h-0 overflow-hidden" mainClassName="flex h-full min-h-0 max-w-none items-center justify-center px-4 py-12" showFooter={false}>
           <div className="text-center">
             <div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-2 border-[#dbeafe] border-b-[#3b7fb3]"></div>
             <p className="text-sm text-[#64748b]">Загрузка...</p>
@@ -2512,7 +2736,17 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       : formData.auditoriya
   const plannedWeeklyHours = Number(formData.hours) || 0
   const plannedSemesterHours = Number(formData.totalHours) || (plannedWeeklyHours > 0 ? plannedWeeklyHours * formData.weeks : 0)
-  const placedHours = calcPlacedHours(selectedTemplateSlots, formData.weeks, formData.startWeek, formData.skipWeeks)
+  const placedHours = Number(calcPlacedHours(selectedTemplateSlots, formData.weeks, formData.startWeek, formData.skipWeeks).toFixed(2))
+  const contextGroupNames = activePlanFlow && seriesCtx.planFlow
+    ? Array.from(new Set(seriesCtx.planFlow.groups.map((group) => group.groupName.trim()).filter(Boolean)))
+    : []
+  const contextGroupCount = activePlanFlow && seriesCtx.planFlow
+    ? Math.max(0, Number(seriesCtx.planFlow.groupCount) || 0)
+    : 0
+  const contextGroupsLabel = contextGroupCount > 0 ? String(contextGroupCount) : '—'
+  const contextGroupNamesLabel = contextGroupCount > 0 && contextGroupCount <= 2
+    ? contextGroupNames.slice(0, 2).join(', ')
+    : ''
   const teachingChairsLabel = teachingChairs.chairNames.length === 1
     ? teachingChairs.source === 'plan'
       ? 'Занятия ведут преподаватели кафедры:'
@@ -2526,14 +2760,27 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
 
   return (
     <>
-      <AppShell mainClassName="px-5 pb-8">
+      <AppShell
+        width="full"
+        pageClassName="h-[100dvh] min-h-0 overflow-hidden"
+        mainClassName="flex h-full min-h-0 max-w-none flex-col overflow-hidden px-3 py-2"
+        showFooter={false}
+      >
         {/* Навигация */}
-        <div className="mb-4 flex items-start justify-between gap-4 pt-6 pb-3">
-          <div>
-            <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-2">
+        <div className="mb-2 flex shrink-0 items-start justify-between gap-4 py-1">
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-5 gap-y-1">
               <h1 className="text-2xl font-bold leading-8 text-black">
                 {isEditMode ? 'Редактор серии' : 'Создание серии занятий'}
               </h1>
+              <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-5 gap-y-1 text-sm text-[#64748b]">
+                <span className="min-w-0 truncate" title={seriesCtx.educPlanName ?? ''}>
+                  Учебный план: <strong className="text-[#1e293b]">{seriesCtx.educPlanName ?? '—'}</strong>
+                </span>
+                <span className="min-w-0 truncate" title={formData.subject}>
+                  Предмет: <strong className="text-[#1e293b]">{formData.subject || '—'}</strong>
+                </span>
+              </div>
             </div>
           </div>
           <div className="flex flex-col items-end gap-1">
@@ -2558,7 +2805,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
           </div>
         </div>
 
-        <div className={`${cardClassName} mb-3 w-full px-3 py-2`}>
+        <div className={`${cardClassName} mb-3 w-full px-3 py-2 ${currentStep === 'template' ? 'hidden' : ''}`}>
             <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1 text-sm text-[#020817]">
               <span className="min-w-0">
                 <span className="font-semibold text-[#64748b]">Год обучения:</span>{' '}
@@ -2572,11 +2819,6 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
             </div>
 
             <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1 text-sm text-[#020817]">
-              <span className="min-w-0">
-                <span className="font-semibold text-[#64748b]">Учебный план:</span>{' '}
-                <span className="font-semibold text-[#020817]">{seriesCtx.educPlanName ?? '—'}</span>
-                {seriesCtx.educPlanId != null ? <span className="text-[#64748b]"> (ID: {seriesCtx.educPlanId})</span> : null}
-              </span>
               {activePlanFlow && seriesCtx.planFlow ? (
                 <span className="min-w-0">
                   <span className="font-semibold text-[#64748b]">Группы:</span>{' '}
@@ -2599,10 +2841,6 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
             </div>
 
             <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1 text-sm text-[#020817]">
-              <span className="min-w-0">
-                <span className="font-semibold text-[#64748b]">Предмет:</span>{' '}
-                <span className="font-semibold text-[#020817]">{formData.subject || '—'}</span>
-              </span>
               <span>
                 <span className="font-semibold text-[#64748b]">Тип:</span>{' '}
                 <span className="font-semibold text-[#020817]">{formData.lessonType || '—'}</span>
@@ -2633,12 +2871,13 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         </div>
 
         {currentStep === 'template' ? (
-          <>
+          <div className="flex min-h-0 flex-1 flex-col">
         {/* Преподаватели, составы и общая аудитория шаблона */}
-        <div className={`${cardClassName} mb-3 p-3`}>
+        <div className="hidden">
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
             {/* Преподаватели */}
             <div>
+              <div className="mb-1 text-xs font-semibold text-[#234f79]">Преподаватель</div>
               <div className="flex gap-1">
                 <div className="flex min-h-[38px] flex-1 flex-wrap items-center gap-1 rounded-md border border-[#cbd5e1] bg-[#f8fafc] px-2 py-1.5 focus-within:border-[#3b82b6] focus-within:ring-2 focus-within:ring-[#3b82b6]/25">
                   {formData.prepods.map((prepod, index) => (
@@ -2684,6 +2923,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
 
             {/* Составы */}
             <div>
+              <div className="mb-1 text-xs font-semibold text-[#234f79]">Состав / группы слушателей</div>
               <div className="flex gap-1">
                 <div className="flex min-h-[38px] flex-1 flex-wrap items-center gap-1 rounded-md border border-[#cbd5e1] bg-[#f8fafc] px-2 py-1.5">
                   {formData.audiences.map((audience) => {
@@ -2744,6 +2984,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
 
             {/* Общая аудитория шаблона */}
             <div>
+              <div className="mb-1 text-xs font-semibold text-[#234f79]">Аудитория</div>
               <div className="flex gap-1">
                 <div
                   className="flex min-h-[38px] min-w-0 flex-1 items-center rounded-md border border-[#cbd5e1] bg-[#f8fafc] px-2 py-1.5"
@@ -2846,13 +3087,120 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
           )}
         </div>
 
-          <div className={`${cardClassName} p-3`}>
-            {/* Схема звонков и кнопка Далее в одной строке */}
-            <div className="mb-3 flex items-start justify-between gap-3">
+          <div className="grid min-h-0 flex-1 grid-cols-1 items-stretch gap-2 lg:grid-cols-[300px_minmax(0,1fr)]">
+          <aside className="min-h-0 space-y-2 overflow-hidden">
+            <div className={`${cardClassName} p-3`}>
+              <h2 className="mb-3 text-sm font-bold text-[#163a5f]">Контекст серии</h2>
+              <dl className="space-y-2 text-xs">
+                {[
+                  ['Учебный год', formatAcademicYear(yearStudy)],
+                  ['Семестр', formatSemestr(seriesCtx.semestr)],
+                  ['Курс', courseLabelFromContext(seriesCtx.kurs) ?? '—'],
+                  ['Уровень', formatTypeBusiness()],
+                  ['Форма обучения', formatFormEduc()],
+                  ['Тип занятия', formData.lessonType || '—'],
+                  ['Нагрузка', `${formData.hours || '0'} ч/нед × ${formData.weeks} нед`],
+                  ['Группы', contextGroupsLabel],
+                  ['Студенты', String((activePlanFlow ? seriesCtx.studentCount : subPlanStudentCount) ?? '—')]
+                ].map(([label, value]) => (
+                  <div key={label} className="grid grid-cols-[88px_minmax(0,1fr)] gap-2">
+                    <dt className="text-[#71849a]">{label}</dt>
+                    <dd className="break-words font-semibold text-[#1e293b]">{value}</dd>
+                    {label === 'Группы' && contextGroupNamesLabel ? (
+                      <dd className="col-span-2 break-words font-semibold leading-4 text-[#1e293b]">
+                        {contextGroupNamesLabel}
+                      </dd>
+                    ) : null}
+                  </div>
+                ))}
+              </dl>
+            </div>
+            <div className={`${cardClassName} p-3`}>
+              <h2 className="mb-2 text-sm font-bold text-[#163a5f]">Ресурсы серии</h2>
+              <div className="space-y-2.5">
+                <div>
+                  <div className="mb-1 text-xs font-semibold text-[#234f79]">Преподаватели</div>
+                  <div className="flex min-w-0 gap-1">
+                    <div className="flex min-h-9 min-w-0 flex-1 flex-wrap items-center gap-1 overflow-hidden rounded-md border border-[#cbd5e1] bg-[#f8fafc] px-2 py-1">
+                      {formData.prepods.length > 0 ? formData.prepods.map((prepod, index) => (
+                        <span key={`${prepod}-${index}`} className="inline-flex max-w-full items-center rounded-full bg-gray-100 px-2 py-0.5 text-[11px] text-gray-800" title={prepod}>
+                          <span className="truncate">{prepod}</span>
+                          <button type="button" onClick={() => removePrepod(prepod)} className="ml-1.5 shrink-0 cursor-pointer text-[#64748b] hover:text-[#020817]" aria-label={`Убрать преподавателя ${prepod}`}>×</button>
+                        </span>
+                      )) : <span className="truncate text-xs text-[#94a3b8]">Не выбраны</span>}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => !formData.subject || setIsPrepodPickerOpen(true)}
+                      disabled={!formData.subject}
+                      className={`h-9 w-9 shrink-0 rounded-md text-base font-semibold leading-none ${!formData.subject ? 'cursor-not-allowed bg-gray-200 text-gray-400' : 'cursor-pointer bg-[#475569] text-white hover:bg-[#334155] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-1'}`}
+                      title={!formData.subject ? 'Сначала выберите предмет' : 'Выбрать преподавателей'}
+                      aria-label="Выбрать преподавателей"
+                    >...</button>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1 text-xs font-semibold text-[#234f79]">Составы слушателей</div>
+                  <div className="flex min-w-0 gap-1">
+                    <div className="flex min-h-9 min-w-0 flex-1 flex-wrap items-center gap-1 overflow-hidden rounded-md border border-[#cbd5e1] bg-[#f8fafc] px-2 py-1">
+                      {formData.audiences.length > 0 ? formData.audiences.map((audience) => {
+                        const count = audience.effectiveMemberCount ?? audience.actualMemberCount ?? audience.memberCount ?? audience.expectedCount ?? 0
+                        const label = `${audience.name || `Состав #${audience.id}`}${count > 0 ? ` (${count} чел.)` : ''}`
+                        return (
+                          <span key={audience.id} className="inline-flex max-w-full items-center rounded-full bg-gray-100 px-2 py-0.5 text-[11px] text-gray-800" title={label}>
+                            <span className="truncate">{label}</span>
+                            <button type="button" onClick={() => removeAudience(audience.id)} className="ml-1.5 shrink-0 cursor-pointer text-[#64748b] hover:text-[#020817]" aria-label={`Убрать состав ${audience.name || audience.id}`}>×</button>
+                          </span>
+                        )
+                      }) : <span className="truncate text-xs text-[#94a3b8]">Не выбраны</span>}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => !formData.facultetId || setIsAudiencePickerOpen(true)}
+                      disabled={!formData.facultetId}
+                      className={`h-9 w-9 shrink-0 rounded-md text-base font-semibold leading-none ${!formData.facultetId ? 'cursor-not-allowed bg-gray-200 text-gray-400' : 'cursor-pointer bg-[#475569] text-white hover:bg-[#334155] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-1'}`}
+                      title={!formData.facultetId ? 'Сначала выберите факультет' : 'Выбрать составы слушателей'}
+                      aria-label="Выбрать составы слушателей"
+                    >...</button>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1 text-xs font-semibold text-[#234f79]">Аудитория</div>
+                  <div className="flex min-w-0 gap-1">
+                    <div className="flex h-9 min-w-0 flex-1 items-center rounded-md border border-[#cbd5e1] bg-[#f8fafc] px-2" title={templateAuditoriumLabel || 'Аудитория не выбрана'}>
+                      <span className={`truncate text-xs ${templateAuditoriumLabel ? selectedTemplateRooms.size > 1 ? 'font-semibold text-[#b45309]' : 'text-[#334155]' : 'text-[#94a3b8]'}`}>
+                        {templateAuditoriumLabel || 'Не выбрана'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => { setModalContext(null); setIsAuditoriumModalOpen(true) }}
+                      disabled={!formData.facultetId}
+                      className={`h-9 w-9 shrink-0 rounded-md text-base font-semibold leading-none ${!formData.facultetId ? 'cursor-not-allowed bg-gray-200 text-gray-400' : 'cursor-pointer bg-[#475569] text-white hover:bg-[#334155] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-1'}`}
+                      title={!formData.facultetId ? 'Сначала выберите факультет' : 'Выбрать общую аудиторию'}
+                      aria-label="Выбрать общую аудиторию шаблона"
+                    >...</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div className={`${cardClassName} p-3 text-xs text-[#64748b]`}>
+              <h2 className="mb-2 text-sm font-bold text-[#163a5f]">Обозначения</h2>
+              <div className="flex items-center gap-2"><span className="h-4 w-6 rounded border border-[#6aa5dc] bg-[#eef7ff]" /> Слот серии</div>
+              <div className="mt-2 flex items-center gap-2"><span className="h-px w-6 bg-[#dfe6ee]" /> 30 минут</div>
+            </div>
+          </aside>
+
+          <div className={`${cardClassName} flex h-full min-h-0 min-w-0 flex-col p-2.5`}>
+            {/* Панель недельной временной сетки */}
+            <div className="mb-2 flex shrink-0 items-start justify-between gap-3">
               <div className="flex min-w-0 flex-nowrap items-center gap-4">
                 <BellScheme
-                  selectedSchedule={selectedBellSchedule}
-                  onScheduleChange={setSelectedBellSchedule}
+                  selectedSchedule={isFreeTimeGrid ? 'free' : selectedBellSchedule}
+                  onScheduleChange={handleGridModeChange}
+                  schedules={bellSchedules}
                 />
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border border-[#dbeafe] bg-[#f8fbff] px-3 py-2 text-sm text-[#020817]">
                   <span>Размещено: <strong>{placedHours}</strong> ч</span>
@@ -2893,8 +3241,10 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
             </div>
             
             <ScheduleGrid
+              viewMode={isFreeTimeGrid ? 'free' : 'pairs'}
               weekTemplate={weekTemplate}
               timeSlots={getCurrentTimeSlots()}
+              defaultLessonDurationMinutes={academicHoursToMinutes(plannedWeeklyHours)}
               teacherBusySlots={teacherBusySlots}
               roomBusySlots={roomBusySlots}
               studentBusySlots={studentBusySlots}
@@ -2905,7 +3255,8 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
               onMoveSlot={moveSlot}
             />
           </div>
-          </>
+          </div>
+          </div>
         ) : (
           // Список занятий для редактирования
           <LessonsTable
@@ -3083,17 +3434,21 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
                     <strong className="text-[#020817]">{formData.lessonType || '—'}</strong>
                   </span>
                 </div>
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-[112px_54px_190px_minmax(170px,1fr)]">
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-[140px_210px]">
                   <div className="text-sm font-semibold text-[#020817]">День
                     <div className={`${oneCPanelClassName} mt-1 flex h-9 items-center rounded-sm px-2 font-normal`}>
                       {['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота'][placementDraft.day]}
                     </div>
                   </div>
-                  <div className="text-sm font-semibold text-[#020817]">Пара
-                    <div className={`${oneCPanelClassName} mt-1 flex h-9 items-center rounded-sm px-2 font-normal`}>
-                      {placementDraft.slot + 1}
+                  <div className="text-sm font-semibold text-[#020817]">Время занятия
+                    <div className="mt-1 flex h-9 items-center gap-2">
+                      <input aria-label="Время начала" type="time" step={300} value={placementDraft.startTime} disabled={!isFreeTimeGrid} onChange={(event) => setPlacementDraft((current) => current ? { ...current, startTime: event.target.value } : current)} className="h-9 min-w-0 flex-1 rounded-md border border-[#cbd5e1] px-2 font-normal text-[#020817] disabled:bg-[#f1f5f9] disabled:text-[#64748b]" />
+                      <span className="text-[#64748b]">—</span>
+                      <input aria-label="Время окончания" type="time" step={300} value={placementDraft.endTime} disabled={!isFreeTimeGrid} onChange={(event) => setPlacementDraft((current) => current ? { ...current, endTime: event.target.value } : current)} className="h-9 min-w-0 flex-1 rounded-md border border-[#cbd5e1] px-2 font-normal text-[#020817] disabled:bg-[#f1f5f9] disabled:text-[#64748b]" />
                     </div>
                   </div>
+                </div>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-[190px_minmax(220px,1fr)]">
                   <div className="text-sm font-semibold text-[#020817]">
                     Недели
                     <div className="mt-1 flex h-9 items-center gap-2">
