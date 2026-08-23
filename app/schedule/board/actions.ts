@@ -284,7 +284,7 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
     const audienceId = positiveInteger(row.audience_id)
     const pairNumber = positiveInteger(row.pair_number)
     const dayOfWeek = Number(row.day_of_week)
-    if (!scheduleId || !seriesId || !audienceId || !pairNumber || !Number.isFinite(dayOfWeek)) continue
+    if (!scheduleId || !seriesId || !audienceId || !Number.isFinite(dayOfWeek)) continue
 
     const lessonType = classTypeLabel(row.classType_id == null ? null : Number(row.classType_id))
     const audienceName = String(row.audience_name ?? '').trim() || `Состав #${audienceId}`
@@ -1286,7 +1286,18 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
         WHERE id = @series_slot_id
           AND series_id = @series_id;
 
-        SELECT @@ROWCOUNT AS affected;
+        DECLARE @affected INT = @@ROWCOUNT;
+
+        IF COL_LENGTH(N'dbo.SeriesSlot', N'placement_mode') IS NOT NULL
+        BEGIN
+          EXEC sp_executesql
+            N'UPDATE dbo.SeriesSlot SET placement_mode = ''pair'' WHERE id = @id AND series_id = @series_id',
+            N'@id INT, @series_id INT',
+            @id = @series_slot_id,
+            @series_id = @series_id;
+        END;
+
+        SELECT @affected AS affected;
       `)
     if (Number(slotUpdate.recordset?.[0]?.affected ?? 0) !== 1) {
       throw new Error('Регулярное положение серии больше не найдено. Обновите шахматку.')

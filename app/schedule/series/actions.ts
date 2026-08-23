@@ -1732,7 +1732,11 @@ export async function getSeriesList(params?: {
         SELECT
           ss.series_id,
           ss.day_of_week,
-          COALESCE(pn.[Number], ss.slot_index + 1) AS pair_number,
+          CASE
+            WHEN ss.placement_mode = 'free' THEN NULL
+            WHEN ss.placement_mode = 'pair' THEN pn.[Number]
+            ELSE COALESCE(pn.[Number], ss.slot_index + 1)
+          END AS pair_number,
           NULLIF(LTRIM(RTRIM(ss.room_name)), N'') AS room_name
         FROM dbo.SeriesSlot AS ss
         LEFT JOIN dbo.ParaNum AS pn ON pn.id = ss.paraNum_id

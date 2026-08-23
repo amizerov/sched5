@@ -13,6 +13,7 @@ import { checkPlacement } from '@/lib/schedule-placement-db'
 import { buildPlacementCheck, type PlacementCheck } from '@/lib/schedule-placement'
 import type { LessonRecord } from '../components/LessonsTable'
 import { ensureTeacherRefs, enrichTemplateSlotsWithResolvedRooms, syncSeriesTemplate, type SeriesTemplateSlot, type SeriesWeekParity } from '../new/actions'
+import { resolveScheduleParaNumForPlacement } from '@/lib/series-slot-pair-identity'
 import { normalizeSeriesPlacementMode } from '@/lib/series-placement-mode'
 import sql from 'mssql'
 import { authorize } from '@/lib/auth/authorization'
@@ -128,6 +129,11 @@ function findTemplateSlotForLesson(
   const day = getWeekdayIndex(lesson.date)
   const normalizedAuditoriya = String(lesson.auditoriya ?? '').trim()
 
+  if (lesson.seriesSlotId != null) {
+    const identitySlot = (templateSlots ?? []).find((slot) => slot.id === lesson.seriesSlotId)
+    if (identitySlot) return identitySlot
+  }
+
   const exactSlot = (templateSlots ?? []).find((slot) => {
     if (day == null || slot.day !== day) return false
     return slot.startTime === lesson.startTime && slot.endTime === lesson.endTime
@@ -160,14 +166,13 @@ function resolveRoomIdForLesson(lesson: LessonRecord, templateSlots: SeriesTempl
   return 1
 }
 
-function resolveParaNumForLesson(lesson: LessonRecord, templateSlots: SeriesTemplateSlot[] | null | undefined): number {
+function resolveParaNumForLesson(lesson: LessonRecord, templateSlots: SeriesTemplateSlot[] | null | undefined): number | null {
   const matchedSlot = findTemplateSlotForLesson(lesson, templateSlots)
-
-  if (matchedSlot && Number.isInteger(matchedSlot.slot) && matchedSlot.slot >= 0) {
-    return matchedSlot.slot + 1
-  }
-
-  return 1
+  return resolveScheduleParaNumForPlacement({
+    placementMode: matchedSlot?.placementMode,
+    canonicalPairNumber: matchedSlot?.paraNum,
+    technicalSlot: matchedSlot?.slot
+  })
 }
 
 function toIsoDate(dateValue: any): string {
@@ -750,6 +755,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         day: slotRow?.day_of_week == null ? NaN : Number(slotRow.day_of_week),
         slot: slotRow?.para_number == null ? (slotRow?.slot_index == null ? NaN : Number(slotRow.slot_index)) : Number(slotRow.para_number) - 1,
         paraNumId: slotRow?.paraNum_id == null ? null : Number(slotRow.paraNum_id),
+        paraNum: slotRow?.para_number == null ? null : Number(slotRow.para_number),
         startTime: toHHmm(slotRow?.start_time),
         endTime: toHHmm(slotRow?.end_time),
         auditoriya: typeof slotRow?.room_name === 'string' && slotRow.room_name.trim()
@@ -1454,7 +1460,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         prepodId="${lesson.prepodId ?? ''}"
         roomId="${lesson.roomId}"
         roomName="${escapeXmlAttribute(lesson.roomName)}"
-        paraNum="${lesson.paraNum}"
+        paraNum="${lesson.paraNum ?? ''}"
         isManualOverride="${lesson.isManualOverride ? 1 : 0}"
         manualOverrideMask="${lesson.manualOverrideMask}"
         seriesSlotId="${lesson.seriesSlotId ?? ''}"
@@ -1495,7 +1501,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           prepod_id INT NULL,
           room_id INT NOT NULL,
           room_name NVARCHAR(200) NULL,
-          paraNum INT NOT NULL,
+          paraNum INT NULL,
           is_manual_override BIT NOT NULL,
           manual_override_mask INT NOT NULL,
           series_slot_id INT NULL,
@@ -1543,7 +1549,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           CONVERT(INT, NULLIF(payload.node.value('(@prepodId)[1]', 'NVARCHAR(20)'), N'')),
           CONVERT(INT, payload.node.value('(@roomId)[1]', 'NVARCHAR(20)')),
           NULLIF(LTRIM(RTRIM(payload.node.value('(@roomName)[1]', 'NVARCHAR(200)'))), N''),
-          CONVERT(INT, payload.node.value('(@paraNum)[1]', 'NVARCHAR(20)')),
+          CONVERT(INT, NULLIF(payload.node.value('(@paraNum)[1]', 'NVARCHAR(20)'), N'')),
           CONVERT(BIT, payload.node.value('(@isManualOverride)[1]', 'NVARCHAR(5)')),
           CONVERT(INT, payload.node.value('(@manualOverrideMask)[1]', 'NVARCHAR(20)')),
           CONVERT(INT, NULLIF(payload.node.value('(@seriesSlotId)[1]', 'NVARCHAR(20)'), N'')),

@@ -355,6 +355,10 @@ function slotIdentity(item: Snapshot): string {
 
 function slotLabel(item: Snapshot): string {
   const day = displayValue(item.day_of_week)
+  if (item.placement_mode === 'free') {
+    const room = nonEmpty(item.room_name) ?? (item.room_id == null ? '' : `, аудитория №${item.room_id}`)
+    return `день ${day}, свободное время ${displayTime(item.start_time)}–${displayTime(item.end_time)}${room ? `, ${room}` : ''}`
+  }
   const pair = displayValue(item.para_num ?? item.paraNum_id ?? item.slot_index)
   const room = nonEmpty(item.room_name) ?? (item.room_id == null ? '' : `, аудитория №${item.room_id}`)
   return `день ${day}, пара ${pair}${room ? `, ${room}` : ''}`

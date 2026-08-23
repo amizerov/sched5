@@ -19,6 +19,7 @@ import { fetchBellSchemes } from '@/lib/bell-schemes'
 import type { BellSchedule } from '@/components/BellScheme'
 import { normalizeSeriesPlacementMode, type SeriesPlacementMode } from '@/lib/series-placement-mode'
 import { normalizeSeriesSlotIdForSave } from '@/lib/series-slot-identity'
+import { resolveScheduleParaNumForPlacement, resolveSeriesSlotPairIdentity } from '@/lib/series-slot-pair-identity'
 
 let getTermDatesSql: string | null = null
 let checkCompTermVariableDisciplineSql: string | null = null
@@ -255,7 +256,12 @@ export async function getBellSchedules(input: { timetableId: number }): Promise<
       schedules: schemes.filter((scheme) => scheme.timeSlots.length > 0).map((scheme) => ({
         id: scheme.id,
         name: scheme.name,
-        timeSlots: scheme.timeSlots.map((slot) => ({ startTime: slot.startTime, endTime: slot.endTime }))
+        timeSlots: scheme.timeSlots.map((slot) => ({
+          paraNumId: slot.paraNumId,
+          number: slot.number,
+          startTime: slot.startTime,
+          endTime: slot.endTime
+        }))
       }))
     }
   } catch (error) {
@@ -844,6 +850,7 @@ export interface SeriesTemplateSlot {
   day: number
   slot: number
   paraNumId?: number | null
+  paraNum?: number | null
   startTime: string
   endTime: string
   auditoriya: string
@@ -941,6 +948,11 @@ function findTemplateSlotForLesson(
   const day = getWeekdayIndex(lesson.date)
   const normalizedAuditoriya = String(lesson.auditoriya ?? '').trim()
 
+  if (lesson.seriesSlotId != null) {
+    const identitySlot = (templateSlots ?? []).find((slot) => slot.id === lesson.seriesSlotId)
+    if (identitySlot) return identitySlot
+  }
+
   const exactSlot = (templateSlots ?? []).find((slot) => {
     if (day == null || slot.day !== day) return false
     return slot.startTime === lesson.startTime && slot.endTime === lesson.endTime
@@ -973,14 +985,13 @@ function resolveRoomIdForLesson(lesson: LessonRecord, templateSlots: SeriesTempl
   return 1
 }
 
-function resolveParaNumForLesson(lesson: LessonRecord, templateSlots: SeriesTemplateSlot[] | null | undefined): number {
+function resolveParaNumForLesson(lesson: LessonRecord, templateSlots: SeriesTemplateSlot[] | null | undefined): number | null {
   const matchedSlot = findTemplateSlotForLesson(lesson, templateSlots)
-
-  if (matchedSlot && Number.isInteger(matchedSlot.slot) && matchedSlot.slot >= 0) {
-    return matchedSlot.slot + 1
-  }
-
-  return 1
+  return resolveScheduleParaNumForPlacement({
+    placementMode: matchedSlot?.placementMode,
+    canonicalPairNumber: matchedSlot?.paraNum,
+    technicalSlot: matchedSlot?.slot
+  })
 }
 
 function parseTeacherId(value: unknown): number | null {
@@ -1270,6 +1281,7 @@ function normalizeTemplateSlots(slots: SeriesTemplateSlot[] | null | undefined):
       day: Number(slot?.day),
       slot: Number(slot?.slot),
       paraNumId: slot?.paraNumId == null ? null : Number(slot.paraNumId),
+      paraNum: slot?.paraNum == null ? null : Number(slot.paraNum),
       startTime: String(slot?.startTime ?? '').slice(0, 5),
       endTime: String(slot?.endTime ?? '').slice(0, 5),
       auditoriya: String(slot?.auditoriya ?? '').trim(),
@@ -1333,6 +1345,7 @@ export async function syncSeriesTemplate(
   }
   const weekParity = deriveLegacyWeekParityFromPattern(weekPattern, template.weekParity)
   const slots = await enrichTemplateSlotsWithResolvedRooms(template.slots, template.facultetId ?? null)
+  const hasFreeSlots = slots.some((slot) => slot.placementMode === 'free')
   const groups = Array.from(
     new Set(
       (template.groups ?? [])
@@ -1408,6 +1421,23 @@ export async function syncSeriesTemplate(
       END
     `)
 
+  if (hasFreeSlots) {
+    await transaction.request().query(`
+      IF OBJECT_ID(N'msu_sched.dbo.SeriesSlot', N'U') IS NOT NULL
+         AND (
+           COLUMNPROPERTY(OBJECT_ID(N'msu_sched.dbo.SeriesSlot'), N'paraNum_id', 'AllowsNull') = 0
+           OR COLUMNPROPERTY(OBJECT_ID(N'msu_sched.dbo.Schedule'), N'paraNum', 'AllowsNull') = 0
+         )
+      BEGIN
+        RAISERROR(
+          N'Для свободных размещений примените sql/make_series_slot_para_nullable.sql к базе msu_sched.',
+          16,
+          1
+        );
+      END
+    `)
+  }
+
   await transaction.request().input('series_id', sql.Int, seriesId).query(`
     IF OBJECT_ID(N'msu_sched.dbo.SeriesSlot', N'U') IS NOT NULL
     BEGIN
@@ -1425,15 +1455,23 @@ export async function syncSeriesTemplate(
   `)
 
   for (const slot of slots) {
+    const placementMode = normalizeSeriesPlacementMode(slot.placementMode)
+    const pairIdentity = resolveSeriesSlotPairIdentity({
+      placementMode,
+      paraNumId: slot.paraNumId,
+      canonicalPairNumber: slot.paraNum,
+      technicalSlot: slot.slot
+    })
+
     await transaction
       .request()
       .input('series_id', sql.Int, seriesId)
       .input('requested_slot_id', sql.Int, slot.id ?? null)
-      .input('placement_mode', sql.VarChar(10), normalizeSeriesPlacementMode(slot.placementMode))
+      .input('placement_mode', sql.VarChar(10), placementMode)
       .input('day_of_week', sql.TinyInt, slot.day)
       .input('slot_index', sql.TinyInt, slot.slot)
-      .input('paraNum_id', sql.Int, Number.isFinite(Number(slot.paraNumId)) && Number(slot.paraNumId) > 0 ? Math.trunc(Number(slot.paraNumId)) : slot.slot + 1)
-      .input('para_num', sql.Int, slot.slot + 1)
+      .input('paraNum_id', sql.Int, pairIdentity.paraNumId)
+      .input('para_num', sql.Int, pairIdentity.paraNum)
       .input('start_time', sql.NVarChar(5), slot.startTime)
       .input('end_time', sql.NVarChar(5), slot.endTime)
       .input('room_id', sql.Int, slot.roomId ?? null)

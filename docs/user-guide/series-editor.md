@@ -328,6 +328,40 @@ WHERE ss.id = @series_slot_id
 
 Поле добавляется вручную идемпотентным скриптом `sql/add_series_slot_placement_mode.sql`. Скрипт не заполняет существующие строки: неоднозначные legacy-размещения должны остаться `NULL`.
 
+Номер пары теперь хранится только у размещений, созданных по канонической паре. Для `placement_mode = pair` поля `SeriesSlot.paraNum_id` и `SeriesSlot.para_num`, а также `Schedule.paraNum` содержат выбранную пару. Для `placement_mode = free` все три поля равны `NULL`, а единственным источником положения являются фактические `day_of_week`, `start_time` и `end_time`. Совпадение свободного интервала со временем пары не меняет это правило. У legacy-строк с `placement_mode = NULL` прежние значения сохраняются и читаются через совместимый fallback; автоматической переклассификации нет.
+
+Подготовка nullable-полей выполняется вручную идемпотентным скриптом `sql/make_series_slot_para_nullable.sql`. Он переводит `SeriesSlot.paraNum_id`, `SeriesSlot.para_num` и `Schedule.paraNum` в nullable, сохраняет внешний ключ `SeriesSlot.paraNum_id → ParaNum.id`, временно пересоздаёт только два известных индекса `Schedule`, включающих `paraNum`, и не обновляет рабочие строки. Приложение не запускает миграцию автоматически; пока она не применена, сервер останавливает сохранение нового `free`-размещения понятной ошибкой вместо записи ложной пары.
+
+Проверка после ручного запуска миграции:
+
+```sql
+DECLARE @series_id int = 0;
+
+SELECT
+    ss.id,
+    ss.day_of_week,
+    ss.start_time,
+    ss.end_time,
+    ss.placement_mode,
+    ss.paraNum_id,
+    ss.para_num
+FROM dbo.SeriesSlot AS ss
+WHERE ss.series_id = @series_id
+ORDER BY ss.id;
+
+SELECT
+    sc.id,
+    sc.series_slot_id,
+    sc.startDt,
+    sc.endDt,
+    sc.paraNum
+FROM dbo.Schedule AS sc
+WHERE sc.series_id = @series_id
+ORDER BY sc.series_slot_id, sc.occurrence_no, sc.id;
+```
+
+Для нового `free` ожидается `NULL` во всех полях пары у шаблона и занятий. Для нового `pair` ожидается номер выбранной канонической пары. Технический `slot_index` пока остаётся контейнерной координатой старого состояния редактора, но не является идентичностью пары для `free`.
+
 ```sql
 DECLARE @series_id int = 1409;
 

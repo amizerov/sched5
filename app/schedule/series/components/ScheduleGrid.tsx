@@ -11,6 +11,8 @@ import {
 export interface ScheduleSlot {
   id?: number | null
   placementMode?: SeriesPlacementMode | null
+  paraNumId?: number | null
+  paraNum?: number | null
   day: number
   slot: number
   isSelected: boolean
@@ -24,7 +26,7 @@ export interface ScheduleSlot {
   comment?: string
 }
 
-export interface TimeSlot { startTime: string; endTime: string }
+export interface TimeSlot { paraNumId?: number; number?: number; startTime: string; endTime: string }
 export interface TeacherBusySlot { prepodId: number; day: number; slot: number; paraNum?: number | null; startTime?: string; endTime?: string; seriesId: number; seriesName: string; startWeek?: number | null; endWeek?: number | null; skipWeeks?: number | null }
 export interface RoomBusySlot { roomId: number; roomName: string; roomNumber: string; day: number; slot: number; paraNum?: number | null; startTime?: string; endTime?: string; seriesId: number; seriesName: string }
 export interface StudentBusyConflict { studentId: number; studentName: string; seriesId: number; seriesName: string; audienceId: number; audienceName: string }

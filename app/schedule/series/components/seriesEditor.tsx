@@ -336,6 +336,8 @@ function buildWeekTemplateFromTemplateSlots(templateSlots: SeriesTemplateSlot[])
     template[templateSlot.day][templateSlot.slot] = {
       id: templateSlot.id ?? null,
       placementMode: normalizeSeriesPlacementMode(templateSlot.placementMode),
+      paraNumId: templateSlot.paraNumId ?? null,
+      paraNum: templateSlot.paraNum ?? null,
       day: templateSlot.day,
       slot: templateSlot.slot,
       isSelected: true,
@@ -1629,6 +1631,12 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
 
     targetSlot.isSelected = true
     targetSlot.placementMode = placementDraft.placementMode
+    targetSlot.paraNumId = placementDraft.placementMode === 'free'
+      ? null
+      : getCurrentTimeSlots()[placementDraft.slot]?.paraNumId ?? placementDraft.slot + 1
+    targetSlot.paraNum = placementDraft.placementMode === 'free'
+      ? null
+      : getCurrentTimeSlots()[placementDraft.slot]?.number ?? placementDraft.slot + 1
     targetSlot.startTime = placementDraft.startTime
     targetSlot.endTime = placementDraft.endTime
     targetSlot.auditoriya = placementDraft.auditoriya
@@ -1885,6 +1893,12 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       slot.isSelected && nextTimeSlots[slot.slot]
         ? {
             ...slot,
+            paraNumId: slot.placementMode === 'free'
+              ? null
+              : nextTimeSlots[slot.slot].paraNumId ?? slot.slot + 1,
+            paraNum: slot.placementMode === 'free'
+              ? null
+              : nextTimeSlots[slot.slot].number ?? slot.slot + 1,
             startTime: nextTimeSlots[slot.slot].startTime,
             endTime: nextTimeSlots[slot.slot].endTime
           }
@@ -1948,6 +1962,8 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         // Если слот уже выбран и аудитория не передана, снимаем выбор
         newTemplate[day][slot].isSelected = false
         newTemplate[day][slot].placementMode = null
+        newTemplate[day][slot].paraNumId = null
+        newTemplate[day][slot].paraNum = null
         newTemplate[day][slot].auditoriya = undefined
         newTemplate[day][slot].roomId = null
         newTemplate[day][slot].startTime = undefined
@@ -1981,6 +1997,12 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         ...source,
         day: toDay,
         slot: toSlot,
+        paraNumId: source.placementMode === 'free'
+          ? null
+          : getCurrentTimeSlots()[toSlot]?.paraNumId ?? toSlot + 1,
+        paraNum: source.placementMode === 'free'
+          ? null
+          : getCurrentTimeSlots()[toSlot]?.number ?? toSlot + 1,
         ...(suggestedStartWeek != null ? { startWeek: suggestedStartWeek, skipWeeks: 1 } : {})
       }
       nextTemplate[fromDay][fromSlot] = {
@@ -2665,7 +2687,12 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         placementMode: normalizeSeriesPlacementMode(slot.placementMode),
         day: slot.day,
         slot: slot.slot,
-        paraNumId: slot.slot + 1,
+        paraNumId: normalizeSeriesPlacementMode(slot.placementMode) === 'free'
+          ? null
+          : slot.paraNumId ?? getCurrentTimeSlots()[slot.slot]?.paraNumId ?? slot.slot + 1,
+        paraNum: normalizeSeriesPlacementMode(slot.placementMode) === 'free'
+          ? null
+          : slot.paraNum ?? getCurrentTimeSlots()[slot.slot]?.number ?? slot.slot + 1,
         startTime: slot.startTime || getCurrentTimeSlots()[slot.slot]?.startTime || '',
         endTime: slot.endTime || getCurrentTimeSlots()[slot.slot]?.endTime || '',
         auditoriya: slot.auditoriya || '',

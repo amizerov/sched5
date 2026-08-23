@@ -57,7 +57,7 @@ export type ScheduleBoardEvent = {
   teacherName: string | null
   teachers: ScheduleBoardTeacher[]
   dayOfWeek: number
-  pairNumber: number
+  pairNumber: number | null
   startTime: string
   endTime: string
   roomId: number | null

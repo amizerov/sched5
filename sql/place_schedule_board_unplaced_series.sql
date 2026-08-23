@@ -138,6 +138,15 @@ VALUES
 );
 
 DECLARE @series_slot_id int = (SELECT TOP (1) series_slot_id FROM @slot);
+
+IF COL_LENGTH(N'dbo.SeriesSlot', N'placement_mode') IS NOT NULL
+BEGIN
+    EXEC sp_executesql
+        N'UPDATE dbo.SeriesSlot SET placement_mode = ''pair'' WHERE id = @series_slot_id',
+        N'@series_slot_id int',
+        @series_slot_id = @series_slot_id;
+END;
+
 DECLARE @Inserted table
 (
     row_number int NOT NULL PRIMARY KEY,

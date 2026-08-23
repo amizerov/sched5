@@ -390,7 +390,11 @@ ORDER BY
 SELECT
     seriesSlot.series_id,
     seriesSlot.day_of_week,
-    COALESCE(paraNum.[Number], seriesSlot.slot_index + 1) AS pair_number,
+    CASE
+        WHEN seriesSlot.placement_mode = 'free' THEN NULL
+        WHEN seriesSlot.placement_mode = 'pair' THEN paraNum.[Number]
+        ELSE COALESCE(paraNum.[Number], seriesSlot.slot_index + 1)
+    END AS pair_number,
     NULLIF(LTRIM(RTRIM(seriesSlot.room_name)), N'') AS room_name
 FROM dbo.SeriesSlot AS seriesSlot
 INNER JOIN #RelevantSeriesIds AS relevantSeries

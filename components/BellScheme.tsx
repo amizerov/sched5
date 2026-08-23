@@ -1,6 +1,8 @@
 'use client';
 
 export interface TimeSlot {
+  paraNumId?: number;
+  number?: number;
   startTime: string;
   endTime: string;
 }
@@ -17,12 +19,12 @@ export const DEFAULT_BELL_SCHEDULES: BellSchedule[] = [
     id: 1,
     name: 'Стандартная схема',
     timeSlots: [
-      { startTime: '08:30', endTime: '10:00' },
-      { startTime: '10:15', endTime: '11:45' },
-      { startTime: '12:00', endTime: '13:30' },
-      { startTime: '14:15', endTime: '15:45' },
-      { startTime: '16:00', endTime: '17:30' },
-      { startTime: '17:45', endTime: '19:15' }
+      { paraNumId: 1, number: 1, startTime: '08:30', endTime: '10:00' },
+      { paraNumId: 2, number: 2, startTime: '10:15', endTime: '11:45' },
+      { paraNumId: 3, number: 3, startTime: '12:00', endTime: '13:30' },
+      { paraNumId: 4, number: 4, startTime: '14:15', endTime: '15:45' },
+      { paraNumId: 5, number: 5, startTime: '16:00', endTime: '17:30' },
+      { paraNumId: 6, number: 6, startTime: '17:45', endTime: '19:15' }
     ]
   }
 ];

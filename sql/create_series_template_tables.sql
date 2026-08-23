@@ -290,7 +290,7 @@ BEGIN
         series_id INT NOT NULL,
         day_of_week TINYINT NOT NULL,
         slot_index TINYINT NOT NULL,
-        paraNum_id INT NOT NULL,
+        paraNum_id INT NULL,
         para_num INT NULL,
         start_time TIME(0) NOT NULL,
         end_time TIME(0) NOT NULL,
@@ -364,7 +364,6 @@ BEGIN
     UPDATE dbo.SeriesSlot
     SET paraNum_id = ISNULL(NULLIF(para_num, 0), slot_index + 1)
     WHERE paraNum_id IS NULL;
-    ALTER TABLE dbo.SeriesSlot ALTER COLUMN paraNum_id INT NOT NULL;
 END
 GO
 

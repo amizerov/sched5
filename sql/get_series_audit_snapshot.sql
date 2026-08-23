@@ -63,6 +63,7 @@ SELECT
           slot.id,
           slot.day_of_week,
           slot.slot_index,
+          slot.placement_mode,
           slot.paraNum_id,
           slot.para_num,
           slot.start_time,
