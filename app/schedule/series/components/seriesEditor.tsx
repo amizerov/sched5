@@ -56,6 +56,7 @@ import {
   SERIES_EDITOR_DRAFT_VERSION
 } from '@/lib/series-editor-draft'
 import { normalizeSeriesPlacementMode, type SeriesPlacementMode } from '@/lib/series-placement-mode'
+import { buildSelectedPlacements } from '@/lib/series-placement-projection'
 
 // Типы данных на основе структуры БД
 interface ScheduleFormData {
@@ -679,6 +680,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   const [isFreeTimeGrid, setIsFreeTimeGrid] = useState(true)
   const [bellSchedules, setBellSchedules] = useState<BellSchedule[]>(DEFAULT_BELL_SCHEDULES)
   const [weekTemplate, setWeekTemplate] = useState<ScheduleSlot[][]>(() => createEmptyWeekTemplate())
+  const selectedPlacements = useMemo(() => buildSelectedPlacements(weekTemplate), [weekTemplate])
   const [draftReadyStorageKey, setDraftReadyStorageKey] = useState<string | null>(null)
   const restoredDraftStorageKeyRef = useRef<string | null>(null)
   const bellSchemeAlignmentCheckedRef = useRef(false)
@@ -3273,6 +3275,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
             <ScheduleGrid
               viewMode={isFreeTimeGrid ? 'free' : 'pairs'}
               weekTemplate={weekTemplate}
+              selectedPlacements={selectedPlacements}
               timeSlots={getCurrentTimeSlots()}
               defaultLessonDurationMinutes={academicHoursToMinutes(plannedWeeklyHours)}
               teacherBusySlots={teacherBusySlots}

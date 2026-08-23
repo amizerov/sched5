@@ -3,6 +3,10 @@
 import { useMemo } from 'react'
 import { occupiesPair } from '@/lib/schedule-grid-occupancy'
 import type { SeriesPlacementMode } from '@/lib/series-placement-mode'
+import {
+  selectPlacementsForPairCell,
+  type SelectedPlacement
+} from '@/lib/series-placement-projection'
 
 export interface ScheduleSlot {
   id?: number | null
@@ -29,6 +33,7 @@ export interface StudentBusySlot { day: number; slot: number; paraNum?: number |
 interface ScheduleGridProps {
   viewMode: 'pairs' | 'free'
   weekTemplate: ScheduleSlot[][]
+  selectedPlacements: SelectedPlacement[]
   timeSlots: TimeSlot[]
   teacherBusySlots?: TeacherBusySlot[]
   roomBusySlots?: RoomBusySlot[]
@@ -77,7 +82,7 @@ function minutesToTime(value: number): string {
   return `${String(Math.floor(bounded / 60)).padStart(2, '0')}:${String(bounded % 60).padStart(2, '0')}`
 }
 
-function formatWeekPattern(slot: ScheduleSlot): string {
+function formatWeekPattern(slot: Pick<ScheduleSlot, 'startWeek' | 'endWeek' | 'skipWeeks'>): string {
   const start = slot.startWeek ?? 1
   const end = slot.endWeek
   const range = end && end !== start ? `${start}–${end} нед.` : `с ${start} нед.`
@@ -86,7 +91,7 @@ function formatWeekPattern(slot: ScheduleSlot): string {
   return `${range}, каждую неделю`
 }
 
-export default function ScheduleGrid({ viewMode, weekTemplate, timeSlots, teacherBusySlots = [], roomBusySlots = [], studentBusySlots = [], defaultLessonDurationMinutes = 90, onToggleSlot, onOpenAuditoriumModal }: ScheduleGridProps) {
+export default function ScheduleGrid({ viewMode, weekTemplate, selectedPlacements, timeSlots, teacherBusySlots = [], roomBusySlots = [], studentBusySlots = [], defaultLessonDurationMinutes = 90, onToggleSlot, onOpenAuditoriumModal }: ScheduleGridProps) {
   const hours = useMemo(() => Array.from({ length: END_HOUR - START_HOUR + 1 }, (_, index) => START_HOUR + index), [])
   const busyBlocks = useMemo(() => {
     const blocks = new Map<string, BusyBlock>()
@@ -132,7 +137,7 @@ export default function ScheduleGrid({ viewMode, weekTemplate, timeSlots, teache
                     <div className="mt-0.5 text-[10px] text-[#64748b]">{pair.startTime}–{pair.endTime}</div>
                   </div>
                   {DAYS.map((day, dayIndex) => {
-                    const slot = weekTemplate[dayIndex][slotIndex]
+                    const cellPlacements = selectPlacementsForPairCell(selectedPlacements, dayIndex, slotIndex, pair)
                     const teacherBusy = teacherBusySlots.some((busy) => occupiesPair(busy, dayIndex, slotIndex, pair))
                     const roomBusy = roomBusySlots.some((busy) => occupiesPair(busy, dayIndex, slotIndex, pair))
                     const studentBusyCount = studentBusySlots
@@ -147,14 +152,19 @@ export default function ScheduleGrid({ viewMode, weekTemplate, timeSlots, teache
                     const pairBusyBlocks = busyBlocks.filter((block) => occupiesPair(block, dayIndex, slotIndex, pair))
 
                     return (
-                      <div key={day} className={`relative min-h-0 border-r border-[#e5eaf0] p-1 last:border-r-0 ${isBusy && !slot.isSelected ? 'bg-[#fff8ed]' : ''}`}>
-                        {slot.isSelected ? (
-                          <div className="relative flex h-full min-h-[38px] flex-col justify-center overflow-hidden rounded-md border border-[#6aa5dc] bg-[#eef7ff] px-2 py-1 pr-6 shadow-sm">
-                            <button type="button" className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded text-sm leading-none text-[#64748b] hover:bg-white hover:text-[#0f172a]" onClick={() => onToggleSlot(dayIndex, slotIndex)} aria-label="Удалить размещение">×</button>
-                            <button type="button" className="min-h-0 text-left" onClick={() => onOpenAuditoriumModal(dayIndex, slotIndex)}>
-                              <div className="truncate text-[11px] font-semibold text-[#1769aa]">{slot.auditoriya || 'Аудитория не выбрана'}</div>
-                              <div className="mt-0.5 truncate text-[9px] text-[#64748b]">{formatWeekPattern(slot)}</div>
-                            </button>
+                      <div key={day} className={`relative min-h-0 border-r border-[#e5eaf0] p-1 last:border-r-0 ${isBusy && cellPlacements.length === 0 ? 'bg-[#fff8ed]' : ''}`}>
+                        {cellPlacements.length > 0 ? (
+                          <div className="flex h-full min-h-[38px] flex-col gap-1 overflow-y-auto">
+                            {cellPlacements.map((placement) => (
+                              <div key={`${placement.id ?? 'new'}-${placement.sourceDay}-${placement.sourceSlot}`} className="relative flex min-h-[38px] flex-1 flex-col justify-center overflow-hidden rounded-md border border-[#6aa5dc] bg-[#eef7ff] px-2 py-1 pr-6 shadow-sm">
+                                <button type="button" className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded text-sm leading-none text-[#64748b] hover:bg-white hover:text-[#0f172a]" onClick={() => onToggleSlot(placement.sourceDay, placement.sourceSlot)} aria-label="Удалить размещение">×</button>
+                                <button type="button" className="min-h-0 text-left" onClick={() => onOpenAuditoriumModal(placement.sourceDay, placement.sourceSlot)}>
+                                  {placement.placementMode === 'free' ? <div className="truncate text-[10px] font-bold text-[#1769aa]">{placement.startTime}–{placement.endTime}</div> : null}
+                                  <div className="truncate text-[11px] font-semibold text-[#1769aa]">{placement.auditoriya || 'Аудитория не выбрана'}</div>
+                                  <div className="mt-0.5 truncate text-[9px] text-[#64748b]">{formatWeekPattern(placement)}</div>
+                                </button>
+                              </div>
+                            ))}
                           </div>
                         ) : (
                           <button
@@ -235,26 +245,26 @@ export default function ScheduleGrid({ viewMode, weekTemplate, timeSlots, teache
                   </div>
                 )
               })}
-              {weekTemplate[dayIndex].filter((slot) => slot.isSelected).map((slot) => {
-                const fallback = timeSlots[slot.slot]
-                const startTime = slot.startTime || fallback?.startTime || '08:00'
-                const endTime = slot.endTime || fallback?.endTime || '09:30'
+              {selectedPlacements.filter((placement) => placement.sourceDay === dayIndex).map((placement) => {
+                const fallback = timeSlots[placement.canonicalPairIndex ?? placement.sourceSlot]
+                const startTime = placement.startTime || fallback?.startTime || '08:00'
+                const endTime = placement.endTime || fallback?.endTime || '09:30'
                 const startMinutes = timeToMinutes(startTime, START_HOUR * 60)
                 const endMinutes = Math.max(startMinutes + 15, timeToMinutes(endTime, startMinutes + 90))
                 const top = ((startMinutes - START_HOUR * 60) / GRID_MINUTES) * 100
                 const height = ((endMinutes - startMinutes) / GRID_MINUTES) * 100
                 return (
                   <div
-                    key={`${dayIndex}-${slot.slot}`}
+                    key={`${placement.id ?? 'new'}-${placement.sourceDay}-${placement.sourceSlot}`}
                     className="absolute left-2 right-2 z-10 cursor-pointer overflow-hidden rounded-md border border-[#6aa5dc] bg-gradient-to-br from-[#eef7ff] to-[#f8fbff] p-2 text-left shadow-sm hover:border-[#2f7fc1] hover:shadow-md"
                     style={{ top: `${Math.max(0, top)}%`, height: `${Math.max(3.5, Math.min(height, 100 - top))}%` }}
-                    onClick={(event) => { event.stopPropagation(); onOpenAuditoriumModal(dayIndex, slot.slot) }}
+                    onClick={(event) => { event.stopPropagation(); onOpenAuditoriumModal(placement.sourceDay, placement.sourceSlot) }}
                     title="Открыть параметры размещения"
                   >
-                    <button type="button" className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded text-base leading-none text-[#64748b] hover:bg-white hover:text-[#0f172a]" onClick={(event) => { event.stopPropagation(); onToggleSlot(dayIndex, slot.slot) }} aria-label="Удалить размещение">×</button>
+                    <button type="button" className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded text-base leading-none text-[#64748b] hover:bg-white hover:text-[#0f172a]" onClick={(event) => { event.stopPropagation(); onToggleSlot(placement.sourceDay, placement.sourceSlot) }} aria-label="Удалить размещение">×</button>
                     <div className="pr-5 text-xs font-bold text-[#1769aa]">{startTime} – {endTime}</div>
-                    <div className="mt-1 truncate text-xs font-semibold text-[#0f172a]">{slot.auditoriya || 'Аудитория не выбрана'}</div>
-                    {endMinutes - startMinutes >= 75 ? <div className="mt-1 text-[10px] leading-3 text-[#64748b]">{formatWeekPattern(slot)}</div> : null}
+                    <div className="mt-1 truncate text-xs font-semibold text-[#0f172a]">{placement.auditoriya || 'Аудитория не выбрана'}</div>
+                    {endMinutes - startMinutes >= 75 ? <div className="mt-1 text-[10px] leading-3 text-[#64748b]">{formatWeekPattern(placement)}</div> : null}
                   </div>
                 )
               })}

@@ -15,7 +15,7 @@ test('series editor switches between bell pairs and a free time grid', () => {
   assert.match(grid, /const START_HOUR = 8/)
   assert.match(grid, /const END_HOUR = 20/)
   assert.match(grid, /Math\.round\(rawMinutes \/ 30\) \* 30/)
-  assert.match(grid, /slot\.startTime \|\| fallback\?\.startTime/)
+  assert.match(grid, /placement\.startTime \|\| fallback\?\.startTime/)
   assert.match(editor, /type="time" step=\{300\}/)
   assert.match(editor, /targetSlot\.startTime = placementDraft\.startTime/)
   assert.match(editor, /<BellScheme/)
