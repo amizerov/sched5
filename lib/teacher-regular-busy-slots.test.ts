@@ -27,7 +27,7 @@ test('редактор серии загружает регулярную зан
   assert.match(editor, /teacherBusySlots=\{teacherBusySlots\}/)
   assert.match(grid, /teacherBusySlots\.forEach/)
   assert.match(grid, /Преподаватель занят/)
-  assert.match(grid, /occupiesPair\(busy, dayIndex, slotIndex\)/)
+  assert.match(grid, /occupiesPair\(busy, dayIndex, slotIndex, pair\)/)
   assert.match(actions, /startTime: toHHmm\(row\.start_time\)/)
   assert.match(actions, /value\.getHours\(\)/)
   assert.match(actions, /value\.getMinutes\(\)/)
@@ -36,14 +36,16 @@ test('редактор серии загружает регулярную зан
   assert.match(actions, /getTeacherRegularBusySlots[\s\S]*?getMsuSchedDbPool\(\)/)
 })
 
-test('режим пар показывает одну и ту же занятость во всех схемах звонков', () => {
+test('режим пар проецирует фактическую занятость на интервалы текущей схемы', () => {
   const grid = read('app/schedule/series/components/ScheduleGrid.tsx')
 
-  assert.match(grid, /teacherBusySlots\.some\(\(busy\) => occupiesPair/)
-  assert.match(grid, /roomBusySlots\.some\(\(busy\) => occupiesPair/)
-  assert.match(grid, /studentBusySlots[\s\S]*?\.filter\(\(busy\) => occupiesPair/)
-  assert.doesNotMatch(grid, /busy\.startTime === pair\.startTime/)
-  assert.doesNotMatch(grid, /busy\.endTime === pair\.endTime/)
+  assert.match(grid, /teacherBusySlots\.some\(\(busy\) => occupiesPair\(busy, dayIndex, slotIndex, pair\)\)/)
+  assert.match(grid, /roomBusySlots\.some\(\(busy\) => occupiesPair\(busy, dayIndex, slotIndex, pair\)\)/)
+  assert.match(grid, /studentBusySlots[\s\S]*?\.filter\(\(busy\) => occupiesPair\(busy, dayIndex, slotIndex, pair\)\)/)
+  assert.match(grid, /const key = `\$\{day\}\|\$\{startTime\}\|\$\{endTime\}`/)
+  assert.match(grid, /pairBusyBlocks\.map/)
+  assert.match(grid, /\{block\.startTime\}–\{block\.endTime\}/)
+  assert.match(grid, /busyPalette\(block\.kinds\)/)
 })
 
 test('SQL и редактор показывают регулярную занятость выбранной аудитории', () => {

@@ -43,6 +43,22 @@ const DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб']
 const START_HOUR = 8
 const END_HOUR = 20
 const GRID_MINUTES = (END_HOUR - START_HOUR) * 60
+type BusyKind = 'teacher' | 'room' | 'students'
+type BusyBlock = { day: number; startTime: string; endTime: string; kinds: Set<BusyKind>; labels: Set<string> }
+
+function busyPalette(kinds: Set<BusyKind>): string {
+  if (kinds.has('teacher')) return 'border-[#efaaa3] bg-[#fff0ee] text-[#9f3028]'
+  if (kinds.has('room')) return 'border-[#efbf73] bg-[#fff7e7] text-[#945c08]'
+  return 'border-[#b9a8df] bg-[#f6f2ff] text-[#604697]'
+}
+
+function busyKindLabels(kinds: Set<BusyKind>, studentCount: number): string[] {
+  return [
+    kinds.has('teacher') ? 'Преподаватель занят' : '',
+    kinds.has('room') ? 'Аудитория занята' : '',
+    kinds.has('students') ? `Студенты заняты${studentCount > 0 ? `: ${studentCount}` : ''}` : ''
+  ].filter(Boolean)
+}
 
 function timeToMinutes(value: string | undefined, fallback: number): number {
   const match = /^(\d{1,2}):(\d{2})$/.exec(String(value ?? ''))
@@ -71,11 +87,12 @@ function formatWeekPattern(slot: ScheduleSlot): string {
 export default function ScheduleGrid({ viewMode, weekTemplate, timeSlots, teacherBusySlots = [], roomBusySlots = [], studentBusySlots = [], defaultLessonDurationMinutes = 90, onToggleSlot, onOpenAuditoriumModal }: ScheduleGridProps) {
   const hours = useMemo(() => Array.from({ length: END_HOUR - START_HOUR + 1 }, (_, index) => START_HOUR + index), [])
   const busyBlocks = useMemo(() => {
-    const blocks = new Map<string, { day: number; startTime: string; endTime: string; kind: 'teacher' | 'room' | 'students'; labels: Set<string> }>()
-    const add = (day: number, startTime: string | undefined, endTime: string | undefined, kind: 'teacher' | 'room' | 'students', label: string) => {
+    const blocks = new Map<string, BusyBlock>()
+    const add = (day: number, startTime: string | undefined, endTime: string | undefined, kind: BusyKind, label: string) => {
       if (!startTime || !endTime) return
-      const key = `${day}|${startTime}|${endTime}|${kind}`
-      const current = blocks.get(key) ?? { day, startTime, endTime, kind, labels: new Set<string>() }
+      const key = `${day}|${startTime}|${endTime}`
+      const current = blocks.get(key) ?? { day, startTime, endTime, kinds: new Set<BusyKind>(), labels: new Set<string>() }
+      current.kinds.add(kind)
       current.labels.add(label)
       blocks.set(key, current)
     }
@@ -114,10 +131,10 @@ export default function ScheduleGrid({ viewMode, weekTemplate, timeSlots, teache
                   </div>
                   {DAYS.map((day, dayIndex) => {
                     const slot = weekTemplate[dayIndex][slotIndex]
-                    const teacherBusy = teacherBusySlots.some((busy) => occupiesPair(busy, dayIndex, slotIndex))
-                    const roomBusy = roomBusySlots.some((busy) => occupiesPair(busy, dayIndex, slotIndex))
+                    const teacherBusy = teacherBusySlots.some((busy) => occupiesPair(busy, dayIndex, slotIndex, pair))
+                    const roomBusy = roomBusySlots.some((busy) => occupiesPair(busy, dayIndex, slotIndex, pair))
                     const studentBusyCount = studentBusySlots
-                      .filter((busy) => occupiesPair(busy, dayIndex, slotIndex))
+                      .filter((busy) => occupiesPair(busy, dayIndex, slotIndex, pair))
                       .reduce((maximum, busy) => Math.max(maximum, busy.busyStudentCount), 0)
                     const busyLabels = [
                       teacherBusy ? 'Преподаватель занят' : '',
@@ -125,6 +142,7 @@ export default function ScheduleGrid({ viewMode, weekTemplate, timeSlots, teache
                       studentBusyCount > 0 ? `Студенты заняты: ${studentBusyCount}` : ''
                     ].filter(Boolean)
                     const isBusy = busyLabels.length > 0
+                    const pairBusyBlocks = busyBlocks.filter((block) => occupiesPair(block, dayIndex, slotIndex, pair))
 
                     return (
                       <div key={day} className={`relative min-h-0 border-r border-[#e5eaf0] p-1 last:border-r-0 ${isBusy && !slot.isSelected ? 'bg-[#fff8ed]' : ''}`}>
@@ -139,11 +157,21 @@ export default function ScheduleGrid({ viewMode, weekTemplate, timeSlots, teache
                         ) : (
                           <button
                             type="button"
-                            className={`flex h-full min-h-[38px] w-full flex-col items-center justify-center rounded-md border text-[10px] font-semibold leading-3 ${isBusy ? 'border-[#efbf73] bg-[#fff7e7] text-[#945c08]' : 'border-[#e2e8f0] bg-white text-[#94a3b8] hover:border-[#6aa5dc] hover:text-[#1769aa]'}`}
+                            className={`flex h-full min-h-[38px] w-full flex-col gap-1 overflow-hidden rounded-md border p-1 text-[9px] font-semibold leading-3 ${isBusy ? 'border-[#dbe3ec] bg-white text-[#475569]' : 'items-center justify-center border-[#e2e8f0] bg-white text-[#94a3b8] hover:border-[#6aa5dc] hover:text-[#1769aa]'}`}
                             onClick={() => onOpenAuditoriumModal(dayIndex, slotIndex, pair.startTime, pair.endTime)}
                             title={busyLabels.join('\n') || `Добавить: ${day}, ${slotIndex + 1} пара`}
                           >
-                            {busyLabels.length > 0 ? busyLabels.map((label) => <span key={label}>{label}</span>) : '+'}
+                            {pairBusyBlocks.length > 0 ? pairBusyBlocks.map((block) => {
+                              const count = studentBusySlots
+                                .filter((busy) => busy.day === block.day && busy.startTime === block.startTime && busy.endTime === block.endTime)
+                                .reduce((maximum, busy) => Math.max(maximum, busy.busyStudentCount), 0)
+                              return (
+                                <span key={`${block.startTime}-${block.endTime}`} className={`block w-full rounded border px-1 py-0.5 ${busyPalette(block.kinds)}`}>
+                                  <span className="block font-bold">{block.startTime}–{block.endTime}</span>
+                                  <span className="block truncate">{busyKindLabels(block.kinds, count).join(' · ')}</span>
+                                </span>
+                              )
+                            }) : busyLabels.length > 0 ? busyLabels.map((label) => <span key={label}>{label}</span>) : '+'}
                           </button>
                         )}
                       </div>
@@ -189,21 +217,19 @@ export default function ScheduleGrid({ viewMode, weekTemplate, timeSlots, teache
                 const endMinutes = Math.max(startMinutes + 15, timeToMinutes(block.endTime, startMinutes + 90))
                 const top = ((startMinutes - START_HOUR * 60) / GRID_MINUTES) * 100
                 const height = ((endMinutes - startMinutes) / GRID_MINUTES) * 100
-                const palette = block.kind === 'teacher'
-                  ? 'border-[#efaaa3] bg-[#fff0ee] text-[#9f3028]'
-                  : block.kind === 'room'
-                    ? 'border-[#efbf73] bg-[#fff7e7] text-[#945c08]'
-                    : 'border-[#b9a8df] bg-[#f6f2ff] text-[#604697]'
+                const studentCount = studentBusySlots
+                  .filter((busy) => busy.day === block.day && busy.startTime === block.startTime && busy.endTime === block.endTime)
+                  .reduce((maximum, busy) => Math.max(maximum, busy.busyStudentCount), 0)
                 return (
                   <div
-                    key={`${block.kind}-${block.startTime}-${block.endTime}`}
-                    className={`absolute left-2 right-2 overflow-hidden rounded-md border p-2 text-[10px] leading-3 opacity-80 ${palette}`}
+                    key={`${block.startTime}-${block.endTime}`}
+                    className={`absolute left-2 right-2 overflow-hidden rounded-md border p-2 text-[10px] leading-3 opacity-80 ${busyPalette(block.kinds)}`}
                     style={{ top: `${Math.max(0, top)}%`, height: `${Math.max(3, Math.min(height, 100 - top))}%` }}
                     onClick={(event) => event.stopPropagation()}
                     title={Array.from(block.labels).join(', ')}
                   >
                     <div className="font-bold">{block.startTime} – {block.endTime}</div>
-                    <div className="mt-1 line-clamp-2 font-semibold">{block.kind === 'teacher' ? 'Преподаватель занят' : block.kind === 'room' ? 'Аудитория занята' : Array.from(block.labels)[0]}</div>
+                    <div className="mt-1 line-clamp-2 font-semibold">{busyKindLabels(block.kinds, studentCount).join(' · ')}</div>
                   </div>
                 )
               })}

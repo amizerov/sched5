@@ -1849,6 +1849,13 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       return
     }
 
+    // Returning from the timeline to the currently selected bell grid changes
+    // only the presentation. The slot's saved time and recurrence stay intact.
+    if (selection === selectedBellSchedule) {
+      setIsFreeTimeGrid(false)
+      return
+    }
+
     const nextTimeSlots = getTimeSlotsByScheduleId(selection, bellSchedules)
     setSelectedBellSchedule(selection)
     setIsFreeTimeGrid(false)

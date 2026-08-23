@@ -21,6 +21,10 @@ test('series editor switches between bell pairs and a free time grid', () => {
   assert.match(editor, /<BellScheme/)
   assert.match(editor, /selectedSchedule=\{isFreeTimeGrid \? 'free' : selectedBellSchedule\}/)
   assert.match(editor, /viewMode=\{isFreeTimeGrid \? 'free' : 'pairs'\}/)
+  assert.match(
+    editor,
+    /if \(selection === selectedBellSchedule\) \{\s*setIsFreeTimeGrid\(false\)\s*return\s*\}/
+  )
   assert.match(grid, /viewMode === 'pairs'/)
   assert.match(grid, /\{slotIndex \+ 1\} пара/)
   assert.match(editor, /pageClassName="h-\[100dvh\] min-h-0 overflow-hidden"/)
