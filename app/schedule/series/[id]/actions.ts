@@ -620,8 +620,8 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
             ss.slot_index,
             ss.paraNum_id,
             pn.Number AS para_number,
-            COALESCE(bp.startTime, ss.start_time) AS start_time,
-            COALESCE(bp.endTime, ss.end_time) AS end_time,
+            ss.start_time,
+            ss.end_time,
             ss.room_id,
             ss.room_name,
             ss.bellSchema_id,
@@ -631,9 +631,6 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
             ss.[comment] AS slot_comment
           FROM ${MSU_SCHED}.SeriesSlot ss
           LEFT JOIN ${MSU_SCHED}.ParaNum pn ON pn.id = ss.paraNum_id
-          LEFT JOIN ${MSU_SCHED}.x_BellSchema_ParaNum bp
-            ON bp.bellSchema_id = ss.bellSchema_id
-           AND bp.paraNum_id = ss.paraNum_id
           WHERE series_id = @series_id
             AND is_active = 1
           ORDER BY ss.day_of_week, ss.slot_index

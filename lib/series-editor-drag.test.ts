@@ -59,3 +59,17 @@ test('series template synchronization persists changed coordinates of a stable s
     /UPDATE msu_sched\.dbo\.SeriesSlot\s+SET day_of_week = @day_of_week,\s+slot_index = @slot_index,\s+paraNum_id = @paraNum_id/
   )
 })
+
+test('existing placements load their factual time instead of bell scheme time', () => {
+  const actions = readFileSync(
+    'app/schedule/series/[id]/actions.ts',
+    'utf8'
+  )
+
+  assert.match(
+    actions,
+    /pn\.Number AS para_number,\s+ss\.start_time,\s+ss\.end_time,/
+  )
+  assert.doesNotMatch(actions, /COALESCE\(bp\.startTime, ss\.start_time\)/)
+  assert.doesNotMatch(actions, /COALESCE\(bp\.endTime, ss\.end_time\)/)
+})
