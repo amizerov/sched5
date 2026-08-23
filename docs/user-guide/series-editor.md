@@ -309,6 +309,7 @@ DECLARE @prepod_id int = 123;
 DECLARE @exclude_series_id int = NULL; -- ID редактируемой серии
 
 SELECT DISTINCT
+    ss.id AS source_slot_id,
     ss.day_of_week,
     ss.slot_index,
     ss.para_num,
@@ -346,11 +347,15 @@ DECLARE @room_id int = 359;
 DECLARE @exclude_series_id int = NULL;
 
 SELECT DISTINCT
+    ss.id AS source_slot_id,
     ss.day_of_week,
     ss.slot_index,
     ss.para_num,
     ss.start_time,
     ss.end_time,
+    ss.start_week,
+    ss.end_week,
+    ss.skip_weeks,
     s.id AS series_id,
     s.Name AS series_name,
     r.id AS room_id,
@@ -400,6 +405,8 @@ DECLARE @exclude_series_id int = NULL;
 ```
 
 Запрос принимает несколько составов одним XML-параметром и объединяет их студентов без дублей. Для тяжёлых промежуточных наборов используются временные таблицы `#SelectedStudents` и `#StudentOccupancy`. Первый result set возвращает одну атомарную строку на каждый `SeriesSlot.id`: его фактические `start_time`/`end_time`, `start_week`/`end_week`/`skip_weeks` и количество занятых выбранных слушателей. Разные фактические интервалы не объединяются через `MIN(start_time)`/`MAX(end_time)`, даже если у них одинаковый технический `slot_index`. Ручные изменения и отмены отдельных `Schedule` в этой регулярной подсветке не участвуют.
+
+Все три источника регулярной занятости — преподаватели, слушатели и аудитория — возвращают `SeriesSlot.id` как `sourceSlotId`, фактические день и время, а также `startWeek`/`endWeek`/`skipWeeks`. После загрузки редактор собирает записи с одинаковым `sourceSlotId` в один подготовительный `OccupancyInterval`. Совпадение времени, `slot_index` или `paraNum` не является основанием для объединения. Несколько совпавших выбранных преподавателей хранятся как множество ID; для слушателей сохраняются `occupiedCount`, `selectedCount` и уникальные `studentId`, поэтому счётчики разных `SeriesSlot` не суммируются. Периодичность на этом этапе только переносится в DTO; фильтрация по пересечению недель выполняется следующим отдельным этапом. Текущая сетка пока продолжает получать прежние три массива источников.
 
 ### Предварительная структура нового состава
 

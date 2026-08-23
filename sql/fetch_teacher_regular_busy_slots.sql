@@ -26,6 +26,7 @@ FROM @prepod_document.nodes('/ids/prepod') AS prepod(node)
 WHERE CONVERT(INT, prepod.node.value('(@id)[1]', 'NVARCHAR(20)')) > 0;
 
 SELECT DISTINCT
+    ss.id AS source_slot_id,
     ps.prepod_id,
     ss.day_of_week,
     ss.slot_index,
@@ -52,6 +53,7 @@ WHERE s.timetable_id = @timetable_id
       )
 ORDER BY
     ss.day_of_week,
-    ss.slot_index,
+    ss.start_time,
+    ss.id,
     ps.prepod_id,
     s.id;

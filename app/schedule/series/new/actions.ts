@@ -142,6 +142,7 @@ async function getStudentRegularBusySlotsSqlText(): Promise<string> {
 }
 
 export interface TeacherRegularBusySlot {
+  sourceSlotId: number
   prepodId: number
   day: number
   slot: number
@@ -150,7 +151,7 @@ export interface TeacherRegularBusySlot {
   endTime: string
   startWeek: number | null
   endWeek: number | null
-  skipWeeks: number
+  skipWeeks: number | null
   seriesId: number
   seriesName: string
 }
@@ -160,6 +161,7 @@ export type TeacherRegularBusySlotsResult =
   | { success: false; message: string; slots: [] }
 
 export interface RoomRegularBusySlot {
+  sourceSlotId: number
   roomId: number
   roomName: string
   roomNumber: string
@@ -168,6 +170,9 @@ export interface RoomRegularBusySlot {
   paraNum: number | null
   startTime: string
   endTime: string
+  startWeek: number | null
+  endWeek: number | null
+  skipWeeks: number | null
   seriesId: number
   seriesName: string
 }
@@ -289,6 +294,7 @@ export async function getTeacherRegularBusySlots(input: {
     return {
       success: true,
       slots: (result.recordset ?? []).map((row: any) => ({
+        sourceSlotId: Number(row.source_slot_id),
         prepodId: Number(row.prepod_id),
         day: Number(row.day_of_week),
         slot: Number(row.slot_index),
@@ -297,11 +303,13 @@ export async function getTeacherRegularBusySlots(input: {
         endTime: toHHmm(row.end_time),
         startWeek: row.start_week == null ? null : Number(row.start_week),
         endWeek: row.end_week == null ? null : Number(row.end_week),
-        skipWeeks: row.skip_weeks == null ? 0 : Number(row.skip_weeks),
+        skipWeeks: row.skip_weeks == null ? null : Number(row.skip_weeks),
         seriesId: Number(row.series_id),
         seriesName: String(row.series_name ?? '').trim()
       })).filter((slot) => (
-        Number.isInteger(slot.prepodId)
+        Number.isSafeInteger(slot.sourceSlotId)
+        && slot.sourceSlotId > 0
+        && Number.isInteger(slot.prepodId)
         && slot.prepodId > 0
         && Number.isInteger(slot.day)
         && slot.day >= 0
@@ -360,6 +368,7 @@ export async function getRoomRegularBusySlots(input: {
     return {
       success: true,
       slots: (result.recordset ?? []).map((row: any) => ({
+        sourceSlotId: Number(row.source_slot_id),
         roomId: Number(row.room_id),
         roomName: String(row.room_name ?? '').trim(),
         roomNumber: String(row.room_number ?? '').trim(),
@@ -368,10 +377,15 @@ export async function getRoomRegularBusySlots(input: {
         paraNum: row.para_num == null ? null : Number(row.para_num),
         startTime: toHHmm(row.start_time),
         endTime: toHHmm(row.end_time),
+        startWeek: row.start_week == null ? null : Number(row.start_week),
+        endWeek: row.end_week == null ? null : Number(row.end_week),
+        skipWeeks: row.skip_weeks == null ? null : Number(row.skip_weeks),
         seriesId: Number(row.series_id),
         seriesName: String(row.series_name ?? '').trim()
       })).filter((slot) => (
-        Number.isInteger(slot.roomId)
+        Number.isSafeInteger(slot.sourceSlotId)
+        && slot.sourceSlotId > 0
+        && Number.isInteger(slot.roomId)
         && slot.roomId > 0
         && Number.isInteger(slot.day)
         && slot.day >= 0

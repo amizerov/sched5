@@ -13,11 +13,15 @@ DECLARE @exclude_series_id INT = NULL;  -- редактируемая серия
 SET NOCOUNT ON;
 
 SELECT DISTINCT
+    ss.id AS source_slot_id,
     ss.day_of_week,
     ss.slot_index,
     ss.para_num,
     ss.start_time,
     ss.end_time,
+    ss.start_week,
+    ss.end_week,
+    ss.skip_weeks,
     s.id AS series_id,
     s.Name AS series_name,
     r.id AS room_id,
@@ -37,4 +41,5 @@ WHERE s.timetable_id = @timetable_id
       )
 ORDER BY
     ss.day_of_week,
-    ss.slot_index;
+    ss.start_time,
+    ss.id;

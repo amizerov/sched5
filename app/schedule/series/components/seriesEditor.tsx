@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useTransition, useEffect, useRef } from 'react'
+import { useState, useTransition, useEffect, useMemo, useRef } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import AppShell from '@/components/AppShell'
@@ -23,6 +23,7 @@ import {
 } from '@/components/modals/windowChrome'
 import Alert from '@/components/Alert'
 import ConcurrencyConflictDialog from '@/components/ConcurrencyConflictDialog'
+import { normalizeSeriesOccupancy } from '@/lib/series-occupancy'
 import ScheduleAuditDialog from '@/components/ScheduleAuditDialog'
 import { ValidationErrorCloud, OperationMessageCloud } from '@/components/InfoCloud'
 import LessonsTable, { LessonRecord } from './LessonsTable'
@@ -1386,6 +1387,16 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   const [teacherBusySlots, setTeacherBusySlots] = useState<TeacherRegularBusySlot[]>([])
   const [roomBusySlots, setRoomBusySlots] = useState<RoomRegularBusySlot[]>([])
   const [studentBusySlots, setStudentBusySlots] = useState<StudentRegularBusySlot[]>([])
+  // Prepared for recurrence filtering and geometry; ScheduleGrid still receives the legacy sources.
+  const normalizedOccupancy = useMemo(() => normalizeSeriesOccupancy({
+    teachers: teacherBusySlots,
+    rooms: roomBusySlots,
+    listeners: studentBusySlots.map((slot) => ({
+      ...slot,
+      studentIds: slot.conflicts.map((detail) => detail.studentId)
+    }))
+  }), [roomBusySlots, studentBusySlots, teacherBusySlots])
+  void normalizedOccupancy
 
   useEffect(() => {
     const timetableId = Number(seriesCtx.timetableId)
