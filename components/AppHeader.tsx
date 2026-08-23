@@ -17,7 +17,6 @@ import {
 import { openPageHelp } from '@/lib/pageHelp'
 
 type AppHeaderProps = {
-  contentWidthClassName?: string
   customContent?: ReactNode
 }
 
@@ -175,7 +174,6 @@ function ScheduleHeaderSteps({
 }
 
 export default function AppHeader({
-  contentWidthClassName = 'max-w-[1120px]',
   customContent
 }: AppHeaderProps) {
   const pathname = usePathname()
@@ -255,7 +253,7 @@ export default function AppHeader({
   return (
     <>
       <header className="app-shell-header">
-        <div className={`mx-auto flex h-[72px] w-full ${contentWidthClassName} items-center justify-between gap-4 px-4`}>
+        <div className="mx-auto flex h-[72px] w-full max-w-none items-center justify-between gap-4 px-4">
           {customContent ?? (
             <ScheduleHeaderSteps
               pathname={pathname}

@@ -35,7 +35,7 @@ export default function AppShell({
     <div className={`app-page app-layout${pageClassName ? ` ${pageClassName}` : ''}`}>
       <AppSidebar />
       <div className="app-layout-body">
-        <AppHeader contentWidthClassName={contentWidthClassName} customContent={headerContent} />
+        <AppHeader customContent={headerContent} />
         <main className="app-main-shell">
           <div className={`app-main mx-auto w-full flex-1 ${contentWidthClassName} ${mainClassName}`}>
             {children}
