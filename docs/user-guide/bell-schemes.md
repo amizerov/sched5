@@ -136,5 +136,6 @@ DECLARE @slots_xml NVARCHAR(MAX) = N'<slots>
 
 ## Связанные страницы
 
+- [Профили времени расписания](time-profiles.md)
 - [Создание и редактирование серии занятий](series-editor.md)
 - [Руководство пользователя](index.md)

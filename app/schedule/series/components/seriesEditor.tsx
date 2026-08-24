@@ -3235,8 +3235,13 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
             </div>
             <div className={`${cardClassName} p-3 text-xs text-[#64748b]`}>
               <h2 className="mb-2 text-sm font-bold text-[#163a5f]">Обозначения</h2>
-              <div className="flex items-center gap-2"><span className="h-4 w-6 rounded border border-[#6aa5dc] bg-[#eef7ff]" /> Слот серии</div>
-              <div className="mt-2 flex items-center gap-2"><span className="h-px w-6 bg-[#dfe6ee]" /> 30 минут</div>
+              <div className="space-y-2">
+                <div className="flex items-center gap-2"><span className="h-4 w-6 rounded border border-[#6aa5dc] bg-[#eef7ff]" /> Слот серии</div>
+                <div className="flex items-center gap-2"><span className="h-4 w-6 rounded border border-[#efaaa3] bg-[#fff0ee]" /> Преподаватель занят</div>
+                <div className="flex items-center gap-2"><span className="h-4 w-6 rounded border border-[#efbf73] bg-[#fff7e7]" /> Аудитория занята</div>
+                <div className="flex items-center gap-2"><span className="h-4 w-6 rounded border border-[#b9a8df] bg-[#f6f2ff]" /> Студенты заняты</div>
+                <div className="flex items-center gap-2"><span className="h-px w-6 bg-[#dfe6ee]" /> 30 минут</div>
+              </div>
             </div>
           </aside>
 

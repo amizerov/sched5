@@ -50,6 +50,15 @@ test('режим пар проецирует фактическую занято
   assert.match(grid, /busyPalette\(block\.kinds\)/)
 })
 
+test('легенда редактора объясняет цвета занятости ресурсов', () => {
+  const editor = read('app/schedule/series/components/seriesEditor.tsx')
+
+  assert.match(editor, /Обозначения[\s\S]*Преподаватель занят/)
+  assert.match(editor, /border-\[#efaaa3\][\s\S]*Преподаватель занят/)
+  assert.match(editor, /border-\[#efbf73\][\s\S]*Аудитория занята/)
+  assert.match(editor, /border-\[#b9a8df\][\s\S]*Студенты заняты/)
+})
+
 test('SQL и редактор показывают регулярную занятость выбранной аудитории', () => {
   const sql = read('sql/fetch_room_regular_busy_slots.sql')
   const editor = read('app/schedule/series/components/seriesEditor.tsx')
