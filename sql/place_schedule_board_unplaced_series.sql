@@ -147,6 +147,14 @@ BEGIN
         @series_slot_id = @series_slot_id;
 END;
 
+IF COL_LENGTH(N'dbo.SeriesSlot', N'time_override') IS NOT NULL
+BEGIN
+    EXEC sp_executesql
+        N'UPDATE dbo.SeriesSlot SET time_override = 0 WHERE id = @series_slot_id',
+        N'@series_slot_id int',
+        @series_slot_id = @series_slot_id;
+END;
+
 DECLARE @Inserted table
 (
     row_number int NOT NULL PRIMARY KEY,

@@ -2,6 +2,7 @@ import type {
   ScheduleAuditEvent,
   ScheduleAuditOperation
 } from './schedule-audit'
+import { comparableSeriesSlotSnapshots } from './series-audit-time-override'
 
 export type FieldChange = {
   key: string
@@ -372,7 +373,8 @@ function buildSlotChanges(before: Snapshot[], after: Snapshot[]): SlotChange[] {
     const next = right.get(id)
     if (!previous && next) return [{ id, kind: 'added' as const, text: `Добавлен слот: ${slotLabel(next)}` }]
     if (previous && !next) return [{ id, kind: 'removed' as const, text: `Удалён слот: ${slotLabel(previous)}` }]
-    if (previous && next && !sameValue(previous, next)) {
+    const comparable = previous && next ? comparableSeriesSlotSnapshots(previous, next) : null
+    if (previous && next && comparable && !sameValue(comparable[0], comparable[1])) {
       return [{ id, kind: 'changed' as const, text: `Изменён слот: ${slotLabel(previous)} → ${slotLabel(next)}` }]
     }
     return []

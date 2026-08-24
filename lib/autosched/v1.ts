@@ -1132,6 +1132,8 @@ async function createSeriesInTransaction(args: {
     day: candidate.dayOfWeek,
     slot: candidate.bellSlot.slotIndex,
     paraNumId: candidate.bellSlot.paraNumId,
+    paraNum: candidate.bellSlot.pairNumber,
+    timeOverride: false,
     startTime: candidate.bellSlot.startTime,
     endTime: candidate.bellSlot.endTime,
     auditoriya: candidate.room.name,

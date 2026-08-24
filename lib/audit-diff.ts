@@ -36,6 +36,7 @@ const fieldLabels: Record<string, string> = {
   paraNum_id: 'Пара',
   para_num: 'Номер пары',
   paraNum: 'Номер пары',
+  time_override: 'Индивидуальное время',
   start_time: 'Время начала',
   end_time: 'Время окончания',
   room_id: 'Аудитория',
@@ -188,4 +189,3 @@ export function buildAuditDiff(beforeJson: string | null, afterJson: string | nu
   compareValues(before, after, [], result)
   return result
 }
-

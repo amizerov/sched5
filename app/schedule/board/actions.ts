@@ -1297,6 +1297,15 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
             @series_id = @series_id;
         END;
 
+        IF COL_LENGTH(N'dbo.SeriesSlot', N'time_override') IS NOT NULL
+        BEGIN
+          EXEC sp_executesql
+            N'UPDATE dbo.SeriesSlot SET time_override = 0 WHERE id = @id AND series_id = @series_id',
+            N'@id INT, @series_id INT',
+            @id = @series_slot_id,
+            @series_id = @series_id;
+        END;
+
         SELECT @affected AS affected;
       `)
     if (Number(slotUpdate.recordset?.[0]?.affected ?? 0) !== 1) {

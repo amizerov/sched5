@@ -13,7 +13,6 @@ import { checkPlacement } from '@/lib/schedule-placement-db'
 import { buildPlacementCheck, type PlacementCheck } from '@/lib/schedule-placement'
 import type { LessonRecord } from '../components/LessonsTable'
 import { ensureTeacherRefs, enrichTemplateSlotsWithResolvedRooms, syncSeriesTemplate, type SeriesTemplateSlot, type SeriesWeekParity } from '../new/actions'
-import { resolveScheduleParaNumForPlacement } from '@/lib/series-slot-pair-identity'
 import { normalizeSeriesPlacementMode } from '@/lib/series-placement-mode'
 import sql from 'mssql'
 import { authorize } from '@/lib/auth/authorization'
@@ -168,11 +167,7 @@ function resolveRoomIdForLesson(lesson: LessonRecord, templateSlots: SeriesTempl
 
 function resolveParaNumForLesson(lesson: LessonRecord, templateSlots: SeriesTemplateSlot[] | null | undefined): number | null {
   const matchedSlot = findTemplateSlotForLesson(lesson, templateSlots)
-  return resolveScheduleParaNumForPlacement({
-    placementMode: matchedSlot?.placementMode,
-    canonicalPairNumber: matchedSlot?.paraNum,
-    technicalSlot: matchedSlot?.slot
-  })
+  return matchedSlot?.paraNum ?? null
 }
 
 function toIsoDate(dateValue: any): string {
@@ -613,15 +608,23 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         `
       )
 
-    const placementModeColumnRes = await pool.request().query(`
+    const placementCapabilityRes = await pool.request().query(`
       SELECT CASE
         WHEN COL_LENGTH(N'${MSU_SCHED}.SeriesSlot', N'placement_mode') IS NULL THEN 0
         ELSE 1
-      END AS has_placement_mode
+      END AS has_placement_mode,
+      CASE
+        WHEN COL_LENGTH(N'${MSU_SCHED}.SeriesSlot', N'time_override') IS NULL THEN 0
+        ELSE 1
+      END AS has_time_override
     `)
-    const placementModeSelect = Number(placementModeColumnRes.recordset?.[0]?.has_placement_mode) === 1
+    const placementModeSelect = Number(placementCapabilityRes.recordset?.[0]?.has_placement_mode) === 1
       ? 'ss.placement_mode'
       : 'CAST(NULL AS VARCHAR(10))'
+    const hasTimeOverrideColumn = Number(placementCapabilityRes.recordset?.[0]?.has_time_override) === 1
+    const timeOverrideSelect = hasTimeOverrideColumn
+      ? 'ss.time_override'
+      : 'CAST(NULL AS BIT)'
 
     const templateSlotsRes = await pool
       .request()
@@ -633,6 +636,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
           SELECT
             ss.id AS series_slot_id,
             ${placementModeSelect} AS placement_mode,
+            ${timeOverrideSelect} AS time_override,
             ss.day_of_week,
             ss.slot_index,
             ss.paraNum_id,
@@ -658,6 +662,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
             CAST(NULL AS TINYINT) AS day_of_week,
             CAST(NULL AS INT) AS series_slot_id,
             CAST(NULL AS VARCHAR(10)) AS placement_mode,
+            CAST(NULL AS BIT) AS time_override,
             CAST(NULL AS TINYINT) AS slot_index,
             CAST(NULL AS INT) AS paraNum_id,
             CAST(NULL AS INT) AS para_number,
@@ -752,6 +757,8 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
       .map((slotRow: any) => ({
         id: slotRow?.series_slot_id == null ? null : Number(slotRow.series_slot_id),
         placementMode: normalizeSeriesPlacementMode(slotRow?.placement_mode),
+        timeOverride: slotRow?.time_override == null ? null : Boolean(slotRow.time_override),
+        timeOverridePersisted: hasTimeOverrideColumn,
         day: slotRow?.day_of_week == null ? NaN : Number(slotRow.day_of_week),
         slot: slotRow?.slot_index == null ? NaN : Number(slotRow.slot_index),
         storageSlotIndex: slotRow?.slot_index == null ? null : Number(slotRow.slot_index),

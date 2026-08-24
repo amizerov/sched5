@@ -19,7 +19,7 @@ import { fetchBellSchemes } from '@/lib/bell-schemes'
 import type { BellSchedule } from '@/components/BellScheme'
 import { normalizeSeriesPlacementMode, type SeriesPlacementMode } from '@/lib/series-placement-mode'
 import { normalizeSeriesSlotIdForSave } from '@/lib/series-slot-identity'
-import { resolveScheduleParaNumForPlacement, resolveSeriesSlotPairIdentity } from '@/lib/series-slot-pair-identity'
+import { normalizeSeriesSlotWriteTimeSemantics } from '@/lib/series-slot-time-override'
 
 let getTermDatesSql: string | null = null
 let checkCompTermVariableDisciplineSql: string | null = null
@@ -847,6 +847,9 @@ export async function getSubjectHours(args: {
 export interface SeriesTemplateSlot {
   id?: number | null
   placementMode?: SeriesPlacementMode | null
+  timeOverride?: boolean | null
+  /** Read capability metadata only; never persisted as placement business data. */
+  timeOverridePersisted?: boolean
   day: number
   slot: number
   storageSlotIndex?: number | null
@@ -989,11 +992,7 @@ function resolveRoomIdForLesson(lesson: LessonRecord, templateSlots: SeriesTempl
 
 function resolveParaNumForLesson(lesson: LessonRecord, templateSlots: SeriesTemplateSlot[] | null | undefined): number | null {
   const matchedSlot = findTemplateSlotForLesson(lesson, templateSlots)
-  return resolveScheduleParaNumForPlacement({
-    placementMode: matchedSlot?.placementMode,
-    canonicalPairNumber: matchedSlot?.paraNum,
-    technicalSlot: matchedSlot?.slot
-  })
+  return matchedSlot?.paraNum ?? null
 }
 
 function parseTeacherId(value: unknown): number | null {
@@ -1280,6 +1279,7 @@ function normalizeTemplateSlots(slots: SeriesTemplateSlot[] | null | undefined):
     .map((slot) => ({
       id: normalizeSeriesSlotIdForSave(slot?.id),
       placementMode: normalizeSeriesPlacementMode(slot?.placementMode),
+      timeOverride: typeof slot?.timeOverride === 'boolean' ? slot.timeOverride : null,
       day: Number(slot?.day),
       slot: Number(slot?.slot),
       storageSlotIndex: slot?.storageSlotIndex == null ? null : Number(slot.storageSlotIndex),
@@ -1349,7 +1349,7 @@ export async function syncSeriesTemplate(
   }
   const weekParity = deriveLegacyWeekParityFromPattern(weekPattern, template.weekParity)
   const slots = await enrichTemplateSlotsWithResolvedRooms(template.slots, template.facultetId ?? null)
-  const hasFreeSlots = slots.some((slot) => slot.placementMode === 'free')
+  const hasFreeSlots = slots.some((slot) => slot.paraNumId == null && slot.paraNum == null)
   const groups = Array.from(
     new Set(
       (template.groups ?? [])
@@ -1460,11 +1460,10 @@ export async function syncSeriesTemplate(
 
   for (const slot of slots) {
     const placementMode = normalizeSeriesPlacementMode(slot.placementMode)
-    const pairIdentity = resolveSeriesSlotPairIdentity({
-      placementMode,
+    const timeSemantics = normalizeSeriesSlotWriteTimeSemantics({
       paraNumId: slot.paraNumId,
-      canonicalPairNumber: slot.paraNum,
-      technicalSlot: slot.slot
+      paraNum: slot.paraNum,
+      timeOverride: slot.timeOverride
     })
 
     await transaction
@@ -1472,10 +1471,11 @@ export async function syncSeriesTemplate(
       .input('series_id', sql.Int, seriesId)
       .input('requested_slot_id', sql.Int, slot.id ?? null)
       .input('placement_mode', sql.VarChar(10), placementMode)
+      .input('time_override', sql.Bit, timeSemantics.timeOverride)
       .input('day_of_week', sql.TinyInt, slot.day)
       .input('slot_index', sql.TinyInt, slot.slot)
-      .input('paraNum_id', sql.Int, pairIdentity.paraNumId)
-      .input('para_num', sql.Int, pairIdentity.paraNum)
+      .input('paraNum_id', sql.Int, timeSemantics.paraNumId)
+      .input('para_num', sql.Int, timeSemantics.paraNum)
       .input('start_time', sql.NVarChar(5), slot.startTime)
       .input('end_time', sql.NVarChar(5), slot.endTime)
       .input('room_id', sql.Int, slot.roomId ?? null)
@@ -1533,6 +1533,17 @@ export async function syncSeriesTemplate(
                 N'@id INT, @placement_mode VARCHAR(10)',
                 @id = @existing_slot_id,
                 @placement_mode = @placement_mode;
+            END
+
+            IF COL_LENGTH(N'msu_sched.dbo.SeriesSlot', N'time_override') IS NOT NULL
+            BEGIN
+              EXEC sp_executesql
+                N'UPDATE msu_sched.dbo.SeriesSlot
+                  SET time_override = @time_override
+                  WHERE id = @id',
+                N'@id INT, @time_override BIT',
+                @id = @existing_slot_id,
+                @time_override = @time_override;
             END
 
             IF COL_LENGTH(N'msu_sched.dbo.SeriesSlot', N'start_week') IS NOT NULL
@@ -1611,12 +1622,20 @@ export async function syncSeriesTemplate(
             SET @values += N', @placement_mode';
           END
 
+
+          IF COL_LENGTH(N'msu_sched.dbo.SeriesSlot', N'time_override') IS NOT NULL
+          BEGIN
+            SET @columns += N', time_override';
+            SET @values += N', @time_override';
+          END
+
           DECLARE @sql NVARCHAR(MAX) = N'INSERT INTO msu_sched.dbo.SeriesSlot (' + @columns + N') VALUES (' + @values + N');';
           EXEC sp_executesql
             @sql,
-            N'@series_id INT, @placement_mode VARCHAR(10), @day_of_week TINYINT, @slot_index TINYINT, @paraNum_id INT, @para_num INT, @start_time NVARCHAR(5), @end_time NVARCHAR(5), @room_id INT, @room_name NVARCHAR(200), @bellSchema_id INT, @slot_start_week INT, @slot_end_week INT, @slot_skip_weeks TINYINT, @slot_comment NVARCHAR(500)',
+            N'@series_id INT, @placement_mode VARCHAR(10), @time_override BIT, @day_of_week TINYINT, @slot_index TINYINT, @paraNum_id INT, @para_num INT, @start_time NVARCHAR(5), @end_time NVARCHAR(5), @room_id INT, @room_name NVARCHAR(200), @bellSchema_id INT, @slot_start_week INT, @slot_end_week INT, @slot_skip_weeks TINYINT, @slot_comment NVARCHAR(500)',
             @series_id = @series_id,
             @placement_mode = @placement_mode,
+            @time_override = @time_override,
             @day_of_week = @day_of_week,
             @slot_index = @slot_index,
             @paraNum_id = @paraNum_id,

@@ -53,7 +53,7 @@ test('nullable pair migration is idempotent and does not rewrite rows', () => {
   assert.doesNotMatch(migration, /UPDATE\s+dbo\.SeriesSlot/i)
 })
 
-test('editor preserves explicit pair anchors while the server keeps legacy placement compatibility', () => {
+test('editor and server persist explicit pair anchors without technical-slot reconstruction', () => {
   const editor = readFileSync('app/schedule/series/components/seriesEditor.tsx', 'utf8')
   const actions = readFileSync('app/schedule/series/new/actions.ts', 'utf8')
 
@@ -61,17 +61,17 @@ test('editor preserves explicit pair anchors while the server keeps legacy place
   assert.match(editor, /paraNum: placement\.paraNum,/)
   assert.doesNotMatch(editor, /paraNumId: normalizeSeriesPlacementMode\(placement\.placementMode\) === 'free'/)
   assert.match(actions, /paraNumId: slot\.paraNumId,[\s\S]*?number: slot\.number/)
-  assert.match(actions, /resolveSeriesSlotPairIdentity\(\{[\s\S]*?placementMode,[\s\S]*?technicalSlot: slot\.slot/)
-  assert.match(actions, /input\('paraNum_id', sql\.Int, pairIdentity\.paraNumId\)/)
-  assert.match(actions, /input\('para_num', sql\.Int, pairIdentity\.paraNum\)/)
+  assert.match(actions, /normalizeSeriesSlotWriteTimeSemantics\(\{[\s\S]*?paraNumId: slot\.paraNumId,[\s\S]*?paraNum: slot\.paraNum/)
+  assert.match(actions, /input\('paraNum_id', sql\.Int, timeSemantics\.paraNumId\)/)
+  assert.match(actions, /input\('para_num', sql\.Int, timeSemantics\.paraNum\)/)
 })
 
-test('both series save paths serialize nullable Schedule paraNum', () => {
+test('both series save paths serialize Schedule paraNum from the explicit anchor', () => {
   const createActions = readFileSync('app/schedule/series/new/actions.ts', 'utf8')
   const editActions = readFileSync('app/schedule/series/[id]/actions.ts', 'utf8')
 
-  assert.match(createActions, /resolveScheduleParaNumForPlacement\(\{[\s\S]*?placementMode: matchedSlot\?\.placementMode/)
-  assert.match(editActions, /resolveScheduleParaNumForPlacement\(\{[\s\S]*?placementMode: matchedSlot\?\.placementMode/)
+  assert.match(createActions, /return matchedSlot\?\.paraNum \?\? null/)
+  assert.match(editActions, /return matchedSlot\?\.paraNum \?\? null/)
   assert.match(editActions, /paraNum="\$\{lesson\.paraNum \?\? ''\}"/)
   assert.match(editActions, /paraNum INT NULL/)
   assert.match(editActions, /CONVERT\(INT, NULLIF\(payload\.node\.value\('\(@paraNum\)\[1\]'/)

@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import sql from 'mssql'
 import type { AuthorizedActor } from '@/lib/auth/authorization'
+import { enrichSeriesAuditTimeOverrides } from '@/lib/series-audit-time-override'
 
 const APP_QUERY_MARKER = '-- APP_QUERY_START'
 
@@ -78,8 +79,30 @@ export function getTimetableAuditSnapshot(executor: SqlExecutor, timetableId: nu
 }
 
 export async function getSeriesAuditSnapshot(executor: SqlExecutor, seriesId: number) {
-  const snapshot = await readSnapshot(executor, 'get_series_audit_snapshot.sql', seriesId)
-  if (!snapshot) return snapshot
+  const sourceSnapshot = await readSnapshot(executor, 'get_series_audit_snapshot.sql', seriesId)
+  if (!sourceSnapshot) return sourceSnapshot
+
+  const capabilityResult = await executor.request().query<{ has_time_override: number }>(`
+    SELECT CASE
+      WHEN COL_LENGTH(N'msu_sched.dbo.SeriesSlot', N'time_override') IS NULL THEN 0
+      ELSE 1
+    END AS has_time_override
+  `)
+  const hasTimeOverrideColumn = Number(capabilityResult.recordset?.[0]?.has_time_override) === 1
+  const timeOverrideRows = hasTimeOverrideColumn
+    ? (await executor
+      .request()
+      .input('series_id', sql.Int, seriesId)
+      .query<{ id: number; time_override: boolean | null }>(`
+        SELECT id, time_override
+        FROM msu_sched.dbo.SeriesSlot
+        WHERE series_id = @series_id
+      `)).recordset.map((row) => ({
+        id: Number(row.id),
+        timeOverride: row.time_override == null ? null : Boolean(row.time_override)
+      }))
+    : []
+  const snapshot = enrichSeriesAuditTimeOverrides(sourceSnapshot, hasTimeOverrideColumn, timeOverrideRows)
 
   const roomResult = await executor
     .request()

@@ -292,6 +292,7 @@ BEGIN
         slot_index TINYINT NOT NULL,
         paraNum_id INT NULL,
         para_num INT NULL,
+        time_override BIT NULL,
         start_time TIME(0) NOT NULL,
         end_time TIME(0) NOT NULL,
         room_id INT NULL,

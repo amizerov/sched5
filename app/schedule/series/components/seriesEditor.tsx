@@ -70,6 +70,7 @@ import {
   updatePlacementTime,
   type SeriesPlacement
 } from '@/lib/series-placement-state'
+import { resolveLoadedSeriesSlotTimeOverride } from '@/lib/series-slot-time-override'
 
 // Типы данных на основе структуры БД
 interface ScheduleFormData {
@@ -329,12 +330,16 @@ function buildPlacementsFromTemplateSlots(templateSlots: SeriesTemplateSlot[], t
       canonicalPairIndex: canonicalPairIndex >= 0 ? canonicalPairIndex : null,
       paraNumId: templateSlot.paraNumId ?? null,
       paraNum: templateSlot.paraNum ?? null,
-      timeOverride: inferPlacementTimeOverride({
-        paraNumId: templateSlot.paraNumId ?? null,
-        paraNum: templateSlot.paraNum ?? null,
-        startTime: templateSlot.startTime,
-        endTime: templateSlot.endTime
-      }, normativePair),
+      timeOverride: resolveLoadedSeriesSlotTimeOverride({
+        columnAvailable: templateSlot.timeOverridePersisted === true,
+        persistedValue: templateSlot.timeOverride,
+        inferredValue: inferPlacementTimeOverride({
+          paraNumId: templateSlot.paraNumId ?? null,
+          paraNum: templateSlot.paraNum ?? null,
+          startTime: templateSlot.startTime,
+          endTime: templateSlot.endTime
+        }, normativePair)
+      }),
       day: templateSlot.day,
       startTime: templateSlot.startTime,
       endTime: templateSlot.endTime,
@@ -2667,6 +2672,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       .map((placement) => ({
         id: placement.id,
         placementMode: normalizeSeriesPlacementMode(placement.placementMode),
+        timeOverride: placement.timeOverride,
         day: placement.day,
         slot: placement.storageSlotIndex!,
         storageSlotIndex: placement.storageSlotIndex,
