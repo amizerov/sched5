@@ -635,7 +635,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
           <span><span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Учебный год</span><span className="font-semibold">{data.academicYearStart}-{data.academicYearStart + 1}</span></span>
           <span><span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Семестр</span><span className="font-semibold">{data.semestr === 1 ? 'Осенний' : 'Весенний'}</span></span>
           <span><span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Курс</span><span className="font-semibold">{data.kurs}</span></span>
-          <span><span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Уровень</span><span className="font-semibold">{seriesContext.typeBusinessName || '—'}</span></span>
+          <span><span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Уровень</span><span className="font-semibold">{seriesContext.educationLevelName || seriesContext.typeBusinessName || '—'}</span></span>
           <span><span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Форма</span><span className="font-semibold">{seriesContext.formEducName || '—'}</span></span>
           <span><span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Студентов</span><span className="font-semibold">{planSummary.studentCount}</span></span>
           <span className="ml-auto"><span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Стадия</span><span className="font-semibold">теоретическое обучение</span></span>

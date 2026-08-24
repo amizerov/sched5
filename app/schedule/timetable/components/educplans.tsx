@@ -459,6 +459,8 @@ export function EducPlansTable(props: {
 			kurs: props.kurs,
 			formEducId: plan.formId ?? null,
 			formEducName,
+			educationLevelId: plan.educationLevelId ?? null,
+			educationLevelName: plan.educationLevelName ?? null,
 			typeBusinessId: plan.typeId ?? null,
 			typeBusinessName,
 			educPlanId: plan.id,

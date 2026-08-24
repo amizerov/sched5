@@ -24,6 +24,7 @@ import {
   throwRowVersionConflict
 } from '@/lib/row-version'
 import { appendScheduleAuditEvent, getSeriesAuditSnapshot } from '@/lib/schedule-audit'
+import { resolveSeriesEducationLevel } from '@/lib/education-level-server'
 
 type Semestr = 1 | 2
 
@@ -49,6 +50,8 @@ export interface SeriesEditorData {
     subPlanId?: number | null
     subPlanName?: string | null
     typeBusinessId?: number | null
+    educationLevelId?: number | null
+    educationLevelName?: string | null
     formEducId?: number | null
     facultetId?: number | null
     kursNumber?: number | null
@@ -515,6 +518,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
     }
 
     const row: any = seriesRes.recordset[0]
+    const educationLevelResolution = await resolveSeriesEducationLevel(idNum)
     const metaRow: any = templateMetaRes.recordset?.[0] ?? {}
     const parsedWeekParity = parseWeekParity(metaRow?.week_parity)
     const legacyWeekPattern = deriveWeekPatternFromLegacyWeekParity(parsedWeekParity)
@@ -952,6 +956,12 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         subPlanId: Number.isFinite(subPlanId as number) ? (subPlanId as number) : null,
         subPlanName,
         typeBusinessId: Number.isFinite(typeBusinessId as number) ? (typeBusinessId as number) : null,
+        educationLevelId: educationLevelResolution.status === 'resolved'
+          ? educationLevelResolution.educationLevelId
+          : null,
+        educationLevelName: educationLevelResolution.status === 'resolved'
+          ? educationLevelResolution.educationLevelName
+          : null,
         formEducId: Number.isFinite(formEducId as number) ? (formEducId as number) : null,
         facultetId: facultyId,
         kursNumber: Number.isFinite(kursNumber as number) ? (kursNumber as number) : null,
@@ -1002,6 +1012,8 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         subPlanId: null,
         subPlanName: null,
         typeBusinessId: null,
+        educationLevelId: null,
+        educationLevelName: null,
         formEducId: null,
         kursNumber: null,
         academicYearStart: null,

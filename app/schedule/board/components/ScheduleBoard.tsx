@@ -160,6 +160,8 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
                 formEducName: null,
                 typeBusinessId: null,
                 typeBusinessName: null,
+                educationLevelId: null,
+                educationLevelName: null,
                 educPlanId: null,
                 educPlanName: null,
                 subPlanId: null,

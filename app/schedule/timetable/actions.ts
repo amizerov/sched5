@@ -157,6 +157,8 @@ export interface StudyPlanOption {
 export interface EducPlanListRow {
   id: number
   name: string
+  educationLevelId: number | null
+  educationLevelName: string | null
   typeId: number | null
   typeName: string | null
   typeShortName: string | null
@@ -877,6 +879,8 @@ export async function listEducPlansForTimetable(params: {
         return {
           id,
           name: String(row.Plan_Name ?? '').trim(),
+          educationLevelId: educLevelId,
+          educationLevelName: row.Sched_Educ_Level_Name == null ? null : String(row.Sched_Educ_Level_Name).trim(),
           typeId: educLevelId,
           typeName: row.Sched_Educ_Level_Name == null ? null : String(row.Sched_Educ_Level_Name).trim(),
           typeShortName: row.Sched_Educ_Level_Short_Name == null ? null : String(row.Sched_Educ_Level_Short_Name).trim(),

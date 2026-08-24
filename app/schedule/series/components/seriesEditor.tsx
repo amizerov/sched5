@@ -1211,6 +1211,8 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
             subPlanName: data.series.subPlanId == null ? null : (data.series.subPlanName ?? prev.subPlanName ?? null),
             typeBusinessId: data.series.typeBusinessId ?? prev.typeBusinessId ?? null,
             typeBusinessName: prev.typeBusinessName ?? null,
+            educationLevelId: data.series.educationLevelId ?? null,
+            educationLevelName: data.series.educationLevelName ?? null,
             formEducId: data.series.formEducId ?? prev.formEducId ?? null,
             formEducName: prev.formEducName ?? null,
             academicYearStart: data.series.academicYearStart ?? prev.academicYearStart ?? null,
@@ -3605,8 +3607,8 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         subjectId={formData.subjectId ?? seriesCtx.subjectId ?? null}
         timetableId={seriesCtx.timetableId ?? null}
         subjectName={formData.subject}
-        educationLevelId={seriesCtx.typeBusinessId ?? null}
-        educationLevelName={seriesCtx.typeBusinessName ?? null}
+        educationLevelId={seriesCtx.educationLevelId ?? null}
+        educationLevelName={seriesCtx.educationLevelName ?? null}
         educationFormId={seriesCtx.formEducId ?? null}
         educationFormName={seriesCtx.formEducName ?? null}
         plannedStudentCount={formData.expectedStudentCount ?? null}

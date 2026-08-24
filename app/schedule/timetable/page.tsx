@@ -185,6 +185,8 @@ export default function TimetableListPage() {
       formEducName: null,
       typeBusinessId: null,
       typeBusinessName: null,
+      educationLevelId: null,
+      educationLevelName: null,
       educPlanId: null,
       educPlanName: null,
       subPlanId: null,
