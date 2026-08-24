@@ -22,12 +22,11 @@ test('editor assigns mode at creation and preserves it through payload and stora
   const grid = readFileSync('app/schedule/series/components/ScheduleGrid.tsx', 'utf8')
   const editor = readFileSync('app/schedule/series/components/seriesEditor.tsx', 'utf8')
 
-  assert.match(grid, /minutesToTime\(endMinutes\), 'free'\)/)
-  assert.match(grid, /pair\.startTime, pair\.endTime, 'pair'\)/)
-  assert.match(editor, /existingSlot\?\.isSelected[\s\S]*normalizeSeriesPlacementMode\(existingSlot\.placementMode\)/)
-  assert.match(editor, /targetSlot\.placementMode = placementDraft\.placementMode/)
-  assert.match(editor, /placementMode: normalizeSeriesPlacementMode\(slot\.placementMode\)/)
-  assert.match(editor, /weekTemplate,/)
+  assert.match(grid, /canonicalPairIndex: null,[\s\S]*placementMode: 'free'/)
+  assert.match(grid, /canonicalPairIndex: slotIndex,[\s\S]*placementMode: 'pair'/)
+  assert.match(editor, /placementMode: placementDraft\.placementMode/)
+  assert.match(editor, /placementMode: normalizeSeriesPlacementMode\(placement\.placementMode\)/)
+  assert.match(editor, /placements,/)
 })
 
 test('server loads and conditionally writes placement mode without requiring the migration first', () => {

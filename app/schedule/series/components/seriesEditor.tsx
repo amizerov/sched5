@@ -27,7 +27,7 @@ import { normalizeSeriesOccupancy } from '@/lib/series-occupancy'
 import ScheduleAuditDialog from '@/components/ScheduleAuditDialog'
 import { ValidationErrorCloud, OperationMessageCloud } from '@/components/InfoCloud'
 import LessonsTable, { LessonRecord } from './LessonsTable'
-import ScheduleGrid, { ScheduleSlot, TimeSlot } from './ScheduleGrid'
+import ScheduleGrid, { TimeSlot } from './ScheduleGrid'
 import BellScheme, { DEFAULT_BELL_SCHEDULES, getTimeSlotsByScheduleId, type BellSchedule } from '@/components/BellScheme'
 import type { AudienceSummary } from '../../../../lib/audienceTypes'
 import { useSeriesContext } from '../../SeriesContext'
@@ -57,6 +57,15 @@ import {
 } from '@/lib/series-editor-draft'
 import { normalizeSeriesPlacementMode, type SeriesPlacementMode } from '@/lib/series-placement-mode'
 import { buildSelectedPlacements } from '@/lib/series-placement-projection'
+import {
+  assignStorageSlotIndexes,
+  allocateStorageSlotIndex,
+  createPlacementClientId,
+  normalizeDraftPlacement,
+  placementIdentity,
+  placementsFromLegacyWeekTemplate,
+  type SeriesPlacement
+} from '@/lib/series-placement-state'
 
 // Типы данных на основе структуры БД
 interface ScheduleFormData {
@@ -245,37 +254,6 @@ function applyInheritedAudiences(
   })
 }
 
-function createEmptyWeekTemplate(): ScheduleSlot[][] {
-  return Array.from({ length: 6 }, (_, day) =>
-    Array.from({ length: 6 }, (_, slot) => ({
-      day,
-      slot,
-      isSelected: false
-    }))
-  )
-}
-
-function restoreDraftWeekTemplate(value: unknown[][]): ScheduleSlot[][] {
-  const template = createEmptyWeekTemplate()
-
-  for (let day = 0; day < template.length; day += 1) {
-    for (let slot = 0; slot < template[day].length; slot += 1) {
-      const source = value[day]?.[slot]
-      if (!source || typeof source !== 'object' || Array.isArray(source)) continue
-      template[day][slot] = {
-        ...template[day][slot],
-        ...(source as Partial<ScheduleSlot>),
-        day,
-        slot,
-        placementMode: normalizeSeriesPlacementMode((source as Partial<ScheduleSlot>).placementMode),
-        isSelected: Boolean((source as Partial<ScheduleSlot>).isSelected)
-      }
-    }
-  }
-
-  return template
-}
-
 function restoreDraftPlanLoadAssignments(value: Record<string, unknown>): Record<string, PlanLoadEditorAssignment> {
   return Object.fromEntries(Object.entries(value).flatMap(([key, assignment]) => {
     if (!assignment || typeof assignment !== 'object' || Array.isArray(assignment)) return []
@@ -293,65 +271,74 @@ function restoreDraftPlanLoadAssignments(value: Record<string, unknown>): Record
   }))
 }
 
-function buildWeekTemplateFromLessons(lessons: LessonRecord[], timeSlots: TimeSlot[]): ScheduleSlot[][] {
-  const template = createEmptyWeekTemplate()
-
+function buildPlacementsFromLessons(lessons: LessonRecord[], timeSlots: TimeSlot[]): SeriesPlacement[] {
+  const placements = new Map<string, SeriesPlacement>()
   for (const lesson of lessons) {
     const date = new Date(lesson.date)
     if (Number.isNaN(date.getTime())) continue
 
     const dayIndex = (date.getDay() + 6) % 7
     if (dayIndex < 0 || dayIndex > 5) continue
+    const key = lesson.seriesSlotId != null
+      ? `series-slot:${lesson.seriesSlotId}`
+      : `legacy:${dayIndex}:${lesson.plannedSlotIndex ?? 'none'}:${lesson.startTime}:${lesson.endTime}`
+    if (placements.has(key)) continue
 
-    let slotIndex = timeSlots.findIndex(
+    const pairIndex = timeSlots.findIndex(
       (slot) => slot.startTime === lesson.startTime && slot.endTime === lesson.endTime
     )
-    if (slotIndex < 0 || template[dayIndex][slotIndex]?.isSelected) {
-      slotIndex = template[dayIndex].findIndex((slot) => !slot.isSelected)
-    }
-    if (slotIndex < 0 || slotIndex > 5) continue
-
-    template[dayIndex][slotIndex] = {
-      day: dayIndex,
-      slot: slotIndex,
+    placements.set(key, {
+      id: lesson.seriesSlotId ?? null,
+      clientId: lesson.seriesSlotId == null ? createPlacementClientId() : null,
       placementMode: null,
-      isSelected: true,
+      day: dayIndex,
+      storageSlotIndex: lesson.plannedSlotIndex ?? null,
+      canonicalPairIndex: pairIndex >= 0 ? pairIndex : null,
+      paraNumId: pairIndex >= 0 ? timeSlots[pairIndex]?.paraNumId ?? null : null,
+      paraNum: pairIndex >= 0 ? timeSlots[pairIndex]?.number ?? pairIndex + 1 : null,
       startTime: lesson.startTime,
       endTime: lesson.endTime,
-      auditoriya: lesson.auditoriya || undefined,
-      roomId: lesson.roomId ?? null
-    }
+      auditoriya: lesson.auditoriya || '',
+      roomId: lesson.roomId ?? null,
+      startWeek: null,
+      endWeek: null,
+      skipWeeks: null,
+      comment: ''
+    })
   }
-
-  return template
+  return Array.from(placements.values())
 }
 
-function buildWeekTemplateFromTemplateSlots(templateSlots: SeriesTemplateSlot[]): ScheduleSlot[][] {
-  const template = createEmptyWeekTemplate()
-
-  for (const templateSlot of templateSlots) {
-    if (!Number.isInteger(templateSlot.day) || templateSlot.day < 0 || templateSlot.day > 5) continue
-    if (!Number.isInteger(templateSlot.slot) || templateSlot.slot < 0 || templateSlot.slot > 5) continue
-
-    template[templateSlot.day][templateSlot.slot] = {
+function buildPlacementsFromTemplateSlots(templateSlots: SeriesTemplateSlot[], timeSlots: TimeSlot[]): SeriesPlacement[] {
+  return templateSlots.flatMap((templateSlot) => {
+    if (!Number.isInteger(templateSlot.day) || templateSlot.day < 0 || templateSlot.day > 5) return []
+    const placementMode = normalizeSeriesPlacementMode(templateSlot.placementMode)
+    const factualPairIndex = timeSlots.findIndex((slot) => (
+      slot.startTime === templateSlot.startTime && slot.endTime === templateSlot.endTime
+    ))
+    return [{
       id: templateSlot.id ?? null,
-      placementMode: normalizeSeriesPlacementMode(templateSlot.placementMode),
+      clientId: templateSlot.id == null ? createPlacementClientId() : null,
+      placementMode,
+      storageSlotIndex: templateSlot.storageSlotIndex ?? templateSlot.slot,
+      canonicalPairIndex: placementMode === 'free'
+        ? null
+        : templateSlot.canonicalPairIndex ?? (templateSlot.paraNum == null
+          ? factualPairIndex >= 0 ? factualPairIndex : null
+          : templateSlot.paraNum - 1),
       paraNumId: templateSlot.paraNumId ?? null,
       paraNum: templateSlot.paraNum ?? null,
       day: templateSlot.day,
-      slot: templateSlot.slot,
-      isSelected: true,
       startTime: templateSlot.startTime,
       endTime: templateSlot.endTime,
-      auditoriya: templateSlot.auditoriya || undefined,
+      auditoriya: templateSlot.auditoriya || '',
       roomId: templateSlot.roomId ?? null,
       startWeek: templateSlot.startWeek ?? null,
       endWeek: templateSlot.endWeek ?? null,
-      skipWeeks: templateSlot.skipWeeks ?? null
-    }
-  }
-
-  return template
+      skipWeeks: templateSlot.skipWeeks ?? null,
+      comment: templateSlot.comment ?? ''
+    }]
+  })
 }
 
 function deriveWeeksFromLessons(lessons: LessonRecord[]): number {
@@ -424,7 +411,7 @@ function countWeeks(startWeek: number, endWeek: number, weekPattern: number): nu
   return count
 }
 
-function calcSlotHours(slot: Pick<ScheduleSlot, 'startWeek' | 'endWeek' | 'skipWeeks' | 'startTime' | 'endTime'>, semesterWeeks: number, fallbackStartWeek: number, fallbackSkipWeeks: number): number {
+function calcSlotHours(slot: Pick<SeriesPlacement, 'startWeek' | 'endWeek' | 'skipWeeks' | 'startTime' | 'endTime'>, semesterWeeks: number, fallbackStartWeek: number, fallbackSkipWeeks: number): number {
   const endWeek = normalizeStartWeek(slot.endWeek ?? semesterWeeks, semesterWeeks)
   const startWeek = normalizeStartWeek(slot.startWeek ?? fallbackStartWeek, endWeek)
   const skipWeeks = normalizeSkipWeeks(slot.skipWeeks ?? fallbackSkipWeeks)
@@ -435,9 +422,8 @@ function calcSlotHours(slot: Pick<ScheduleSlot, 'startWeek' | 'endWeek' | 'skipW
   return academicHours * countWeeks(startWeek, endWeek, skipWeeks)
 }
 
-function calcPlacedHours(slots: ScheduleSlot[], semesterWeeks: number, fallbackStartWeek: number, fallbackSkipWeeks: number): number {
+function calcPlacedHours(slots: SeriesPlacement[], semesterWeeks: number, fallbackStartWeek: number, fallbackSkipWeeks: number): number {
   return slots
-    .filter((slot) => slot.isSelected)
     .reduce((sum, slot) => sum + calcSlotHours(slot, semesterWeeks, fallbackStartWeek, fallbackSkipWeeks), 0)
 }
 
@@ -521,8 +507,10 @@ type SeriesEditorProps = {
 type SaveSeriesRecordsResult = 'saved' | 'conflict' | 'failed'
 
 type PlacementDraft = {
+  identity: string | null
+  clientId: string | null
   day: number
-  slot: number
+  canonicalPairIndex: number | null
   placementMode: SeriesPlacementMode | null
   startTime: string
   endTime: string
@@ -609,7 +597,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   
   // Состояние модального окна выбора аудитории
   const [isAuditoriumModalOpen, setIsAuditoriumModalOpen] = useState(false)
-  const [modalContext, setModalContext] = useState<{ day: number; slot: number } | null>(null)
+  const [modalContext, setModalContext] = useState<{ placementIdentity: string } | null>(null)
   const [isPlacementModalOpen, setIsPlacementModalOpen] = useState(false)
   const [placementDraft, setPlacementDraft] = useState<PlacementDraft | null>(null)
   const [templateSaveDialog, setTemplateSaveDialog] = useState<{
@@ -681,8 +669,8 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   const [selectedBellSchedule, setSelectedBellSchedule] = useState<number>(1)
   const [isFreeTimeGrid, setIsFreeTimeGrid] = useState(true)
   const [bellSchedules, setBellSchedules] = useState<BellSchedule[]>(DEFAULT_BELL_SCHEDULES)
-  const [weekTemplate, setWeekTemplate] = useState<ScheduleSlot[][]>(() => createEmptyWeekTemplate())
-  const selectedPlacements = useMemo(() => buildSelectedPlacements(weekTemplate), [weekTemplate])
+  const [placements, setPlacements] = useState<SeriesPlacement[]>([])
+  const selectedPlacements = useMemo(() => buildSelectedPlacements(placements), [placements])
   const [draftReadyStorageKey, setDraftReadyStorageKey] = useState<string | null>(null)
   const restoredDraftStorageKeyRef = useRef<string | null>(null)
   const bellSchemeAlignmentCheckedRef = useRef(false)
@@ -834,6 +822,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     }
 
     if (draft) {
+      if (!bellSchedules.some((scheme) => scheme.id === draft.selectedBellSchedule)) return
       const audiences = draft.audiences.filter((audience): audience is AudienceSummary => (
         Boolean(audience)
         && typeof audience === 'object'
@@ -856,13 +845,29 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       }))
       setSelectedBellSchedule(draft.selectedBellSchedule)
       setIsFreeTimeGrid(draft.isFreeTimeGrid)
-      setWeekTemplate(restoreDraftWeekTemplate(draft.weekTemplate))
+      const restoredPlacementsRaw = draft.placements.length
+        ? draft.placements.map(normalizeDraftPlacement).filter((placement): placement is SeriesPlacement => placement != null)
+        : placementsFromLegacyWeekTemplate(draft.legacyWeekTemplate ?? [])
+      const draftTimeSlots = getTimeSlotsByScheduleId(draft.selectedBellSchedule, bellSchedules)
+      const restoredPlacements = restoredPlacementsRaw.map((placement) => {
+        if (placement.placementMode === 'free' || placement.canonicalPairIndex != null) return placement
+        const canonicalPairIndex = draftTimeSlots.findIndex((slot) => (
+          slot.startTime === placement.startTime && slot.endTime === placement.endTime
+        ))
+        return canonicalPairIndex < 0 ? placement : {
+          ...placement,
+          canonicalPairIndex,
+          paraNumId: draftTimeSlots[canonicalPairIndex]?.paraNumId ?? null,
+          paraNum: draftTimeSlots[canonicalPairIndex]?.number ?? canonicalPairIndex + 1
+        }
+      })
+      setPlacements(restoredPlacements)
       setPlanLoadAssignments(restoreDraftPlanLoadAssignments(draft.planLoadAssignments))
     }
 
     restoredDraftStorageKeyRef.current = creationDraftStorageKey
     setDraftReadyStorageKey(creationDraftStorageKey)
-  }, [creationDraftStorageKey, isContextApplied, isEditMode])
+  }, [bellSchedules, creationDraftStorageKey, isContextApplied, isEditMode])
 
   useEffect(() => {
     if (
@@ -887,7 +892,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         auditoriyaRoomId: formData.auditoriyaRoomId,
         startWeek: formData.startWeek,
         skipWeeks: formData.skipWeeks,
-        weekTemplate,
+        placements,
         planLoadAssignments
       }))
     } catch {
@@ -910,7 +915,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     isFreeTimeGrid,
     planLoadAssignments,
     selectedBellSchedule,
-    weekTemplate
+    placements
   ])
 
   useEffect(() => {
@@ -1084,25 +1089,23 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         )
         const legacyWeekPattern = buildWeekPatternFromLegacyParity(data.series.weekParity)
 
-        const loadedTemplate = data.templateSlots?.length
-          ? buildWeekTemplateFromTemplateSlots(data.templateSlots)
-          : buildWeekTemplateFromLessons(loadedLessons, getTimeSlotsByScheduleId(nextBellScheduleId, bellSchedules))
+        const loadedPlacements = data.templateSlots?.length
+          ? buildPlacementsFromTemplateSlots(data.templateSlots, getTimeSlotsByScheduleId(nextBellScheduleId, bellSchedules))
+          : buildPlacementsFromLessons(loadedLessons, getTimeSlotsByScheduleId(nextBellScheduleId, bellSchedules))
         const loadedBellSlots = getTimeSlotsByScheduleId(nextBellScheduleId, bellSchedules)
-        const isLoadedTemplateBellAligned = loadedTemplate
-          .flat()
-          .filter((slot) => slot.isSelected)
-          .every((slot) => (
-            slot.startTime === loadedBellSlots[slot.slot]?.startTime
-            && slot.endTime === loadedBellSlots[slot.slot]?.endTime
+        const isLoadedTemplateBellAligned = loadedPlacements.every((placement) => (
+            placement.canonicalPairIndex != null
+            && placement.startTime === loadedBellSlots[placement.canonicalPairIndex]?.startTime
+            && placement.endTime === loadedBellSlots[placement.canonicalPairIndex]?.endTime
           ))
         const loadedRooms = new Map<string, { name: string; roomId: number | null }>()
-        for (const slot of loadedTemplate.flat()) {
-          if (!slot.isSelected || !slot.auditoriya) continue
-          const roomId = Number.isFinite(Number(slot.roomId)) && Number(slot.roomId) > 0
-            ? Number(slot.roomId)
+        for (const placement of loadedPlacements) {
+          if (!placement.auditoriya) continue
+          const roomId = Number.isFinite(Number(placement.roomId)) && Number(placement.roomId) > 0
+            ? Number(placement.roomId)
             : null
-          loadedRooms.set(`${roomId ?? 'name'}:${slot.auditoriya}`, {
-            name: slot.auditoriya,
+          loadedRooms.set(`${roomId ?? 'name'}:${placement.auditoriya}`, {
+            name: placement.auditoriya,
             roomId
           })
         }
@@ -1169,7 +1172,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         setExpectedLessonVersions(loadedLessons.flatMap((lesson) => (
           lesson.rowVersion ? [{ id: lesson.id, rowVersion: lesson.rowVersion }] : []
         )))
-        setWeekTemplate(loadedTemplate)
+        setPlacements(loadedPlacements)
         setCurrentStep(initialStep)
         setTimetableName(data.series.timetableName ?? seriesCtx.timetableName ?? null)
 
@@ -1388,11 +1391,12 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     const selectedScheme = bellSchedules.find((scheme) => scheme.id === selectedBellSchedule)
     if (!selectedScheme) return
     bellSchemeAlignmentCheckedRef.current = true
-    setIsFreeTimeGrid(!weekTemplate.flat().filter((slot) => slot.isSelected).every((slot) => (
-      slot.startTime === selectedScheme.timeSlots[slot.slot]?.startTime
-      && slot.endTime === selectedScheme.timeSlots[slot.slot]?.endTime
+    setIsFreeTimeGrid(!placements.every((placement) => (
+      placement.canonicalPairIndex != null
+      && placement.startTime === selectedScheme.timeSlots[placement.canonicalPairIndex]?.startTime
+      && placement.endTime === selectedScheme.timeSlots[placement.canonicalPairIndex]?.endTime
     )))
-  }, [bellSchedules, isEditMode, isEditSeriesLoaded, selectedBellSchedule, weekTemplate])
+  }, [bellSchedules, isEditMode, isEditSeriesLoaded, placements, selectedBellSchedule])
   const [teacherBusySlots, setTeacherBusySlots] = useState<TeacherRegularBusySlot[]>([])
   const [roomBusySlots, setRoomBusySlots] = useState<RoomRegularBusySlot[]>([])
   const [studentBusySlots, setStudentBusySlots] = useState<StudentRegularBusySlot[]>([])
@@ -1496,27 +1500,52 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   const [editingLesson, setEditingLesson] = useState<LessonRecord | null>(null)
   const [isAddLessonPickerOpen, setIsAddLessonPickerOpen] = useState(false)
 
-  // Функция для открытия модального окна выбора аудитории
-  const openAuditoriumModal = (day: number, slot: number, suggestedStartTime?: string, suggestedEndTime?: string, suggestedPlacementMode?: SeriesPlacementMode) => {
-    const existingSlot = weekTemplate[day]?.[slot]
-    setModalContext({ day, slot })
+  const openPlacementForEdit = (identity: string) => {
+    const placement = placements.find((candidate) => placementIdentity(candidate) === identity)
+    if (!placement) return
+    setModalContext({ placementIdentity: identity })
     setPlacementDraft({
-      day,
-      slot,
-      placementMode: existingSlot?.isSelected
-        ? normalizeSeriesPlacementMode(existingSlot.placementMode)
-        : suggestedPlacementMode ?? null,
-      startTime: existingSlot?.startTime || suggestedStartTime || getCurrentTimeSlots()[slot]?.startTime || '08:00',
-      endTime: existingSlot?.endTime || suggestedEndTime || getCurrentTimeSlots()[slot]?.endTime || '09:30',
-      startWeek: normalizeStartWeek(existingSlot?.startWeek ?? formData.startWeek, formData.weeks),
-      endWeek: normalizeStartWeek(existingSlot?.endWeek ?? formData.weeks, formData.weeks),
-      skipWeeks: normalizeSkipWeeks(existingSlot?.skipWeeks ?? formData.skipWeeks),
-      auditoriya: existingSlot?.auditoriya || formData.auditoriya,
-      roomId: existingSlot?.roomId ?? formData.auditoriyaRoomId,
-      comment: existingSlot?.comment ?? ''
+      identity,
+      clientId: placement.clientId,
+      day: placement.day,
+      canonicalPairIndex: placement.canonicalPairIndex,
+      placementMode: placement.placementMode,
+      startTime: placement.startTime,
+      endTime: placement.endTime,
+      startWeek: normalizeStartWeek(placement.startWeek ?? formData.startWeek, formData.weeks),
+      endWeek: normalizeStartWeek(placement.endWeek ?? formData.weeks, formData.weeks),
+      skipWeeks: normalizeSkipWeeks(placement.skipWeeks ?? formData.skipWeeks),
+      auditoriya: placement.auditoriya || formData.auditoriya,
+      roomId: placement.roomId ?? formData.auditoriyaRoomId,
+      comment: placement.comment
     })
     setIsPlacementModalOpen(true)
-  };
+  }
+
+  const openPlacementForCreate = (input: { day: number; canonicalPairIndex: number | null; startTime: string; endTime: string; placementMode: SeriesPlacementMode }) => {
+    if (placements.filter((placement) => placement.day === input.day).length >= 6) {
+      setOperationMessage('На один день пока можно разместить не более 6 занятий')
+      return
+    }
+    const clientId = createPlacementClientId()
+    setModalContext(null)
+    setPlacementDraft({
+      identity: null,
+      clientId,
+      day: input.day,
+      canonicalPairIndex: input.placementMode === 'free' ? null : input.canonicalPairIndex,
+      placementMode: input.placementMode,
+      startTime: input.startTime,
+      endTime: input.endTime,
+      startWeek: normalizeStartWeek(formData.startWeek, formData.weeks),
+      endWeek: normalizeStartWeek(formData.weeks, formData.weeks),
+      skipWeeks: normalizeSkipWeeks(formData.skipWeeks),
+      auditoriya: formData.auditoriya,
+      roomId: formData.auditoriyaRoomId,
+      comment: ''
+    })
+    setIsPlacementModalOpen(true)
+  }
 
   // Функция для расчета дат занятий
   const calculateLessonDates = (
@@ -1565,13 +1594,6 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       return
     }
 
-    if (modalContext) {
-      toggleSlot(modalContext.day, modalContext.slot, auditorium.value, nextRoomId)
-      setIsAuditoriumModalOpen(false)
-      setModalContext(null)
-      return
-    }
-
     // Выбор из верхней строки задаёт аудиторию по умолчанию и заменяет
     // аудиторию во всех уже отмеченных слотах шаблона.
     setFormData((current) => ({
@@ -1579,11 +1601,11 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       auditoriya: auditorium.value,
       auditoriyaRoomId: nextRoomId
     }))
-    setWeekTemplate((current) => current.map((day) => day.map((slot) => (
-      slot.isSelected
-        ? { ...slot, auditoriya: auditorium.value, roomId: nextRoomId }
-        : slot
-    ))))
+    setPlacements((current) => current.map((placement) => ({
+      ...placement,
+      auditoriya: auditorium.value,
+      roomId: nextRoomId
+    })))
     setIsAuditoriumModalOpen(false)
   };
 
@@ -1625,29 +1647,51 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       return
     }
 
-    const nextTemplate = weekTemplate.map((row) => row.map((slot) => ({ ...slot })))
-    const targetSlot = nextTemplate[placementDraft.day]?.[placementDraft.slot]
-    if (!targetSlot) return
-
-    targetSlot.isSelected = true
-    targetSlot.placementMode = placementDraft.placementMode
-    targetSlot.paraNumId = placementDraft.placementMode === 'free'
+    const existing = placementDraft.identity
+      ? placements.find((placement) => placementIdentity(placement) === placementDraft.identity)
+      : null
+    const placementsOnTargetDay = placements.filter((placement) => (
+      placement.day === placementDraft.day
+      && (!placementDraft.identity || placementIdentity(placement) !== placementDraft.identity)
+    )).length
+    if (placementsOnTargetDay >= 6) {
+      setOperationMessage('На выбранный день уже размещено 6 занятий')
+      return
+    }
+    const storageSlotIndex = existing && existing.day === placementDraft.day
+      ? existing.storageSlotIndex
+      : allocateStorageSlotIndex(placements, placementDraft.day, placementDraft.identity, existing?.storageSlotIndex)
+    if (storageSlotIndex == null && existing) {
+      setOperationMessage('На выбранный день уже размещено 6 занятий')
+      return
+    }
+    const pair = placementDraft.canonicalPairIndex == null
       ? null
-      : getCurrentTimeSlots()[placementDraft.slot]?.paraNumId ?? placementDraft.slot + 1
-    targetSlot.paraNum = placementDraft.placementMode === 'free'
-      ? null
-      : getCurrentTimeSlots()[placementDraft.slot]?.number ?? placementDraft.slot + 1
-    targetSlot.startTime = placementDraft.startTime
-    targetSlot.endTime = placementDraft.endTime
-    targetSlot.auditoriya = placementDraft.auditoriya
-    targetSlot.roomId = placementDraft.roomId
-    targetSlot.startWeek = startWeek
-    targetSlot.endWeek = endWeek
-    targetSlot.skipWeeks = normalizeSkipWeeks(placementDraft.skipWeeks)
-    targetSlot.comment = placementDraft.comment
+      : getCurrentTimeSlots()[placementDraft.canonicalPairIndex]
+    const nextPlacement: SeriesPlacement = {
+      id: existing?.id ?? null,
+      clientId: existing?.clientId ?? placementDraft.clientId ?? createPlacementClientId(),
+      placementMode: placementDraft.placementMode,
+      day: placementDraft.day,
+      storageSlotIndex: existing ? storageSlotIndex : null,
+      canonicalPairIndex: placementDraft.placementMode === 'free' ? null : placementDraft.canonicalPairIndex,
+      paraNumId: placementDraft.placementMode === 'free' ? null : pair?.paraNumId ?? null,
+      paraNum: placementDraft.placementMode === 'free' ? null : pair?.number ?? ((placementDraft.canonicalPairIndex ?? 0) + 1),
+      startTime: placementDraft.startTime,
+      endTime: placementDraft.endTime,
+      auditoriya: placementDraft.auditoriya,
+      roomId: placementDraft.roomId,
+      startWeek,
+      endWeek,
+      skipWeeks: normalizeSkipWeeks(placementDraft.skipWeeks),
+      comment: placementDraft.comment
+    }
+    const nextPlacements = placementDraft.identity
+      ? placements.map((placement) => placementIdentity(placement) === placementDraft.identity ? nextPlacement : placement)
+      : [...placements, nextPlacement]
 
-    setWeekTemplate(nextTemplate)
-    const { series, records } = buildLessonsFromTemplate(lessonRecords, nextTemplate)
+    setPlacements(nextPlacements)
+    const { series, records } = buildLessonsFromPlacements(lessonRecords, nextPlacements)
     setSeriesLessons(series)
     setLessonRecords(records)
     closePlacementModal()
@@ -1889,30 +1933,30 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     const nextTimeSlots = getTimeSlotsByScheduleId(selection, bellSchedules)
     setSelectedBellSchedule(selection)
     setIsFreeTimeGrid(false)
-    setWeekTemplate((current) => current.map((daySlots) => daySlots.map((slot) => (
-      slot.isSelected && nextTimeSlots[slot.slot]
+    setPlacements((current) => current.map((placement) => (
+      placement.canonicalPairIndex != null && nextTimeSlots[placement.canonicalPairIndex]
         ? {
-            ...slot,
-            paraNumId: slot.placementMode === 'free'
+            ...placement,
+            paraNumId: placement.placementMode === 'free'
               ? null
-              : nextTimeSlots[slot.slot].paraNumId ?? slot.slot + 1,
-            paraNum: slot.placementMode === 'free'
+              : nextTimeSlots[placement.canonicalPairIndex].paraNumId ?? placement.canonicalPairIndex + 1,
+            paraNum: placement.placementMode === 'free'
               ? null
-              : nextTimeSlots[slot.slot].number ?? slot.slot + 1,
-            startTime: nextTimeSlots[slot.slot].startTime,
-            endTime: nextTimeSlots[slot.slot].endTime
+              : nextTimeSlots[placement.canonicalPairIndex].number ?? placement.canonicalPairIndex + 1,
+            startTime: nextTimeSlots[placement.canonicalPairIndex].startTime,
+            endTime: nextTimeSlots[placement.canonicalPairIndex].endTime
           }
-        : slot
-    ))))
+        : placement
+    )))
   }
 
   const resolveTemplateAuditoriyaForRecord = (record: LessonRecord): string => {
     const dayIndex = getWeekdayIndex(record.date)
     if (dayIndex == null) return record.auditoriya
-    const templateSlot = weekTemplate[dayIndex]?.find((slot) => (
-      slot.isSelected && slot.startTime === record.startTime && slot.endTime === record.endTime
+    const templateSlot = placements.find((placement) => (
+      placement.day === dayIndex && placement.startTime === record.startTime && placement.endTime === record.endTime
     ))
-    if (!templateSlot?.isSelected || !templateSlot.auditoriya) return record.auditoriya
+    if (!templateSlot?.auditoriya) return record.auditoriya
 
     return templateSlot.auditoriya
   }
@@ -1920,10 +1964,10 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   const resolveTemplateRoomIdForRecord = (record: LessonRecord): number | null | undefined => {
     const dayIndex = getWeekdayIndex(record.date)
     if (dayIndex == null) return record.roomId
-    const templateSlot = weekTemplate[dayIndex]?.find((slot) => (
-      slot.isSelected && slot.startTime === record.startTime && slot.endTime === record.endTime
+    const templateSlot = placements.find((placement) => (
+      placement.day === dayIndex && placement.startTime === record.startTime && placement.endTime === record.endTime
     ))
-    if (!templateSlot?.isSelected) return record.roomId
+    if (!templateSlot) return record.roomId
 
     return templateSlot.roomId ?? null
   }
@@ -1949,103 +1993,40 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     })
   }
 
-  const toggleSlot = (
-    day: number,
-    slot: number,
-    auditoriya?: string,
-    roomId?: number | null,
-    placement?: Pick<ScheduleSlot, 'startWeek' | 'endWeek' | 'skipWeeks' | 'comment'>
-  ) => {
-    setWeekTemplate(prev => {
-      const newTemplate = [...prev]
-      if (newTemplate[day][slot].isSelected && !auditoriya) {
-        // Если слот уже выбран и аудитория не передана, снимаем выбор
-        newTemplate[day][slot].isSelected = false
-        newTemplate[day][slot].placementMode = null
-        newTemplate[day][slot].paraNumId = null
-        newTemplate[day][slot].paraNum = null
-        newTemplate[day][slot].auditoriya = undefined
-        newTemplate[day][slot].roomId = null
-        newTemplate[day][slot].startTime = undefined
-        newTemplate[day][slot].endTime = undefined
-        newTemplate[day][slot].startWeek = null
-        newTemplate[day][slot].endWeek = null
-        newTemplate[day][slot].skipWeeks = null
-        newTemplate[day][slot].comment = ''
-      } else if (auditoriya) {
-        // Если передана аудитория, устанавливаем ее
-        newTemplate[day][slot].isSelected = true
-        newTemplate[day][slot].auditoriya = auditoriya
-        newTemplate[day][slot].roomId = roomId ?? null
-        newTemplate[day][slot].startWeek = placement?.startWeek ?? formData.startWeek
-        newTemplate[day][slot].endWeek = placement?.endWeek ?? formData.weeks
-        newTemplate[day][slot].skipWeeks = placement?.skipWeeks ?? formData.skipWeeks
-        newTemplate[day][slot].comment = placement?.comment ?? ''
-      }
-      return newTemplate
-    })
+  const deletePlacement = (identity: string) => {
+    setPlacements((current) => current.filter((placement) => placementIdentity(placement) !== identity))
   }
 
-  const moveSlot = (fromDay: number, fromSlot: number, toDay: number, toSlot: number, suggestedStartWeek?: number) => {
-    setWeekTemplate((current) => {
-      const source = current[fromDay]?.[fromSlot]
-      const target = current[toDay]?.[toSlot]
-      if (!source?.isSelected || !target || target.isSelected) return current
-
-      const nextTemplate = current.map((daySlots) => daySlots.map((slotData) => ({ ...slotData })))
-      nextTemplate[toDay][toSlot] = {
-        ...source,
-        day: toDay,
-        slot: toSlot,
-        paraNumId: source.placementMode === 'free'
-          ? null
-          : getCurrentTimeSlots()[toSlot]?.paraNumId ?? toSlot + 1,
-        paraNum: source.placementMode === 'free'
-          ? null
-          : getCurrentTimeSlots()[toSlot]?.number ?? toSlot + 1,
-        ...(suggestedStartWeek != null ? { startWeek: suggestedStartWeek, skipWeeks: 1 } : {})
-      }
-      nextTemplate[fromDay][fromSlot] = {
-        day: fromDay,
-        slot: fromSlot,
-        placementMode: null,
-        isSelected: false
-      }
-      return nextTemplate
-    })
-    setOperationMessage('Слот перенесён. Нажмите «Сохранить», чтобы применить изменение.')
-  }
-
-  const buildLessonsFromTemplate = (
+  const buildLessonsFromPlacements = (
     existingRecords: LessonRecord[] = [],
-    template: ScheduleSlot[][] = weekTemplate,
+    sourcePlacements: SeriesPlacement[] = placements,
     mode: TemplateApplyMode = 'template-safe'
   ): { series: SeriesLesson[]; records: LessonRecord[] } => {
-    const selectedSlots = template.flat().filter((slot) => slot.isSelected)
+    const storedPlacements = assignStorageSlotIndexes(sourcePlacements)
     const generatedSeries: SeriesLesson[] = []
 
-    selectedSlots.forEach((slot) => {
-      const fallbackTimes = getCurrentTimeSlots()[slot.slot]
+    storedPlacements.forEach((placement) => {
+      const fallbackTimes = placement.canonicalPairIndex == null ? null : getCurrentTimeSlots()[placement.canonicalPairIndex]
       const slotTimes = {
-        startTime: slot.startTime || fallbackTimes?.startTime || '',
-        endTime: slot.endTime || fallbackTimes?.endTime || ''
+        startTime: placement.startTime || fallbackTimes?.startTime || '',
+        endTime: placement.endTime || fallbackTimes?.endTime || ''
       }
       if (!slotTimes.startTime || !slotTimes.endTime) return
 
-      const slotStartWeek = normalizeStartWeek(slot.startWeek ?? formData.startWeek, formData.weeks)
-      const slotEndWeek = normalizeStartWeek(slot.endWeek ?? formData.weeks, formData.weeks)
-      const slotSkipWeeks = normalizeSkipWeeks(slot.skipWeeks ?? formData.skipWeeks)
-      const dates = calculateLessonDates(slot.day, formData.weeks, slotStartWeek, slotSkipWeeks, slotEndWeek)
+      const slotStartWeek = normalizeStartWeek(placement.startWeek ?? formData.startWeek, formData.weeks)
+      const slotEndWeek = normalizeStartWeek(placement.endWeek ?? formData.weeks, formData.weeks)
+      const slotSkipWeeks = normalizeSkipWeeks(placement.skipWeeks ?? formData.skipWeeks)
+      const dates = calculateLessonDates(placement.day, formData.weeks, slotStartWeek, slotSkipWeeks, slotEndWeek)
       dates.forEach(({ date, weekNumber }) => {
         generatedSeries.push({
-          seriesSlotId: slot.id ?? null,
-          day: slot.day,
-          slot: slot.slot,
+          seriesSlotId: placement.id,
+          day: placement.day,
+          slot: placement.storageSlotIndex!,
           date,
           startTime: slotTimes.startTime,
           endTime: slotTimes.endTime,
-          auditoriya: slot.auditoriya || '',
-          roomId: slot.roomId ?? null,
+          auditoriya: placement.auditoriya,
+          roomId: placement.roomId,
           prepods: [...formData.prepods],
           weekNumbers: [weekNumber]
         })
@@ -2382,9 +2363,8 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
 
   const generateSchedule = async (templateApplyMode: TemplateApplyMode = 'template-safe') => {
     startTransition(async () => {
-      const slotsWithoutRoomId = weekTemplate
-        .flat()
-        .filter((slot) => slot.isSelected && slot.auditoriya && !(Number.isFinite(Number(slot.roomId)) && Number(slot.roomId) > 0))
+      const slotsWithoutRoomId = placements
+        .filter((placement) => placement.auditoriya && !(Number.isFinite(Number(placement.roomId)) && Number(placement.roomId) > 0))
 
       if (slotsWithoutRoomId.length) {
         setValidationState({
@@ -2420,7 +2400,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       }
 
       setValidationState(null)
-      const { series: newSeries, records } = buildLessonsFromTemplate(lessonRecords, weekTemplate, templateApplyMode)
+      const { series: newSeries, records } = buildLessonsFromPlacements(lessonRecords, placements, templateApplyMode)
       const templatePayload = buildTemplatePayload()
       const isUnplacedTemplateSave = templatePayload.slots.length === 0 && lessonRecords.length === 0
       if (!records.length && !isUnplacedTemplateSave) {
@@ -2449,7 +2429,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   }
 
   const goToLessonsList = () => {
-    const { series, records } = buildLessonsFromTemplate(lessonRecords)
+    const { series, records } = buildLessonsFromPlacements(lessonRecords)
     setSeriesLessons(series)
     setLessonRecords(records)
     setCurrentStep('list')
@@ -2679,28 +2659,28 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   };
 
   const buildTemplatePayload = () => {
-    const slots: SeriesTemplateSlot[] = weekTemplate
-      .flat()
-      .filter((slot) => slot.isSelected)
-      .map((slot) => ({
-        id: slot.id ?? null,
-        placementMode: normalizeSeriesPlacementMode(slot.placementMode),
-        day: slot.day,
-        slot: slot.slot,
-        paraNumId: normalizeSeriesPlacementMode(slot.placementMode) === 'free'
+    const slots: SeriesTemplateSlot[] = assignStorageSlotIndexes(placements)
+      .map((placement) => ({
+        id: placement.id,
+        placementMode: normalizeSeriesPlacementMode(placement.placementMode),
+        day: placement.day,
+        slot: placement.storageSlotIndex!,
+        storageSlotIndex: placement.storageSlotIndex,
+        canonicalPairIndex: placement.canonicalPairIndex,
+        paraNumId: normalizeSeriesPlacementMode(placement.placementMode) === 'free'
           ? null
-          : slot.paraNumId ?? getCurrentTimeSlots()[slot.slot]?.paraNumId ?? slot.slot + 1,
-        paraNum: normalizeSeriesPlacementMode(slot.placementMode) === 'free'
+          : placement.paraNumId ?? (placement.canonicalPairIndex == null ? null : getCurrentTimeSlots()[placement.canonicalPairIndex]?.paraNumId ?? null),
+        paraNum: normalizeSeriesPlacementMode(placement.placementMode) === 'free'
           ? null
-          : slot.paraNum ?? getCurrentTimeSlots()[slot.slot]?.number ?? slot.slot + 1,
-        startTime: slot.startTime || getCurrentTimeSlots()[slot.slot]?.startTime || '',
-        endTime: slot.endTime || getCurrentTimeSlots()[slot.slot]?.endTime || '',
-        auditoriya: slot.auditoriya || '',
-        roomId: slot.roomId ?? null,
-        startWeek: slot.startWeek ?? formData.startWeek,
-        endWeek: slot.endWeek ?? formData.weeks,
-        skipWeeks: slot.skipWeeks ?? formData.skipWeeks,
-        comment: slot.comment ?? ''
+          : placement.paraNum ?? (placement.canonicalPairIndex == null ? null : getCurrentTimeSlots()[placement.canonicalPairIndex]?.number ?? placement.canonicalPairIndex + 1),
+        startTime: placement.startTime,
+        endTime: placement.endTime,
+        auditoriya: placement.auditoriya,
+        roomId: placement.roomId,
+        startWeek: placement.startWeek ?? formData.startWeek,
+        endWeek: placement.endWeek ?? formData.weeks,
+        skipWeeks: placement.skipWeeks ?? formData.skipWeeks,
+        comment: placement.comment
       }))
 
     return {
@@ -2779,7 +2759,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     )
   }
 
-  const selectedTemplateSlots = weekTemplate.flat().filter((slot) => slot.isSelected)
+  const selectedTemplateSlots = placements
   const selectedTemplateRooms = new Map<string, string>()
   for (const slot of selectedTemplateSlots) {
     if (!slot.auditoriya) continue
@@ -3301,7 +3281,6 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
             
             <ScheduleGrid
               viewMode={isFreeTimeGrid ? 'free' : 'pairs'}
-              weekTemplate={weekTemplate}
               selectedPlacements={selectedPlacements}
               timeSlots={getCurrentTimeSlots()}
               defaultLessonDurationMinutes={academicHoursToMinutes(plannedWeeklyHours)}
@@ -3310,9 +3289,9 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
               studentBusySlots={studentBusySlots}
               semesterWeeks={formData.weeks}
               candidateSkipWeeks={formData.skipWeeks}
-              onToggleSlot={toggleSlot}
-              onOpenAuditoriumModal={openAuditoriumModal}
-              onMoveSlot={moveSlot}
+              onDeletePlacement={deletePlacement}
+              onEditPlacement={openPlacementForEdit}
+              onCreatePlacement={openPlacementForCreate}
             />
           </div>
           </div>
@@ -3496,9 +3475,9 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
                 </div>
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-[140px_210px]">
                   <div className="text-sm font-semibold text-[#020817]">День
-                    <div className={`${oneCPanelClassName} mt-1 flex h-9 items-center rounded-sm px-2 font-normal`}>
-                      {['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота'][placementDraft.day]}
-                    </div>
+                    <select aria-label="День занятия" value={placementDraft.day} onChange={(event) => setPlacementDraft((current) => current ? { ...current, day: Number(event.target.value) } : current)} className="mt-1 h-9 w-full rounded-md border border-[#cbd5e1] bg-white px-2 font-normal text-[#020817]">
+                      {['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота'].map((day, index) => <option key={day} value={index}>{day}</option>)}
+                    </select>
                   </div>
                   <div className="text-sm font-semibold text-[#020817]">Время занятия
                     <div className="mt-1 flex h-9 items-center gap-2">

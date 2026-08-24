@@ -849,6 +849,8 @@ export interface SeriesTemplateSlot {
   placementMode?: SeriesPlacementMode | null
   day: number
   slot: number
+  storageSlotIndex?: number | null
+  canonicalPairIndex?: number | null
   paraNumId?: number | null
   paraNum?: number | null
   startTime: string
@@ -1280,6 +1282,8 @@ function normalizeTemplateSlots(slots: SeriesTemplateSlot[] | null | undefined):
       placementMode: normalizeSeriesPlacementMode(slot?.placementMode),
       day: Number(slot?.day),
       slot: Number(slot?.slot),
+      storageSlotIndex: slot?.storageSlotIndex == null ? null : Number(slot.storageSlotIndex),
+      canonicalPairIndex: slot?.canonicalPairIndex == null ? null : Number(slot.canonicalPairIndex),
       paraNumId: slot?.paraNumId == null ? null : Number(slot.paraNumId),
       paraNum: slot?.paraNum == null ? null : Number(slot.paraNum),
       startTime: String(slot?.startTime ?? '').slice(0, 5),

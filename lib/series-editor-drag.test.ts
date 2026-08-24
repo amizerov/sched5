@@ -17,7 +17,7 @@ test('series editor switches between bell pairs and a free time grid', () => {
   assert.match(grid, /Math\.round\(rawMinutes \/ 30\) \* 30/)
   assert.match(grid, /placement\.startTime \|\| fallback\?\.startTime/)
   assert.match(editor, /type="time" step=\{300\}/)
-  assert.match(editor, /targetSlot\.startTime = placementDraft\.startTime/)
+  assert.match(editor, /startTime: placementDraft\.startTime/)
   assert.match(editor, /<BellScheme/)
   assert.match(editor, /selectedSchedule=\{isFreeTimeGrid \? 'free' : selectedBellSchedule\}/)
   assert.match(editor, /viewMode=\{isFreeTimeGrid \? 'free' : 'pairs'\}/)

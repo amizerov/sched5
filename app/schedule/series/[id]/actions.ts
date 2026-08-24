@@ -753,7 +753,13 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         id: slotRow?.series_slot_id == null ? null : Number(slotRow.series_slot_id),
         placementMode: normalizeSeriesPlacementMode(slotRow?.placement_mode),
         day: slotRow?.day_of_week == null ? NaN : Number(slotRow.day_of_week),
-        slot: slotRow?.para_number == null ? (slotRow?.slot_index == null ? NaN : Number(slotRow.slot_index)) : Number(slotRow.para_number) - 1,
+        slot: slotRow?.slot_index == null ? NaN : Number(slotRow.slot_index),
+        storageSlotIndex: slotRow?.slot_index == null ? null : Number(slotRow.slot_index),
+        canonicalPairIndex: normalizeSeriesPlacementMode(slotRow?.placement_mode) === 'free'
+          ? null
+          : slotRow?.para_number == null
+            ? null
+            : Number(slotRow.para_number) - 1,
         paraNumId: slotRow?.paraNum_id == null ? null : Number(slotRow.paraNum_id),
         paraNum: slotRow?.para_number == null ? null : Number(slotRow.para_number),
         startTime: toHHmm(slotRow?.start_time),

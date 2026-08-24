@@ -26,7 +26,8 @@ export type SeriesEditorDraft = {
   auditoriyaRoomId: number | null
   startWeek: number
   skipWeeks: number
-  weekTemplate: unknown[][]
+  placements: unknown[]
+  legacyWeekTemplate: unknown[][] | null
   planLoadAssignments: Record<string, unknown>
 }
 
@@ -98,7 +99,7 @@ export function parseSeriesEditorDraft(raw: string | null): SeriesEditorDraft | 
       || selectedBellSchedule == null
       || typeof value.isFreeTimeGrid !== 'boolean'
       || !Array.isArray(value.audiences)
-      || !Array.isArray(value.weekTemplate)
+      || (!Array.isArray(value.placements) && !Array.isArray(value.weekTemplate))
       || !isRecord(value.planLoadAssignments)
       || typeof value.auditoriya !== 'string'
     ) return null
@@ -118,7 +119,10 @@ export function parseSeriesEditorDraft(raw: string | null): SeriesEditorDraft | 
       auditoriyaRoomId: positiveIntegerOrNull(value.auditoriyaRoomId),
       startWeek: Math.max(1, Number.isSafeInteger(Number(value.startWeek)) ? Number(value.startWeek) : 1),
       skipWeeks: Math.max(0, Number.isSafeInteger(Number(value.skipWeeks)) ? Number(value.skipWeeks) : 0),
-      weekTemplate: value.weekTemplate.filter(Array.isArray) as unknown[][],
+      placements: Array.isArray(value.placements) ? value.placements : [],
+      legacyWeekTemplate: Array.isArray(value.weekTemplate)
+        ? value.weekTemplate.filter(Array.isArray) as unknown[][]
+        : null,
       planLoadAssignments: value.planLoadAssignments
     }
   } catch {

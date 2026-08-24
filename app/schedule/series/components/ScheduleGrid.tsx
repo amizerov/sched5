@@ -34,7 +34,6 @@ export interface StudentBusySlot { day: number; slot: number; paraNum?: number |
 
 interface ScheduleGridProps {
   viewMode: 'pairs' | 'free'
-  weekTemplate: ScheduleSlot[][]
   selectedPlacements: SelectedPlacement[]
   timeSlots: TimeSlot[]
   teacherBusySlots?: TeacherBusySlot[]
@@ -43,9 +42,9 @@ interface ScheduleGridProps {
   semesterWeeks: number
   candidateSkipWeeks: number
   defaultLessonDurationMinutes?: number
-  onToggleSlot: (day: number, slot: number, auditoriya?: string, roomId?: number | null) => void
-  onOpenAuditoriumModal: (day: number, slot: number, startTime?: string, endTime?: string, placementMode?: SeriesPlacementMode) => void
-  onMoveSlot: (fromDay: number, fromSlot: number, toDay: number, toSlot: number, suggestedStartWeek?: number) => void
+  onDeletePlacement: (identity: string) => void
+  onEditPlacement: (identity: string) => void
+  onCreatePlacement: (input: { day: number; canonicalPairIndex: number | null; startTime: string; endTime: string; placementMode: SeriesPlacementMode }) => void
 }
 
 const DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб']
@@ -93,7 +92,7 @@ function formatWeekPattern(slot: Pick<ScheduleSlot, 'startWeek' | 'endWeek' | 's
   return `${range}, каждую неделю`
 }
 
-export default function ScheduleGrid({ viewMode, weekTemplate, selectedPlacements, timeSlots, teacherBusySlots = [], roomBusySlots = [], studentBusySlots = [], defaultLessonDurationMinutes = 90, onToggleSlot, onOpenAuditoriumModal }: ScheduleGridProps) {
+export default function ScheduleGrid({ viewMode, selectedPlacements, timeSlots, teacherBusySlots = [], roomBusySlots = [], studentBusySlots = [], defaultLessonDurationMinutes = 90, onDeletePlacement, onEditPlacement, onCreatePlacement }: ScheduleGridProps) {
   const hours = useMemo(() => Array.from({ length: END_HOUR - START_HOUR + 1 }, (_, index) => START_HOUR + index), [])
   const busyBlocks = useMemo(() => {
     const blocks = new Map<string, BusyBlock>()
@@ -112,14 +111,12 @@ export default function ScheduleGrid({ viewMode, weekTemplate, selectedPlacement
   }, [roomBusySlots, studentBusySlots, teacherBusySlots])
 
   const addAtPoint = (day: number, clientY: number, target: HTMLDivElement) => {
-    const freeSlot = weekTemplate[day]?.find((slot) => !slot.isSelected)
-    if (!freeSlot) return
     const rect = target.getBoundingClientRect()
     const rawMinutes = START_HOUR * 60 + ((clientY - rect.top) / rect.height) * (END_HOUR - START_HOUR) * 60
     const durationMinutes = Math.max(5, Math.min(GRID_MINUTES, Math.round(defaultLessonDurationMinutes / 5) * 5))
     const startMinutes = Math.max(START_HOUR * 60, Math.min((END_HOUR * 60) - durationMinutes, Math.round(rawMinutes / 30) * 30))
     const endMinutes = startMinutes + durationMinutes
-    onOpenAuditoriumModal(day, freeSlot.slot, minutesToTime(startMinutes), minutesToTime(endMinutes), 'free')
+    onCreatePlacement({ day, canonicalPairIndex: null, startTime: minutesToTime(startMinutes), endTime: minutesToTime(endMinutes), placementMode: 'free' })
   }
 
   if (viewMode === 'pairs') {
@@ -158,9 +155,9 @@ export default function ScheduleGrid({ viewMode, weekTemplate, selectedPlacement
                         {cellPlacements.length > 0 ? (
                           <div className="flex h-full min-h-[38px] flex-col gap-1 overflow-y-auto">
                             {cellPlacements.map((placement) => (
-                              <div key={`${placement.id ?? 'new'}-${placement.sourceDay}-${placement.sourceSlot}`} className="relative flex min-h-[38px] flex-1 flex-col justify-center overflow-hidden rounded-md border border-[#6aa5dc] bg-[#eef7ff] px-2 py-1 pr-6 shadow-sm">
-                                <button type="button" className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded text-sm leading-none text-[#64748b] hover:bg-white hover:text-[#0f172a]" onClick={() => onToggleSlot(placement.sourceDay, placement.sourceSlot)} aria-label="Удалить размещение">×</button>
-                                <button type="button" className="min-h-0 text-left" onClick={() => onOpenAuditoriumModal(placement.sourceDay, placement.sourceSlot)}>
+                              <div key={placement.identity} className="relative flex min-h-[38px] flex-1 flex-col justify-center overflow-hidden rounded-md border border-[#6aa5dc] bg-[#eef7ff] px-2 py-1 pr-6 shadow-sm">
+                                <button type="button" className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded text-sm leading-none text-[#64748b] hover:bg-white hover:text-[#0f172a]" onClick={() => onDeletePlacement(placement.identity)} aria-label="Удалить размещение">×</button>
+                                <button type="button" className="min-h-0 text-left" onClick={() => onEditPlacement(placement.identity)}>
                                   {placement.placementMode === 'free' ? <div className="truncate text-[10px] font-bold text-[#1769aa]">{placement.startTime}–{placement.endTime}</div> : null}
                                   <div className="truncate text-[11px] font-semibold text-[#1769aa]">{placement.auditoriya || 'Аудитория не выбрана'}</div>
                                   <div className="mt-0.5 truncate text-[9px] text-[#64748b]">{formatWeekPattern(placement)}</div>
@@ -172,7 +169,7 @@ export default function ScheduleGrid({ viewMode, weekTemplate, selectedPlacement
                           <button
                             type="button"
                             className={`flex h-full min-h-[38px] w-full flex-col gap-1 overflow-hidden rounded-md border p-1 text-[9px] font-semibold leading-3 ${isBusy ? 'border-[#dbe3ec] bg-white text-[#475569]' : 'items-center justify-center border-[#e2e8f0] bg-white text-[#94a3b8] hover:border-[#6aa5dc] hover:text-[#1769aa]'}`}
-                            onClick={() => onOpenAuditoriumModal(dayIndex, slotIndex, pair.startTime, pair.endTime, 'pair')}
+                            onClick={() => onCreatePlacement({ day: dayIndex, canonicalPairIndex: slotIndex, startTime: pair.startTime, endTime: pair.endTime, placementMode: 'pair' })}
                             title={busyLabels.join('\n') || `Добавить: ${day}, ${slotIndex + 1} пара`}
                           >
                             {pairBusyBlocks.length > 0 ? pairBusyBlocks.map((block) => {
@@ -247,8 +244,8 @@ export default function ScheduleGrid({ viewMode, weekTemplate, selectedPlacement
                   </div>
                 )
               })}
-              {selectedPlacements.filter((placement) => placement.sourceDay === dayIndex).map((placement) => {
-                const fallback = timeSlots[placement.canonicalPairIndex ?? placement.sourceSlot]
+              {selectedPlacements.filter((placement) => placement.day === dayIndex).map((placement) => {
+                const fallback = placement.canonicalPairIndex == null ? null : timeSlots[placement.canonicalPairIndex]
                 const startTime = placement.startTime || fallback?.startTime || '08:00'
                 const endTime = placement.endTime || fallback?.endTime || '09:30'
                 const startMinutes = timeToMinutes(startTime, START_HOUR * 60)
@@ -257,13 +254,13 @@ export default function ScheduleGrid({ viewMode, weekTemplate, selectedPlacement
                 const height = ((endMinutes - startMinutes) / GRID_MINUTES) * 100
                 return (
                   <div
-                    key={`${placement.id ?? 'new'}-${placement.sourceDay}-${placement.sourceSlot}`}
+                    key={placement.identity}
                     className="absolute left-2 right-2 z-10 cursor-pointer overflow-hidden rounded-md border border-[#6aa5dc] bg-gradient-to-br from-[#eef7ff] to-[#f8fbff] p-2 text-left shadow-sm hover:border-[#2f7fc1] hover:shadow-md"
                     style={{ top: `${Math.max(0, top)}%`, height: `${Math.max(3.5, Math.min(height, 100 - top))}%` }}
-                    onClick={(event) => { event.stopPropagation(); onOpenAuditoriumModal(placement.sourceDay, placement.sourceSlot) }}
+                    onClick={(event) => { event.stopPropagation(); onEditPlacement(placement.identity) }}
                     title="Открыть параметры размещения"
                   >
-                    <button type="button" className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded text-base leading-none text-[#64748b] hover:bg-white hover:text-[#0f172a]" onClick={(event) => { event.stopPropagation(); onToggleSlot(placement.sourceDay, placement.sourceSlot) }} aria-label="Удалить размещение">×</button>
+                    <button type="button" className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded text-base leading-none text-[#64748b] hover:bg-white hover:text-[#0f172a]" onClick={(event) => { event.stopPropagation(); onDeletePlacement(placement.identity) }} aria-label="Удалить размещение">×</button>
                     <div className="pr-5 text-xs font-bold text-[#1769aa]">{startTime} – {endTime}</div>
                     <div className="mt-1 truncate text-xs font-semibold text-[#0f172a]">{placement.auditoriya || 'Аудитория не выбрана'}</div>
                     {endMinutes - startMinutes >= 75 ? <div className="mt-1 text-[10px] leading-3 text-[#64748b]">{formatWeekPattern(placement)}</div> : null}

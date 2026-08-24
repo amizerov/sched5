@@ -2,32 +2,19 @@ import {
   normalizeSeriesPlacementMode,
   type SeriesPlacementMode
 } from './series-placement-mode'
+import { placementIdentity, type SeriesPlacement } from './series-placement-state'
 
 export type PairTimeInterval = {
   startTime: string
   endTime: string
 }
 
-export type PlacementStateSlot = {
-  id?: number | null
-  day: number
-  slot: number
-  isSelected: boolean
-  placementMode?: SeriesPlacementMode | null
-  startTime?: string
-  endTime?: string
-  auditoriya?: string
-  roomId?: number | null
-  startWeek?: number | null
-  endWeek?: number | null
-  skipWeeks?: number | null
-  comment?: string
-}
-
 export type SelectedPlacement = {
-  sourceDay: number
-  sourceSlot: number
+  identity: string
   id: number | null
+  clientId: string | null
+  day: number
+  storageSlotIndex: number | null
   placementMode: SeriesPlacementMode | null
   canonicalPairIndex: number | null
   startTime?: string
@@ -68,32 +55,28 @@ export function intervalsOverlap(
 }
 
 export function buildSelectedPlacements(
-  weekTemplate: PlacementStateSlot[][]
+  placements: SeriesPlacement[]
 ): SelectedPlacement[] {
-  return weekTemplate.flatMap((daySlots, sourceDay) => (
-    daySlots.flatMap((slot, sourceSlot) => {
-      if (!slot.isSelected) return []
-
-      const placementMode = normalizeSeriesPlacementMode(slot.placementMode)
-      return [{
-        sourceDay,
-        sourceSlot,
-        id: slot.id ?? null,
+  return placements.map((placement) => {
+      const placementMode = normalizeSeriesPlacementMode(placement.placementMode)
+      return {
+        identity: placementIdentity(placement),
+        id: placement.id,
+        clientId: placement.clientId,
+        day: placement.day,
+        storageSlotIndex: placement.storageSlotIndex,
         placementMode,
-        canonicalPairIndex: placementMode === 'pair' && Number.isInteger(slot.slot)
-          ? slot.slot
-          : null,
-        startTime: slot.startTime,
-        endTime: slot.endTime,
-        auditoriya: slot.auditoriya,
-        roomId: slot.roomId ?? null,
-        startWeek: slot.startWeek ?? null,
-        endWeek: slot.endWeek ?? null,
-        skipWeeks: slot.skipWeeks ?? null,
-        comment: slot.comment ?? ''
-      }]
-    })
-  ))
+        canonicalPairIndex: placementMode === 'free' ? null : placement.canonicalPairIndex,
+        startTime: placement.startTime,
+        endTime: placement.endTime,
+        auditoriya: placement.auditoriya,
+        roomId: placement.roomId,
+        startWeek: placement.startWeek,
+        endWeek: placement.endWeek,
+        skipWeeks: placement.skipWeeks,
+        comment: placement.comment
+      }
+  })
 }
 
 export function placementProjectsToPair(
@@ -114,8 +97,8 @@ export function placementProjectsToPair(
     )
   }
 
-  // Legacy NULL keeps the former technical-cell projection during migration.
-  return placement.sourceSlot === pairIndex
+  // Legacy NULL receives a separate canonical projection while loading.
+  return placement.canonicalPairIndex === pairIndex
 }
 
 export function selectPlacementsForPairCell(
@@ -125,7 +108,7 @@ export function selectPlacementsForPairCell(
   pair: PairTimeInterval
 ): SelectedPlacement[] {
   return placements.filter((placement) => (
-    placement.sourceDay === day
+    placement.day === day
     && placementProjectsToPair(placement, pairIndex, pair)
   ))
 }

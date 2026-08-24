@@ -57,7 +57,7 @@ test('editor and server persist null pair fields only for free placements', () =
   const editor = readFileSync('app/schedule/series/components/seriesEditor.tsx', 'utf8')
   const actions = readFileSync('app/schedule/series/new/actions.ts', 'utf8')
 
-  assert.match(editor, /slot\.paraNumId \?\? getCurrentTimeSlots\(\)\[slot\.slot\]\?\.paraNumId \?\? slot\.slot \+ 1/)
+  assert.match(editor, /placement\.paraNumId \?\? \(placement\.canonicalPairIndex == null \? null/)
   assert.match(actions, /paraNumId: slot\.paraNumId,[\s\S]*?number: slot\.number/)
   assert.match(actions, /resolveSeriesSlotPairIdentity\(\{[\s\S]*?placementMode,[\s\S]*?technicalSlot: slot\.slot/)
   assert.match(actions, /input\('paraNum_id', sql\.Int, pairIdentity\.paraNumId\)/)

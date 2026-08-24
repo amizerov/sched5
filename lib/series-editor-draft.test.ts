@@ -44,14 +44,29 @@ test('draft parser restores selected resources, bell scheme and placements', () 
     auditoriyaRoomId: 44,
     startWeek: 2,
     skipWeeks: 1,
-    weekTemplate: [[{ day: 0, slot: 0, isSelected: true }]],
+    placements: [{ clientId: 'placement-X', day: 0, placementMode: 'free' }],
     planLoadAssignments: { load: { audienceId: 21 } }
   }))
 
   assert.equal(parsed?.selectedBellSchedule, 4)
   assert.deepEqual(parsed?.prepodIds, [15])
   assert.equal(parsed?.auditoriyaRoomId, 44)
-  assert.equal(parsed?.weekTemplate[0]?.length, 1)
+  assert.equal(parsed?.placements.length, 1)
+  assert.equal(parsed?.legacyWeekTemplate, null)
+})
+
+test('draft parser accepts legacy weekTemplate for one-time migration', () => {
+  const parsed = parseSeriesEditorDraft(JSON.stringify({
+    version: SERIES_EDITOR_DRAFT_VERSION,
+    selectedBellSchedule: 1,
+    isFreeTimeGrid: true,
+    prepods: [], prepodIds: [], audiences: [], groups: [], groupIds: [], groupStudentCounts: [],
+    auditoriya: '', auditoriyaRoomId: null, startWeek: 1, skipWeeks: 0,
+    weekTemplate: [[{ day: 0, slot: 0, isSelected: true }]],
+    planLoadAssignments: {}
+  }))
+  assert.deepEqual(parsed?.placements, [])
+  assert.equal(parsed?.legacyWeekTemplate?.[0]?.length, 1)
 })
 
 test('draft parser ignores malformed or obsolete data', () => {
