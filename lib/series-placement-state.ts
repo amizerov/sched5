@@ -5,12 +5,14 @@ export const MAX_STORAGE_PLACEMENTS_PER_DAY = 6
 export type SeriesPlacement = {
   id: number | null
   clientId: string | null
+  /** Legacy persistence compatibility; it is not the placement's business type. */
   placementMode: SeriesPlacementMode | null
   day: number
   storageSlotIndex: number | null
   canonicalPairIndex: number | null
   paraNumId: number | null
   paraNum: number | null
+  timeOverride: boolean | null
   startTime: string
   endTime: string
   auditoriya: string
@@ -19,6 +21,67 @@ export type SeriesPlacement = {
   endWeek: number | null
   skipWeeks: number | null
   comment: string
+}
+
+export type PlacementPairTime = {
+  paraNumId?: number | null
+  number?: number | null
+  startTime: string
+  endTime: string
+}
+
+type PlacementWithTimeSemantics = Pick<
+  SeriesPlacement,
+  'paraNumId' | 'paraNum' | 'timeOverride' | 'startTime' | 'endTime'
+>
+
+export function hasPlacementPairAnchor(
+  placement: Pick<SeriesPlacement, 'paraNumId' | 'paraNum'>
+): boolean {
+  return placement.paraNumId != null || placement.paraNum != null
+}
+
+export function inferPlacementTimeOverride(
+  placement: Pick<SeriesPlacement, 'paraNumId' | 'paraNum' | 'startTime' | 'endTime'>,
+  normativePair: Pick<PlacementPairTime, 'startTime' | 'endTime'> | null | undefined
+): boolean | null {
+  if (!hasPlacementPairAnchor(placement) || !normativePair) return null
+  return placement.startTime !== normativePair.startTime || placement.endTime !== normativePair.endTime
+}
+
+export function updatePlacementTime<T extends PlacementWithTimeSemantics>(
+  placement: T,
+  patch: Partial<Pick<T, 'startTime' | 'endTime'>>
+): T {
+  return {
+    ...placement,
+    ...patch,
+    timeOverride: hasPlacementPairAnchor(placement) ? true : null
+  }
+}
+
+export function applyBellScheduleTimes(
+  placements: SeriesPlacement[],
+  pairs: PlacementPairTime[]
+): SeriesPlacement[] {
+  return placements.map((placement) => {
+    if (
+      !hasPlacementPairAnchor(placement)
+      || placement.timeOverride !== false
+      || placement.canonicalPairIndex == null
+    ) return placement
+
+    const pair = pairs[placement.canonicalPairIndex]
+    if (!pair) return placement
+
+    return {
+      ...placement,
+      paraNumId: pair.paraNumId ?? placement.paraNumId,
+      paraNum: pair.number ?? placement.paraNum,
+      startTime: pair.startTime,
+      endTime: pair.endTime
+    }
+  })
 }
 
 export function createPlacementClientId(): string {
@@ -106,12 +169,18 @@ export function normalizeDraftPlacement(value: unknown): SeriesPlacement | null 
   const storageSlotIndex = Number.isInteger(storageValue) && storageValue >= 0 && storageValue < 6
     ? storageValue
     : null
+  const paraNumIdValue = source.paraNumId == null ? null : Number(source.paraNumId)
+  const paraNumValue = source.paraNum == null ? null : Number(source.paraNum)
+  const paraNumId = Number.isSafeInteger(paraNumIdValue) && Number(paraNumIdValue) > 0 ? paraNumIdValue : null
+  const paraNum = Number.isSafeInteger(paraNumValue) && Number(paraNumValue) > 0 ? paraNumValue : null
   const pairValue = source.canonicalPairIndex == null ? NaN : Number(source.canonicalPairIndex)
-  const canonicalPairIndex = placementMode === 'free'
-    ? null
-    : Number.isInteger(pairValue) && pairValue >= 0
-      ? pairValue
-      : null
+  const hasPairAnchor = paraNumId != null || paraNum != null || placementMode === 'pair'
+  const canonicalPairIndex = hasPairAnchor && Number.isInteger(pairValue) && pairValue >= 0
+    ? pairValue
+    : null
+  const timeOverride = hasPairAnchor && typeof source.timeOverride === 'boolean'
+    ? source.timeOverride
+    : null
 
   return {
     id: normalizedId,
@@ -120,8 +189,9 @@ export function normalizeDraftPlacement(value: unknown): SeriesPlacement | null 
     day,
     storageSlotIndex,
     canonicalPairIndex,
-    paraNumId: source.paraNumId == null ? null : Number(source.paraNumId),
-    paraNum: source.paraNum == null ? null : Number(source.paraNum),
+    paraNumId,
+    paraNum,
+    timeOverride,
     startTime: String(source.startTime ?? '').slice(0, 5),
     endTime: String(source.endTime ?? '').slice(0, 5),
     auditoriya: String(source.auditoriya ?? ''),

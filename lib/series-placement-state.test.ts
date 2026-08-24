@@ -2,11 +2,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
+  applyBellScheduleTimes,
   allocateStorageSlotIndex,
   assignStorageSlotIndexes,
   movePlacementToDay,
+  normalizeDraftPlacement,
   placementIdentity,
   placementsFromLegacyWeekTemplate,
+  updatePlacementTime,
   type SeriesPlacement
 } from './series-placement-state'
 
@@ -20,6 +23,7 @@ function placement(patch: Partial<SeriesPlacement>): SeriesPlacement {
     canonicalPairIndex: null,
     paraNumId: null,
     paraNum: null,
+    timeOverride: null,
     startTime: '09:00',
     endTime: '10:00',
     auditoriya: 'Ауд. 1',
@@ -93,4 +97,90 @@ test('draft persistence keeps placements and stable client ids', () => {
   assert.match(editor, /sessionStorage\.setItem\([\s\S]*?placements,/)
   assert.match(editor, /clientId: existing\?\.clientId \?\? placementDraft\.clientId/)
   assert.match(editor, /placementsFromLegacyWeekTemplate\(draft\.legacyWeekTemplate/)
+})
+
+test('manual time change preserves pair anchor and identity and marks override', () => {
+  const source = placement({
+    id: 1786,
+    clientId: null,
+    placementMode: 'pair',
+    canonicalPairIndex: 2,
+    paraNumId: 33,
+    paraNum: 3,
+    timeOverride: false,
+    startTime: '12:00',
+    endTime: '13:30'
+  })
+  const updated = updatePlacementTime(source, { startTime: '11:50', endTime: '13:45' })
+
+  assert.equal(placementIdentity(updated), 'series-slot:1786')
+  assert.equal(updated.paraNumId, 33)
+  assert.equal(updated.paraNum, 3)
+  assert.equal(updated.canonicalPairIndex, 2)
+  assert.equal(updated.timeOverride, true)
+  assert.equal(updated.startTime, '11:50')
+  assert.equal(updated.endTime, '13:45')
+})
+
+test('manual time change keeps an anchorless placement anchorless without override', () => {
+  const source = placement({ clientId: 'anchorless', startTime: '09:45', endTime: '12:15' })
+  const updated = updatePlacementTime(source, { startTime: '10:05', endTime: '12:40' })
+
+  assert.equal(updated.paraNumId, null)
+  assert.equal(updated.paraNum, null)
+  assert.equal(updated.canonicalPairIndex, null)
+  assert.equal(updated.timeOverride, null)
+})
+
+test('matching a pair by factual time does not create an anchor', () => {
+  const restored = normalizeDraftPlacement({
+    clientId: 'exact-time-without-anchor',
+    placementMode: 'free',
+    day: 0,
+    startTime: '12:00',
+    endTime: '13:30',
+    paraNumId: null,
+    paraNum: null,
+    canonicalPairIndex: null,
+    timeOverride: null
+  })
+
+  assert.equal(restored?.paraNumId, null)
+  assert.equal(restored?.paraNum, null)
+  assert.equal(restored?.canonicalPairIndex, null)
+  assert.equal(restored?.timeOverride, null)
+})
+
+test('bell scheme change updates only an explicitly normative anchored placement', () => {
+  const anchorless = placement({ clientId: 'anchorless', startTime: '09:45', endTime: '12:15' })
+  const custom = placement({
+    clientId: 'custom', placementMode: 'pair', canonicalPairIndex: 2,
+    paraNumId: 3, paraNum: 3, timeOverride: true, startTime: '11:50', endTime: '13:45'
+  })
+  const normative = placement({
+    clientId: 'normative', placementMode: 'pair', canonicalPairIndex: 2,
+    paraNumId: 3, paraNum: 3, timeOverride: false, startTime: '12:00', endTime: '13:30'
+  })
+  const pairs = [
+    { paraNumId: 1, number: 1, startTime: '08:45', endTime: '10:15' },
+    { paraNumId: 2, number: 2, startTime: '10:30', endTime: '12:00' },
+    { paraNumId: 3, number: 3, startTime: '12:15', endTime: '13:45' }
+  ]
+  const [nextAnchorless, nextCustom, nextNormative] = applyBellScheduleTimes(
+    [anchorless, custom, normative],
+    pairs
+  )
+
+  assert.deepEqual(nextAnchorless, anchorless)
+  assert.deepEqual(nextCustom, custom)
+  assert.equal(nextNormative.startTime, '12:15')
+  assert.equal(nextNormative.endTime, '13:45')
+  assert.equal(nextNormative.timeOverride, false)
+})
+
+test('series editor allows factual time editing regardless of legacy placement mode', () => {
+  const editor = readFileSync('app/schedule/series/components/seriesEditor.tsx', 'utf8')
+  assert.doesNotMatch(editor, /disabled=\{placementDraft\.placementMode !== 'free'\}/)
+  assert.match(editor, /updatePlacementTime\(current, \{ startTime:/)
+  assert.match(editor, /updatePlacementTime\(current, \{ endTime:/)
 })

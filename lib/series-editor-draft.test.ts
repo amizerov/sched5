@@ -44,7 +44,10 @@ test('draft parser restores selected resources, bell scheme and placements', () 
     auditoriyaRoomId: 44,
     startWeek: 2,
     skipWeeks: 1,
-    placements: [{ clientId: 'placement-X', day: 0, placementMode: 'free' }],
+    placements: [{
+      clientId: 'placement-X', day: 0, placementMode: 'pair', canonicalPairIndex: 2,
+      paraNumId: 33, paraNum: 3, timeOverride: true, startTime: '11:50', endTime: '13:45'
+    }],
     planLoadAssignments: { load: { audienceId: 21 } }
   }))
 
@@ -52,6 +55,10 @@ test('draft parser restores selected resources, bell scheme and placements', () 
   assert.deepEqual(parsed?.prepodIds, [15])
   assert.equal(parsed?.auditoriyaRoomId, 44)
   assert.equal(parsed?.placements.length, 1)
+  assert.deepEqual(parsed?.placements[0], {
+    clientId: 'placement-X', day: 0, placementMode: 'pair', canonicalPairIndex: 2,
+    paraNumId: 33, paraNum: 3, timeOverride: true, startTime: '11:50', endTime: '13:45'
+  })
   assert.equal(parsed?.legacyWeekTemplate, null)
 })
 
