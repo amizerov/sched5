@@ -18,13 +18,14 @@ test('placement mode migration is nullable, idempotent and does not backfill leg
   assert.doesNotMatch(migration, /UPDATE\s+dbo\.SeriesSlot/i)
 })
 
-test('editor assigns mode at creation and preserves it through payload and storage', () => {
+test('new timeline placements are anchorless while legacy mode remains load-compatible', () => {
   const grid = readFileSync('app/schedule/series/components/ScheduleGrid.tsx', 'utf8')
   const editor = readFileSync('app/schedule/series/components/seriesEditor.tsx', 'utf8')
 
   assert.match(grid, /canonicalPairIndex: null,[\s\S]*placementMode: 'free'/)
-  assert.match(grid, /canonicalPairIndex: slotIndex,[\s\S]*placementMode: 'pair'/)
-  assert.match(editor, /placementMode: placementDraft\.placementMode/)
+  assert.doesNotMatch(grid, /placementMode: 'pair'/)
+  assert.match(editor, /canonicalPairIndex: null,[\s\S]*placementMode: 'free'/)
+  assert.match(editor, /updateAbsolutePlacement/)
   assert.match(editor, /placementMode: normalizeSeriesPlacementMode\(placement\.placementMode\)/)
   assert.match(editor, /placements,/)
 })

@@ -30,7 +30,7 @@ const navigation: NavigationItem[] = [
   { href: '/educplans', label: 'Учебные планы', icon: BookOpen },
   { href: '/groups', label: 'Группы', icon: Users },
   { href: '/audfond', label: 'Аудиторный фонд', icon: Building2 },
-  { href: '/reports', label: 'Отчёты', icon: BarChart3, disabled: true },
+  { href: '/reports', label: 'Отчёты', icon: BarChart3 },
   { href: '/settings/bell-schemes', label: 'Настройки', icon: Settings }
 ]
 

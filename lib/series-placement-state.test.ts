@@ -2,14 +2,18 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
-  applyBellScheduleTimes,
   allocateStorageSlotIndex,
   assignStorageSlotIndexes,
+  absoluteIntervalsOverlap,
+  createAbsolutePlacementFromGuide,
   movePlacementToDay,
   normalizeDraftPlacement,
   placementIdentity,
   placementsFromLegacyWeekTemplate,
+  snapIntervalToBellBoundary,
+  snapMinuteToBellBoundary,
   updatePlacementTime,
+  updateAbsolutePlacement,
   type SeriesPlacement
 } from './series-placement-state'
 
@@ -151,31 +155,70 @@ test('matching a pair by factual time does not create an anchor', () => {
   assert.equal(restored?.timeOverride, null)
 })
 
-test('bell scheme change updates only an explicitly normative anchored placement', () => {
-  const anchorless = placement({ clientId: 'anchorless', startTime: '09:45', endTime: '12:15' })
-  const custom = placement({
-    clientId: 'custom', placementMode: 'pair', canonicalPairIndex: 2,
-    paraNumId: 3, paraNum: 3, timeOverride: true, startTime: '11:50', endTime: '13:45'
-  })
-  const normative = placement({
-    clientId: 'normative', placementMode: 'pair', canonicalPairIndex: 2,
+test('absolute move preserves identity and clears every legacy pair anchor', () => {
+  const source = placement({
+    id: 1786, clientId: null, placementMode: 'pair', canonicalPairIndex: 2,
     paraNumId: 3, paraNum: 3, timeOverride: false, startTime: '12:00', endTime: '13:30'
   })
-  const pairs = [
-    { paraNumId: 1, number: 1, startTime: '08:45', endTime: '10:15' },
-    { paraNumId: 2, number: 2, startTime: '10:30', endTime: '12:00' },
-    { paraNumId: 3, number: 3, startTime: '12:15', endTime: '13:45' }
-  ]
-  const [nextAnchorless, nextCustom, nextNormative] = applyBellScheduleTimes(
-    [anchorless, custom, normative],
-    pairs
-  )
+  const moved = updateAbsolutePlacement(source, { day: 4, startTime: '13:07', endTime: '14:37' })
 
-  assert.deepEqual(nextAnchorless, anchorless)
-  assert.deepEqual(nextCustom, custom)
-  assert.equal(nextNormative.startTime, '12:15')
-  assert.equal(nextNormative.endTime, '13:45')
-  assert.equal(nextNormative.timeOverride, false)
+  assert.equal(placementIdentity(moved), 'series-slot:1786')
+  assert.equal(moved.day, 4)
+  assert.equal(moved.startTime, '13:07')
+  assert.equal(moved.endTime, '14:37')
+  assert.equal(moved.placementMode, 'free')
+  assert.equal(moved.canonicalPairIndex, null)
+  assert.equal(moved.paraNumId, null)
+  assert.equal(moved.paraNum, null)
+  assert.equal(moved.timeOverride, null)
+})
+
+test('bell guide click copies factual time but creates no pair identity', () => {
+  assert.deepEqual(createAbsolutePlacementFromGuide(2, { startTime: '10:40', endTime: '12:10' }), {
+    day: 2,
+    canonicalPairIndex: null,
+    placementMode: 'free',
+    startTime: '10:40',
+    endTime: '12:10'
+  })
+})
+
+test('drag and resize accept arbitrary minute values and may cross bell guides', () => {
+  const source = placement({ clientId: 'minute-precision', startTime: '10:40', endTime: '12:10' })
+  const moved = updateAbsolutePlacement(source, { day: 3, startTime: '10:53', endTime: '12:23' })
+  const resized = updateAbsolutePlacement(moved, { day: 3, startTime: moved.startTime, endTime: '12:47' })
+  assert.deepEqual([resized.day, resized.startTime, resized.endTime], [3, '10:53', '12:47'])
+  assert.equal(absoluteIntervalsOverlap(resized.startTime, resized.endTime, '10:40', '12:10'), true)
+  assert.equal(absoluteIntervalsOverlap(resized.startTime, resized.endTime, '12:20', '13:50'), true)
+})
+
+test('resize snaps to a bell boundary only when it is closer than five minutes', () => {
+  const boundaries = [8 * 60 + 30, 10 * 60, 10 * 60 + 15, 11 * 60 + 45]
+  assert.equal(snapMinuteToBellBoundary(9 * 60 + 56, boundaries), 10 * 60)
+  assert.equal(snapMinuteToBellBoundary(10 * 60 + 4, boundaries), 10 * 60)
+  assert.equal(snapMinuteToBellBoundary(9 * 60 + 55, boundaries), 9 * 60 + 55)
+  assert.equal(snapMinuteToBellBoundary(10 * 60 + 5, boundaries), 10 * 60 + 5)
+})
+
+test('drag snaps the nearest interval edge and preserves lesson duration', () => {
+  const boundaries = [8 * 60 + 30, 10 * 60, 10 * 60 + 15, 11 * 60 + 45]
+  assert.deepEqual(snapIntervalToBellBoundary(8 * 60 + 27, 9 * 60 + 57, boundaries), {
+    startMinute: 8 * 60 + 30,
+    endMinute: 10 * 60
+  })
+  assert.deepEqual(snapIntervalToBellBoundary(8 * 60 + 34, 10 * 60 + 4, boundaries), {
+    startMinute: 8 * 60 + 30,
+    endMinute: 10 * 60
+  })
+  assert.deepEqual(snapIntervalToBellBoundary(8 * 60 + 25, 9 * 60 + 55, boundaries), {
+    startMinute: 8 * 60 + 25,
+    endMinute: 9 * 60 + 55
+  })
+})
+
+test('occupancy overlap uses half-open factual intervals', () => {
+  assert.equal(absoluteIntervalsOverlap('10:00', '11:00', '10:59', '12:00'), true)
+  assert.equal(absoluteIntervalsOverlap('10:00', '11:00', '11:00', '12:00'), false)
 })
 
 test('series editor allows factual time editing regardless of legacy placement mode', () => {

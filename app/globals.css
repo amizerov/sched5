@@ -497,3 +497,76 @@ button:disabled,
 .app-shell-button:hover {
   background: var(--app-surface-warm-soft);
 }
+
+.report-schedule-table th,
+.report-schedule-table td {
+  border: 1px solid #94a3b8;
+  padding: 5px;
+}
+
+.report-schedule-table thead th {
+  background: #e8eef4;
+  color: #0b2b50;
+  font-size: 12px;
+}
+
+.report-lesson-card {
+  break-inside: avoid;
+  border-left: 3px solid #347fb5;
+  padding: 3px 4px;
+  line-height: 1.25;
+}
+
+.report-lesson-card + .report-lesson-card {
+  margin-top: 5px;
+  border-top: 1px dashed #94a3b8;
+  padding-top: 6px;
+}
+
+.report-period {
+  margin-top: 3px;
+  color: #64748b;
+  font-size: 9px;
+}
+
+@page schedule-report {
+    size: A4 landscape;
+    margin: 8mm;
+}
+
+.report-print-root {
+  page: schedule-report;
+}
+
+@media print {
+
+  body { background: #fff !important; }
+
+  .reports-page-active .app-sidebar,
+  .reports-page-active .app-shell-header,
+  .reports-page-active .app-footer,
+  .reports-page-active .report-controls,
+  .reports-page-active .report-print-actions { display: none !important; }
+
+  .reports-page-active .app-layout,
+  .reports-page-active .app-layout-body,
+  .reports-page-active .app-main-shell,
+  .reports-page-active .app-main,
+  .reports-page-active .report-page {
+    display: block !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+
+  .report-print-root { margin: 0 !important; padding: 0 !important; box-shadow: none !important; }
+  .report-schedule-table { font-size: 8pt !important; }
+  .report-schedule-table thead { display: table-header-group; }
+  .report-schedule-table tr { break-inside: avoid; }
+}

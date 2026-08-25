@@ -1,18 +1,11 @@
 'use client'
 
-import { useMemo } from 'react'
-import { occupiesPair } from '@/lib/schedule-grid-occupancy'
-import type { SeriesPlacementMode } from '@/lib/series-placement-mode'
-import {
-  selectPlacementsForPairCell,
-  type SelectedPlacement
-} from '@/lib/series-placement-projection'
+import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import type { SelectedPlacement } from '@/lib/series-placement-projection'
+import { absoluteIntervalsOverlap, createAbsolutePlacementFromGuide, snapIntervalToBellBoundary, snapMinuteToBellBoundary, type AbsolutePlacementInput } from '@/lib/series-placement-state'
 
 export interface ScheduleSlot {
   id?: number | null
-  placementMode?: SeriesPlacementMode | null
-  paraNumId?: number | null
-  paraNum?: number | null
   day: number
   slot: number
   isSelected: boolean
@@ -33,9 +26,9 @@ export interface StudentBusyConflict { studentId: number; studentName: string; s
 export interface StudentBusySlot { day: number; slot: number; paraNum?: number | null; startTime?: string; endTime?: string; busyStudentCount: number; selectedStudentCount: number; conflictingSeriesCount: number; conflictingAudienceCount: number; conflicts: StudentBusyConflict[] }
 
 interface ScheduleGridProps {
-  viewMode: 'pairs' | 'free'
   selectedPlacements: SelectedPlacement[]
   timeSlots: TimeSlot[]
+  showBellGuides?: boolean
   teacherBusySlots?: TeacherBusySlot[]
   roomBusySlots?: RoomBusySlot[]
   studentBusySlots?: StudentBusySlot[]
@@ -44,21 +37,32 @@ interface ScheduleGridProps {
   defaultLessonDurationMinutes?: number
   onDeletePlacement: (identity: string) => void
   onEditPlacement: (identity: string) => void
-  onCreatePlacement: (input: { day: number; canonicalPairIndex: number | null; startTime: string; endTime: string; placementMode: SeriesPlacementMode }) => void
+  onCreatePlacement: (input: AbsolutePlacementInput) => void
+  onMovePlacement: (identity: string, day: number, startTime: string, endTime: string) => void
+  onResizePlacement: (identity: string, startTime: string, endTime: string) => void
+  onBlockedPlacement?: () => void
 }
 
 const DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб']
-const START_HOUR = 8
-const END_HOUR = 20
-const GRID_MINUTES = (END_HOUR - START_HOUR) * 60
+const FALLBACK_START_MINUTES = 8 * 60
+const FALLBACK_END_MINUTES = 20 * 60
+const TIME_COLUMN_WIDTH = 48
 type BusyKind = 'teacher' | 'room' | 'students'
 type BusyBlock = { day: number; startTime: string; endTime: string; kinds: Set<BusyKind>; labels: Set<string> }
-
-function busyPalette(kinds: Set<BusyKind>): string {
-  if (kinds.has('teacher')) return 'border-[#efaaa3] bg-[#fff0ee] text-[#9f3028]'
-  if (kinds.has('room')) return 'border-[#efbf73] bg-[#fff7e7] text-[#945c08]'
-  return 'border-[#b9a8df] bg-[#f6f2ff] text-[#604697]'
+type Preview = { identity: string; day: number; startTime: string; endTime: string; blocked: boolean }
+type Interaction = {
+  identity: string
+  mode: 'move' | 'resize-start' | 'resize-end'
+  durationMinutes: number
+  pointerOffsetMinutes: number
+  pointerStartX: number
+  pointerStartY: number
+  origin: Preview
+  active: boolean
 }
+
+const DRAG_THRESHOLD_PX = 4
+const BELL_SNAP_THRESHOLD_MINUTES = 5
 
 function busyKindLabels(kinds: Set<BusyKind>, studentCount: number): string[] {
   return [
@@ -66,6 +70,30 @@ function busyKindLabels(kinds: Set<BusyKind>, studentCount: number): string[] {
     kinds.has('room') ? 'Аудитория занята' : '',
     kinds.has('students') ? `Студенты заняты${studentCount > 0 ? `: ${studentCount}` : ''}` : ''
   ].filter(Boolean)
+}
+
+const BUSY_KIND_COLORS: Record<BusyKind, { background: string; border: string }> = {
+  teacher: { background: '#fff0ee', border: '#efaaa3' },
+  room: { background: '#fff7e7', border: '#efbf73' },
+  students: { background: '#f6f2ff', border: '#b9a8df' }
+}
+
+function busyBlockStyle(kinds: Set<BusyKind>): { background: string; borderColor: string } {
+  const activeKinds = (['teacher', 'room', 'students'] as BusyKind[]).filter((kind) => kinds.has(kind))
+  if (activeKinds.length <= 1) {
+    const color = BUSY_KIND_COLORS[activeKinds[0] ?? 'room']
+    return { background: color.background, borderColor: color.border }
+  }
+  const stops = activeKinds.flatMap((kind, index) => {
+    const start = (index / activeKinds.length) * 100
+    const end = ((index + 1) / activeKinds.length) * 100
+    const color = BUSY_KIND_COLORS[kind].background
+    return [`${color} ${start}%`, `${color} ${end}%`]
+  })
+  return {
+    background: `linear-gradient(135deg, ${stops.join(', ')})`,
+    borderColor: '#cbd5e1'
+  }
 }
 
 function timeToMinutes(value: string | undefined, fallback: number): number {
@@ -83,6 +111,11 @@ function minutesToTime(value: number): string {
   return `${String(Math.floor(bounded / 60)).padStart(2, '0')}:${String(bounded % 60).padStart(2, '0')}`
 }
 
+function intervalsOverlap(leftStart: string, leftEnd: string, rightStart?: string, rightEnd?: string): boolean {
+  if (!rightStart || !rightEnd) return false
+  return absoluteIntervalsOverlap(leftStart, leftEnd, rightStart, rightEnd)
+}
+
 function formatWeekPattern(slot: Pick<ScheduleSlot, 'startWeek' | 'endWeek' | 'skipWeeks'>): string {
   const start = slot.startWeek ?? 1
   const end = slot.endWeek
@@ -92,8 +125,58 @@ function formatWeekPattern(slot: Pick<ScheduleSlot, 'startWeek' | 'endWeek' | 's
   return `${range}, каждую неделю`
 }
 
-export default function ScheduleGrid({ viewMode, selectedPlacements, timeSlots, teacherBusySlots = [], roomBusySlots = [], studentBusySlots = [], defaultLessonDurationMinutes = 90, onDeletePlacement, onEditPlacement, onCreatePlacement }: ScheduleGridProps) {
-  const hours = useMemo(() => Array.from({ length: END_HOUR - START_HOUR + 1 }, (_, index) => START_HOUR + index), [])
+type TimelineScale = { startMinutes: number; endMinutes: number; durationMinutes: number }
+
+function resolveTimelineScale(timeSlots: TimeSlot[]): TimelineScale {
+  const intervals = timeSlots
+    .map((slot) => ({
+      startMinutes: timeToMinutes(slot.startTime, -1),
+      endMinutes: timeToMinutes(slot.endTime, -1)
+    }))
+    .filter((slot) => slot.startMinutes >= 0 && slot.endMinutes > slot.startMinutes)
+  if (intervals.length === 0) {
+    return {
+      startMinutes: FALLBACK_START_MINUTES,
+      endMinutes: FALLBACK_END_MINUTES,
+      durationMinutes: FALLBACK_END_MINUTES - FALLBACK_START_MINUTES
+    }
+  }
+  const startMinutes = Math.min(...intervals.map((slot) => slot.startMinutes))
+  const endMinutes = Math.max(...intervals.map((slot) => slot.endMinutes))
+  return { startMinutes, endMinutes, durationMinutes: endMinutes - startMinutes }
+}
+
+function timeGeometry(startTime: string, endTime: string, scale: TimelineScale): { top: number; height: number } | null {
+  const startMinutes = timeToMinutes(startTime, scale.startMinutes)
+  const endMinutes = Math.max(startMinutes + 1, timeToMinutes(endTime, startMinutes + 1))
+  const visibleStart = Math.max(scale.startMinutes, startMinutes)
+  const visibleEnd = Math.min(scale.endMinutes, endMinutes)
+  if (visibleEnd <= visibleStart) return null
+  const top = ((visibleStart - scale.startMinutes) / scale.durationMinutes) * 100
+  const height = ((visibleEnd - visibleStart) / scale.durationMinutes) * 100
+  return { top, height: Math.max(0.4, Math.min(height, 100 - top)) }
+}
+
+export default function ScheduleGrid({ selectedPlacements, timeSlots, showBellGuides = true, teacherBusySlots = [], roomBusySlots = [], studentBusySlots = [], defaultLessonDurationMinutes = 90, onDeletePlacement, onEditPlacement, onCreatePlacement, onMovePlacement, onResizePlacement, onBlockedPlacement }: ScheduleGridProps) {
+  const bodyRef = useRef<HTMLDivElement | null>(null)
+  const interactionRef = useRef<Interaction | null>(null)
+  const previewRef = useRef<Preview | null>(null)
+  const suppressClickRef = useRef(false)
+  const [preview, setPreview] = useState<Preview | null>(null)
+  const timelineScale = useMemo(() => resolveTimelineScale(timeSlots), [timeSlots])
+  const boundaryTimes = useMemo(() => {
+    const allBoundaries = timeSlots.flatMap((slot) => [slot.startTime, slot.endTime])
+    return Array.from(new Set(allBoundaries))
+      .map((time) => ({ time, minutes: timeToMinutes(time, -1) }))
+      .filter((item) => item.minutes >= timelineScale.startMinutes && item.minutes <= timelineScale.endMinutes)
+      .sort((left, right) => left.minutes - right.minutes)
+  }, [timeSlots, timelineScale.endMinutes, timelineScale.startMinutes])
+  const visibleBoundaryTimes = showBellGuides
+    ? boundaryTimes
+    : boundaryTimes.filter((item) => item.minutes === timelineScale.startMinutes || item.minutes === timelineScale.endMinutes)
+  const bellBoundaryMinutes = boundaryTimes.map((item) => item.minutes)
+  const halfHourGridPercent = (30 / timelineScale.durationMinutes) * 100
+
   const busyBlocks = useMemo(() => {
     const blocks = new Map<string, BusyBlock>()
     const add = (day: number, startTime: string | undefined, endTime: string | undefined, kind: BusyKind, label: string) => {
@@ -110,167 +193,234 @@ export default function ScheduleGrid({ viewMode, selectedPlacements, timeSlots, 
     return Array.from(blocks.values())
   }, [roomBusySlots, studentBusySlots, teacherBusySlots])
 
+  const isOccupied = (identity: string, day: number, startTime: string, endTime: string): boolean => (
+    busyBlocks.some((block) => block.day === day && intervalsOverlap(startTime, endTime, block.startTime, block.endTime))
+    || selectedPlacements.some((placement) => (
+      placement.identity !== identity
+      && placement.day === day
+      && intervalsOverlap(startTime, endTime, placement.startTime, placement.endTime)
+    ))
+  )
+
+  const pointToDayAndMinute = (clientX: number, clientY: number): { day: number; minute: number } | null => {
+    const body = bodyRef.current
+    if (!body) return null
+    const rect = body.getBoundingClientRect()
+    const timeColumnWidth = TIME_COLUMN_WIDTH
+    const dayAreaWidth = rect.width - timeColumnWidth
+    if (dayAreaWidth <= 0) return null
+    const day = Math.max(0, Math.min(5, Math.floor((clientX - rect.left - timeColumnWidth) / (dayAreaWidth / 6))))
+    const minute = timelineScale.startMinutes + ((clientY - rect.top) / rect.height) * timelineScale.durationMinutes
+    return { day, minute: Math.max(timelineScale.startMinutes, Math.min(timelineScale.endMinutes, Math.round(minute))) }
+  }
+
   const addAtPoint = (day: number, clientY: number, target: HTMLDivElement) => {
     const rect = target.getBoundingClientRect()
-    const rawMinutes = START_HOUR * 60 + ((clientY - rect.top) / rect.height) * (END_HOUR - START_HOUR) * 60
-    const durationMinutes = Math.max(5, Math.min(GRID_MINUTES, Math.round(defaultLessonDurationMinutes / 5) * 5))
-    const startMinutes = Math.max(START_HOUR * 60, Math.min((END_HOUR * 60) - durationMinutes, Math.round(rawMinutes / 30) * 30))
-    const endMinutes = startMinutes + durationMinutes
-    onCreatePlacement({ day, canonicalPairIndex: null, startTime: minutesToTime(startMinutes), endTime: minutesToTime(endMinutes), placementMode: 'free' })
+    const rawMinutes = timelineScale.startMinutes + ((clientY - rect.top) / rect.height) * timelineScale.durationMinutes
+    const durationMinutes = Math.max(1, Math.min(timelineScale.durationMinutes, Math.round(defaultLessonDurationMinutes)))
+    const startMinutes = Math.max(timelineScale.startMinutes, Math.min(timelineScale.endMinutes - durationMinutes, Math.round(rawMinutes)))
+    onCreatePlacement({ day, canonicalPairIndex: null, startTime: minutesToTime(startMinutes), endTime: minutesToTime(startMinutes + durationMinutes), placementMode: 'free' })
   }
 
-  if (viewMode === 'pairs') {
-    return (
-      <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-[#dbe3ec] bg-white">
-        <div className="min-h-0 flex-1 overflow-x-auto overflow-y-hidden">
-          <div className="flex h-full min-w-[760px] flex-col">
-            <div className="grid shrink-0 grid-cols-[110px_repeat(6,minmax(105px,1fr))] border-b border-[#dbe3ec] bg-[#fbfdff]">
-              <div className="border-r border-[#e5eaf0] py-2 text-center text-xs font-semibold text-[#64748b]">Пара / время</div>
-              {DAYS.map((day) => <div key={day} className="border-r border-[#e5eaf0] py-2 text-center text-sm font-semibold text-[#0f172a] last:border-r-0">{day}</div>)}
-            </div>
-            <div className="grid min-h-0 flex-1 grid-rows-6">
-              {timeSlots.slice(0, 6).map((pair, slotIndex) => (
-                <div key={slotIndex} className="grid min-h-0 grid-cols-[110px_repeat(6,minmax(105px,1fr))] border-b border-[#e5eaf0] last:border-b-0">
-                  <div className="flex min-h-0 flex-col items-center justify-center border-r border-[#e5eaf0] bg-[#fbfdff] px-1 text-center">
-                    <div className="text-xs font-bold text-[#1e293b]">{slotIndex + 1} пара</div>
-                    <div className="mt-0.5 text-[10px] text-[#64748b]">{pair.startTime}–{pair.endTime}</div>
-                  </div>
-                  {DAYS.map((day, dayIndex) => {
-                    const cellPlacements = selectPlacementsForPairCell(selectedPlacements, dayIndex, slotIndex, pair)
-                    const teacherBusy = teacherBusySlots.some((busy) => occupiesPair(busy, dayIndex, slotIndex, pair))
-                    const roomBusy = roomBusySlots.some((busy) => occupiesPair(busy, dayIndex, slotIndex, pair))
-                    const studentBusyCount = studentBusySlots
-                      .filter((busy) => occupiesPair(busy, dayIndex, slotIndex, pair))
-                      .reduce((maximum, busy) => Math.max(maximum, busy.busyStudentCount), 0)
-                    const busyLabels = [
-                      teacherBusy ? 'Преподаватель занят' : '',
-                      roomBusy ? 'Аудитория занята' : '',
-                      studentBusyCount > 0 ? `Студенты заняты: ${studentBusyCount}` : ''
-                    ].filter(Boolean)
-                    const isBusy = busyLabels.length > 0
-                    const pairBusyBlocks = busyBlocks.filter((block) => occupiesPair(block, dayIndex, slotIndex, pair))
-
-                    return (
-                      <div key={day} className={`relative min-h-0 border-r border-[#e5eaf0] p-1 last:border-r-0 ${isBusy && cellPlacements.length === 0 ? 'bg-[#fff8ed]' : ''}`}>
-                        {cellPlacements.length > 0 ? (
-                          <div className="flex h-full min-h-[38px] flex-col gap-1 overflow-y-auto">
-                            {cellPlacements.map((placement) => (
-                              <div key={placement.identity} className="relative flex min-h-[38px] flex-1 flex-col justify-center overflow-hidden rounded-md border border-[#6aa5dc] bg-[#eef7ff] px-2 py-1 pr-6 shadow-sm">
-                                <button type="button" className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded text-sm leading-none text-[#64748b] hover:bg-white hover:text-[#0f172a]" onClick={() => onDeletePlacement(placement.identity)} aria-label="Удалить размещение">×</button>
-                                <button type="button" className="min-h-0 text-left" onClick={() => onEditPlacement(placement.identity)}>
-                                  {placement.placementMode === 'free' ? <div className="truncate text-[10px] font-bold text-[#1769aa]">{placement.startTime}–{placement.endTime}</div> : null}
-                                  <div className="truncate text-[11px] font-semibold text-[#1769aa]">{placement.auditoriya || 'Аудитория не выбрана'}</div>
-                                  <div className="mt-0.5 truncate text-[9px] text-[#64748b]">{formatWeekPattern(placement)}</div>
-                                </button>
-                              </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            className={`flex h-full min-h-[38px] w-full flex-col gap-1 overflow-hidden rounded-md border p-1 text-[9px] font-semibold leading-3 ${isBusy ? 'border-[#dbe3ec] bg-white text-[#475569]' : 'items-center justify-center border-[#e2e8f0] bg-white text-[#94a3b8] hover:border-[#6aa5dc] hover:text-[#1769aa]'}`}
-                            onClick={() => onCreatePlacement({ day: dayIndex, canonicalPairIndex: slotIndex, startTime: pair.startTime, endTime: pair.endTime, placementMode: 'pair' })}
-                            title={busyLabels.join('\n') || `Добавить: ${day}, ${slotIndex + 1} пара`}
-                          >
-                            {pairBusyBlocks.length > 0 ? pairBusyBlocks.map((block) => {
-                              const count = studentBusySlots
-                                .filter((busy) => busy.day === block.day && busy.startTime === block.startTime && busy.endTime === block.endTime)
-                                .reduce((maximum, busy) => Math.max(maximum, busy.busyStudentCount), 0)
-                              return (
-                                <span key={`${block.startTime}-${block.endTime}`} className={`block w-full rounded border px-1 py-0.5 ${busyPalette(block.kinds)}`}>
-                                  <span className="block font-bold">{block.startTime}–{block.endTime}</span>
-                                  <span className="block truncate">{busyKindLabels(block.kinds, count).join(' · ')}</span>
-                                </span>
-                              )
-                            }) : busyLabels.length > 0 ? busyLabels.map((label) => <span key={label}>{label}</span>) : '+'}
-                          </button>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
-    )
+  const beginInteraction = (event: ReactPointerEvent, placement: SelectedPlacement, mode: Interaction['mode']) => {
+    if (!placement.startTime || !placement.endTime) return
+    event.preventDefault()
+    event.stopPropagation()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    const point = pointToDayAndMinute(event.clientX, event.clientY)
+    const startMinutes = timeToMinutes(placement.startTime, timelineScale.startMinutes)
+    const endMinutes = timeToMinutes(placement.endTime, startMinutes + 1)
+    interactionRef.current = {
+      identity: placement.identity,
+      mode,
+      durationMinutes: Math.max(1, endMinutes - startMinutes),
+      pointerOffsetMinutes: mode === 'move' && point ? point.minute - startMinutes : 0,
+      pointerStartX: event.clientX,
+      pointerStartY: event.clientY,
+      origin: { identity: placement.identity, day: placement.day, startTime: placement.startTime, endTime: placement.endTime, blocked: false },
+      active: false
+    }
+    previewRef.current = interactionRef.current.origin
+    setPreview(interactionRef.current.origin)
   }
+
+  const updateInteraction = (event: ReactPointerEvent) => {
+    const interaction = interactionRef.current
+    const point = pointToDayAndMinute(event.clientX, event.clientY)
+    if (!interaction || !point) return
+    if (!interaction.active) {
+      const distance = Math.hypot(event.clientX - interaction.pointerStartX, event.clientY - interaction.pointerStartY)
+      if (distance < DRAG_THRESHOLD_PX) return
+      interaction.active = true
+    }
+    let nextPreview: Preview
+    if (interaction.mode === 'move') {
+      const rawStartMinutes = Math.max(timelineScale.startMinutes, Math.min(timelineScale.endMinutes - interaction.durationMinutes, point.minute - interaction.pointerOffsetMinutes))
+      const snappedInterval = showBellGuides
+        ? snapIntervalToBellBoundary(rawStartMinutes, rawStartMinutes + interaction.durationMinutes, bellBoundaryMinutes, BELL_SNAP_THRESHOLD_MINUTES)
+        : { startMinute: rawStartMinutes, endMinute: rawStartMinutes + interaction.durationMinutes }
+      const startMinutes = Math.max(timelineScale.startMinutes, Math.min(timelineScale.endMinutes - interaction.durationMinutes, snappedInterval.startMinute))
+      const startTime = minutesToTime(startMinutes)
+      const endTime = minutesToTime(startMinutes + interaction.durationMinutes)
+      nextPreview = { identity: interaction.identity, day: point.day, startTime, endTime, blocked: isOccupied(interaction.identity, point.day, startTime, endTime) }
+    } else if (interaction.mode === 'resize-start') {
+      const endMinutes = timeToMinutes(interaction.origin.endTime, timelineScale.endMinutes)
+      const requestedMinute = showBellGuides
+        ? snapMinuteToBellBoundary(point.minute, bellBoundaryMinutes, BELL_SNAP_THRESHOLD_MINUTES)
+        : point.minute
+      const startTime = minutesToTime(Math.max(timelineScale.startMinutes, Math.min(endMinutes - 1, requestedMinute)))
+      nextPreview = { ...interaction.origin, startTime, blocked: isOccupied(interaction.identity, interaction.origin.day, startTime, interaction.origin.endTime) }
+    } else {
+      const startMinutes = timeToMinutes(interaction.origin.startTime, timelineScale.startMinutes)
+      const requestedMinute = showBellGuides
+        ? snapMinuteToBellBoundary(point.minute, bellBoundaryMinutes, BELL_SNAP_THRESHOLD_MINUTES)
+        : point.minute
+      const endTime = minutesToTime(Math.min(timelineScale.endMinutes, Math.max(startMinutes + 1, requestedMinute)))
+      nextPreview = { ...interaction.origin, endTime, blocked: isOccupied(interaction.identity, interaction.origin.day, interaction.origin.startTime, endTime) }
+    }
+    previewRef.current = nextPreview
+    setPreview(nextPreview)
+  }
+
+  const finishInteraction = (event: ReactPointerEvent) => {
+    const interaction = interactionRef.current
+    if (!interaction) return
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
+    const finalPreview = previewRef.current
+    suppressClickRef.current = interaction.active
+    if (finalPreview && interaction.active) {
+      if (finalPreview.blocked) {
+        onBlockedPlacement?.()
+      } else if (interaction.mode === 'move') {
+        onMovePlacement(finalPreview.identity, finalPreview.day, finalPreview.startTime, finalPreview.endTime)
+      } else {
+        onResizePlacement(finalPreview.identity, finalPreview.startTime, finalPreview.endTime)
+      }
+    }
+    interactionRef.current = null
+    previewRef.current = null
+    setPreview(null)
+  }
+
+  const cancelInteraction = (event: ReactPointerEvent) => {
+    const interaction = interactionRef.current
+    if (!interaction) return
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
+    suppressClickRef.current = interaction.active
+    interactionRef.current = null
+    previewRef.current = null
+    setPreview(null)
+  }
+
+  const interactionActive = preview != null && interactionRef.current?.active === true
+  const resizeActive = preview != null && interactionRef.current?.mode !== 'move'
+  const previewGeometry = preview ? timeGeometry(preview.startTime, preview.endTime, timelineScale) : null
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-[#dbe3ec] bg-white">
+    <div className={`flex h-full min-h-0 select-none flex-col overflow-hidden rounded-lg border border-[#dbe3ec] bg-white ${resizeActive ? '!cursor-ns-resize [&_*]:!cursor-ns-resize' : ''}`} onDragStart={(event) => event.preventDefault()}>
       <div className="min-h-0 flex-1 overflow-x-auto overflow-y-hidden">
-      <div className="flex h-full min-w-[760px] flex-col">
-        <div className="grid grid-cols-[58px_repeat(6,minmax(120px,1fr))] border-b border-[#dbe3ec] bg-[#fbfdff]">
-          <div className="border-r border-[#e5eaf0]" />
-          {DAYS.map((day) => <div key={day} className="border-r border-[#e5eaf0] py-2 text-center text-sm font-semibold text-[#0f172a] last:border-r-0">{day}</div>)}
-        </div>
-
-        <div className="grid min-h-0 flex-1 grid-cols-[58px_repeat(6,minmax(120px,1fr))]">
-          <div className="relative min-h-0 border-r border-[#dbe3ec] bg-[#fbfdff]">
-            {hours.map((hour, index) => (
-              <span key={hour} className="absolute right-2 -translate-y-1/2 text-[11px] font-medium text-[#64748b]" style={{ top: `${Math.min(99.8, (index / (END_HOUR - START_HOUR)) * 100)}%` }}>
-                {String(hour).padStart(2, '0')}:00
-              </span>
+        <div className="flex h-full min-w-[760px] flex-col">
+          <div className="grid grid-cols-[48px_repeat(6,minmax(120px,1fr))] border-b border-[#dbe3ec] bg-[#fbfdff]">
+            <div className="border-r border-[#e5eaf0]" />
+            {DAYS.map((day) => <div key={day} className="border-r border-[#e5eaf0] py-2 text-center text-sm font-semibold text-[#0f172a] last:border-r-0">{day}</div>)}
+          </div>
+          <div ref={bodyRef} className="relative grid min-h-0 flex-1 grid-cols-[48px_repeat(6,minmax(120px,1fr))]">
+            <div className="relative min-h-0 border-r border-[#dbe3ec] bg-[#fbfdff]">
+              {visibleBoundaryTimes.map(({ time, minutes }) => {
+                const top = ((minutes - timelineScale.startMinutes) / timelineScale.durationMinutes) * 100
+                const edgeClass = minutes === timelineScale.startMinutes ? '' : minutes === timelineScale.endMinutes ? '-translate-y-full' : '-translate-y-1/2'
+                return <span key={`scale-time-${time}`} className={`absolute right-1 z-20 text-[10px] font-semibold text-[#52677c] ${edgeClass}`} style={{ top: `${top}%` }}>{time}</span>
+              })}
+              {showBellGuides ? timeSlots.map((guide) => {
+                const geometry = timeGeometry(guide.startTime, guide.endTime, timelineScale)
+                return guide.number && geometry ? <span key={`scale-pair-${guide.paraNumId ?? guide.number}`} className="absolute left-1 z-10 -translate-y-1/2 rounded border border-[#b8cce0] bg-[#edf5fb] px-1 py-0.5 text-[9px] font-semibold leading-none text-[#416986]" style={{ top: `${geometry.top + geometry.height / 2}%` }}>{guide.number} пара</span> : null
+              }) : null}
+            </div>
+            {DAYS.map((day, dayIndex) => (
+              <div key={day} className="relative min-h-0 cursor-crosshair border-r border-[#e5eaf0] last:border-r-0" style={{ backgroundImage: `repeating-linear-gradient(to bottom, transparent 0, transparent calc(${halfHourGridPercent}% - 1px), #edf1f5 ${halfHourGridPercent}%)` }} onClick={(event) => addAtPoint(dayIndex, event.clientY, event.currentTarget)} aria-label={`Добавить время занятия: ${day}`}>
+                {showBellGuides ? timeSlots.map((guide) => {
+                  const geometry = timeGeometry(guide.startTime, guide.endTime, timelineScale)
+                  return geometry ? <button key={`${guide.paraNumId ?? guide.number ?? 'guide'}:${guide.startTime}:${guide.endTime}`} type="button" className="absolute left-0 right-0 z-0 overflow-hidden border-y border-dashed border-[#9eb8cf]/80 bg-[#eaf3fa]/25 text-left hover:bg-[#dcecf8]/45" style={{ top: `${geometry.top}%`, height: `${geometry.height}%` }} onClick={(event) => { event.stopPropagation(); onCreatePlacement(createAbsolutePlacementFromGuide(dayIndex, guide)) }} title={`Добавить занятие ${guide.number ? `${guide.number} пара, ` : ''}${guide.startTime}–${guide.endTime}`} aria-label={`Добавить занятие ${guide.number ? `${guide.number} пара, ` : ''}${guide.startTime}–${guide.endTime}`} /> : null
+                }) : null}
+                {busyBlocks.filter((block) => block.day === dayIndex).map((block) => {
+                  const geometry = timeGeometry(block.startTime, block.endTime, timelineScale)
+                  if (!geometry) return null
+                  const studentCount = studentBusySlots.filter((busy) => busy.day === block.day && busy.startTime === block.startTime && busy.endTime === block.endTime).reduce((maximum, busy) => Math.max(maximum, busy.busyStudentCount), 0)
+                  const labels = busyKindLabels(block.kinds, studentCount)
+                  return <div key={`${block.startTime}-${block.endTime}`} className="absolute left-2 right-2 z-[1] overflow-hidden rounded-md border p-2 text-[10px] leading-3 text-[#334155] shadow-sm" style={{ top: `${geometry.top}%`, height: `${Math.max(3, geometry.height)}%`, ...busyBlockStyle(block.kinds) }} onClick={(event) => event.stopPropagation()} title={Array.from(block.labels).join(', ')}><div className="font-bold">{block.startTime} – {block.endTime}</div><div className="mt-1 flex flex-wrap gap-1 font-semibold">{labels.map((label) => { const kind = label.startsWith('Преподаватель') ? 'teacher' : label.startsWith('Аудитория') ? 'room' : 'students'; const color = kind === 'teacher' ? 'border-[#efaaa3] bg-[#fff0ee] text-[#9f3028]' : kind === 'room' ? 'border-[#efbf73] bg-[#fff7e7] text-[#945c08]' : 'border-[#b9a8df] bg-[#f6f2ff] text-[#604697]'; return <span key={kind} className={`rounded border px-1 ${color}`}>{label}</span> })}</div></div>
+                })}
+                {selectedPlacements.filter((placement) => placement.day === dayIndex).map((placement) => {
+                  if (!placement.startTime || !placement.endTime) return null
+                  const geometry = timeGeometry(placement.startTime, placement.endTime, timelineScale)
+                  if (!geometry) return null
+                  const isPreview = preview?.identity === placement.identity
+                  return (
+                    <div
+                      key={placement.identity}
+                      className={`absolute left-2 right-2 z-10 touch-none cursor-grab overflow-hidden rounded-md border px-2 py-2.5 text-left shadow-sm transition-[box-shadow,border-color,opacity] hover:shadow-md active:cursor-grabbing ${isPreview && interactionActive ? 'opacity-25' : ''} border-[#6aa5dc] bg-gradient-to-br from-[#eef7ff] to-[#f8fbff] hover:border-[#2f7fc1]`}
+                      style={{ top: `${geometry.top}%`, height: `${Math.max(3.5, geometry.height)}%` }}
+                      onPointerDown={(event) => beginInteraction(event, placement, 'move')}
+                      onPointerMove={updateInteraction}
+                      onPointerUp={finishInteraction}
+                      onPointerCancel={cancelInteraction}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        if (suppressClickRef.current) {
+                          suppressClickRef.current = false
+                          return
+                        }
+                        onEditPlacement(placement.identity)
+                      }}
+                      title="Перетащите занятие; потяните верхний или нижний край для изменения времени"
+                    >
+                      <button
+                        type="button"
+                        className="group/resize absolute left-0 right-0 top-0 z-20 h-3 touch-none"
+                        style={{ cursor: 'ns-resize' }}
+                        onPointerDown={(event) => beginInteraction(event, placement, 'resize-start')}
+                        onPointerMove={updateInteraction}
+                        onPointerUp={finishInteraction}
+                        onPointerCancel={cancelInteraction}
+                        aria-label="Изменить время начала"
+                        title="Потяните, чтобы изменить время начала"
+                      >
+                        <span className="absolute left-1/2 top-0.5 h-0.5 w-8 -translate-x-1/2 rounded bg-[#5f98c5] opacity-50 transition-opacity group-hover/resize:opacity-100" />
+                      </button>
+                      <button type="button" className="absolute right-1 top-1 z-30 flex h-5 w-5 items-center justify-center rounded text-base leading-none text-[#64748b] hover:bg-white hover:text-[#0f172a]" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onDeletePlacement(placement.identity) }} aria-label="Удалить размещение">×</button>
+                      <div className="pr-5 text-xs font-bold text-[#1769aa]">{placement.startTime} – {placement.endTime}</div>
+                      <div className="mt-1 truncate text-xs font-semibold text-[#0f172a]">{placement.auditoriya || 'Аудитория не выбрана'}</div>
+                      {timeToMinutes(placement.endTime, 0) - timeToMinutes(placement.startTime, 0) >= 75 ? <div className="mt-1 text-[10px] leading-3 text-[#64748b]">{formatWeekPattern(placement)}</div> : null}
+                      <button
+                        type="button"
+                        className="group/resize absolute bottom-0 left-0 right-0 z-20 h-3 touch-none"
+                        style={{ cursor: 'ns-resize' }}
+                        onPointerDown={(event) => beginInteraction(event, placement, 'resize-end')}
+                        onPointerMove={updateInteraction}
+                        onPointerUp={finishInteraction}
+                        onPointerCancel={cancelInteraction}
+                        aria-label="Изменить время окончания"
+                        title="Потяните, чтобы изменить время окончания"
+                      >
+                        <span className="absolute bottom-0.5 left-1/2 h-0.5 w-8 -translate-x-1/2 rounded bg-[#5f98c5] opacity-50 transition-opacity group-hover/resize:opacity-100" />
+                      </button>
+                    </div>
+                  )
+                })}
+                {preview && previewGeometry && interactionActive && preview.day === dayIndex ? (
+                  <div
+                    className={`pointer-events-none absolute left-2 right-2 z-50 overflow-hidden rounded-md border px-2 py-2.5 text-left shadow-lg ${preview.blocked ? 'border-red-500 bg-red-50 text-red-900 shadow-red-200' : 'border-[#2f7fc1] bg-[#eef7ff] text-[#0f172a] shadow-[#2f7fc1]/20'}`}
+                    style={{ top: `${previewGeometry.top}%`, height: `${Math.max(3.5, previewGeometry.height)}%` }}
+                    aria-hidden="true"
+                  >
+                    <div className={`text-xs font-bold ${preview.blocked ? 'text-red-700' : 'text-[#1769aa]'}`}>{preview.startTime} – {preview.endTime}</div>
+                    <div className="mt-1 truncate text-xs font-semibold">{selectedPlacements.find((placement) => placement.identity === preview.identity)?.auditoriya || 'Аудитория не выбрана'}</div>
+                    {preview.blocked ? <div className="mt-1 text-[10px] font-semibold">Интервал занят — изменение будет отменено</div> : null}
+                  </div>
+                ) : null}
+              </div>
             ))}
           </div>
-
-          {DAYS.map((day, dayIndex) => (
-            <div
-              key={day}
-              className="relative min-h-0 cursor-crosshair border-r border-[#e5eaf0] last:border-r-0"
-              style={{ backgroundImage: 'repeating-linear-gradient(to bottom, transparent 0, transparent calc(4.1667% - 1px), #edf1f5 4.1667%, transparent calc(4.1667% + 1px), transparent calc(8.3333% - 1px), #dfe6ee 8.3333%)' }}
-              onClick={(event) => addAtPoint(dayIndex, event.clientY, event.currentTarget)}
-              aria-label={`Добавить время занятия: ${day}`}
-            >
-              {busyBlocks.filter((block) => block.day === dayIndex).map((block) => {
-                const startMinutes = timeToMinutes(block.startTime, START_HOUR * 60)
-                const endMinutes = Math.max(startMinutes + 15, timeToMinutes(block.endTime, startMinutes + 90))
-                const top = ((startMinutes - START_HOUR * 60) / GRID_MINUTES) * 100
-                const height = ((endMinutes - startMinutes) / GRID_MINUTES) * 100
-                const studentCount = studentBusySlots
-                  .filter((busy) => busy.day === block.day && busy.startTime === block.startTime && busy.endTime === block.endTime)
-                  .reduce((maximum, busy) => Math.max(maximum, busy.busyStudentCount), 0)
-                return (
-                  <div
-                    key={`${block.startTime}-${block.endTime}`}
-                    className={`absolute left-2 right-2 overflow-hidden rounded-md border p-2 text-[10px] leading-3 opacity-80 ${busyPalette(block.kinds)}`}
-                    style={{ top: `${Math.max(0, top)}%`, height: `${Math.max(3, Math.min(height, 100 - top))}%` }}
-                    onClick={(event) => event.stopPropagation()}
-                    title={Array.from(block.labels).join(', ')}
-                  >
-                    <div className="font-bold">{block.startTime} – {block.endTime}</div>
-                    <div className="mt-1 line-clamp-2 font-semibold">{busyKindLabels(block.kinds, studentCount).join(' · ')}</div>
-                  </div>
-                )
-              })}
-              {selectedPlacements.filter((placement) => placement.day === dayIndex).map((placement) => {
-                const fallback = placement.canonicalPairIndex == null ? null : timeSlots[placement.canonicalPairIndex]
-                const startTime = placement.startTime || fallback?.startTime || '08:00'
-                const endTime = placement.endTime || fallback?.endTime || '09:30'
-                const startMinutes = timeToMinutes(startTime, START_HOUR * 60)
-                const endMinutes = Math.max(startMinutes + 15, timeToMinutes(endTime, startMinutes + 90))
-                const top = ((startMinutes - START_HOUR * 60) / GRID_MINUTES) * 100
-                const height = ((endMinutes - startMinutes) / GRID_MINUTES) * 100
-                return (
-                  <div
-                    key={placement.identity}
-                    className="absolute left-2 right-2 z-10 cursor-pointer overflow-hidden rounded-md border border-[#6aa5dc] bg-gradient-to-br from-[#eef7ff] to-[#f8fbff] p-2 text-left shadow-sm hover:border-[#2f7fc1] hover:shadow-md"
-                    style={{ top: `${Math.max(0, top)}%`, height: `${Math.max(3.5, Math.min(height, 100 - top))}%` }}
-                    onClick={(event) => { event.stopPropagation(); onEditPlacement(placement.identity) }}
-                    title="Открыть параметры размещения"
-                  >
-                    <button type="button" className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded text-base leading-none text-[#64748b] hover:bg-white hover:text-[#0f172a]" onClick={(event) => { event.stopPropagation(); onDeletePlacement(placement.identity) }} aria-label="Удалить размещение">×</button>
-                    <div className="pr-5 text-xs font-bold text-[#1769aa]">{startTime} – {endTime}</div>
-                    <div className="mt-1 truncate text-xs font-semibold text-[#0f172a]">{placement.auditoriya || 'Аудитория не выбрана'}</div>
-                    {endMinutes - startMinutes >= 75 ? <div className="mt-1 text-[10px] leading-3 text-[#64748b]">{formatWeekPattern(placement)}</div> : null}
-                  </div>
-                )
-              })}
-            </div>
-          ))}
         </div>
-      </div>
       </div>
     </div>
   )

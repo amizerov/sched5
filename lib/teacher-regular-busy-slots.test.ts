@@ -28,7 +28,7 @@ test('редактор серии загружает регулярную зан
   assert.match(editor, /teacherBusySlots=\{teacherBusySlots\}/)
   assert.match(grid, /teacherBusySlots\.forEach/)
   assert.match(grid, /Преподаватель занят/)
-  assert.match(grid, /occupiesPair\(busy, dayIndex, slotIndex, pair\)/)
+  assert.match(grid, /timeGeometry\(block\.startTime, block\.endTime, timelineScale\)/)
   assert.match(actions, /startTime: toHHmm\(row\.start_time\)/)
   assert.match(actions, /sourceSlotId: Number\(row\.source_slot_id\)/)
   assert.match(actions, /value\.getHours\(\)/)
@@ -38,16 +38,21 @@ test('редактор серии загружает регулярную зан
   assert.match(actions, /getTeacherRegularBusySlots[\s\S]*?getMsuSchedDbPool\(\)/)
 })
 
-test('режим пар проецирует фактическую занятость на интервалы текущей схемы', () => {
+test('единая шкала проецирует занятость только по фактическому времени', () => {
   const grid = read('app/schedule/series/components/ScheduleGrid.tsx')
 
-  assert.match(grid, /teacherBusySlots\.some\(\(busy\) => occupiesPair\(busy, dayIndex, slotIndex, pair\)\)/)
-  assert.match(grid, /roomBusySlots\.some\(\(busy\) => occupiesPair\(busy, dayIndex, slotIndex, pair\)\)/)
-  assert.match(grid, /studentBusySlots[\s\S]*?\.filter\(\(busy\) => occupiesPair\(busy, dayIndex, slotIndex, pair\)\)/)
+  assert.match(grid, /teacherBusySlots\.forEach\(\(slot\) => add\(slot\.day, slot\.startTime, slot\.endTime/)
+  assert.match(grid, /roomBusySlots\.forEach\(\(slot\) => add\(slot\.day, slot\.startTime, slot\.endTime/)
+  assert.match(grid, /studentBusySlots\.forEach\(\(slot\) => add\(slot\.day, slot\.startTime, slot\.endTime/)
   assert.match(grid, /const key = `\$\{day\}\|\$\{startTime\}\|\$\{endTime\}`/)
-  assert.match(grid, /pairBusyBlocks\.map/)
-  assert.match(grid, /\{block\.startTime\}–\{block\.endTime\}/)
-  assert.match(grid, /busyPalette\(block\.kinds\)/)
+  assert.match(grid, /busyBlocks\.filter\(\(block\) => block\.day === dayIndex\)\.map/)
+  assert.match(grid, /\{block\.startTime\} – \{block\.endTime\}/)
+  assert.match(grid, /label\.startsWith\('Преподаватель'\)/)
+  assert.match(grid, /label\.startsWith\('Аудитория'\)/)
+  assert.match(grid, /function busyBlockStyle\(kinds: Set<BusyKind>\)/)
+  assert.match(grid, /background: `linear-gradient\(135deg, \$\{stops\.join\(', '\)\}\)`/)
+  assert.match(grid, /\.\.\.busyBlockStyle\(block\.kinds\)/)
+  assert.doesNotMatch(grid, /bg-white\/90/)
 })
 
 test('легенда редактора объясняет цвета занятости ресурсов', () => {

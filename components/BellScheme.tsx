@@ -45,14 +45,14 @@ export default function BellScheme({
   return (
     <div className={`flex items-center gap-2 ${className}`}>
       <label className="text-sm font-semibold leading-4 text-[#020817]">
-        Режим<br />сетки:
+        Разметка:
       </label>
       <select
         value={selectedSchedule}
         onChange={(e) => onScheduleChange(e.target.value === 'free' ? 'free' : (Number.parseInt(e.target.value, 10) || 1))}
         className="h-[34px] w-[160px] cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-2 text-sm text-[#020817] shadow-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
       >
-        <option value="free">Свободная сетка</option>
+        <option value="free">Без разметки</option>
         {schedules.map(schedule => (
           <option key={schedule.id} value={schedule.id}>
             {schedule.name}

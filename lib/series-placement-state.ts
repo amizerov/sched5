@@ -30,6 +30,83 @@ export type PlacementPairTime = {
   endTime: string
 }
 
+export type AbsolutePlacementInput = {
+  day: number
+  canonicalPairIndex: null
+  placementMode: 'free'
+  startTime: string
+  endTime: string
+}
+
+export function createAbsolutePlacementFromGuide(
+  day: number,
+  guide: Pick<PlacementPairTime, 'startTime' | 'endTime'>
+): AbsolutePlacementInput {
+  return {
+    day,
+    canonicalPairIndex: null,
+    placementMode: 'free',
+    startTime: guide.startTime,
+    endTime: guide.endTime
+  }
+}
+
+export function absoluteIntervalsOverlap(
+  leftStart: string,
+  leftEnd: string,
+  rightStart: string,
+  rightEnd: string
+): boolean {
+  return leftStart < rightEnd && rightStart < leftEnd
+}
+
+export function snapMinuteToBellBoundary(
+  minute: number,
+  boundaries: number[],
+  thresholdMinutes = 5
+): number {
+  if (!Number.isFinite(minute) || thresholdMinutes <= 0) return minute
+  let result = minute
+  let nearestDistance = thresholdMinutes
+  for (const boundary of boundaries) {
+    if (!Number.isFinite(boundary)) continue
+    const distance = Math.abs(boundary - minute)
+    if (distance < nearestDistance) {
+      result = boundary
+      nearestDistance = distance
+    }
+  }
+  return result
+}
+
+export function snapIntervalToBellBoundary(
+  startMinute: number,
+  endMinute: number,
+  boundaries: number[],
+  thresholdMinutes = 5
+): { startMinute: number; endMinute: number } {
+  if (!Number.isFinite(startMinute) || !Number.isFinite(endMinute) || thresholdMinutes <= 0) {
+    return { startMinute, endMinute }
+  }
+  let bestDelta = 0
+  let nearestDistance = thresholdMinutes
+  for (const edge of [startMinute, endMinute]) {
+    for (const boundary of boundaries) {
+      if (!Number.isFinite(boundary)) continue
+      const delta = boundary - edge
+      const distance = Math.abs(delta)
+      if (distance < nearestDistance) {
+        bestDelta = delta
+        nearestDistance = distance
+      }
+    }
+  }
+  return {
+    startMinute: startMinute + bestDelta,
+    endMinute: endMinute + bestDelta
+  }
+}
+
 type PlacementWithTimeSemantics = Pick<
   SeriesPlacement,
   'paraNumId' | 'paraNum' | 'timeOverride' | 'startTime' | 'endTime'
@@ -60,28 +137,24 @@ export function updatePlacementTime<T extends PlacementWithTimeSemantics>(
   }
 }
 
-export function applyBellScheduleTimes(
-  placements: SeriesPlacement[],
-  pairs: PlacementPairTime[]
-): SeriesPlacement[] {
-  return placements.map((placement) => {
-    if (
-      !hasPlacementPairAnchor(placement)
-      || placement.timeOverride !== false
-      || placement.canonicalPairIndex == null
-    ) return placement
-
-    const pair = pairs[placement.canonicalPairIndex]
-    if (!pair) return placement
-
-    return {
-      ...placement,
-      paraNumId: pair.paraNumId ?? placement.paraNumId,
-      paraNum: pair.number ?? placement.paraNum,
-      startTime: pair.startTime,
-      endTime: pair.endTime
-    }
-  })
+/**
+ * Converts a placement edited on the absolute timeline to the canonical form.
+ * Pair-related columns are retained only for reading legacy rows; a new or
+ * manually moved placement is defined exclusively by its factual interval.
+ */
+export function updateAbsolutePlacement(
+  placement: SeriesPlacement,
+  patch: Pick<SeriesPlacement, 'day' | 'startTime' | 'endTime'>
+): SeriesPlacement {
+  return {
+    ...placement,
+    ...patch,
+    placementMode: 'free',
+    canonicalPairIndex: null,
+    paraNumId: null,
+    paraNum: null,
+    timeOverride: null
+  }
 }
 
 export function createPlacementClientId(): string {

@@ -15,7 +15,7 @@ export type SeriesEditorDraft = {
   version: typeof SERIES_EDITOR_DRAFT_VERSION
   savedAt: string
   selectedBellSchedule: number
-  isFreeTimeGrid: boolean
+  showBellGuides: boolean
   prepods: string[]
   prepodIds: Array<number | null>
   audiences: unknown[]
@@ -97,7 +97,7 @@ export function parseSeriesEditorDraft(raw: string | null): SeriesEditorDraft | 
       || !groupIds
       || !groupStudentCounts
       || selectedBellSchedule == null
-      || typeof value.isFreeTimeGrid !== 'boolean'
+      || (typeof value.showBellGuides !== 'boolean' && typeof value.isFreeTimeGrid !== 'boolean')
       || !Array.isArray(value.audiences)
       || (!Array.isArray(value.placements) && !Array.isArray(value.weekTemplate))
       || !isRecord(value.planLoadAssignments)
@@ -108,7 +108,9 @@ export function parseSeriesEditorDraft(raw: string | null): SeriesEditorDraft | 
       version: SERIES_EDITOR_DRAFT_VERSION,
       savedAt: typeof value.savedAt === 'string' ? value.savedAt : '',
       selectedBellSchedule,
-      isFreeTimeGrid: value.isFreeTimeGrid,
+      showBellGuides: typeof value.showBellGuides === 'boolean'
+        ? value.showBellGuides
+        : !value.isFreeTimeGrid,
       prepods,
       prepodIds,
       audiences: value.audiences,

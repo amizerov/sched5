@@ -235,14 +235,6 @@ export default function TimetableEditorClient(props: {
             </p>
           </div>
           <div className="flex items-center gap-4">
-            {!isReadOnly ? (
-              <Link
-                href={`/schedule/timetable/${props.timetable.id}/time-profiles`}
-                className="rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-sm font-semibold text-[#315f85] shadow-sm hover:bg-[#f8fafc]"
-              >
-                Профили времени
-              </Link>
-            ) : null}
             <Link
               href="/schedule/timetable"
               className="text-sm font-medium text-[#315f85] hover:underline"

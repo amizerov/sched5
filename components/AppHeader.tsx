@@ -89,6 +89,7 @@ function shouldShowPageHelp(pathname: string): boolean {
     || pathname.startsWith('/groups/')
     || pathname === '/schedule/timetable'
     || pathname === '/schedule/board'
+    || pathname === '/reports'
     || /^\/schedule\/timetable\/\d+$/.test(pathname)
     || /^\/schedule\/timetable\/\d+\/flows$/.test(pathname)
     || pathname === '/schedule/series/new'

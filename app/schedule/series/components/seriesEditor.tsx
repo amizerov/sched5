@@ -58,7 +58,6 @@ import {
 import { normalizeSeriesPlacementMode, type SeriesPlacementMode } from '@/lib/series-placement-mode'
 import { buildSelectedPlacements } from '@/lib/series-placement-projection'
 import {
-  applyBellScheduleTimes,
   assignStorageSlotIndexes,
   allocateStorageSlotIndex,
   createPlacementClientId,
@@ -68,6 +67,7 @@ import {
   placementIdentity,
   placementsFromLegacyWeekTemplate,
   updatePlacementTime,
+  updateAbsolutePlacement,
   type SeriesPlacement
 } from '@/lib/series-placement-state'
 import { resolveLoadedSeriesSlotTimeOverride } from '@/lib/series-slot-time-override'
@@ -682,13 +682,12 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   const [persistedPlanLoads, setPersistedPlanLoads] = useState<CommonSeriesPlanLoadInput[]>([])
   const planLoadAssignmentsContextRef = useRef<string | null>(null)
   const [selectedBellSchedule, setSelectedBellSchedule] = useState<number>(1)
-  const [isFreeTimeGrid, setIsFreeTimeGrid] = useState(true)
+  const [showBellGuides, setShowBellGuides] = useState(true)
   const [bellSchedules, setBellSchedules] = useState<BellSchedule[]>(DEFAULT_BELL_SCHEDULES)
   const [placements, setPlacements] = useState<SeriesPlacement[]>([])
   const selectedPlacements = useMemo(() => buildSelectedPlacements(placements), [placements])
   const [draftReadyStorageKey, setDraftReadyStorageKey] = useState<string | null>(null)
   const restoredDraftStorageKeyRef = useRef<string | null>(null)
-  const bellSchemeAlignmentCheckedRef = useRef(false)
   const lessonTypeDropdownRef = useRef<HTMLDivElement | null>(null)
 
   const creationDraftStorageKey = !isEditMode && isSeriesContextHydrated
@@ -859,7 +858,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         skipWeeks: normalizeSkipWeeks(draft.skipWeeks)
       }))
       setSelectedBellSchedule(draft.selectedBellSchedule)
-      setIsFreeTimeGrid(draft.isFreeTimeGrid)
+      setShowBellGuides(draft.showBellGuides)
       const restoredPlacementsRaw = draft.placements.length
         ? draft.placements.map(normalizeDraftPlacement).filter((placement): placement is SeriesPlacement => placement != null)
         : placementsFromLegacyWeekTemplate(draft.legacyWeekTemplate ?? [])
@@ -897,7 +896,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         version: SERIES_EDITOR_DRAFT_VERSION,
         savedAt: new Date().toISOString(),
         selectedBellSchedule,
-        isFreeTimeGrid,
+        showBellGuides,
         prepods: formData.prepods,
         prepodIds: formData.prepodIds,
         audiences: formData.audiences,
@@ -928,7 +927,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     formData.skipWeeks,
     formData.startWeek,
     isEditMode,
-    isFreeTimeGrid,
+    showBellGuides,
     planLoadAssignments,
     selectedBellSchedule,
     placements
@@ -1108,12 +1107,6 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         const loadedPlacements = data.templateSlots?.length
           ? buildPlacementsFromTemplateSlots(data.templateSlots, getTimeSlotsByScheduleId(nextBellScheduleId, bellSchedules))
           : buildPlacementsFromLessons(loadedLessons)
-        const loadedBellSlots = getTimeSlotsByScheduleId(nextBellScheduleId, bellSchedules)
-        const isLoadedTemplateBellAligned = loadedPlacements.every((placement) => (
-            placement.canonicalPairIndex != null
-            && placement.startTime === loadedBellSlots[placement.canonicalPairIndex]?.startTime
-            && placement.endTime === loadedBellSlots[placement.canonicalPairIndex]?.endTime
-          ))
         const loadedRooms = new Map<string, { name: string; roomId: number | null }>()
         for (const placement of loadedPlacements) {
           if (!placement.auditoriya) continue
@@ -1182,7 +1175,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         }
 
         setSelectedBellSchedule(nextBellScheduleId)
-        setIsFreeTimeGrid(!isLoadedTemplateBellAligned)
+        setShowBellGuides(true)
         setLessonRecords(loadedLessons)
         setSeriesRowVersion(data.series.rowVersion ?? null)
         setExpectedLessonVersions(loadedLessons.flatMap((lesson) => (
@@ -1404,17 +1397,6 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     })
   }, [termDates])
 
-  useEffect(() => {
-    if (!isEditMode || !isEditSeriesLoaded || bellSchemeAlignmentCheckedRef.current) return
-    const selectedScheme = bellSchedules.find((scheme) => scheme.id === selectedBellSchedule)
-    if (!selectedScheme) return
-    bellSchemeAlignmentCheckedRef.current = true
-    setIsFreeTimeGrid(!placements.every((placement) => (
-      placement.canonicalPairIndex != null
-      && placement.startTime === selectedScheme.timeSlots[placement.canonicalPairIndex]?.startTime
-      && placement.endTime === selectedScheme.timeSlots[placement.canonicalPairIndex]?.endTime
-    )))
-  }, [bellSchedules, isEditMode, isEditSeriesLoaded, placements, selectedBellSchedule])
   const [teacherBusySlots, setTeacherBusySlots] = useState<TeacherRegularBusySlot[]>([])
   const [roomBusySlots, setRoomBusySlots] = useState<RoomRegularBusySlot[]>([])
   const [studentBusySlots, setStudentBusySlots] = useState<StudentRegularBusySlot[]>([])
@@ -1549,17 +1531,16 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       return
     }
     const clientId = createPlacementClientId()
-    const pair = input.canonicalPairIndex == null ? null : getCurrentTimeSlots()[input.canonicalPairIndex]
     setModalContext(null)
     setPlacementDraft({
       identity: null,
       clientId,
       day: input.day,
-      canonicalPairIndex: input.placementMode === 'free' ? null : input.canonicalPairIndex,
-      placementMode: input.placementMode,
-      paraNumId: pair?.paraNumId ?? null,
-      paraNum: pair?.number ?? null,
-      timeOverride: pair ? false : null,
+      canonicalPairIndex: null,
+      placementMode: 'free',
+      paraNumId: null,
+      paraNum: null,
+      timeOverride: null,
       startTime: input.startTime,
       endTime: input.endTime,
       startWeek: normalizeStartWeek(formData.startWeek, formData.weeks),
@@ -1690,7 +1671,11 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       setOperationMessage('На выбранный день уже размещено 6 занятий')
       return
     }
-    const nextPlacement: SeriesPlacement = {
+    const intervalWasEdited = !existing
+      || existing.day !== placementDraft.day
+      || existing.startTime !== placementDraft.startTime
+      || existing.endTime !== placementDraft.endTime
+    const nextPlacementBase: SeriesPlacement = {
       id: existing?.id ?? null,
       clientId: existing?.clientId ?? placementDraft.clientId ?? createPlacementClientId(),
       placementMode: placementDraft.placementMode,
@@ -1709,6 +1694,13 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       skipWeeks: normalizeSkipWeeks(placementDraft.skipWeeks),
       comment: placementDraft.comment
     }
+    const nextPlacement = intervalWasEdited
+      ? updateAbsolutePlacement(nextPlacementBase, {
+          day: placementDraft.day,
+          startTime: placementDraft.startTime,
+          endTime: placementDraft.endTime
+        })
+      : nextPlacementBase
     const nextPlacements = placementDraft.identity
       ? placements.map((placement) => placementIdentity(placement) === placementDraft.identity ? nextPlacement : placement)
       : [...placements, nextPlacement]
@@ -1942,23 +1934,44 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
 
   const handleGridModeChange = (selection: number | 'free') => {
     if (selection === 'free') {
-      setIsFreeTimeGrid(true)
+      setShowBellGuides(false)
       return
     }
-
-    // Returning from the timeline to the currently selected bell grid changes
-    // only the presentation. The slot's saved time and recurrence stay intact.
-    if (selection === selectedBellSchedule) {
-      setIsFreeTimeGrid(false)
-      return
-    }
-
-    const nextTimeSlots = getTimeSlotsByScheduleId(selection, bellSchedules)
     setSelectedBellSchedule(selection)
-    setIsFreeTimeGrid(false)
-    // Temporary legacy behavior: only an explicitly normative anchored placement
-    // follows a newly selected scheme. Anchorless, custom and legacy-unknown times stay factual.
-    setPlacements((current) => applyBellScheduleTimes(current, nextTimeSlots))
+    setShowBellGuides(true)
+  }
+
+  const movePlacementOnTimeline = (identity: string, day: number, startTime: string, endTime: string) => {
+    const source = placements.find((placement) => placementIdentity(placement) === identity)
+    if (!source) return
+    const storageSlotIndex = source.day === day
+      ? source.storageSlotIndex
+      : allocateStorageSlotIndex(placements, day, identity, source.storageSlotIndex)
+    if (storageSlotIndex == null) {
+      setOperationMessage('На выбранный день уже размещено 6 занятий')
+      return
+    }
+    const nextPlacements = placements.map((placement) => placementIdentity(placement) === identity
+      ? { ...updateAbsolutePlacement(placement, { day, startTime, endTime }), storageSlotIndex }
+      : placement)
+    setPlacements(nextPlacements)
+    const rebuilt = buildLessonsFromPlacements(lessonRecords, nextPlacements)
+    setSeriesLessons(rebuilt.series)
+    setLessonRecords(rebuilt.records)
+  }
+
+  const resizePlacementOnTimeline = (identity: string, startTime: string, endTime: string) => {
+    const nextPlacements = placements.map((placement) => placementIdentity(placement) === identity
+      ? updateAbsolutePlacement(placement, {
+          day: placement.day,
+          startTime,
+          endTime
+        })
+      : placement)
+    setPlacements(nextPlacements)
+    const rebuilt = buildLessonsFromPlacements(lessonRecords, nextPlacements)
+    setSeriesLessons(rebuilt.series)
+    setLessonRecords(rebuilt.records)
   }
 
   const resolveTemplateAuditoriyaForRecord = (record: LessonRecord): string => {
@@ -3250,7 +3263,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
             <div className="mb-2 flex shrink-0 items-start justify-between gap-3">
               <div className="flex min-w-0 flex-nowrap items-center gap-4">
                 <BellScheme
-                  selectedSchedule={isFreeTimeGrid ? 'free' : selectedBellSchedule}
+                  selectedSchedule={showBellGuides ? selectedBellSchedule : 'free'}
                   onScheduleChange={handleGridModeChange}
                   schedules={bellSchedules}
                 />
@@ -3293,9 +3306,9 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
             </div>
             
             <ScheduleGrid
-              viewMode={isFreeTimeGrid ? 'free' : 'pairs'}
               selectedPlacements={selectedPlacements}
               timeSlots={getCurrentTimeSlots()}
+              showBellGuides={showBellGuides}
               defaultLessonDurationMinutes={academicHoursToMinutes(plannedWeeklyHours)}
               teacherBusySlots={teacherBusySlots}
               roomBusySlots={roomBusySlots}
@@ -3305,6 +3318,9 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
               onDeletePlacement={deletePlacement}
               onEditPlacement={openPlacementForEdit}
               onCreatePlacement={openPlacementForCreate}
+              onMovePlacement={movePlacementOnTimeline}
+              onResizePlacement={resizePlacementOnTimeline}
+              onBlockedPlacement={() => setOperationMessage('Выбранный интервал занят. Изменение отменено')}
             />
           </div>
           </div>
@@ -3494,9 +3510,9 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
                   </div>
                   <div className="text-sm font-semibold text-[#020817]">Время занятия
                     <div className="mt-1 flex h-9 items-center gap-2">
-                      <input aria-label="Время начала" type="time" step={300} value={placementDraft.startTime} onChange={(event) => setPlacementDraft((current) => current ? updatePlacementTime(current, { startTime: event.target.value }) : current)} className="h-9 min-w-0 flex-1 rounded-md border border-[#cbd5e1] px-2 font-normal text-[#020817]" />
+                      <input aria-label="Время начала" type="time" step={60} value={placementDraft.startTime} onChange={(event) => setPlacementDraft((current) => current ? updatePlacementTime(current, { startTime: event.target.value }) : current)} className="h-9 min-w-0 flex-1 rounded-md border border-[#cbd5e1] px-2 font-normal text-[#020817]" />
                       <span className="text-[#64748b]">—</span>
-                      <input aria-label="Время окончания" type="time" step={300} value={placementDraft.endTime} onChange={(event) => setPlacementDraft((current) => current ? updatePlacementTime(current, { endTime: event.target.value }) : current)} className="h-9 min-w-0 flex-1 rounded-md border border-[#cbd5e1] px-2 font-normal text-[#020817]" />
+                      <input aria-label="Время окончания" type="time" step={60} value={placementDraft.endTime} onChange={(event) => setPlacementDraft((current) => current ? updatePlacementTime(current, { endTime: event.target.value }) : current)} className="h-9 min-w-0 flex-1 rounded-md border border-[#cbd5e1] px-2 font-normal text-[#020817]" />
                     </div>
                   </div>
                 </div>

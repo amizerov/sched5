@@ -33,7 +33,7 @@ test('draft parser restores selected resources, bell scheme and placements', () 
     version: SERIES_EDITOR_DRAFT_VERSION,
     savedAt: '2026-08-23T10:00:00.000Z',
     selectedBellSchedule: 4,
-    isFreeTimeGrid: false,
+    showBellGuides: true,
     prepods: ['Иванов И.И.'],
     prepodIds: [15],
     audiences: [{ id: 21, name: 'Группа 1' }],
@@ -52,6 +52,7 @@ test('draft parser restores selected resources, bell scheme and placements', () 
   }))
 
   assert.equal(parsed?.selectedBellSchedule, 4)
+  assert.equal(parsed?.showBellGuides, true)
   assert.deepEqual(parsed?.prepodIds, [15])
   assert.equal(parsed?.auditoriyaRoomId, 44)
   assert.equal(parsed?.placements.length, 1)
@@ -74,6 +75,7 @@ test('draft parser accepts legacy weekTemplate for one-time migration', () => {
   }))
   assert.deepEqual(parsed?.placements, [])
   assert.equal(parsed?.legacyWeekTemplate?.[0]?.length, 1)
+  assert.equal(parsed?.showBellGuides, false)
 })
 
 test('draft parser ignores malformed or obsolete data', () => {

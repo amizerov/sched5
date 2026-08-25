@@ -10,16 +10,6 @@ import {
   type EducationLevelResolution,
   type SeriesEducationLevelResolution
 } from '@/lib/education-level-resolution'
-import {
-  resolveDraftTimeScopeFromEvidence,
-  resolveEducationFormFromPlans,
-  resolveSeriesTimeScopeFromEvidence,
-  selectSeriesEducationalPlanSet,
-  type DraftTimeScopeResolution,
-  type EducationFormResolution,
-  type SeriesEducationalPlanSource,
-  type SeriesTimeScopeResolution
-} from '@/lib/series-time-scope'
 
 let educPlanSql: string | null = null
 let seriesSql: string | null = null
@@ -39,11 +29,6 @@ function positiveInt(value: unknown): number | null {
   return Number.isInteger(number) && number > 0 ? number : null
 }
 
-function parseAcademicYearStart(value: unknown): number | null {
-  const match = String(value ?? '').match(/\b(19|20)\d{2}\b/)
-  return match ? positiveInt(match[0]) : null
-}
-
 async function loadEducationLevelNames(): Promise<Partial<Record<CanonicalEducationLevelId, string>>> {
   const pool = await getDbPool()
   const result = await pool.request().query(`
@@ -61,18 +46,22 @@ async function loadEducationLevelNames(): Promise<Partial<Record<CanonicalEducat
   return names
 }
 
-type EducPlanFacts = {
-  level: EducationLevelResolution
-  form: { planFound: boolean; educationFormId: number | null }
+type SeriesEducationalPlanSource = 'plan_load' | 'series_plan'
+
+function selectSeriesEducationalPlanSet(planLoadIds: number[], fallbackPlanId: number | null): {
+  source: SeriesEducationalPlanSource | null
+  planIds: number[]
+} {
+  if (planLoadIds.length > 0) return { source: 'plan_load', planIds: planLoadIds }
+  return fallbackPlanId == null
+    ? { source: null, planIds: [] }
+    : { source: 'series_plan', planIds: [fallbackPlanId] }
 }
 
-async function resolveEducPlanFacts(educPlanId: number): Promise<EducPlanFacts> {
+async function resolveEducPlanLevel(educPlanId: number): Promise<EducationLevelResolution> {
   const normalizedEducPlanId = positiveInt(educPlanId)
   if (!normalizedEducPlanId) {
-    return {
-      level: { status: 'unresolved', educationLevelId: null, educationLevelName: null, reason: 'plan_not_found' },
-      form: { planFound: false, educationFormId: null }
-    }
+    return { status: 'unresolved', educationLevelId: null, educationLevelName: null, reason: 'plan_not_found' }
   }
 
   const pool = await getDbPool()
@@ -82,49 +71,31 @@ async function resolveEducPlanFacts(educPlanId: number): Promise<EducPlanFacts> 
   ])
   const rows = evidenceResult.recordset ?? []
   const planFound = rows.length > 0
-  return {
-    level: resolveEducationLevelFromEvidence({
-      planFound,
-      mainSubPlanFound: rows.some((row: any) => positiveInt(row.main_subplan_id) != null),
-      combinations: rows
-        .filter((row: any) => positiveInt(row.main_subplan_id) != null)
-        .map((row: any) => ({
-          planTypeId: positiveInt(row.plan_type_id),
-          specTypeId: positiveInt(row.spec_type_id)
-        }))
-    }, names),
-    form: {
-      planFound,
-      educationFormId: rows.some((row: any) => positiveInt(row.resolved_form_id) != null)
-        ? positiveInt(rows[0]?.resolved_form_id)
-        : null
-    }
-  }
+  return resolveEducationLevelFromEvidence({
+    planFound,
+    mainSubPlanFound: rows.some((row: any) => positiveInt(row.main_subplan_id) != null),
+    combinations: rows
+      .filter((row: any) => positiveInt(row.main_subplan_id) != null)
+      .map((row: any) => ({
+        planTypeId: positiveInt(row.plan_type_id),
+        specTypeId: positiveInt(row.spec_type_id)
+      }))
+  }, names)
 }
 
 export async function resolveEducationLevelForEducPlan(educPlanId: number): Promise<EducationLevelResolution> {
-  return (await resolveEducPlanFacts(educPlanId)).level
-}
-
-export async function resolveEducationFormForEducPlan(educPlanId: number): Promise<EducationFormResolution> {
-  return resolveEducationFormFromPlans([(await resolveEducPlanFacts(educPlanId)).form])
+  return resolveEducPlanLevel(educPlanId)
 }
 
 export type SeriesEducationalPlansResolution = {
   seriesFound: boolean
   source: SeriesEducationalPlanSource | null
   planIds: number[]
-  timetableId: number | null
-  timetableExists: boolean
-  operationalCourseNo: number | null
-  academicYearStart: number | null
-  planLoadYearEnters: number[]
 }
 
 export async function resolveSeriesEducationalPlans(seriesId: number): Promise<SeriesEducationalPlansResolution> {
   const empty: SeriesEducationalPlansResolution = {
-    seriesFound: false, source: null, planIds: [], timetableId: null, timetableExists: false,
-    operationalCourseNo: null, academicYearStart: null, planLoadYearEnters: []
+    seriesFound: false, source: null, planIds: []
   }
   const normalizedSeriesId = positiveInt(seriesId)
   if (!normalizedSeriesId) return empty
@@ -143,51 +114,17 @@ export async function resolveSeriesEducationalPlans(seriesId: number): Promise<S
   return {
     seriesFound: true,
     source: selectedPlans.source,
-    planIds: selectedPlans.planIds,
-    timetableId: positiveInt(rows[0]?.timetable_id),
-    timetableExists: Number(rows[0]?.timetable_exists) === 1,
-    operationalCourseNo: positiveInt(rows[0]?.series_course_no),
-    academicYearStart: positiveInt(rows[0]?.educ_year_start) ?? parseAcademicYearStart(rows[0]?.academic_year),
-    planLoadYearEnters: selectedPlans.source === 'plan_load'
-      ? Array.from(new Set(rows
-          .map((row: any) => positiveInt(row.plan_load_year_enter))
-          .filter((year: number | null): year is number => year != null))).sort((a, b) => a - b)
-      : []
+    planIds: selectedPlans.planIds
   }
 }
 
 export async function resolveSeriesEducationLevel(seriesId: number): Promise<SeriesEducationLevelResolution> {
   const planSet = await resolveSeriesEducationalPlans(seriesId)
-  const resolutions = await Promise.all(planSet.planIds.map(async (planId) => (await resolveEducPlanFacts(planId)).level))
+  const resolutions = await Promise.all(planSet.planIds.map(resolveEducPlanLevel))
   return resolveSeriesLevelFromPlanResolutions({
     seriesFound: planSet.seriesFound,
     planLoadResolutions: planSet.source === 'plan_load' ? resolutions : [],
     fallbackResolution: planSet.source === 'series_plan' ? resolutions[0] ?? null : null
-  })
-}
-
-export async function resolveSeriesTimeScope(seriesId: number): Promise<SeriesTimeScopeResolution> {
-  const planSet = await resolveSeriesEducationalPlans(seriesId)
-  const planFacts = await Promise.all(planSet.planIds.map(resolveEducPlanFacts))
-  const educationLevel = resolveSeriesLevelFromPlanResolutions({
-    seriesFound: planSet.seriesFound,
-    planLoadResolutions: planSet.source === 'plan_load' ? planFacts.map((facts) => facts.level) : [],
-    fallbackResolution: planSet.source === 'series_plan' ? planFacts[0]?.level ?? null : null
-  })
-  const educationForm = resolveEducationFormFromPlans(planFacts.map((facts) => facts.form))
-  const derivedCourseNos = planSet.academicYearStart == null ? [] : planSet.planLoadYearEnters
-    .map((yearEnter) => planSet.academicYearStart! - yearEnter + 1)
-    .filter((course) => Number.isInteger(course) && course > 0)
-
-  return resolveSeriesTimeScopeFromEvidence({
-    seriesFound: planSet.seriesFound,
-    timetableId: planSet.timetableId,
-    timetableExists: planSet.timetableExists,
-    educationalPlanSource: planSet.source,
-    educationLevel,
-    educationForm,
-    operationalCourseNo: planSet.operationalCourseNo,
-    derivedCourseNos
   })
 }
 
@@ -197,31 +134,4 @@ export async function resolveDraftEducationLevel(args: {
 }): Promise<DraftEducationLevelResolution> {
   const planResolution = await resolveEducationLevelForEducPlan(args.educPlanId)
   return resolveDraftLevelFromPlanResolution(planResolution, positiveInt(args.educationLevelId))
-}
-
-export async function resolveDraftTimeScope(args: {
-  timetableId: number
-  courseNo: number
-  educationLevelId: number
-  educationFormId: number
-  educPlanId: number
-}): Promise<DraftTimeScopeResolution> {
-  const timetableId = positiveInt(args.timetableId)
-  const pool = await getDbPool()
-  const [timetableResult, planFacts] = await Promise.all([
-    timetableId
-      ? pool.request().input('timetable_id', sql.Int, timetableId)
-          .query('SELECT CASE WHEN EXISTS (SELECT 1 FROM msu_sched.dbo.Timetable WHERE id = @timetable_id) THEN 1 ELSE 0 END AS timetable_exists')
-      : Promise.resolve({ recordset: [] }),
-    resolveEducPlanFacts(args.educPlanId)
-  ])
-  return resolveDraftTimeScopeFromEvidence({
-    timetableId,
-    timetableExists: Number(timetableResult.recordset?.[0]?.timetable_exists) === 1,
-    courseNo: positiveInt(args.courseNo),
-    educationLevelId: positiveInt(args.educationLevelId),
-    educationFormId: positiveInt(args.educationFormId),
-    canonicalEducationLevel: planFacts.level,
-    canonicalEducationForm: resolveEducationFormFromPlans([planFacts.form])
-  })
 }
