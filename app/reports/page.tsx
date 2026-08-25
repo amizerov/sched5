@@ -7,7 +7,7 @@ import { listTimetablesByFaculty, type TimetableRow } from '@/app/schedule/timet
 import AppShell from '@/components/AppShell'
 import { loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
 import { buildPrintableMatrixCells, type PrintableReportGroup, type PrintableScheduleEvent } from '@/lib/printable-schedule-report'
-import { loadPrintableCourseSchedule, loadPrintableReportGroups } from './actions'
+import { loadPrintableCourseSchedule, loadPrintableReportForms, loadPrintableReportGroups, loadPrintableReportPlans, type PrintableReportForm, type PrintableReportPlan } from './actions'
 
 const DAYS = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота']
 const EDUCATION_LEVELS = [
@@ -21,7 +21,9 @@ type ReportContext = {
   timetableId: number | null
   timetableName: string | null
   educationLevelId: number | null
+  educationFormId: number | null
   courseNo: number | null
+  educPlanId: number | null
 }
 
 function readReportContext(): ReportContext {
@@ -32,7 +34,9 @@ function readReportContext(): ReportContext {
     const facultyId = Number(storedFaculty?.id)
     const timetableId = Number(parsed.timetableId)
     const educationLevelId = Number(parsed.educationLevelId)
+    const educationFormId = Number(parsed.formEducId ?? parsed.educationFormId)
     const courseNo = Number(parsed.kurs)
+    const educPlanId = Number(parsed.educPlanId)
     return {
       faculty: Number.isInteger(facultyId) && facultyId > 0
         ? { id: facultyId, name: String(storedFaculty?.name ?? fallbackFaculty?.name ?? '') }
@@ -40,10 +44,12 @@ function readReportContext(): ReportContext {
       timetableId: Number.isInteger(timetableId) && timetableId > 0 ? timetableId : null,
       timetableName: String(parsed.timetableName ?? '').trim() || null,
       educationLevelId: Number.isInteger(educationLevelId) && educationLevelId > 0 ? educationLevelId : null,
-      courseNo: Number.isInteger(courseNo) && courseNo > 0 ? courseNo : null
+      educationFormId: Number.isInteger(educationFormId) && educationFormId > 0 ? educationFormId : null,
+      courseNo: Number.isInteger(courseNo) && courseNo > 0 ? courseNo : null,
+      educPlanId: Number.isInteger(educPlanId) && educPlanId > 0 ? educPlanId : null
     }
   } catch {
-    return { faculty: fallbackFaculty, timetableId: null, timetableName: null, educationLevelId: null, courseNo: null }
+    return { faculty: fallbackFaculty, timetableId: null, timetableName: null, educationLevelId: null, educationFormId: null, courseNo: null, educPlanId: null }
   }
 }
 
@@ -60,7 +66,11 @@ export default function ReportsPage() {
   const [context, setContext] = useState<ReportContext | null>(null)
   const [timetable, setTimetable] = useState<TimetableRow | null>(null)
   const [educationLevelId, setEducationLevelId] = useState('1')
+  const [forms, setForms] = useState<PrintableReportForm[]>([])
+  const [educationFormId, setEducationFormId] = useState('')
   const [courseNo, setCourseNo] = useState('1')
+  const [plans, setPlans] = useState<PrintableReportPlan[]>([])
+  const [educPlanId, setEducPlanId] = useState('')
   const [groups, setGroups] = useState<PrintableReportGroup[]>([])
   const [selectedGroupIds, setSelectedGroupIds] = useState<number[]>([])
   const [events, setEvents] = useState<PrintableScheduleEvent[] | null>(null)
@@ -71,7 +81,9 @@ export default function ReportsPage() {
     const next = readReportContext()
     setContext(next)
     if (next.educationLevelId) setEducationLevelId(String(next.educationLevelId))
+    if (next.educationFormId) setEducationFormId(String(next.educationFormId))
     if (next.courseNo) setCourseNo(String(next.courseNo))
+    if (next.educPlanId) setEducPlanId(String(next.educPlanId))
   }, [])
 
   useEffect(() => {
@@ -95,33 +107,92 @@ export default function ReportsPage() {
 
   useEffect(() => {
     let cancelled = false
+    setForms([])
+    setEducationFormId('')
+    setPlans([])
+    setEducPlanId('')
     setGroups([])
     setSelectedGroupIds([])
     setEvents(null)
     if (!context?.faculty || !context.timetableId) return
     setLoading(true)
     setMessage('')
+    loadPrintableReportForms({
+      facultyNFirm: context.faculty.id,
+      timetableId: context.timetableId,
+      educationLevelId: Number(educationLevelId)
+    }).then((result) => {
+      if (cancelled) return
+      if (!result.success) return setMessage(result.message)
+      setForms(result.forms)
+      const preferredForm = result.forms.find((form) => form.id === context.educationFormId) ?? result.forms[0]
+      setEducationFormId(preferredForm ? String(preferredForm.id) : '')
+      if (!preferredForm) setMessage('Для выбранного уровня образования формы обучения с занятиями не найдены.')
+    }).finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [context, educationLevelId])
+
+  useEffect(() => {
+    let cancelled = false
+    setPlans([])
+    setEducPlanId('')
+    setGroups([])
+    setSelectedGroupIds([])
+    setEvents(null)
+    if (!context?.faculty || !context.timetableId || !Number(educationFormId)) return
+    setLoading(true)
+    setMessage('')
+    loadPrintableReportPlans({
+      facultyNFirm: context.faculty.id,
+      timetableId: context.timetableId,
+      educationLevelId: Number(educationLevelId),
+      educationFormId: Number(educationFormId),
+      courseNo: Number(courseNo)
+    }).then((result) => {
+      if (cancelled) return
+      if (!result.success) return setMessage(result.message)
+      setPlans(result.plans)
+      const preferredPlan = result.plans.find((plan) => plan.id === context.educPlanId) ?? result.plans[0]
+      setEducPlanId(preferredPlan ? String(preferredPlan.id) : '')
+      if (!preferredPlan) setMessage('Для выбранного уровня и курса учебные планы с занятиями не найдены.')
+    }).finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [context, educationLevelId, educationFormId, courseNo])
+
+  useEffect(() => {
+    let cancelled = false
+    setGroups([])
+    setSelectedGroupIds([])
+    setEvents(null)
+    if (!context?.faculty || !context.timetableId || !Number(educationFormId) || !Number(educPlanId)) return
+    setLoading(true)
+    setMessage('')
     loadPrintableReportGroups({
       facultyNFirm: context.faculty.id,
       timetableId: context.timetableId,
       educationLevelId: Number(educationLevelId),
-      courseNo: Number(courseNo)
+      educationFormId: Number(educationFormId),
+      courseNo: Number(courseNo),
+      educPlanId: Number(educPlanId)
     }).then((result) => {
       if (cancelled) return
       if (!result.success) return setMessage(result.message)
       setGroups(result.groups)
       setSelectedGroupIds(result.groups.map((group) => group.id))
-      if (!result.groups.length) setMessage('Для выбранного уровня и курса группы с занятиями не найдены.')
+      if (!result.groups.length) setMessage('Для выбранного учебного плана группы с занятиями не найдены.')
     }).finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [context, educationLevelId, courseNo])
+  }, [context, educationLevelId, educationFormId, courseNo, educPlanId])
 
   const selectedGroups = useMemo(() => groups.filter((group) => selectedGroupIds.includes(group.id)), [groups, selectedGroupIds])
   const visibleEvents = useMemo(() => (events ?? []).filter((event) => event.groupIds.some((id) => selectedGroupIds.includes(id))), [events, selectedGroupIds])
   const selectedLevel = EDUCATION_LEVELS.find((level) => level.id === Number(educationLevelId)) ?? EDUCATION_LEVELS[0]
+  const selectedForm = forms.find((form) => form.id === Number(educationFormId)) ?? null
+  const selectedPlan = plans.find((plan) => plan.id === Number(educPlanId)) ?? null
 
   async function buildReport() {
     if (!context?.faculty || !context.timetableId) return setMessage('Сначала откройте рабочее расписание, чтобы установить контекст отчёта.')
+    if (!selectedForm || !selectedPlan) return setMessage('Выберите форму обучения и учебный план.')
     if (!selectedGroupIds.length) return setMessage('Выберите хотя бы одну группу.')
     setLoading(true)
     setMessage('')
@@ -129,7 +200,9 @@ export default function ReportsPage() {
       facultyNFirm: context.faculty.id,
       timetableId: context.timetableId,
       educationLevelId: Number(educationLevelId),
-      courseNo: Number(courseNo)
+      educationFormId: Number(educationFormId),
+      courseNo: Number(courseNo),
+      educPlanId: Number(educPlanId)
     })
     setLoading(false)
     if (!result.success) {
@@ -159,10 +232,12 @@ export default function ReportsPage() {
 
           {contextMissing ? <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">Сначала откройте нужное рабочее расписание. После этого вернитесь в «Отчёты».</div> : (
             <>
-              <div className="grid gap-3 md:grid-cols-[minmax(180px,260px)_140px_auto] md:items-end">
+              <div className="grid gap-3 md:grid-cols-2 md:items-end xl:grid-cols-[minmax(170px,220px)_minmax(170px,220px)_120px_minmax(280px,1fr)_auto]">
                 <label className="grid gap-1 text-sm font-semibold text-slate-700">Уровень образования<select className="h-10 rounded-md border border-slate-300 bg-white px-3 font-normal" value={educationLevelId} onChange={(event) => setEducationLevelId(event.target.value)}>{EDUCATION_LEVELS.map((level) => <option key={level.id} value={level.id}>{level.name}</option>)}</select></label>
+                <label className="grid gap-1 text-sm font-semibold text-slate-700">Форма обучения<select className="h-10 rounded-md border border-slate-300 bg-white px-3 font-normal" value={educationFormId} onChange={(event) => setEducationFormId(event.target.value)} disabled={!forms.length}><option value="">Выберите форму</option>{forms.map((form) => <option key={form.id} value={form.id}>{form.name}</option>)}</select></label>
                 <label className="grid gap-1 text-sm font-semibold text-slate-700">Курс<select className="h-10 rounded-md border border-slate-300 bg-white px-3 font-normal" value={courseNo} onChange={(event) => setCourseNo(event.target.value)}>{[1, 2, 3, 4, 5, 6].map((course) => <option key={course} value={course}>{course}-й курс</option>)}</select></label>
-                <button type="button" className="h-10 justify-self-start rounded-md bg-[#347fb5] px-6 font-semibold text-white hover:bg-[#286b9c] disabled:opacity-60" onClick={buildReport} disabled={loading || !selectedGroupIds.length}>{loading ? 'Формирование…' : 'Сформировать'}</button>
+                <label className="grid gap-1 text-sm font-semibold text-slate-700">Учебный план<select className="h-10 min-w-0 rounded-md border border-slate-300 bg-white px-3 font-normal" value={educPlanId} onChange={(event) => setEducPlanId(event.target.value)} disabled={!plans.length}><option value="">Выберите учебный план</option>{plans.map((plan) => <option key={plan.id} value={plan.id}>{plan.name}</option>)}</select></label>
+                <button type="button" className="h-10 justify-self-start rounded-md bg-[#347fb5] px-6 font-semibold text-white hover:bg-[#286b9c] disabled:opacity-60" onClick={buildReport} disabled={loading || !selectedForm || !selectedPlan || !selectedGroupIds.length}>{loading ? 'Формирование…' : 'Сформировать'}</button>
               </div>
               <div className="mt-4 rounded-md border border-slate-200">
                 <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-2"><b className="text-sm text-slate-800">Группы ({selectedGroupIds.length} из {groups.length})</b><div className="flex gap-3 text-xs"><button type="button" className="text-blue-700 hover:underline" onClick={() => { setSelectedGroupIds(groups.map((group) => group.id)); setEvents(null) }}>Выбрать все</button><button type="button" className="text-slate-600 hover:underline" onClick={() => { setSelectedGroupIds([]); setEvents(null) }}>Снять выбор</button></div></div>
@@ -176,7 +251,7 @@ export default function ReportsPage() {
         </div>
 
         {events ? <article className="report-print-root mt-4 overflow-x-auto bg-white p-4 text-slate-950 shadow-sm">
-          <header className="report-print-header mb-4 border-b-2 border-slate-900 pb-3 text-center"><div className="text-[11px] font-semibold uppercase tracking-wide">Московский государственный университет имени М.В. Ломоносова</div><h2 className="mt-1 text-xl font-bold">Расписание {context?.faculty?.name}</h2><p>{selectedLevel.name}, {courseNo}-й курс · {timetable?.academicYear} · {timetable?.semestr === 2 ? 'весенний семестр' : 'осенний семестр'}</p><p className="text-sm text-slate-600">Группы: {selectedGroups.map((group) => group.name).join(', ')}</p></header>
+          <header className="report-print-header mb-4 border-b-2 border-slate-900 pb-3 text-center"><div className="text-[11px] font-semibold uppercase tracking-wide">Московский государственный университет имени М.В. Ломоносова</div><h2 className="mt-1 text-xl font-bold">Расписание {context?.faculty?.name}</h2><p>{selectedLevel.name}, {selectedForm?.name}, {courseNo}-й курс · {timetable?.academicYear} · {timetable?.semestr === 2 ? 'весенний семестр' : 'осенний семестр'}</p><p className="font-semibold">{selectedPlan?.name}</p><p className="text-sm text-slate-600">Группы: {selectedGroups.map((group) => group.name).join(', ')}</p></header>
           <div className="report-print-actions mb-3 flex justify-end"><button type="button" className="inline-flex h-9 items-center gap-2 rounded-md border border-slate-300 bg-white px-4 font-semibold hover:bg-slate-50" onClick={() => window.print()}><Printer size={17} /> Печать</button></div>
           {visibleEvents.length && selectedGroups.length ? <table className="report-schedule-table report-group-matrix min-w-full border-collapse text-[10px]">
             <thead><tr><th className="w-[36px]">День</th><th className="w-[84px]">Время</th>{selectedGroups.map((group) => <th key={group.id} className="min-w-[105px]"><div>{group.name}</div>{group.studentCount != null ? <small>{group.studentCount} чел.</small> : null}</th>)}</tr></thead>

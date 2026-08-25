@@ -4,7 +4,9 @@
   DECLARE @faculty_nfirm INT = 270;
   DECLARE @timetable_id INT = 2204;
   DECLARE @education_level_id INT = 1;
+  DECLARE @education_form_id INT = 1;
   DECLARE @course_no INT = 1;
+  DECLARE @educ_plan_id INT = 1;
 */
 -- APP_QUERY_START
 WITH relevant_groups AS (
@@ -19,6 +21,10 @@ WITH relevant_groups AS (
   INNER JOIN msu_sched.dbo.Facultet AS f ON f.id = t.facultet_id
   INNER JOIN msu_sched.dbo.x_Schedule_Audience AS xsa ON xsa.schedule_id = sc.id
   INNER JOIN msu_sched.dbo.Audience AS a ON a.id = xsa.audience_id
+  INNER JOIN msu_sched.dbo.AudiencePlan AS ap
+    ON ap.audience_id = a.id
+   AND ap.nfirm = @faculty_nfirm
+   AND ap.plan_id = @educ_plan_id
   INNER JOIN msu_sched.dbo.AudienceGroup AS ag ON ag.audience_id = a.id
   LEFT JOIN dbo.Group_Stud AS gs
     ON gs.Nfirm = ag.nfirm
@@ -31,6 +37,7 @@ WITH relevant_groups AS (
   WHERE f.NFirm = @faculty_nfirm
     AND t.id = @timetable_id
     AND a.education_level_id = @education_level_id
+    AND a.education_form_id = @education_form_id
     AND a.course_no = @course_no
     AND ISNULL(a.is_active, 1) = 1
     AND ISNULL(sc.is_cancelled, 0) = 0

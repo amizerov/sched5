@@ -60,7 +60,9 @@ test('report query filters factual schedules by canonical audience education con
   const source = readFileSync('sql/fetch_printable_course_schedule.sql', 'utf8')
   assert.match(source, /dbo\.Schedule AS sc/)
   assert.match(source, /a\.education_level_id = @education_level_id/)
+  assert.match(source, /a\.education_form_id = @education_form_id/)
   assert.match(source, /a\.course_no = @course_no/)
+  assert.match(source, /ap\.plan_id = @educ_plan_id/)
   assert.match(source, /ISNULL\(sc\.is_cancelled, 0\) = 0/)
 })
 
@@ -71,4 +73,21 @@ test('report columns use canonical NewStud academic groups', () => {
   assert.match(source, /gs\.PrK_Group_Stud = ag\.group_id/)
   assert.match(source, /gs\.Group_Name/)
   assert.doesNotMatch(source, /dbo\.\[Group\]/)
+  assert.match(source, /ap\.plan_id = @educ_plan_id/)
+})
+
+test('report plan choices come from factual audience plan bindings', () => {
+  const source = readFileSync('sql/fetch_printable_report_plans.sql', 'utf8')
+  assert.match(source, /msu_sched\.dbo\.AudiencePlan AS ap/)
+  assert.match(source, /dbo\.Educ_Plan AS ep/)
+  assert.match(source, /a\.education_level_id = @education_level_id/)
+  assert.match(source, /a\.education_form_id = @education_form_id/)
+  assert.match(source, /a\.course_no = @course_no/)
+})
+
+test('report education forms come from canonical audience context', () => {
+  const source = readFileSync('sql/fetch_printable_report_forms.sql', 'utf8')
+  assert.match(source, /a\.education_form_id AS form_id/)
+  assert.match(source, /dbo\.Educ_Form AS ef/)
+  assert.match(source, /a\.education_level_id = @education_level_id/)
 })

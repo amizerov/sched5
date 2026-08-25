@@ -5,7 +5,9 @@
     DECLARE @faculty_nfirm INT = 270;
     DECLARE @timetable_id INT = 1;
     DECLARE @education_level_id INT = 1;
+    DECLARE @education_form_id INT = 1;
     DECLARE @course_no INT = 1;
+    DECLARE @educ_plan_id INT = 1;
 */
 
 -- APP_QUERY_START
@@ -29,7 +31,15 @@ SELECT
             INNER JOIN dbo.Audience AS a2 ON a2.id = xsa2.audience_id
             WHERE xsa2.schedule_id = sc.id
               AND a2.education_level_id = @education_level_id
+              AND a2.education_form_id = @education_form_id
               AND a2.course_no = @course_no
+              AND EXISTS (
+                  SELECT 1
+                  FROM dbo.AudiencePlan AS ap2
+                  WHERE ap2.audience_id = a2.id
+                    AND ap2.nfirm = @faculty_nfirm
+                    AND ap2.plan_id = @educ_plan_id
+              )
               AND ISNULL(a2.is_active, 1) = 1
         ) AS matching_audience
         ORDER BY matching_audience.audience_name
@@ -44,7 +54,15 @@ SELECT
             INNER JOIN dbo.AudienceGroup AS ag2 ON ag2.audience_id = a3.id
             WHERE xsa3.schedule_id = sc.id
               AND a3.education_level_id = @education_level_id
+              AND a3.education_form_id = @education_form_id
               AND a3.course_no = @course_no
+              AND EXISTS (
+                  SELECT 1
+                  FROM dbo.AudiencePlan AS ap3
+                  WHERE ap3.audience_id = a3.id
+                    AND ap3.nfirm = @faculty_nfirm
+                    AND ap3.plan_id = @educ_plan_id
+              )
               AND ISNULL(a3.is_active, 1) = 1
         ) AS matching_group
         ORDER BY matching_group.group_id
@@ -82,7 +100,15 @@ WHERE t.id = @timetable_id
       INNER JOIN dbo.Audience AS a ON a.id = xsa.audience_id
       WHERE xsa.schedule_id = sc.id
         AND a.education_level_id = @education_level_id
+        AND a.education_form_id = @education_form_id
         AND a.course_no = @course_no
+        AND EXISTS (
+            SELECT 1
+            FROM dbo.AudiencePlan AS ap
+            WHERE ap.audience_id = a.id
+              AND ap.nfirm = @faculty_nfirm
+              AND ap.plan_id = @educ_plan_id
+        )
         AND ISNULL(a.is_active, 1) = 1
   )
 ORDER BY sc.startDt, sc.id;
