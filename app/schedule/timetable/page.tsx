@@ -270,29 +270,40 @@ export default function TimetableListPage() {
 
         <section className="mb-6 grid gap-4 lg:grid-cols-2">
           {workingTimetable ? (
-            <Link
-              href={`/schedule/timetable/${workingTimetable.id}`}
-              className="block cursor-pointer rounded-lg border border-[#b9d5e8] bg-[#f4f9fc] px-5 py-4 text-left shadow-sm transition-colors hover:border-[#7aa9c9] hover:bg-[#eef7fc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
-              title="Открыть учебные планы рабочего расписания"
-            >
-              <div className="text-xs font-semibold uppercase tracking-[0.08em] text-[#2f78a8]">Рабочее расписание</div>
-              <div className="mt-1 text-base font-bold text-[#0b2b50]">{workingTimetable.name}</div>
-              <div className="mt-1 text-sm text-[#475569]">
-                {workingTimetable.academicYear} · {semestrLabel(workingTimetable.semestr)} · ID {workingTimetable.id}
-              </div>
-              <div className="mt-3 flex items-center gap-3 text-sm text-[#315f85]">
-                <span className="font-semibold">
-                  Заполненность: {workingCoveragePercent === undefined ? 'рассчитывается…' : workingCoveragePercent == null ? '—' : `${workingCoveragePercent}%`}
-                </span>
-                <div className="h-1.5 w-28 overflow-hidden rounded-full bg-[#dbe5ef]">
-                  <div
-                    className="h-full rounded-full bg-[#3b82b6]"
-                    style={{ width: `${workingCoveragePercent ?? 0}%` }}
-                  />
+            <div className="relative rounded-lg border border-[#b9d5e8] bg-[#f4f9fc] shadow-sm transition-colors hover:border-[#7aa9c9] hover:bg-[#eef7fc]">
+              <Link
+                href={`/schedule/timetable/${workingTimetable.id}`}
+                className="block cursor-pointer rounded-lg px-5 py-4 pr-16 text-left focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
+                title="Открыть учебные планы рабочего расписания"
+              >
+                <div className="text-xs font-semibold uppercase tracking-[0.08em] text-[#2f78a8]">Рабочее расписание</div>
+                <div className="mt-1 text-base font-bold text-[#0b2b50]">{workingTimetable.name}</div>
+                <div className="mt-1 text-sm text-[#475569]">
+                  {workingTimetable.academicYear} · {semestrLabel(workingTimetable.semestr)} · ID {workingTimetable.id}
                 </div>
-              </div>
-              <p className="mt-2 text-xs leading-5 text-[#64748b]">Его открывают шахматка, редактор нагрузок и создание серий.</p>
-            </Link>
+                <div className="mt-3 flex items-center gap-3 text-sm text-[#315f85]">
+                  <span className="font-semibold">
+                    Заполненность: {workingCoveragePercent === undefined ? 'рассчитывается…' : workingCoveragePercent == null ? '—' : `${workingCoveragePercent}%`}
+                  </span>
+                  <div className="h-1.5 w-28 overflow-hidden rounded-full bg-[#dbe5ef]">
+                    <div
+                      className="h-full rounded-full bg-[#3b82b6]"
+                      style={{ width: `${workingCoveragePercent ?? 0}%` }}
+                    />
+                  </div>
+                </div>
+                <p className="mt-2 text-xs leading-5 text-[#64748b]">Его открывают шахматка, редактор нагрузок и создание серий.</p>
+              </Link>
+              <button
+                type="button"
+                onClick={() => setEditorTimetableId(workingTimetable.id)}
+                className="absolute bottom-4 right-4 inline-flex h-9 w-9 items-center justify-center rounded-md border border-[#7aa9c9] bg-white text-[#245f8a] shadow-sm transition-colors hover:bg-[#eef7fc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
+                title="Редактировать"
+                aria-label="Редактировать рабочее расписание"
+              >
+                <Pencil className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
           ) : (
             <div className="rounded-lg border border-[#b9d5e8] bg-[#f4f9fc] px-5 py-4 shadow-sm">
               <div className="text-xs font-semibold uppercase tracking-[0.08em] text-[#2f78a8]">Рабочее расписание</div>
