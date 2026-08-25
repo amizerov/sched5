@@ -36,6 +36,21 @@ SELECT
         FOR XML PATH(N''), TYPE
     ).value(N'.', N'nvarchar(max)'), 1, 2, N'') AS audience_names,
     STUFF((
+        SELECT N',' + CONVERT(NVARCHAR(20), matching_group.group_id)
+        FROM (
+            SELECT DISTINCT ag2.group_id
+            FROM dbo.x_Schedule_Audience AS xsa3
+            INNER JOIN dbo.Audience AS a3 ON a3.id = xsa3.audience_id
+            INNER JOIN dbo.AudienceGroup AS ag2 ON ag2.audience_id = a3.id
+            WHERE xsa3.schedule_id = sc.id
+              AND a3.education_level_id = @education_level_id
+              AND a3.course_no = @course_no
+              AND ISNULL(a3.is_active, 1) = 1
+        ) AS matching_group
+        ORDER BY matching_group.group_id
+        FOR XML PATH(N''), TYPE
+    ).value(N'.', N'nvarchar(max)'), 1, 1, N'') AS group_ids,
+    STUFF((
         SELECT N', ' + schedule_teacher.teacher_name
         FROM (
             SELECT DISTINCT NULLIF(LTRIM(RTRIM(p2.[Name])), N'') AS teacher_name

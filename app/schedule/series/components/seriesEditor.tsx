@@ -2817,6 +2817,45 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   const teachingFacultiesLabel = teachingChairs.facultyNames.length === 1
     ? 'Факультет:'
     : 'Факультеты:'
+  const seriesContextCard = (
+    <div className={`${cardClassName} p-3`}>
+      <h2 className="mb-3 text-sm font-bold text-[#163a5f]">Контекст серии</h2>
+      <dl className="space-y-2 text-xs">
+        {[
+          ['Учебный год', formatAcademicYear(yearStudy)],
+          ['Семестр', formatSemestr(seriesCtx.semestr)],
+          ['Курс', courseLabelFromContext(seriesCtx.kurs) ?? '—'],
+          ['Уровень', formatTypeBusiness()],
+          ['Форма обучения', formatFormEduc()],
+          ['Стадия', 'Теоретическое обучение'],
+          ['Тип занятия', formData.lessonType || '—'],
+          ['Нагрузка', `${formData.hours || '0'} ч/нед × ${formData.weeks} нед = ${plannedSemesterHours} ч`],
+          activePlanFlow && seriesCtx.planFlow
+            ? ['Группы', contextGroupsLabel]
+            : ['Подплан', `${seriesCtx.subPlanName ?? '—'}${subPlanNumber != null ? ` №${subPlanNumber}` : ''}${seriesCtx.subPlanId != null ? ` (ID: ${seriesCtx.subPlanId})` : ''}`],
+          ['Студенты', String((activePlanFlow ? seriesCtx.studentCount : subPlanStudentCount) ?? '—')]
+        ].map(([label, value]) => (
+          <div key={label} className="grid grid-cols-[88px_minmax(0,1fr)] gap-2">
+            <dt className="text-[#71849a]">{label}</dt>
+            <dd className="break-words font-semibold text-[#1e293b]">{value}</dd>
+            {label === 'Группы' && contextGroupNamesLabel ? (
+              <dd className="col-span-2 break-words font-semibold leading-4 text-[#1e293b]">
+                {contextGroupNamesLabel}
+              </dd>
+            ) : null}
+          </div>
+        ))}
+      </dl>
+      {teachingChairs.chairNames.length > 0 ? (
+        <div className="mt-3 border-t border-[#e2e8f0] pt-3 text-xs leading-5 text-[#1e293b]">
+          <div><span className="text-[#71849a]">{teachingChairsLabel}</span> <strong>{teachingChairs.chairNames.join(', ')}</strong></div>
+          {teachingChairs.facultyNames.length > 0 ? (
+            <div><span className="text-[#71849a]">{teachingFacultiesLabel}</span> <strong>{teachingChairs.facultyNames.join(', ')}</strong></div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  )
 
   return (
     <>
@@ -2863,71 +2902,6 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
               </button>
             ) : null}
           </div>
-        </div>
-
-        <div className={`${cardClassName} mb-3 w-full px-3 py-2 ${currentStep === 'template' ? 'hidden' : ''}`}>
-            <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1 text-sm text-[#020817]">
-              <span className="min-w-0">
-                <span className="font-semibold text-[#64748b]">Год обучения:</span>{' '}
-                <span className="font-medium">{formatAcademicYear(yearStudy)}</span>
-              </span>
-              <span><span className="font-semibold text-[#64748b]">Семестр:</span> <span className="font-medium">{formatSemestr(seriesCtx.semestr)}</span></span>
-              <span><span className="font-semibold text-[#64748b]">Курс:</span> <span className="font-medium">{courseLabelFromContext(seriesCtx.kurs) ?? '—'}</span></span>
-              <span><span className="font-semibold text-[#64748b]">Уровень:</span> <span className="font-medium">{formatTypeBusiness()}</span></span>
-              <span><span className="font-semibold text-[#64748b]">Форма:</span> <span className="font-medium">{formatFormEduc()}</span></span>
-              <span className="ml-auto font-medium"><span className="font-semibold text-[#64748b]">Стадия:</span> Теоретическое обучение</span>
-            </div>
-
-            <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1 text-sm text-[#020817]">
-              {activePlanFlow && seriesCtx.planFlow ? (
-                <span className="min-w-0">
-                  <span className="font-semibold text-[#64748b]">Группы:</span>{' '}
-                  <span className="font-semibold text-[#020817]">{seriesCtx.planFlow.groupCount ?? '—'}</span>
-                </span>
-              ) : (
-                <span className="min-w-0">
-                  <span className="font-semibold text-[#64748b]">Подплан:</span>{' '}
-                  <span className="font-semibold text-[#020817]">
-                    {seriesCtx.subPlanName ?? '—'}
-                    {subPlanNumber != null ? <span className="text-[#64748b]"> №{subPlanNumber}</span> : null}
-                    {seriesCtx.subPlanId != null ? <span className="text-[#64748b]"> (ID: {seriesCtx.subPlanId})</span> : null}
-                  </span>
-                </span>
-              )}
-              <span>
-                <span className="font-semibold text-[#64748b]">Студенты:</span>{' '}
-                <span className="font-semibold text-[#020817]">{(activePlanFlow ? seriesCtx.studentCount : subPlanStudentCount) ?? '—'}</span>
-              </span>
-            </div>
-
-            <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1 text-sm text-[#020817]">
-              <span>
-                <span className="font-semibold text-[#64748b]">Тип:</span>{' '}
-                <span className="font-semibold text-[#020817]">{formData.lessonType || '—'}</span>
-              </span>
-              <span>
-                <span className="font-semibold text-[#64748b]">Нагрузка:</span>{' '}
-                <span className="font-semibold text-[#020817]">{formData.hours || '0'} ч/нед × {formData.weeks} нед = {formData.totalHours || '0'} ч</span>
-              </span>
-            </div>
-
-            {teachingChairs.chairNames.length > 0 ? (
-              <div className="mt-1 min-w-0 text-sm text-[#020817]">
-                <span className="font-semibold text-[#64748b]">{teachingChairsLabel}</span>{' '}
-                <span className="font-semibold text-[#020817]">
-                  {teachingChairs.chairNames.join(', ')}
-                </span>
-                {teachingChairs.facultyNames.length > 0 ? (
-                  <>
-                    <span className="text-[#64748b]">; </span>
-                    <span className="font-semibold text-[#64748b]">{teachingFacultiesLabel}</span>{' '}
-                    <span className="font-semibold text-[#020817]">
-                      {teachingChairs.facultyNames.join(', ')}
-                    </span>
-                  </>
-                ) : null}
-              </div>
-            ) : null}
         </div>
 
         {currentStep === 'template' ? (
@@ -3149,32 +3123,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
 
           <div className="grid min-h-0 flex-1 grid-cols-1 items-stretch gap-2 lg:grid-cols-[300px_minmax(0,1fr)]">
           <aside className="min-h-0 space-y-2 overflow-hidden">
-            <div className={`${cardClassName} p-3`}>
-              <h2 className="mb-3 text-sm font-bold text-[#163a5f]">Контекст серии</h2>
-              <dl className="space-y-2 text-xs">
-                {[
-                  ['Учебный год', formatAcademicYear(yearStudy)],
-                  ['Семестр', formatSemestr(seriesCtx.semestr)],
-                  ['Курс', courseLabelFromContext(seriesCtx.kurs) ?? '—'],
-                  ['Уровень', formatTypeBusiness()],
-                  ['Форма обучения', formatFormEduc()],
-                  ['Тип занятия', formData.lessonType || '—'],
-                  ['Нагрузка', `${formData.hours || '0'} ч/нед × ${formData.weeks} нед`],
-                  ['Группы', contextGroupsLabel],
-                  ['Студенты', String((activePlanFlow ? seriesCtx.studentCount : subPlanStudentCount) ?? '—')]
-                ].map(([label, value]) => (
-                  <div key={label} className="grid grid-cols-[88px_minmax(0,1fr)] gap-2">
-                    <dt className="text-[#71849a]">{label}</dt>
-                    <dd className="break-words font-semibold text-[#1e293b]">{value}</dd>
-                    {label === 'Группы' && contextGroupNamesLabel ? (
-                      <dd className="col-span-2 break-words font-semibold leading-4 text-[#1e293b]">
-                        {contextGroupNamesLabel}
-                      </dd>
-                    ) : null}
-                  </div>
-                ))}
-              </dl>
-            </div>
+            {seriesContextCard}
             <div className={`${cardClassName} p-3`}>
               <h2 className="mb-2 text-sm font-bold text-[#163a5f]">Ресурсы серии</h2>
               <div className="space-y-2.5">
@@ -3327,22 +3276,27 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
           </div>
         ) : (
           // Список занятий для редактирования
-          <LessonsTable
-            lessons={lessonRecords}
-            selectedGroups={formData.groups}
-            selectedAudienceLabel={displayAudienceLabel}
-            groupStudentCounts={formData.groupStudentCounts}
-            plannedHours={formData.totalHours || ((Number(formData.hours) > 0 && formData.weeks > 0) ? String(Number(formData.hours) * formData.weeks) : formData.hours)}
-            subject={formData.subject}
-            lessonType={formData.lessonType}
-            onEdit={(lesson) => {
-              setEditingLesson(applyInheritedAudiences([lesson], formData.audiences)[0])
-              setIsAddLessonPickerOpen(true)
-            }}
-            onDelete={deleteLessonRecord}
-            onAdd={() => setIsAddLessonPickerOpen(true)}
-            onBackToTemplate={() => setCurrentStep('template')}
-          />
+          <div className="grid min-h-0 flex-1 grid-cols-1 items-stretch gap-2 lg:grid-cols-[300px_minmax(0,1fr)]">
+            <aside className="min-h-0 overflow-hidden">
+              {seriesContextCard}
+            </aside>
+            <LessonsTable
+              lessons={lessonRecords}
+              selectedGroups={formData.groups}
+              selectedAudienceLabel={displayAudienceLabel}
+              groupStudentCounts={formData.groupStudentCounts}
+              plannedHours={formData.totalHours || ((Number(formData.hours) > 0 && formData.weeks > 0) ? String(Number(formData.hours) * formData.weeks) : formData.hours)}
+              subject={formData.subject}
+              lessonType={formData.lessonType}
+              onEdit={(lesson) => {
+                setEditingLesson(applyInheritedAudiences([lesson], formData.audiences)[0])
+                setIsAddLessonPickerOpen(true)
+              }}
+              onDelete={deleteLessonRecord}
+              onAdd={() => setIsAddLessonPickerOpen(true)}
+              onBackToTemplate={() => setCurrentStep('template')}
+            />
+          </div>
         )}
       </AppShell>
 

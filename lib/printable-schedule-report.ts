@@ -10,6 +10,7 @@ export type PrintableScheduleSourceRow = {
   roomName: string
   audienceNames: string
   teacherNames: string
+  groupIds: number[]
 }
 
 export type PrintableScheduleEvent = Omit<PrintableScheduleSourceRow, 'scheduleId' | 'lessonDate'> & {
@@ -32,7 +33,8 @@ export function buildPrintableScheduleEvents(rows: PrintableScheduleSourceRow[])
       row.roomName,
       row.audienceNames,
       row.teacherNames,
-      row.classTypeName
+      row.classTypeName,
+      row.groupIds.slice().sort((a, b) => a - b).join(',')
     ].join('\u001f')
     const existing = grouped.get(key)
     if (existing) {
@@ -53,6 +55,7 @@ export function buildPrintableScheduleEvents(rows: PrintableScheduleSourceRow[])
       roomName: row.roomName,
       audienceNames: row.audienceNames,
       teacherNames: row.teacherNames,
+      groupIds: row.groupIds.slice(),
       scheduleIds: [row.scheduleId],
       firstDate: row.lessonDate,
       lastDate: row.lessonDate,
@@ -66,4 +69,41 @@ export function buildPrintableScheduleEvents(rows: PrintableScheduleSourceRow[])
       || left.dayOfWeek - right.dayOfWeek
       || left.seriesName.localeCompare(right.seriesName, 'ru')
   )
+}
+
+export type PrintableReportGroup = {
+  id: number
+  name: string
+  studentCount: number | null
+}
+
+export type PrintableMatrixCell = {
+  colSpan: number
+  events: PrintableScheduleEvent[]
+}
+
+export function buildPrintableMatrixCells(
+  groups: PrintableReportGroup[],
+  events: PrintableScheduleEvent[]
+): PrintableMatrixCell[] {
+  const result: PrintableMatrixCell[] = []
+  let previousSignature: string | null = null
+
+  for (const group of groups) {
+    const cellEvents = events
+      .filter((event) => event.groupIds.includes(group.id))
+      .sort((left, right) => left.seriesId - right.seriesId || left.firstDate.localeCompare(right.firstDate))
+    const signature = cellEvents.map((event) => [
+      event.seriesId, event.startTime, event.endTime, event.roomName,
+      event.teacherNames, event.audienceNames, event.firstDate, event.lastDate
+    ].join('\u001e')).join('\u001d')
+    const previous = result[result.length - 1]
+    if (previous && signature && signature === previousSignature) {
+      previous.colSpan += 1
+    } else {
+      result.push({ colSpan: 1, events: cellEvents })
+    }
+    previousSignature = signature
+  }
+  return result
 }

@@ -17,6 +17,7 @@ function row(patch: Partial<PrintableScheduleSourceRow> = {}): PrintableSchedule
     roomName: 'А-101',
     audienceNames: 'С-101',
     teacherNames: 'Иванов И.И.',
+    groupIds: [101],
     ...patch
   }
 }
@@ -33,6 +34,20 @@ test('semester occurrences with the same factual coordinates become one printabl
   assert.equal(events[0].lastDate, '2026-09-08')
 })
 
+test('shared lesson becomes one matrix cell spanning adjacent groups', async () => {
+  const { buildPrintableMatrixCells } = await import('./printable-schedule-report.ts')
+  const event = buildPrintableScheduleEvents([row({ groupIds: [101, 102] })])[0]
+  const cells = buildPrintableMatrixCells([
+    { id: 101, name: '101', studentCount: 14 },
+    { id: 102, name: '102', studentCount: 15 },
+    { id: 103, name: '103', studentCount: 15 }
+  ], [event])
+  assert.equal(cells[0].colSpan, 2)
+  assert.equal(cells[0].events[0].seriesId, event.seriesId)
+  assert.equal(cells[1].colSpan, 1)
+  assert.deepEqual(cells[1].events, [])
+})
+
 test('a manual factual time remains a separate printable event', () => {
   const events = buildPrintableScheduleEvents([
     row(),
@@ -47,4 +62,13 @@ test('report query filters factual schedules by canonical audience education con
   assert.match(source, /a\.education_level_id = @education_level_id/)
   assert.match(source, /a\.course_no = @course_no/)
   assert.match(source, /ISNULL\(sc\.is_cancelled, 0\) = 0/)
+})
+
+test('report columns use canonical NewStud academic groups', () => {
+  const source = readFileSync('sql/fetch_printable_report_groups.sql', 'utf8')
+  assert.match(source, /msu_sched\.dbo\.AudienceGroup AS ag/)
+  assert.match(source, /dbo\.Group_Stud AS gs/)
+  assert.match(source, /gs\.PrK_Group_Stud = ag\.group_id/)
+  assert.match(source, /gs\.Group_Name/)
+  assert.doesNotMatch(source, /dbo\.\[Group\]/)
 })

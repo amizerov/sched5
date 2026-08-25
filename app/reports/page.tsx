@@ -1,15 +1,13 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { FileText, Printer } from 'lucide-react'
+import { CheckSquare, FileText, Printer, Square } from 'lucide-react'
 
-import type { Faculty } from '@/app/groups/actions'
 import { listTimetablesByFaculty, type TimetableRow } from '@/app/schedule/timetable/actions'
 import AppShell from '@/components/AppShell'
-import FacultyPicker from '@/components/modals/FacultyPicker'
-import { loadFacultyFromSession, saveFacultyToSession, type SelectedFaculty } from '@/lib/facultySession'
-import type { PrintableScheduleEvent } from '@/lib/printable-schedule-report'
-import { loadPrintableCourseSchedule } from './actions'
+import { loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
+import { buildPrintableMatrixCells, type PrintableReportGroup, type PrintableScheduleEvent } from '@/lib/printable-schedule-report'
+import { loadPrintableCourseSchedule, loadPrintableReportGroups } from './actions'
 
 const DAYS = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота']
 const EDUCATION_LEVELS = [
@@ -18,23 +16,64 @@ const EDUCATION_LEVELS = [
   { id: 3, name: 'Магистратура' }
 ]
 
+type ReportContext = {
+  faculty: SelectedFaculty | null
+  timetableId: number | null
+  timetableName: string | null
+  educationLevelId: number | null
+  courseNo: number | null
+}
+
+function readReportContext(): ReportContext {
+  const fallbackFaculty = loadFacultyFromSession()
+  try {
+    const parsed = JSON.parse(window.sessionStorage.getItem('sched5.seriesContext.v1') ?? '{}') as Record<string, unknown>
+    const storedFaculty = parsed.faculty && typeof parsed.faculty === 'object' ? parsed.faculty as Record<string, unknown> : null
+    const facultyId = Number(storedFaculty?.id)
+    const timetableId = Number(parsed.timetableId)
+    const educationLevelId = Number(parsed.educationLevelId)
+    const courseNo = Number(parsed.kurs)
+    return {
+      faculty: Number.isInteger(facultyId) && facultyId > 0
+        ? { id: facultyId, name: String(storedFaculty?.name ?? fallbackFaculty?.name ?? '') }
+        : fallbackFaculty,
+      timetableId: Number.isInteger(timetableId) && timetableId > 0 ? timetableId : null,
+      timetableName: String(parsed.timetableName ?? '').trim() || null,
+      educationLevelId: Number.isInteger(educationLevelId) && educationLevelId > 0 ? educationLevelId : null,
+      courseNo: Number.isInteger(courseNo) && courseNo > 0 ? courseNo : null
+    }
+  } catch {
+    return { faculty: fallbackFaculty, timetableId: null, timetableName: null, educationLevelId: null, courseNo: null }
+  }
+}
+
 function formatDate(value: string): string {
   const [year, month, day] = value.split('-')
   return year && month && day ? `${day}.${month}.${year}` : value
 }
 
+function lessonKey(event: PrintableScheduleEvent): string {
+  return `${event.seriesId}-${event.firstDate}-${event.startTime}-${event.roomName}-${event.audienceNames}`
+}
+
 export default function ReportsPage() {
-  const [faculty, setFaculty] = useState<SelectedFaculty | null>(null)
-  const [facultyPickerOpen, setFacultyPickerOpen] = useState(false)
-  const [timetables, setTimetables] = useState<TimetableRow[]>([])
-  const [timetableId, setTimetableId] = useState('')
+  const [context, setContext] = useState<ReportContext | null>(null)
+  const [timetable, setTimetable] = useState<TimetableRow | null>(null)
   const [educationLevelId, setEducationLevelId] = useState('1')
   const [courseNo, setCourseNo] = useState('1')
+  const [groups, setGroups] = useState<PrintableReportGroup[]>([])
+  const [selectedGroupIds, setSelectedGroupIds] = useState<number[]>([])
   const [events, setEvents] = useState<PrintableScheduleEvent[] | null>(null)
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState('')
 
-  useEffect(() => setFaculty(loadFacultyFromSession()), [])
+  useEffect(() => {
+    const next = readReportContext()
+    setContext(next)
+    if (next.educationLevelId) setEducationLevelId(String(next.educationLevelId))
+    if (next.courseNo) setCourseNo(String(next.courseNo))
+  }, [])
+
   useEffect(() => {
     document.body.classList.add('reports-page-active')
     return () => document.body.classList.remove('reports-page-active')
@@ -42,43 +81,53 @@ export default function ReportsPage() {
 
   useEffect(() => {
     let cancelled = false
-    setTimetables([])
-    setTimetableId('')
-    setEvents(null)
-    if (!faculty) return
-    setLoading(true)
-    listTimetablesByFaculty(faculty.id).then((result) => {
+    setTimetable(null)
+    if (!context?.faculty || !context.timetableId) return
+    listTimetablesByFaculty(context.faculty.id).then((result) => {
       if (cancelled) return
-      if (!result.success) {
-        setMessage(result.message)
-        return
-      }
-      setTimetables(result.rows)
-      const preferred = result.rows.find((row) => row.isWorking)
-        ?? result.rows.find((row) => row.status === 'active')
-        ?? result.rows[0]
-      setTimetableId(preferred ? String(preferred.id) : '')
-      setMessage(result.rows.length ? '' : 'Для факультета пока нет расписаний.')
+      if (!result.success) return setMessage(result.message)
+      const current = result.rows.find((row) => row.id === context.timetableId) ?? null
+      setTimetable(current)
+      if (!current) setMessage('Расписание из рабочего контекста больше недоступно.')
+    })
+    return () => { cancelled = true }
+  }, [context])
+
+  useEffect(() => {
+    let cancelled = false
+    setGroups([])
+    setSelectedGroupIds([])
+    setEvents(null)
+    if (!context?.faculty || !context.timetableId) return
+    setLoading(true)
+    setMessage('')
+    loadPrintableReportGroups({
+      facultyNFirm: context.faculty.id,
+      timetableId: context.timetableId,
+      educationLevelId: Number(educationLevelId),
+      courseNo: Number(courseNo)
+    }).then((result) => {
+      if (cancelled) return
+      if (!result.success) return setMessage(result.message)
+      setGroups(result.groups)
+      setSelectedGroupIds(result.groups.map((group) => group.id))
+      if (!result.groups.length) setMessage('Для выбранного уровня и курса группы с занятиями не найдены.')
     }).finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [faculty])
+  }, [context, educationLevelId, courseNo])
 
-  const selectedTimetable = timetables.find((row) => row.id === Number(timetableId)) ?? null
+  const selectedGroups = useMemo(() => groups.filter((group) => selectedGroupIds.includes(group.id)), [groups, selectedGroupIds])
+  const visibleEvents = useMemo(() => (events ?? []).filter((event) => event.groupIds.some((id) => selectedGroupIds.includes(id))), [events, selectedGroupIds])
   const selectedLevel = EDUCATION_LEVELS.find((level) => level.id === Number(educationLevelId)) ?? EDUCATION_LEVELS[0]
-  const timeRows = useMemo(() => Array.from(new Set((events ?? []).map((event) => `${event.startTime}|${event.endTime}`)))
-    .map((value) => {
-      const [startTime, endTime] = value.split('|')
-      return { key: value, startTime, endTime }
-    })
-    .sort((left, right) => left.startTime.localeCompare(right.startTime) || left.endTime.localeCompare(right.endTime)), [events])
 
   async function buildReport() {
-    if (!faculty || !timetableId) return setMessage('Выберите факультет и расписание.')
+    if (!context?.faculty || !context.timetableId) return setMessage('Сначала откройте рабочее расписание, чтобы установить контекст отчёта.')
+    if (!selectedGroupIds.length) return setMessage('Выберите хотя бы одну группу.')
     setLoading(true)
     setMessage('')
     const result = await loadPrintableCourseSchedule({
-      facultyNFirm: faculty.id,
-      timetableId: Number(timetableId),
+      facultyNFirm: context.faculty.id,
+      timetableId: context.timetableId,
       educationLevelId: Number(educationLevelId),
       courseNo: Number(courseNo)
     })
@@ -87,15 +136,17 @@ export default function ReportsPage() {
       setEvents(null)
       return setMessage(result.message)
     }
-    setEvents(result.events)
-    if (!result.events.length) setMessage('Для выбранного уровня и курса занятия не найдены.')
+    const filtered = result.events.filter((event) => event.groupIds.some((id) => selectedGroupIds.includes(id)))
+    setEvents(filtered)
+    if (!filtered.length) setMessage('Для выбранных групп занятия не найдены.')
   }
 
-  function selectFaculty(value: Faculty) {
-    saveFacultyToSession(value)
-    setFaculty({ id: value.Nfirm, name: value.Firm_Name })
-    setFacultyPickerOpen(false)
+  function toggleGroup(groupId: number) {
+    setSelectedGroupIds((current) => current.includes(groupId) ? current.filter((id) => id !== groupId) : [...current, groupId])
+    setEvents(null)
   }
+
+  const contextMissing = context && (!context.faculty || !context.timetableId)
 
   return (
     <AppShell width="full" showFooter={false} mainClassName="px-4 pb-6 pt-5">
@@ -103,35 +154,45 @@ export default function ReportsPage() {
         <div className="report-controls rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
           <div className="mb-4 flex items-center gap-3">
             <span className="rounded-lg bg-blue-50 p-2 text-blue-700"><FileText size={22} /></span>
-            <div><h1 className="text-2xl font-bold text-slate-950">Печатная форма расписания</h1><p className="text-sm text-slate-500">Выберите учебный контекст и сформируйте недельное расписание.</p></div>
+            <div><h1 className="text-2xl font-bold text-slate-950">Печатная форма расписания по группам</h1><p className="text-sm text-slate-500">Факультет и расписание берутся из текущего рабочего контекста.</p></div>
           </div>
-          <div className="grid gap-3 md:grid-cols-[minmax(220px,1.3fr)_minmax(220px,1.5fr)_minmax(160px,0.8fr)_120px_auto] md:items-end">
-            <label className="grid gap-1 text-sm font-semibold text-slate-700">Факультет<button type="button" className="h-10 rounded-md border border-slate-300 bg-white px-3 text-left font-normal hover:bg-slate-50" onClick={() => setFacultyPickerOpen(true)}>{faculty?.name ?? 'Выберите факультет'}</button></label>
-            <label className="grid gap-1 text-sm font-semibold text-slate-700">Расписание<select className="h-10 rounded-md border border-slate-300 bg-white px-3 font-normal" value={timetableId} onChange={(event) => { setTimetableId(event.target.value); setEvents(null) }} disabled={!faculty || loading}><option value="">Выберите расписание</option>{timetables.map((row) => <option key={row.id} value={row.id}>{row.name} · {row.academicYear}</option>)}</select></label>
-            <label className="grid gap-1 text-sm font-semibold text-slate-700">Уровень образования<select className="h-10 rounded-md border border-slate-300 bg-white px-3 font-normal" value={educationLevelId} onChange={(event) => { setEducationLevelId(event.target.value); setEvents(null) }}>{EDUCATION_LEVELS.map((level) => <option key={level.id} value={level.id}>{level.name}</option>)}</select></label>
-            <label className="grid gap-1 text-sm font-semibold text-slate-700">Курс<select className="h-10 rounded-md border border-slate-300 bg-white px-3 font-normal" value={courseNo} onChange={(event) => { setCourseNo(event.target.value); setEvents(null) }}>{[1, 2, 3, 4, 5, 6].map((course) => <option key={course} value={course}>{course}-й курс</option>)}</select></label>
-            <button type="button" className="h-10 rounded-md bg-[#347fb5] px-5 font-semibold text-white hover:bg-[#286b9c] disabled:opacity-60" onClick={buildReport} disabled={loading || !faculty || !timetableId}>{loading ? 'Формирование…' : 'Сформировать'}</button>
-          </div>
+
+          {contextMissing ? <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">Сначала откройте нужное рабочее расписание. После этого вернитесь в «Отчёты».</div> : (
+            <>
+              <div className="grid gap-3 md:grid-cols-[minmax(180px,260px)_140px_auto] md:items-end">
+                <label className="grid gap-1 text-sm font-semibold text-slate-700">Уровень образования<select className="h-10 rounded-md border border-slate-300 bg-white px-3 font-normal" value={educationLevelId} onChange={(event) => setEducationLevelId(event.target.value)}>{EDUCATION_LEVELS.map((level) => <option key={level.id} value={level.id}>{level.name}</option>)}</select></label>
+                <label className="grid gap-1 text-sm font-semibold text-slate-700">Курс<select className="h-10 rounded-md border border-slate-300 bg-white px-3 font-normal" value={courseNo} onChange={(event) => setCourseNo(event.target.value)}>{[1, 2, 3, 4, 5, 6].map((course) => <option key={course} value={course}>{course}-й курс</option>)}</select></label>
+                <button type="button" className="h-10 justify-self-start rounded-md bg-[#347fb5] px-6 font-semibold text-white hover:bg-[#286b9c] disabled:opacity-60" onClick={buildReport} disabled={loading || !selectedGroupIds.length}>{loading ? 'Формирование…' : 'Сформировать'}</button>
+              </div>
+              <div className="mt-4 rounded-md border border-slate-200">
+                <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-2"><b className="text-sm text-slate-800">Группы ({selectedGroupIds.length} из {groups.length})</b><div className="flex gap-3 text-xs"><button type="button" className="text-blue-700 hover:underline" onClick={() => { setSelectedGroupIds(groups.map((group) => group.id)); setEvents(null) }}>Выбрать все</button><button type="button" className="text-slate-600 hover:underline" onClick={() => { setSelectedGroupIds([]); setEvents(null) }}>Снять выбор</button></div></div>
+                <div className="grid max-h-44 grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-1 overflow-auto p-2">
+                  {groups.map((group) => { const selected = selectedGroupIds.includes(group.id); return <button key={group.id} type="button" className={`flex items-center gap-2 rounded px-2 py-1.5 text-left text-sm ${selected ? 'bg-blue-50 text-blue-900' : 'text-slate-600 hover:bg-slate-50'}`} onClick={() => toggleGroup(group.id)}>{selected ? <CheckSquare size={16} /> : <Square size={16} />}<span className="truncate"><b>{group.name}</b>{group.studentCount != null ? ` (${group.studentCount})` : ''}</span></button> })}
+                </div>
+              </div>
+            </>
+          )}
           {message ? <p className="mt-3 text-sm text-slate-600">{message}</p> : null}
         </div>
 
-        {events ? (
-          <article className="report-print-root mt-4 bg-white p-4 text-slate-950 shadow-sm">
-            <header className="report-print-header mb-4 border-b-2 border-slate-900 pb-3 text-center">
-              <h2 className="text-xl font-bold">Расписание занятий</h2><p className="mt-1 font-semibold">{faculty?.name}</p>
-              <p>{selectedLevel.name}, {courseNo}-й курс · {selectedTimetable?.academicYear} · {selectedTimetable?.semestr === 2 ? 'Весенний семестр' : 'Осенний семестр'}</p><p className="text-sm text-slate-600">{selectedTimetable?.name}</p>
-            </header>
-            <div className="report-print-actions mb-3 flex justify-end"><button type="button" className="inline-flex h-9 items-center gap-2 rounded-md border border-slate-300 bg-white px-4 font-semibold hover:bg-slate-50" onClick={() => window.print()}><Printer size={17} /> Печать</button></div>
-            {events.length ? (
-              <table className="report-schedule-table w-full table-fixed border-collapse text-[11px]">
-                <thead><tr><th className="w-[82px]">Время</th>{DAYS.map((day) => <th key={day}>{day}</th>)}</tr></thead>
-                <tbody>{timeRows.map((time) => <tr key={time.key}><th className="align-top"><span className="whitespace-nowrap">{time.startTime}–{time.endTime}</span></th>{DAYS.map((_, dayIndex) => <td key={dayIndex} className="align-top">{events.filter((event) => event.dayOfWeek === dayIndex && event.startTime === time.startTime && event.endTime === time.endTime).map((event) => <div key={`${event.seriesId}-${event.firstDate}-${event.roomName}`} className="report-lesson-card"><div className="font-bold">{event.seriesName}</div>{event.classTypeName ? <div>{event.classTypeName}</div> : null}{event.audienceNames ? <div><b>Состав:</b> {event.audienceNames}</div> : null}{event.teacherNames ? <div><b>Преподаватель:</b> {event.teacherNames}</div> : null}{event.roomName ? <div><b>Аудитория:</b> {event.roomName}</div> : null}<div className="report-period">{formatDate(event.firstDate)}{event.lastDate !== event.firstDate ? `–${formatDate(event.lastDate)}` : ''} · {event.occurrenceCount} зан.</div></div>)}</td>)}</tr>)}</tbody>
-              </table>
-            ) : <div className="py-12 text-center text-slate-500">Занятия не найдены.</div>}
-          </article>
-        ) : null}
+        {events ? <article className="report-print-root mt-4 overflow-x-auto bg-white p-4 text-slate-950 shadow-sm">
+          <header className="report-print-header mb-4 border-b-2 border-slate-900 pb-3 text-center"><div className="text-[11px] font-semibold uppercase tracking-wide">Московский государственный университет имени М.В. Ломоносова</div><h2 className="mt-1 text-xl font-bold">Расписание {context?.faculty?.name}</h2><p>{selectedLevel.name}, {courseNo}-й курс · {timetable?.academicYear} · {timetable?.semestr === 2 ? 'весенний семестр' : 'осенний семестр'}</p><p className="text-sm text-slate-600">Группы: {selectedGroups.map((group) => group.name).join(', ')}</p></header>
+          <div className="report-print-actions mb-3 flex justify-end"><button type="button" className="inline-flex h-9 items-center gap-2 rounded-md border border-slate-300 bg-white px-4 font-semibold hover:bg-slate-50" onClick={() => window.print()}><Printer size={17} /> Печать</button></div>
+          {visibleEvents.length && selectedGroups.length ? <table className="report-schedule-table report-group-matrix min-w-full border-collapse text-[10px]">
+            <thead><tr><th className="w-[36px]">День</th><th className="w-[84px]">Время</th>{selectedGroups.map((group) => <th key={group.id} className="min-w-[105px]"><div>{group.name}</div>{group.studentCount != null ? <small>{group.studentCount} чел.</small> : null}</th>)}</tr></thead>
+            <tbody>{DAYS.flatMap((dayName, dayIndex) => {
+              const dayEvents = visibleEvents.filter((event) => event.dayOfWeek === dayIndex)
+              if (!dayEvents.length) return []
+              const times = Array.from(new Set(dayEvents.map((event) => `${event.startTime}|${event.endTime}`))).sort()
+              return times.map((time, timeIndex) => {
+                const [startTime, endTime] = time.split('|')
+                const rowEvents = dayEvents.filter((event) => event.startTime === startTime && event.endTime === endTime)
+                return <tr key={`${dayIndex}-${time}`}>{timeIndex === 0 ? <th rowSpan={times.length} className="report-day-axis"><span>{dayName}</span></th> : null}<th className="whitespace-nowrap align-top">{startTime}–{endTime}</th>{buildPrintableMatrixCells(selectedGroups, rowEvents).map((cell, cellIndex) => <td key={cellIndex} colSpan={cell.colSpan} className="align-top">{cell.events.map((event) => <div key={lessonKey(event)} className="report-lesson-card"><div className="font-bold">{event.seriesName}</div>{event.classTypeName ? <div>{event.classTypeName}</div> : null}{event.teacherNames ? <div>{event.teacherNames}</div> : null}{event.roomName ? <div><b>ауд.</b> {event.roomName}</div> : null}{event.audienceNames ? <div className="report-audience-name">{event.audienceNames}</div> : null}<div className="report-period">{formatDate(event.firstDate)}{event.lastDate !== event.firstDate ? `–${formatDate(event.lastDate)}` : ''} · {event.occurrenceCount} зан.</div></div>)}</td>)}</tr>
+              })
+            })}</tbody>
+          </table> : <div className="py-12 text-center text-slate-500">Занятия не найдены.</div>}
+        </article> : null}
       </section>
-      <FacultyPicker isOpen={facultyPickerOpen} onClose={() => setFacultyPickerOpen(false)} onSelect={selectFaculty} selectedFacName={faculty?.name ?? ''} />
     </AppShell>
   )
 }

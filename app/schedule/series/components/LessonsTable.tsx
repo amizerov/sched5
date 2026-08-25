@@ -116,8 +116,8 @@ export default function LessonsTable({
     setDeleteAlert({ isOpen: false, lessonId: null, lessonTitle: '' });
   };
   return (
-    <div className="bg-white rounded-lg shadow-md p-3">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+    <div className="flex h-full min-h-0 min-w-0 flex-col rounded-lg bg-white p-3 shadow-md">
+      <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-3">
         <div className="whitespace-nowrap text-sm font-medium text-[#020817]">
           {lessons.length} занятий, {Math.round(actualHours)} часов{hasPlannedHours ? `, по плану ${plannedHoursNumber}` : ''}
         </div>
@@ -139,7 +139,7 @@ export default function LessonsTable({
 
       {lessons.length > 0 ? (
         <>
-          <div className="overflow-x-auto">
+          <div className="min-h-0 flex-1 overflow-auto">
             <table className="min-w-full divide-y divide-gray-200">
             <thead className="bg-gray-50">
               <tr>
@@ -228,7 +228,7 @@ export default function LessonsTable({
             </table>
           </div>
 
-          <div className="flex items-center justify-between border-t border-[#e2e8f0] bg-white px-4 py-4">
+          <div className="flex shrink-0 items-center justify-between border-t border-[#e2e8f0] bg-white px-4 py-3">
             <div className="flex items-center gap-2">
               <button
                 type="button"

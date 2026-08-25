@@ -529,6 +529,30 @@ button:disabled,
   font-size: 9px;
 }
 
+.report-day-axis {
+  background: #dbe7f1;
+  color: #0b2b50;
+  padding: 4px 2px !important;
+  text-align: center;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.report-day-axis span {
+  display: inline-block;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+
+.report-audience-name {
+  color: #475569;
+  font-size: 9px;
+}
+
+.report-group-matrix td {
+  min-height: 44px;
+}
+
 @page schedule-report {
     size: A4 landscape;
     margin: 8mm;
@@ -567,6 +591,11 @@ button:disabled,
 
   .report-print-root { margin: 0 !important; padding: 0 !important; box-shadow: none !important; }
   .report-schedule-table { font-size: 8pt !important; }
+  .report-group-matrix { table-layout: fixed; width: 100% !important; font-size: 6.5pt !important; }
+  .report-group-matrix th:first-child { width: 8mm !important; }
+  .report-group-matrix th:nth-child(2) { width: 18mm !important; }
+  .report-group-matrix th,
+  .report-group-matrix td { padding: 1.2mm !important; }
   .report-schedule-table thead { display: table-header-group; }
   .report-schedule-table tr { break-inside: avoid; }
 }
