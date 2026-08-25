@@ -93,7 +93,7 @@ test('all page help documents use Markdown and render with the common navigation
   assert.ok(userGuide)
   const helpDocuments = userGuide.documents.filter((document) => document.apiSlug)
 
-  assert.equal(helpDocuments.length, 11)
+  assert.equal(helpDocuments.length, 12)
 
   for (const document of helpDocuments) {
     const markdown = readFileSync(`docs/${document.file}`, 'utf8')

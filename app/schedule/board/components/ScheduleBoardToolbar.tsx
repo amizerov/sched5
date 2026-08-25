@@ -1,6 +1,8 @@
 'use client'
 
 import type { ScheduleBoardView } from '../types'
+import type { ScheduleBoardContextFilter } from '../types'
+import type { ScheduleBoardContextOptions } from '@/lib/schedule-board-context'
 import FullscreenButton from './FullscreenButton'
 
 type Props = {
@@ -9,10 +11,16 @@ type Props = {
   view: ScheduleBoardView
   week: number | null
   loading: boolean
+  contextFilter: ScheduleBoardContextFilter
+  contextOptions: ScheduleBoardContextOptions
   unassignedCount: number
   unassignedVisible: boolean
   onViewChange: (value: ScheduleBoardView) => void
   onWeekChange: (value: number | null) => void
+  onEducationLevelChange: (value: number | null) => void
+  onEducationFormChange: (value: number | null) => void
+  onCourseChange: (value: number | null) => void
+  onEducPlanChange: (value: number | null) => void
   onToggleUnassigned: () => void
 }
 
@@ -22,14 +30,21 @@ export default function ScheduleBoardToolbar({
   view,
   week,
   loading,
+  contextFilter,
+  contextOptions,
   unassignedCount,
   unassignedVisible,
   onViewChange,
   onWeekChange,
+  onEducationLevelChange,
+  onEducationFormChange,
+  onCourseChange,
+  onEducPlanChange,
   onToggleUnassigned
 }: Props) {
   return (
-    <div className={`flex shrink-0 flex-wrap items-center gap-2 border-b border-[#d7e0e9] bg-[#fffdf5] px-4 py-2 ${presentation ? 'text-base' : 'text-sm'}`}>
+    <div className={`shrink-0 border-b border-[#d7e0e9] bg-[#fffdf5] px-4 py-2 ${presentation ? 'text-base' : 'text-sm'}`}>
+      <div className="flex min-w-0 flex-wrap items-end gap-2">
       {presentation && timetableName ? (
         <div className="mr-3 min-w-0">
           <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#2f78a8]">Рабочее расписание</div>
@@ -38,6 +53,13 @@ export default function ScheduleBoardToolbar({
           </div>
         </div>
       ) : null}
+
+      <ContextSelect label="Уровень" value={contextFilter.educationLevelId} allLabel="Все уровни" options={contextOptions.educationLevels} loading={loading} onChange={onEducationLevelChange} />
+      <ContextSelect label="Форма" value={contextFilter.educationFormId} allLabel="Все формы" options={contextOptions.educationForms} loading={loading} onChange={onEducationFormChange} />
+      <ContextSelect label="Курс" value={contextFilter.courseNo} allLabel="Все курсы" options={contextOptions.courses} loading={loading} onChange={onCourseChange} />
+      <ContextSelect label="Учебный план" value={contextFilter.educPlanId} allLabel="Все планы" options={contextOptions.educPlans} loading={loading} onChange={onEducPlanChange} wide />
+
+      <div className="basis-full xl:hidden" />
 
       <label className="flex items-center gap-1.5 font-medium text-[#334155]">
         Неделя
@@ -86,6 +108,41 @@ export default function ScheduleBoardToolbar({
         ) : null}
         <FullscreenButton presentation={presentation} />
       </div>
+      </div>
     </div>
+  )
+}
+
+function ContextSelect({
+  label,
+  value,
+  allLabel,
+  options,
+  loading,
+  onChange,
+  wide = false
+}: {
+  label: string
+  value: number | null
+  allLabel: string
+  options: Array<{ id: number; name: string }>
+  loading: boolean
+  onChange: (value: number | null) => void
+  wide?: boolean
+}) {
+  return (
+    <label className="flex min-w-0 flex-col gap-0.5 text-[11px] font-medium text-[#64748b]">
+      <span>{label}</span>
+      <select
+        value={value ?? ''}
+        title={options.find((option) => option.id === value)?.name ?? allLabel}
+        disabled={loading}
+        onChange={(event) => onChange(event.target.value ? Number(event.target.value) : null)}
+        className={`h-9 rounded-md border border-[#cbd5e1] bg-white px-2 text-sm text-[#334155] ${wide ? 'w-[min(340px,28vw)] min-w-[220px]' : 'min-w-[145px]'}`}
+      >
+        <option value="">{allLabel}</option>
+        {options.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+      </select>
+    </label>
   )
 }

@@ -17,6 +17,29 @@ export type ScheduleBoardAudience = {
   studentCount: number
 }
 
+export type ScheduleBoardContextFilter = {
+  educationLevelId: number | null
+  educationFormId: number | null
+  courseNo: number | null
+  educPlanId: number | null
+}
+
+export type ScheduleBoardContextOption = {
+  id: number
+  name: string
+}
+
+export type ScheduleBoardAudienceContext = {
+  audienceId: number
+  educationLevelId: number | null
+  educationLevelName: string | null
+  educationFormId: number | null
+  educationFormName: string | null
+  courseNo: number | null
+  educPlanId: number | null
+  educPlanName: string | null
+}
+
 export type ScheduleBoardTeacher = {
   id: number
   name: string
@@ -81,6 +104,7 @@ export type ScheduleBoardData = {
   periods: ScheduleBoardPeriod[]
   timeSlots: ScheduleBoardTimeSlot[]
   audiences: ScheduleBoardAudience[]
+  audienceContexts: ScheduleBoardAudienceContext[]
   events: ScheduleBoardEvent[]
   unassignedItems: ScheduleBoardUnassignedItem[]
   unassignedContextAvailable: boolean

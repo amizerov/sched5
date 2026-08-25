@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { ErrorCloud } from '@/components/InfoCloud'
 import RoomPicker from '@/components/modals/RoomPicker'
@@ -8,6 +8,12 @@ import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import { listTimetablesByFaculty, type TimetableRow } from '@/app/schedule/timetable/actions'
 import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
 import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
+import {
+  deriveScheduleBoardContextOptions,
+  EMPTY_SCHEDULE_BOARD_CONTEXT_FILTER,
+  filterScheduleBoardData,
+  normalizeScheduleBoardContextFilter
+} from '@/lib/schedule-board-context'
 import {
   loadScheduleBoard,
   moveScheduleBoardEvent,
@@ -31,6 +37,7 @@ const EMPTY_DATA: ScheduleBoardData = {
   periods: [],
   timeSlots: [],
   audiences: [],
+  audienceContexts: [],
   events: [],
   unassignedItems: [],
   unassignedContextAvailable: false,
@@ -83,16 +90,12 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
     setLoading(true)
     setError(null)
     try {
-      const contextMatchesTimetable = seriesContext.timetableId === timetable.id
       const result = await loadScheduleBoard({
         facultyId: selectedFaculty.id,
         timetableId: timetable.id,
         academicYear: timetable.academicYear,
         semester: timetable.semestr,
         week: nextWeek,
-        educPlanId: contextMatchesTimetable ? seriesContext.educPlanId : null,
-        academicYearStart: contextMatchesTimetable ? seriesContext.academicYearStart : null,
-        course: contextMatchesTimetable ? seriesContext.kurs : null,
         timetableName: timetable.name,
         facultyName: selectedFaculty.name
       })
@@ -105,12 +108,95 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
     } finally {
       setLoading(false)
     }
-  }, [
-    seriesContext.academicYearStart,
+  }, [])
+
+  const requestedContextFilter = useMemo(() => (
+    workingTimetable && seriesContext.timetableId === workingTimetable.id
+      ? {
+          educationLevelId: seriesContext.educationLevelId ?? seriesContext.typeBusinessId,
+          educationFormId: seriesContext.formEducId,
+          courseNo: seriesContext.kurs,
+          educPlanId: seriesContext.educPlanId
+        }
+      : EMPTY_SCHEDULE_BOARD_CONTEXT_FILTER
+  ), [
     seriesContext.educPlanId,
+    seriesContext.educationLevelId,
+    seriesContext.formEducId,
     seriesContext.kurs,
-    seriesContext.timetableId
+    seriesContext.timetableId,
+    seriesContext.typeBusinessId,
+    workingTimetable
   ])
+  const contextFilter = useMemo(
+    () => normalizeScheduleBoardContextFilter(data.audienceContexts, requestedContextFilter),
+    [data.audienceContexts, requestedContextFilter]
+  )
+  const contextOptions = useMemo(
+    () => deriveScheduleBoardContextOptions(data.audienceContexts, contextFilter),
+    [contextFilter, data.audienceContexts]
+  )
+  const visibleData = useMemo(
+    () => filterScheduleBoardData(data, contextFilter),
+    [contextFilter, data]
+  )
+
+  useEffect(() => {
+    if (loading || !workingTimetable || seriesContext.timetableId !== workingTimetable.id) return
+    if (
+      requestedContextFilter.educationLevelId === contextFilter.educationLevelId
+      && requestedContextFilter.educationFormId === contextFilter.educationFormId
+      && requestedContextFilter.courseNo === contextFilter.courseNo
+      && requestedContextFilter.educPlanId === contextFilter.educPlanId
+    ) return
+    setSeriesContext({
+      educationLevelId: contextFilter.educationLevelId,
+      educationLevelName: contextOptions.educationLevels.find((item) => item.id === contextFilter.educationLevelId)?.name ?? null,
+      typeBusinessId: contextFilter.educationLevelId,
+      typeBusinessName: contextOptions.educationLevels.find((item) => item.id === contextFilter.educationLevelId)?.name ?? null,
+      formEducId: contextFilter.educationFormId,
+      formEducName: contextOptions.educationForms.find((item) => item.id === contextFilter.educationFormId)?.name ?? null,
+      kurs: contextFilter.courseNo,
+      educPlanId: contextFilter.educPlanId,
+      educPlanName: contextOptions.educPlans.find((item) => item.id === contextFilter.educPlanId)?.name ?? null
+    })
+  }, [
+    contextFilter,
+    contextOptions,
+    loading,
+    requestedContextFilter,
+    seriesContext.timetableId,
+    setSeriesContext,
+    workingTimetable
+  ])
+
+  const changeEducationLevel = (id: number | null) => setSeriesContext({
+    educationLevelId: id,
+    educationLevelName: contextOptions.educationLevels.find((item) => item.id === id)?.name ?? null,
+    typeBusinessId: id,
+    typeBusinessName: contextOptions.educationLevels.find((item) => item.id === id)?.name ?? null,
+    formEducId: null,
+    formEducName: null,
+    kurs: null,
+    educPlanId: null,
+    educPlanName: null
+  })
+  const changeEducationForm = (id: number | null) => setSeriesContext({
+    formEducId: id,
+    formEducName: contextOptions.educationForms.find((item) => item.id === id)?.name ?? null,
+    kurs: null,
+    educPlanId: null,
+    educPlanName: null
+  })
+  const changeCourse = (id: number | null) => setSeriesContext({
+    kurs: id,
+    educPlanId: null,
+    educPlanName: null
+  })
+  const changeEducPlan = (id: number | null) => setSeriesContext({
+    educPlanId: id,
+    educPlanName: contextOptions.educPlans.find((item) => item.id === id)?.name ?? null
+  })
 
   useEffect(() => {
     const openHelp = () => setIsHelpOpen(true)
@@ -444,17 +530,23 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
         view={view}
         week={week}
         loading={loading}
-        unassignedCount={data.unassignedItems.length}
+        contextFilter={contextFilter}
+        contextOptions={contextOptions}
+        unassignedCount={visibleData.unassignedItems.length}
         unassignedVisible={unassignedVisible}
         onViewChange={setView}
         onWeekChange={changeWeek}
+        onEducationLevelChange={changeEducationLevel}
+        onEducationFormChange={changeEducationForm}
+        onCourseChange={changeCourse}
+        onEducPlanChange={changeEducPlan}
         onToggleUnassigned={() => setUnassignedVisible((visible) => !visible)}
       />
 
       <div className="flex min-h-0 flex-1">
         {!presentation && unassignedVisible && faculty && workingTimetable ? (
           <ScheduleBoardUnassignedPanel
-            items={data.unassignedItems}
+            items={visibleData.unassignedItems}
             contextAvailable={data.unassignedContextAvailable}
             error={data.unassignedError}
             onDragStart={setDraggedUnassignedItem}
@@ -473,9 +565,9 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
           </div>
         ) : (
           <ScheduleBoardGrid
-            audiences={data.audiences}
-            events={data.events}
-            unassignedItems={data.unassignedItems}
+            audiences={visibleData.audiences}
+            events={visibleData.events}
+            unassignedItems={visibleData.unassignedItems}
             draggedUnassignedItem={draggedUnassignedItem}
             timeSlots={data.timeSlots}
             view={view}

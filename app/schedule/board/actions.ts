@@ -5,7 +5,7 @@ import path from 'path'
 import sql from 'mssql'
 
 import { authorize } from '@/lib/auth/authorization'
-import { getMsuSchedDbPool } from '@/lib/db'
+import { getDbPool, getMsuSchedDbPool } from '@/lib/db'
 import {
   appendScheduleAuditEvent,
   getSeriesAuditSnapshot
@@ -41,6 +41,7 @@ import {
 } from '@/lib/row-version'
 import type {
   ScheduleBoardAudience,
+  ScheduleBoardAudienceContext,
   ScheduleBoardData,
   ScheduleBoardEvent,
   ScheduleBoardFilters,
@@ -54,6 +55,8 @@ import type {
 
 let fetchScheduleBoardSql: Promise<string> | null = null
 const fetchScheduleBoardSqlPath = path.join(process.cwd(), 'sql', 'fetch_schedule_board.sql')
+let fetchScheduleBoardAudienceContextsSql: Promise<string> | null = null
+const fetchScheduleBoardAudienceContextsSqlPath = path.join(process.cwd(), 'sql', 'fetch_schedule_board_audience_contexts.sql')
 let fetchScheduleBoardUnplacedSeriesSql: Promise<string> | null = null
 const fetchScheduleBoardUnplacedSeriesSqlPath = path.join(process.cwd(), 'sql', 'fetch_schedule_board_unplaced_series.sql')
 let fetchScheduleBoardUnplacedSeriesContextSql: Promise<string> | null = null
@@ -98,6 +101,16 @@ async function getFetchScheduleBoardUnplacedSeriesSql(): Promise<string> {
     throw new Error(`В ${path.basename(fetchScheduleBoardUnplacedSeriesSqlPath)} отсутствует маркер ${queryMarker}`)
   }
   return sqlFile.slice(markerIndex + queryMarker.length).trim()
+}
+
+async function getFetchScheduleBoardAudienceContextsSql(): Promise<string> {
+  if (!fetchScheduleBoardAudienceContextsSql) {
+    fetchScheduleBoardAudienceContextsSql = readFile(fetchScheduleBoardAudienceContextsSqlPath, 'utf8')
+  }
+  return getMarkedSql(
+    fetchScheduleBoardAudienceContextsSqlPath,
+    fetchScheduleBoardAudienceContextsSql
+  )
 }
 
 async function getMarkedSql(
@@ -222,6 +235,32 @@ async function loadUnassignedItems(
   }
 }
 
+async function loadAudienceContexts(
+  facultyId: number,
+  timetableId: number
+): Promise<ScheduleBoardAudienceContext[]> {
+  const pool = await getDbPool()
+  const result = await pool.request()
+    .input('faculty_nfirm', sql.Int, facultyId)
+    .input('timetable_id', sql.Int, timetableId)
+    .query(await getFetchScheduleBoardAudienceContextsSql())
+
+  return (result.recordset as Array<Record<string, unknown>>).flatMap((row) => {
+    const audienceId = positiveInteger(row.audience_id)
+    if (!audienceId) return []
+    return [{
+      audienceId,
+      educationLevelId: positiveInteger(row.education_level_id),
+      educationLevelName: String(row.education_level_name ?? '').trim() || null,
+      educationFormId: positiveInteger(row.education_form_id),
+      educationFormName: String(row.education_form_name ?? '').trim() || null,
+      courseNo: positiveInteger(row.course_no),
+      educPlanId: positiveInteger(row.educ_plan_id),
+      educPlanName: String(row.educ_plan_name ?? '').trim() || null
+    }]
+  })
+}
+
 export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<ScheduleBoardData> {
   const facultyId = positiveInteger(filters.facultyId)
   if (!facultyId) throw new Error('Для загрузки шахматки необходимо выбрать факультет')
@@ -241,9 +280,10 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
     .input('semester', sql.Int, semester)
     .input('week', sql.Int, week)
 
-  const [query, unassigned] = await Promise.all([
+  const [query, unassigned, audienceContexts] = await Promise.all([
     request.query(await getFetchScheduleBoardSql()),
-    loadUnassignedItems(facultyId, timetableId)
+    loadUnassignedItems(facultyId, timetableId),
+    loadAudienceContexts(facultyId, timetableId)
   ])
   const recordsets: Array<Array<Record<string, unknown>>> = Array.isArray(query.recordsets)
     ? query.recordsets as Array<Array<Record<string, unknown>>>
@@ -418,6 +458,7 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
     periods,
     timeSlots,
     audiences,
+    audienceContexts,
     events,
     unassignedItems: unassigned.items,
     unassignedContextAvailable: unassigned.contextAvailable,
