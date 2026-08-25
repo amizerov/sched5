@@ -68,7 +68,9 @@ test('drop preview is stable and dropping into the source cell is a no-op', () =
   assert.match(grid, /pointer-events-none absolute/)
   assert.doesNotMatch(grid, /onDragLeave=/)
   assert.match(grid, /event\.dayOfWeek === target\.dayOfWeek/)
-  assert.match(grid, /event\.pairNumber === target\.pairNumber/)
+  assert.match(grid, /event\.startTime === target\.startTime/)
+  assert.match(grid, /event\.endTime === target\.endTime/)
+  assert.doesNotMatch(grid, /event\.pairNumber === target\.pairNumber/)
   assert.match(grid, /Занятие уже находится в этой ячейке/)
 })
 

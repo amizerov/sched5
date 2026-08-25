@@ -77,13 +77,14 @@ test('both series save paths serialize Schedule paraNum from the explicit anchor
   assert.match(editActions, /CONVERT\(INT, NULLIF\(payload\.node\.value\('\(@paraNum\)\[1\]'/)
 })
 
-test('schedule board preserves free lessons in data but omits the removed free-time section', () => {
+test('schedule board preserves nullable pair labels without using them as vertical addresses', () => {
   const actions = readFileSync('app/schedule/board/actions.ts', 'utf8')
   const grid = readFileSync('app/schedule/board/components/ScheduleBoardGrid.tsx', 'utf8')
   const types = readFileSync('app/schedule/board/types.ts', 'utf8')
 
   assert.doesNotMatch(actions, /!audienceId \|\| !pairNumber \|\| !Number\.isFinite\(dayOfWeek\)/)
   assert.match(types, /export type ScheduleBoardEvent = \{[\s\S]*?pairNumber: number \| null/)
-  assert.doesNotMatch(grid, /Свободное время — занятия без привязки к паре/)
-  assert.match(grid, /if \(event\.pairNumber == null\) continue/)
+  assert.doesNotMatch(grid, /freeEventsByCell|Вне пар/)
+  assert.doesNotMatch(grid, /if \(event\.pairNumber == null\) continue/)
+  assert.match(grid, /scheduleBoardTimeGeometry\(event, timeline\)/)
 })

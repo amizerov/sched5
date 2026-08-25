@@ -322,7 +322,6 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
 
     const sameTime =
       event.dayOfWeek === target.dayOfWeek
-      && event.pairNumber === target.pairNumber
       && event.startTime === target.startTime
       && event.endTime === target.endTime
     const nextRoomId = view === 'rooms' ? (target.column.roomId ?? null) : event.roomId
@@ -382,7 +381,6 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
 
     const sameTime =
       event.dayOfWeek === target.dayOfWeek
-      && event.pairNumber === target.pairNumber
       && event.startTime === target.startTime
       && event.endTime === target.endTime
     const nextRoomId = view === 'rooms' ? (target.column.roomId ?? null) : event.roomId

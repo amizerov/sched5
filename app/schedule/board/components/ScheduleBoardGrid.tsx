@@ -15,6 +15,12 @@ import {
   eventColumnKeys,
   type ScheduleBoardColumn
 } from '@/lib/schedule-board-view'
+import {
+  buildScheduleBoardLaneLayout,
+  buildScheduleBoardTimeline,
+  scheduleBoardIntervalsOverlap,
+  scheduleBoardTimeGeometry
+} from '@/lib/schedule-board-absolute-layout'
 import type { ScheduleBoardUnassignedItem } from '@/lib/schedule-board-unassigned'
 import type {
   ScheduleBoardAudience,
@@ -50,8 +56,8 @@ const EMPTY_TITLES: Record<ScheduleBoardView, { title: string; description: stri
   }
 }
 
-function cellKey(dayOfWeek: number, pairNumber: number, columnKey: string): string {
-  return `${dayOfWeek}:${pairNumber}:${columnKey}`
+function cellKey(dayOfWeek: number, columnKey: string): string {
+  return `${dayOfWeek}:${columnKey}`
 }
 
 type ScheduleBoardDropTarget = {
@@ -114,7 +120,7 @@ function ScheduleBoardEventCard({
   const audienceNames = event.audiences.map((audience) => audience.name)
   const teacherNames = event.teachers.map((teacher) => teacher.name)
   const content = (
-    <div className={`rounded-md border bg-white px-2.5 py-2 shadow-sm transition-colors ${!presentation && canDrag ? 'cursor-grab active:cursor-grabbing' : ''} ${conflict ? 'border-[#e99696] bg-[#fff6f6]' : 'border-[#c9d8e6] hover:border-[#5793bd] hover:bg-[#f7fbff]'}`}>
+    <div className={`h-full overflow-hidden rounded-md border bg-white px-2.5 py-2 shadow-sm transition-colors ${!presentation && canDrag ? 'cursor-grab active:cursor-grabbing' : ''} ${conflict ? 'border-[#e99696] bg-[#fff6f6]' : 'border-[#c9d8e6] hover:border-[#5793bd] hover:bg-[#f7fbff]'}`}>
       <div className="line-clamp-2 text-sm font-semibold leading-4 text-[#0b2b50]">{event.subjectName || 'Без названия'}</div>
       <div className="mt-1 text-xs font-medium text-[#3b7fb3]">{event.lessonType}</div>
       {view !== 'audiences' ? (
@@ -132,7 +138,10 @@ function ScheduleBoardEventCard({
       ) : null}
       {event.isManualOverride ? <div className="mt-1 text-[11px] font-semibold text-[#9a6700]">Изменено вручную</div> : null}
       {event.lockMask > 0 ? <div className="mt-1 text-[11px] font-semibold text-[#475569]">Размещение закреплено</div> : null}
-      {event.pairNumber == null ? <div className="mt-1 text-[11px] font-semibold text-[#1769aa]">{event.startTime}–{event.endTime}</div> : null}
+      <div className="mt-1 text-[11px] font-semibold text-[#1769aa]">
+        {event.startTime}–{event.endTime}
+        {event.pairNumber == null ? null : ` · ${event.pairNumber} пара`}
+      </div>
       {conflict ? <div className="mt-1 text-[11px] font-semibold text-[#b42318]">Ресурс занят одновременно</div> : null}
     </div>
   )
@@ -166,7 +175,7 @@ function ScheduleBoardEventCard({
         }
         clickEvent.currentTarget.blur()
       }}
-      className="block focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82b6]"
+      className="block h-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82b6]"
     >
       {content}
     </Link>
@@ -228,6 +237,12 @@ export default function ScheduleBoardGrid({
   const previewTimerRef = useRef<number | null>(null)
   const previewRequestRef = useRef(0)
   const slots = timeSlots.length ? timeSlots : FALLBACK_TIMES
+  const timeline = useMemo(
+    () => buildScheduleBoardTimeline(slots, events),
+    [events, slots]
+  )
+  const timelineHeight = Math.max(696, Math.round(timeline.durationMinutes * 1.08))
+  const halfHourGridPercent = (30 / timeline.durationMinutes) * 100
   const columns = useMemo(
     () => buildScheduleBoardColumns(view, audiences, events, unassignedItems),
     [audiences, events, unassignedItems, view]
@@ -240,26 +255,15 @@ export default function ScheduleBoardGrid({
   const eventsByCell = useMemo(() => {
     const index = new Map<string, ScheduleBoardEvent[]>()
     for (const event of events) {
-      if (event.pairNumber == null) continue
       for (const columnKey of eventColumnKeys(event, view)) {
-        const key = cellKey(event.dayOfWeek, event.pairNumber, columnKey)
+        const key = cellKey(event.dayOfWeek, columnKey)
         const list = index.get(key) ?? []
         list.push(event)
         index.set(key, list)
       }
     }
-    return index
-  }, [events, view])
-  const freeEventsByCell = useMemo(() => {
-    const index = new Map<string, ScheduleBoardEvent[]>()
-    for (const event of events) {
-      if (event.pairNumber != null) continue
-      for (const columnKey of eventColumnKeys(event, view)) {
-        const key = `${event.dayOfWeek}:free:${columnKey}`
-        const list = index.get(key) ?? []
-        list.push(event)
-        index.set(key, list)
-      }
+    for (const list of index.values()) {
+      list.sort((left, right) => left.startTime.localeCompare(right.startTime) || left.endTime.localeCompare(right.endTime) || left.scheduleId - right.scheduleId)
     }
     return index
   }, [events, view])
@@ -308,7 +312,8 @@ export default function ScheduleBoardGrid({
     if (
       target
       && event.dayOfWeek === target.dayOfWeek
-      && event.pairNumber === target.pairNumber
+      && event.startTime === target.startTime
+      && event.endTime === target.endTime
       && eventColumnKeys(event, view).includes(column.key)
     ) {
       return 'Занятие уже находится в этой ячейке. Сохранение не требуется.'
@@ -405,7 +410,7 @@ export default function ScheduleBoardGrid({
   }
 
   const handleDragOver = (
-    dragEvent: DragEvent<HTMLTableCellElement>,
+    dragEvent: DragEvent<HTMLElement>,
     source: ScheduleBoardDragSource | null,
     column: ScheduleBoardColumn,
     key: string,
@@ -440,35 +445,176 @@ export default function ScheduleBoardGrid({
         <thead>
           <tr>
             <th className="sticky left-0 top-0 z-30 h-[68px] w-[155px] min-w-[155px] border-b border-r border-[#cbd5e1] bg-[#fffdf5] px-3 text-xs font-semibold uppercase text-[#64748b] shadow-[2px_0_3px_rgba(15,23,42,0.06)]">
-              День / пара
+              День / время
             </th>
             {columns.map((column) => <ColumnHeader key={column.key} column={column} />)}
           </tr>
         </thead>
         <tbody>
-          {DAY_NAMES.flatMap((dayName, dayOfWeek) => {
-            const dayEvents = events.filter((event) => event.dayOfWeek === dayOfWeek && event.pairNumber == null)
-            if (dayEvents.length === 0) return []
-            return [(
-              <tr key={`${dayOfWeek}-outside-pairs`}>
-                <th className="sticky left-0 z-10 h-[116px] w-[155px] min-w-[155px] border-b border-r border-[#cbd5e1] bg-[#f4f8fc] px-3 py-2 align-top shadow-[2px_0_3px_rgba(15,23,42,0.06)]">
-                  <div className="text-sm font-semibold text-[#0b2b50]">{dayName}</div>
-                  <div className="mt-1 text-xs font-medium text-[#416986]">Вне пар</div>
-                </th>
-                {columns.map((column) => {
-                  const cellEvents = freeEventsByCell.get(`${dayOfWeek}:free:${column.key}`) ?? []
-                  const conflict = cellEvents.length > 1
-                  return (
-                    <td key={column.key} className={`h-[116px] min-w-[240px] border-b border-r border-[#cbd5e1] p-1.5 align-top ${conflict ? 'bg-[#fff1f1]' : 'bg-[#f8fbfe]'}`}>
-                      <div className="flex flex-col gap-1.5">
-                        {cellEvents.map((event) => (
+          {DAY_NAMES.map((dayName, dayOfWeek) => (
+            <tr key={dayOfWeek} data-board-day={dayOfWeek}>
+              <th
+                className="sticky left-0 z-10 w-[155px] min-w-[155px] border-b border-r border-[#cbd5e1] bg-[#fffdf8] p-0 align-top shadow-[2px_0_3px_rgba(15,23,42,0.06)]"
+                style={{ height: `${timelineHeight}px` }}
+              >
+                <div className="absolute inset-0 overflow-hidden">
+                  <div className="absolute left-2 top-2 z-10 rounded bg-[#fffdf8]/95 px-1.5 py-1 text-sm font-semibold text-[#0b2b50] shadow-sm">
+                    {dayName}
+                  </div>
+                  {slots.map((slot) => {
+                    const geometry = scheduleBoardTimeGeometry(slot, timeline)
+                    if (!geometry) return null
+                    return (
+                      <div
+                        key={`${slot.pairNumber}:${slot.startTime}:${slot.endTime}`}
+                        className="absolute inset-x-0 border-y border-dashed border-[#9eb8cf] bg-[#eaf3fa]/25 text-xs text-[#64748b]"
+                        style={{ top: `${geometry.topPercent}%`, height: `${geometry.heightPercent}%` }}
+                      >
+                        <span className="absolute left-2 top-0 -translate-y-1/2 bg-[#fffdf8] px-1">{slot.startTime}</span>
+                        <span className="absolute right-2 top-1/2 -translate-y-1/2 font-semibold text-[#334155]">{slot.pairNumber} пара</span>
+                        <span className="absolute bottom-0 left-2 translate-y-1/2 bg-[#fffdf8] px-1">{slot.endTime}</span>
+                      </div>
+                    )
+                  })}
+                </div>
+              </th>
+              {columns.map((column) => {
+                const key = cellKey(dayOfWeek, column.key)
+                const cellEvents = eventsByCell.get(key) ?? []
+                const conflictingScheduleIds = new Set<number>()
+                if (!column.missing) {
+                  for (let leftIndex = 0; leftIndex < cellEvents.length; leftIndex += 1) {
+                    for (let rightIndex = leftIndex + 1; rightIndex < cellEvents.length; rightIndex += 1) {
+                      const left = cellEvents[leftIndex]
+                      const right = cellEvents[rightIndex]
+                      if (!scheduleBoardIntervalsOverlap(left, right)) continue
+                      conflictingScheduleIds.add(left.scheduleId)
+                      conflictingScheduleIds.add(right.scheduleId)
+                    }
+                  }
+                }
+                const laneLayout = buildScheduleBoardLaneLayout(cellEvents)
+                const hasCellPreview = activeDropKey?.startsWith(`${key}:guide:`) === true && dropPreview?.key === activeDropKey
+                return (
+                  <td
+                    key={column.key}
+                    data-board-resource={column.key}
+                    className={`relative w-[240px] min-w-[240px] overflow-hidden border-b border-r border-[#d8e1e9] p-0 align-top ${conflictingScheduleIds.size ? 'bg-[#fff8f8]' : 'bg-white/80'}`}
+                    style={{
+                      height: `${timelineHeight}px`,
+                      backgroundImage: `repeating-linear-gradient(to bottom, transparent 0, transparent calc(${halfHourGridPercent}% - 1px), #edf1f5 ${halfHourGridPercent}%)`
+                    }}
+                  >
+                    {slots.map((slot) => {
+                      const geometry = scheduleBoardTimeGeometry(slot, timeline)
+                      if (!geometry) return null
+                      const dropKey = `${key}:guide:${slot.pairNumber}:${slot.startTime}:${slot.endTime}`
+                      const target: ScheduleBoardDropTarget = {
+                        dayOfWeek,
+                        pairNumber: slot.pairNumber,
+                        startTime: slot.startTime,
+                        endTime: slot.endTime,
+                        column
+                      }
+                      const cellPreview = activeDropKey === dropKey && dropPreview?.key === dropKey ? dropPreview : null
+                      const previewAlternatives = cellPreview ? visiblePreviewAlternatives(cellPreview.alternatives) : []
+                      return (
+                        <div
+                          key={`${slot.pairNumber}:${slot.startTime}:${slot.endTime}`}
+                          data-drop-start-time={slot.startTime}
+                          data-drop-end-time={slot.endTime}
+                          onDragEnter={(dragEvent) => {
+                            if (!activeDragged) return
+                            dragEvent.preventDefault()
+                            startPreview(activeDragged, column, dropKey, target)
+                          }}
+                          onDragOver={(dragEvent) => handleDragOver(dragEvent, activeDragged, column, dropKey, target)}
+                          onDrop={(dropEvent) => {
+                            if (!activeDragged) return
+                            dropEvent.preventDefault()
+                            if (dropPreview?.key !== dropKey || dropPreview.status !== 'allowed') return
+                            clearPreview()
+                            if (activeDragged.kind === 'event') {
+                              void onMoveEvent?.(activeDragged.event, target)
+                            } else {
+                              void onPlaceSeries?.(activeDragged.item, target)
+                            }
+                          }}
+                          className={`absolute inset-x-0 ${activeDragged ? 'z-20' : 'z-0'} border-y border-dashed border-[#9eb8cf]/70 transition-colors ${
+                            cellPreview?.status === 'allowed'
+                              ? 'bg-[#eaf8ef] ring-2 ring-inset ring-[#2f855a]'
+                              : cellPreview?.status === 'blocked'
+                                ? 'bg-[#fff1f2] ring-2 ring-inset ring-[#dc2626]'
+                                : cellPreview?.status === 'checking'
+                                  ? 'bg-[#fff8df] ring-2 ring-inset ring-[#d69e2e]'
+                                  : 'bg-[#eaf3fa]/20'
+                          }`}
+                          style={{
+                            top: `${geometry.topPercent}%`,
+                            height: `${geometry.heightPercent}%`,
+                            pointerEvents: activeDragged ? 'auto' : 'none'
+                          }}
+                        >
+                          {cellPreview ? (
+                            <div
+                              role="status"
+                              title={[
+                                cellPreview.message,
+                                ...cellPreview.alternatives.map((alternative) => `${alternative.kind === 'time' ? 'Время' : 'Аудитория'}: ${alternative.label}`)
+                              ].join('\n')}
+                              className={`pointer-events-none absolute inset-x-1.5 top-1.5 z-30 max-h-[108px] overflow-hidden rounded-md border px-2 py-1.5 text-[11px] font-semibold leading-4 shadow-sm ${
+                                cellPreview.status === 'allowed'
+                                  ? 'border-[#86c89a] bg-[#f0fff4] text-[#166534]'
+                                  : cellPreview.status === 'blocked'
+                                    ? 'border-[#f0a4a4] bg-[#fff7f7] text-[#b42318]'
+                                    : 'border-[#e7c76a] bg-[#fffdf0] text-[#8a5a00]'
+                              }`}
+                            >
+                              <div className={previewAlternatives.length ? 'line-clamp-2' : 'line-clamp-3'}>{cellPreview.message}</div>
+                              {previewAlternatives.length ? (
+                                <div className="mt-1 border-t border-current/15 pt-1 font-medium text-[#0b2b50]">
+                                  <div className="font-semibold text-[#475569]">Допустимые варианты:</div>
+                                  {previewAlternatives.map((alternative) => (
+                                    <div key={`${alternative.kind}:${alternative.label}`} className="truncate">
+                                      <span className={alternative.kind === 'time' ? 'text-[#166534]' : 'text-[#2563a5]'}>
+                                        {alternative.kind === 'time' ? 'Время' : 'Аудитория'}:
+                                      </span>{' '}
+                                      {alternative.label}
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </div>
+                      )
+                    })}
+                    {cellEvents.map((event) => {
+                      const geometry = scheduleBoardTimeGeometry(event, timeline)
+                      if (!geometry) return null
+                      const lane = laneLayout.get(event.scheduleId) ?? { lane: 0, laneCount: 1 }
+                      return (
+                        <div
+                          key={`${event.scheduleId}-${event.seriesId}-${column.key}-${event.startTime}-${event.endTime}`}
+                          data-schedule-event={event.scheduleId}
+                          data-start-time={event.startTime}
+                          data-end-time={event.endTime}
+                          data-lane={lane.lane}
+                          data-lane-count={lane.laneCount}
+                          className={`absolute z-10 ${hasCellPreview ? 'opacity-35' : ''}`}
+                          style={{
+                            top: `${geometry.topPercent}%`,
+                            height: `${geometry.heightPercent}%`,
+                            left: `calc(${(lane.lane * 100) / lane.laneCount}% + 6px)`,
+                            width: `calc(${100 / lane.laneCount}% - 12px)`
+                          }}
+                        >
                           <ScheduleBoardEventCard
-                            key={`${event.scheduleId}-${event.seriesId}-${column.key}-${event.startTime}-${event.endTime}`}
                             event={event}
-                            conflict={conflict}
+                            conflict={conflictingScheduleIds.has(event.scheduleId)}
                             presentation={presentation}
                             view={view}
-                            dragKey={`${event.scheduleId}:${column.key}:free`}
+                            dragKey={`${event.scheduleId}:${column.key}:${event.startTime}:${event.endTime}`}
                             onDragStart={(nextEvent, dragKey) => {
                               previewCacheRef.current.clear()
                               clearPreview()
@@ -479,140 +625,14 @@ export default function ScheduleBoardGrid({
                               clearPreview()
                             }}
                           />
-                        ))}
-                      </div>
-                    </td>
-                  )
-                })}
-              </tr>
-            )]
-          })}
-          {DAY_NAMES.flatMap((dayName, dayOfWeek) => slots.map((slot) => (
-            <tr key={`${dayOfWeek}-${slot.pairNumber}`}>
-              <th className="sticky left-0 z-10 h-[116px] w-[155px] min-w-[155px] border-b border-r border-[#cbd5e1] bg-[#fffdf8] px-3 py-2 align-top shadow-[2px_0_3px_rgba(15,23,42,0.06)]">
-                <div className="text-sm font-semibold text-[#0b2b50]">{dayName}</div>
-                <div className="mt-1 text-sm text-[#334155]">{slot.pairNumber} пара</div>
-                <div className="mt-0.5 text-xs font-normal text-[#64748b]">{slot.startTime}–{slot.endTime}</div>
-              </th>
-              {columns.map((column) => {
-                const cellEvents = eventsByCell.get(cellKey(dayOfWeek, slot.pairNumber, column.key)) ?? []
-                const conflict = !column.missing && cellEvents.length > 1
-                const key = cellKey(dayOfWeek, slot.pairNumber, column.key)
-                const target: ScheduleBoardDropTarget = {
-                  dayOfWeek,
-                  pairNumber: slot.pairNumber,
-                  startTime: slot.startTime,
-                  endTime: slot.endTime,
-                  column
-                }
-                const cellPreview = activeDropKey === key && dropPreview?.key === key
-                  ? dropPreview
-                  : null
-                const previewAlternatives = cellPreview
-                  ? visiblePreviewAlternatives(cellPreview.alternatives)
-                  : []
-                return (
-                  <td
-                    key={column.key}
-                    onDragEnter={(dragEvent) => {
-                      if (!activeDragged) return
-                      dragEvent.preventDefault()
-                      startPreview(activeDragged, column, key, target)
-                    }}
-                    onDragOver={(dragEvent) => handleDragOver(
-                      dragEvent,
-                      activeDragged,
-                      column,
-                      key,
-                      target
-                    )}
-                    onDrop={(dropEvent) => {
-                      if (!activeDragged) return
-                      dropEvent.preventDefault()
-                      if (dropPreview?.key !== key || dropPreview.status !== 'allowed') return
-                      clearPreview()
-                      if (activeDragged.kind === 'event') {
-                        void onMoveEvent?.(activeDragged.event, target)
-                      } else {
-                        void onPlaceSeries?.(activeDragged.item, target)
-                      }
-                    }}
-                    className={`relative h-[116px] w-[240px] min-w-[240px] border-b border-r border-[#d8e1e9] p-1.5 align-top transition-colors ${
-                      cellPreview?.status === 'allowed'
-                        ? 'bg-[#eaf8ef] ring-2 ring-inset ring-[#2f855a]'
-                        : cellPreview?.status === 'blocked'
-                          ? 'bg-[#fff1f2] ring-2 ring-inset ring-[#dc2626]'
-                          : cellPreview?.status === 'checking'
-                            ? 'bg-[#fff8df] ring-2 ring-inset ring-[#d69e2e]'
-                            : conflict
-                              ? 'bg-[#fff0f0]'
-                              : 'bg-white/80'
-                    }`}
-                  >
-                    {cellPreview ? (
-                      <div
-                        role="status"
-                        title={[
-                          cellPreview.message,
-                          ...cellPreview.alternatives.map((alternative) => (
-                            `${alternative.kind === 'time' ? 'Время' : 'Аудитория'}: ${alternative.label}`
-                          ))
-                        ].join('\n')}
-                        className={`pointer-events-none absolute inset-x-1.5 top-1.5 z-20 max-h-[108px] overflow-hidden rounded-md border px-2 py-1.5 text-[11px] font-semibold leading-4 shadow-sm ${
-                          cellPreview.status === 'allowed'
-                            ? 'border-[#86c89a] bg-[#f0fff4] text-[#166534]'
-                            : cellPreview.status === 'blocked'
-                              ? 'border-[#f0a4a4] bg-[#fff7f7] text-[#b42318]'
-                              : 'border-[#e7c76a] bg-[#fffdf0] text-[#8a5a00]'
-                        }`}
-                      >
-                        <div className={previewAlternatives.length ? 'line-clamp-2' : 'line-clamp-3'}>
-                          {cellPreview.message}
                         </div>
-                        {previewAlternatives.length ? (
-                          <div className="mt-1 border-t border-current/15 pt-1 font-medium text-[#0b2b50]">
-                            <div className="font-semibold text-[#475569]">Допустимые варианты:</div>
-                            {previewAlternatives.map((alternative) => (
-                              <div
-                                key={`${alternative.kind}:${alternative.label}`}
-                                className="truncate"
-                              >
-                                <span className={alternative.kind === 'time' ? 'text-[#166534]' : 'text-[#2563a5]'}>
-                                  {alternative.kind === 'time' ? 'Время' : 'Аудитория'}:
-                                </span>{' '}
-                                {alternative.label}
-                              </div>
-                            ))}
-                          </div>
-                        ) : null}
-                      </div>
-                    ) : null}
-                    <div className={`flex flex-col gap-1.5 ${cellPreview ? 'opacity-35' : ''}`}>
-                      {cellEvents.map((event) => (
-                        <ScheduleBoardEventCard
-                          key={`${event.scheduleId}-${event.seriesId}-${column.key}-${event.dayOfWeek}-${event.pairNumber}`}
-                          event={event}
-                          conflict={conflict}
-                          presentation={presentation}
-                          view={view}
-                          dragKey={`${event.scheduleId}:${column.key}`}
-                          onDragStart={(nextEvent, dragKey) => {
-                            previewCacheRef.current.clear()
-                            clearPreview()
-                            setDragged({ event: nextEvent, key: dragKey })
-                          }}
-                          onDragEnd={() => {
-                            setDragged(null)
-                            clearPreview()
-                          }}
-                        />
-                      ))}
-                    </div>
+                      )
+                    })}
                   </td>
                 )
               })}
             </tr>
-          )))}
+          ))}
         </tbody>
       </table>
     </div>
