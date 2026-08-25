@@ -250,11 +250,6 @@ export default function ScheduleBoardGrid({
     }
     return index
   }, [events, view])
-  const freeEvents = useMemo(
-    () => events.filter((event) => event.pairNumber == null),
-    [events]
-  )
-
   useEffect(() => () => {
     if (previewTimerRef.current != null) {
       window.clearTimeout(previewTimerRef.current)
@@ -428,57 +423,6 @@ export default function ScheduleBoardGrid({
 
   return (
     <div className="min-h-0 flex-1 overflow-auto bg-[#eef3f7]">
-      {freeEvents.length ? (
-        <div className="min-w-max border-b border-[#cbd5e1] bg-[#f8fbfe]">
-          <div className="sticky left-0 z-10 border-b border-[#cbd5e1] bg-[#eaf3fa] px-4 py-2 text-sm font-bold text-[#0b2b50]">
-            Свободное время — занятия без привязки к паре
-          </div>
-          {DAY_NAMES.map((dayName, dayOfWeek) => {
-            const dayEvents = freeEvents.filter((event) => event.dayOfWeek === dayOfWeek)
-            if (!dayEvents.length) return null
-            return (
-              <div
-                key={`free-${dayOfWeek}`}
-                className="grid border-b border-[#d8e1e9]"
-                style={{ gridTemplateColumns: `155px repeat(${columns.length}, 240px)` }}
-              >
-                <div className="sticky left-0 z-10 border-r border-[#cbd5e1] bg-[#fffdf8] px-3 py-2 text-sm font-semibold text-[#0b2b50]">
-                  {dayName}
-                </div>
-                {columns.map((column) => {
-                  const cellEvents = dayEvents.filter((event) => eventColumnKeys(event, view).includes(column.key))
-                  const conflict = !column.missing && cellEvents.length > 1
-                  return (
-                    <div key={column.key} className={`min-h-[92px] border-r border-[#d8e1e9] p-1.5 ${conflict ? 'bg-[#fff0f0]' : 'bg-white/80'}`}>
-                      <div className="flex flex-col gap-1.5">
-                        {cellEvents.map((event) => (
-                          <ScheduleBoardEventCard
-                            key={`free-${event.scheduleId}-${column.key}`}
-                            event={event}
-                            conflict={conflict}
-                            presentation={presentation}
-                            view={view}
-                            dragKey={`free:${event.scheduleId}:${column.key}`}
-                            onDragStart={(nextEvent, dragKey) => {
-                              previewCacheRef.current.clear()
-                              clearPreview()
-                              setDragged({ event: nextEvent, key: dragKey })
-                            }}
-                            onDragEnd={() => {
-                              setDragged(null)
-                              clearPreview()
-                            }}
-                          />
-                        ))}
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            )
-          })}
-        </div>
-      ) : null}
       <table className="min-w-max border-separate border-spacing-0 text-left">
         <thead>
           <tr>
