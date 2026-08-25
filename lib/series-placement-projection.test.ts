@@ -15,6 +15,7 @@ function source(patch: Partial<SeriesPlacement>): SeriesPlacement {
   return {
     id: null, clientId: 'placement-X', placementMode: 'free', day: 0,
     storageSlotIndex: 0, canonicalPairIndex: null, paraNumId: null, paraNum: null,
+    bellSchemaId: null,
     timeOverride: null,
     startTime: '12:00', endTime: '13:30', auditoriya: '', roomId: null,
     startWeek: 1, endWeek: 18, skipWeeks: 0, comment: '', ...patch

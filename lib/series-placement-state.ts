@@ -12,6 +12,8 @@ export type SeriesPlacement = {
   canonicalPairIndex: number | null
   paraNumId: number | null
   paraNum: number | null
+  /** Scheme against which the optional pair label was classified. */
+  bellSchemaId: number | null
   timeOverride: boolean | null
   startTime: string
   endTime: string
@@ -32,22 +34,76 @@ export type PlacementPairTime = {
 
 export type AbsolutePlacementInput = {
   day: number
-  canonicalPairIndex: null
-  placementMode: 'free'
+  canonicalPairIndex: number | null
+  placementMode: 'pair' | 'free'
+  paraNumId: number | null
+  paraNum: number | null
+  bellSchemaId: number | null
   startTime: string
   endTime: string
 }
 
 export function createAbsolutePlacementFromGuide(
   day: number,
-  guide: Pick<PlacementPairTime, 'startTime' | 'endTime'>
+  guide: PlacementPairTime,
+  bellSchemaId: number | null,
+  canonicalPairIndex: number
 ): AbsolutePlacementInput {
   return {
     day,
-    canonicalPairIndex: null,
-    placementMode: 'free',
+    canonicalPairIndex,
+    placementMode: 'pair',
+    paraNumId: guide.paraNumId ?? null,
+    paraNum: guide.number ?? null,
+    bellSchemaId,
     startTime: guide.startTime,
     endTime: guide.endTime
+  }
+}
+
+export type PairIntervalResolution = {
+  kind: 'exact' | 'contained' | 'free'
+  paraNumId: number | null
+  paraNum: number | null
+  canonicalPairIndex: number | null
+}
+
+const FREE_PAIR_RESOLUTION: PairIntervalResolution = {
+  kind: 'free',
+  paraNumId: null,
+  paraNum: null,
+  canonicalPairIndex: null
+}
+
+/** Classifies an actual interval without changing or rounding that interval. */
+export function resolvePairForInterval(
+  startTime: string,
+  endTime: string,
+  timeSlots: PlacementPairTime[]
+): PairIntervalResolution {
+  if (!startTime || !endTime || startTime >= endTime) return FREE_PAIR_RESOLUTION
+
+  const exactIndex = timeSlots.findIndex((slot) => slot.startTime === startTime && slot.endTime === endTime)
+  if (exactIndex >= 0) {
+    const slot = timeSlots[exactIndex]
+    return {
+      kind: 'exact',
+      paraNumId: slot.paraNumId ?? null,
+      paraNum: slot.number ?? null,
+      canonicalPairIndex: exactIndex
+    }
+  }
+
+  const contained = timeSlots
+    .map((slot, index) => ({ slot, index }))
+    .filter(({ slot }) => startTime >= slot.startTime && endTime <= slot.endTime)
+  if (contained.length !== 1) return FREE_PAIR_RESOLUTION
+
+  return {
+    kind: 'contained',
+    paraNumId: contained[0].slot.paraNumId ?? null,
+    paraNum: contained[0].slot.number ?? null,
+    canonicalPairIndex: contained[0].index
   }
 }
 
@@ -144,15 +200,20 @@ export function updatePlacementTime<T extends PlacementWithTimeSemantics>(
  */
 export function updateAbsolutePlacement(
   placement: SeriesPlacement,
-  patch: Pick<SeriesPlacement, 'day' | 'startTime' | 'endTime'>
+  patch: Pick<SeriesPlacement, 'day' | 'startTime' | 'endTime'>,
+  timeSlots: PlacementPairTime[],
+  selectedBellSchemaId: number | null
 ): SeriesPlacement {
+  const resolution = resolvePairForInterval(patch.startTime, patch.endTime, timeSlots)
+  const isPair = resolution.kind !== 'free'
   return {
     ...placement,
     ...patch,
-    placementMode: 'free',
-    canonicalPairIndex: null,
-    paraNumId: null,
-    paraNum: null,
+    placementMode: isPair ? 'pair' : 'free',
+    canonicalPairIndex: resolution.canonicalPairIndex,
+    paraNumId: resolution.paraNumId,
+    paraNum: resolution.paraNum,
+    bellSchemaId: isPair ? selectedBellSchemaId : null,
     timeOverride: null
   }
 }
@@ -246,6 +307,8 @@ export function normalizeDraftPlacement(value: unknown): SeriesPlacement | null 
   const paraNumValue = source.paraNum == null ? null : Number(source.paraNum)
   const paraNumId = Number.isSafeInteger(paraNumIdValue) && Number(paraNumIdValue) > 0 ? paraNumIdValue : null
   const paraNum = Number.isSafeInteger(paraNumValue) && Number(paraNumValue) > 0 ? paraNumValue : null
+  const bellSchemaIdValue = source.bellSchemaId == null ? null : Number(source.bellSchemaId)
+  const bellSchemaId = Number.isSafeInteger(bellSchemaIdValue) && Number(bellSchemaIdValue) > 0 ? bellSchemaIdValue : null
   const pairValue = source.canonicalPairIndex == null ? NaN : Number(source.canonicalPairIndex)
   const hasPairAnchor = paraNumId != null || paraNum != null || placementMode === 'pair'
   const canonicalPairIndex = hasPairAnchor && Number.isInteger(pairValue) && pairValue >= 0
@@ -264,6 +327,7 @@ export function normalizeDraftPlacement(value: unknown): SeriesPlacement | null 
     canonicalPairIndex,
     paraNumId,
     paraNum,
+    bellSchemaId,
     timeOverride,
     startTime: String(source.startTime ?? '').slice(0, 5),
     endTime: String(source.endTime ?? '').slice(0, 5),

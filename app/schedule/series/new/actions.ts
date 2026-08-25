@@ -251,11 +251,39 @@ export async function getBellSchedules(input: { timetableId: number }): Promise<
     }
     await authorize({ permission: 'schedule.edit', resource: { type: 'timetable', id: timetableId } })
     const schemes = await fetchBellSchemes(false)
+    const pool = await getMsuSchedDbPool()
+    const relationTableExists = await pool.request().query(`SELECT CASE WHEN OBJECT_ID(N'dbo.TimetableBellSchema', N'U') IS NULL THEN 0 ELSE 1 END AS configured`)
+    const configured = Boolean(relationTableExists.recordset?.[0]?.configured)
+    if (!configured) {
+      return {
+        success: true,
+        schedules: schemes.filter((scheme) => scheme.timeSlots.length > 0).map((scheme) => ({
+          id: scheme.id,
+          name: scheme.name,
+          isDefault: scheme.id === 1,
+          timeSlots: scheme.timeSlots
+        }))
+      }
+    }
+    const relationResult = await pool.request().input('timetable_id', sql.Int, timetableId).query(`
+      SELECT bell_schema_id, is_default, sort_order
+      FROM dbo.TimetableBellSchema
+      WHERE timetable_id = @timetable_id
+      ORDER BY sort_order, bell_schema_id;
+    `)
+    const relations = new Map<number, { isDefault: boolean; sortOrder: number }>((relationResult.recordset ?? []).map((row: any) => [
+      Number(row.bell_schema_id),
+      { isDefault: Boolean(row.is_default), sortOrder: Number(row.sort_order) || 0 }
+    ]))
+    const availableSchemes = configured
+      ? schemes.filter((scheme) => relations.has(scheme.id)).sort((left, right) => (relations.get(left.id)?.sortOrder ?? 0) - (relations.get(right.id)?.sortOrder ?? 0))
+      : schemes
     return {
       success: true,
-      schedules: schemes.filter((scheme) => scheme.timeSlots.length > 0).map((scheme) => ({
+      schedules: availableSchemes.filter((scheme) => scheme.timeSlots.length > 0).map((scheme) => ({
         id: scheme.id,
         name: scheme.name,
+        isDefault: relations.get(scheme.id)?.isDefault ?? false,
         timeSlots: scheme.timeSlots.map((slot) => ({
           paraNumId: slot.paraNumId,
           number: slot.number,
@@ -856,6 +884,7 @@ export interface SeriesTemplateSlot {
   canonicalPairIndex?: number | null
   paraNumId?: number | null
   paraNum?: number | null
+  bellSchemaId?: number | null
   startTime: string
   endTime: string
   auditoriya: string
@@ -1286,6 +1315,7 @@ function normalizeTemplateSlots(slots: SeriesTemplateSlot[] | null | undefined):
       canonicalPairIndex: slot?.canonicalPairIndex == null ? null : Number(slot.canonicalPairIndex),
       paraNumId: slot?.paraNumId == null ? null : Number(slot.paraNumId),
       paraNum: slot?.paraNum == null ? null : Number(slot.paraNum),
+      bellSchemaId: slot?.bellSchemaId == null ? null : Number(slot.bellSchemaId),
       startTime: String(slot?.startTime ?? '').slice(0, 5),
       endTime: String(slot?.endTime ?? '').slice(0, 5),
       auditoriya: String(slot?.auditoriya ?? '').trim(),
@@ -1431,10 +1461,11 @@ export async function syncSeriesTemplate(
          AND (
            COLUMNPROPERTY(OBJECT_ID(N'msu_sched.dbo.SeriesSlot'), N'paraNum_id', 'AllowsNull') = 0
            OR COLUMNPROPERTY(OBJECT_ID(N'msu_sched.dbo.Schedule'), N'paraNum', 'AllowsNull') = 0
+           OR COLUMNPROPERTY(OBJECT_ID(N'msu_sched.dbo.SeriesSlot'), N'bellSchema_id', 'AllowsNull') = 0
          )
       BEGIN
         RAISERROR(
-          N'Для свободных размещений примените sql/make_series_slot_para_nullable.sql к базе msu_sched.',
+          N'Для свободных размещений примените sql/make_series_slot_para_nullable.sql и sql/make_series_slot_bell_schema_nullable.sql к базе msu_sched.',
           16,
           1
         );
@@ -1480,7 +1511,7 @@ export async function syncSeriesTemplate(
       .input('end_time', sql.NVarChar(5), slot.endTime)
       .input('room_id', sql.Int, slot.roomId ?? null)
       .input('room_name', sql.NVarChar(200), slot.auditoriya || null)
-      .input('bellSchema_id', sql.Int, bellScheduleId)
+      .input('bellSchema_id', sql.Int, slot.bellSchemaId ?? null)
       .input('slot_start_week', sql.Int, slot.startWeek ?? weekPattern.startWeek)
       .input('slot_end_week', sql.Int, slot.endWeek ?? weeksCount)
       .input('slot_skip_weeks', sql.TinyInt, slot.skipWeeks ?? weekPattern.skipWeeks)

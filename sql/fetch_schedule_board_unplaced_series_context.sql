@@ -40,12 +40,23 @@ WHERE series.id = @series_id
 
 IF COL_LENGTH(N'dbo.Series', N'weeks_count') IS NOT NULL
 BEGIN
+    DECLARE @bell_schema_expression nvarchar(max) =
+        CASE
+            WHEN OBJECT_ID(N'dbo.TimetableBellSchema', N'U') IS NOT NULL THEN N'COALESCE((
+                SELECT TOP (1) link.bell_schema_id
+                FROM dbo.TimetableBellSchema AS link
+                WHERE link.timetable_id = source_series.timetable_id
+                ORDER BY link.is_default DESC, link.sort_order, link.bell_schema_id
+            ), source_series.bellSchema_id)'
+            ELSE N'source_series.bellSchema_id'
+        END;
+
     DECLARE @metadata_sql nvarchar(max) = N'
         SELECT TOP (1)
             weeks_count,
             start_date,
             end_date,
-            bellSchema_id,
+            ' + @bell_schema_expression + N' AS bellSchema_id,
             ' + CASE
                     WHEN COL_LENGTH(N'dbo.Series', N'start_week') IS NOT NULL THEN N'start_week'
                     ELSE N'CAST(NULL AS int) AS start_week'
@@ -62,8 +73,8 @@ BEGIN
                     WHEN COL_LENGTH(N'dbo.Series', N'room_name') IS NOT NULL THEN N'room_name'
                     ELSE N'CAST(NULL AS nvarchar(200)) AS room_name'
                 END + N'
-        FROM dbo.Series
-        WHERE id = @series_id;';
+        FROM dbo.Series AS source_series
+        WHERE source_series.id = @series_id;';
 
     EXEC sp_executesql
         @metadata_sql,

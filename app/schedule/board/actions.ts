@@ -1285,7 +1285,6 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
       .input('series_id', sql.Int, seriesId)
       .input('series_slot_id', sql.Int, seriesSlotId)
       .input('day_of_week', sql.TinyInt, targetDayOfWeek)
-      .input('slot_index', sql.TinyInt, targetPairNumber - 1)
       .input('para_num', sql.Int, targetPairNumber)
       .input('start_time', sql.NVarChar(5), targetStartTime)
       .input('end_time', sql.NVarChar(5), targetEndTime)
@@ -1294,16 +1293,29 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
       .query(`
         SET NOCOUNT ON;
 
+        DECLARE @slot_index TINYINT;
+        SELECT @slot_index = slot_index
+        FROM dbo.SeriesSlot WITH (UPDLOCK, HOLDLOCK)
+        WHERE id = @series_slot_id AND series_id = @series_id;
+
         IF EXISTS (
-          SELECT 1
-          FROM dbo.SeriesSlot WITH (UPDLOCK, HOLDLOCK)
-          WHERE series_id = @series_id
-            AND day_of_week = @day_of_week
-            AND slot_index = @slot_index
-            AND id <> @series_slot_id
-            AND is_active = 1
+          SELECT 1 FROM dbo.SeriesSlot WITH (UPDLOCK, HOLDLOCK)
+          WHERE series_id = @series_id AND day_of_week = @day_of_week
+            AND slot_index = @slot_index AND id <> @series_slot_id AND is_active = 1
         )
-          THROW 51041, N'В серии уже есть другое регулярное размещение в выбранной ячейке.', 1;
+        BEGIN
+          SELECT TOP (1) @slot_index = candidate.slot_index
+          FROM (SELECT 0 AS slot_index UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5) AS candidate
+          WHERE NOT EXISTS (
+            SELECT 1 FROM dbo.SeriesSlot occupied
+            WHERE occupied.series_id = @series_id AND occupied.day_of_week = @day_of_week
+              AND occupied.slot_index = candidate.slot_index AND occupied.id <> @series_slot_id AND occupied.is_active = 1
+          )
+          ORDER BY candidate.slot_index;
+        END;
+
+        IF @slot_index IS NULL
+          THROW 51041, N'На выбранный день уже размещено 6 занятий серии.', 1;
 
         DECLARE @para_num_id INT;
         SELECT TOP (1) @para_num_id = id
@@ -1677,7 +1689,9 @@ export async function placeScheduleBoardUnassignedSeries(
       .input('series_id', sql.Int, context.seriesId)
       .input('expected_series_row_version', sql.VarBinary(8), expectedSeriesRowVersion)
       .input('day_of_week', sql.TinyInt, input.target.dayOfWeek)
-      .input('slot_index', sql.TinyInt, input.target.pairNumber - 1)
+      // SeriesSlot.slot_index remains storage compatibility only. A new series has
+      // no occupied storage positions, so the first neutral position is sufficient.
+      .input('slot_index', sql.TinyInt, 0)
       .input('para_num', sql.Int, input.target.pairNumber)
       .input('start_time', sql.NVarChar(5), input.target.startTime)
       .input('end_time', sql.NVarChar(5), input.target.endTime)

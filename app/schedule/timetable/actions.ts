@@ -181,6 +181,108 @@ export interface CreateTimetableInput {
   endDate: string // YYYY-MM-DD
 }
 
+export type TimetableBellSchemeSetting = {
+  id: number
+  name: string
+  selected: boolean
+  isDefault: boolean
+  sortOrder: number
+}
+
+export async function getTimetableBellSchemeSettings(timetableIdInput: number): Promise<{
+  success: boolean
+  configured: boolean
+  message?: string
+  schemes: TimetableBellSchemeSetting[]
+}> {
+  const timetableId = parseId(timetableIdInput)
+  if (!Number.isFinite(timetableId) || timetableId <= 0) return { success: false, configured: false, schemes: [], message: 'Некорректное расписание' }
+  await authorize({ permission: 'schedule.edit', resource: { type: 'timetable', id: timetableId } })
+  const pool = await getDbPool()
+  const capability = await pool.request().query(`SELECT CASE WHEN OBJECT_ID(N'msu_sched.dbo.TimetableBellSchema', N'U') IS NULL THEN 0 ELSE 1 END AS configured`)
+  const configured = Boolean(capability.recordset?.[0]?.configured)
+  if (!configured) return { success: true, configured: false, schemes: [], message: 'Примените sql/create_timetable_bell_schemas.sql.' }
+  const result = await pool.request().input('timetable_id', sql.Int, timetableId).query(`
+    SELECT bs.id, bs.[name],
+           CASE WHEN link.bell_schema_id IS NULL THEN 0 ELSE 1 END AS selected,
+           ISNULL(link.is_default, 0) AS is_default,
+           ISNULL(link.sort_order, 2147483647) AS sort_order
+    FROM msu_sched.dbo.BellSchema AS bs
+    LEFT JOIN msu_sched.dbo.TimetableBellSchema AS link
+      ON link.bell_schema_id = bs.id AND link.timetable_id = @timetable_id
+    ORDER BY CASE WHEN link.bell_schema_id IS NULL THEN 1 ELSE 0 END, ISNULL(link.sort_order, 2147483647), bs.[name], bs.id;
+  `)
+  return {
+    success: true,
+    configured,
+    schemes: (result.recordset ?? []).map((row: any) => ({
+      id: Number(row.id),
+      name: String(row.name ?? '').trim(),
+      selected: Boolean(row.selected),
+      isDefault: Boolean(row.is_default),
+      sortOrder: Number(row.sort_order) || 0
+    }))
+  }
+}
+
+export async function saveTimetableBellSchemeSettings(input: {
+  timetableId: number
+  schemeIds: number[]
+  defaultSchemeId: number | null
+}): Promise<{ success: boolean; message: string }> {
+  const timetableId = parseId(input.timetableId)
+  const schemeIds = Array.from(new Set((input.schemeIds ?? []).map(Number).filter((id) => Number.isSafeInteger(id) && id > 0)))
+  const defaultSchemeId = input.defaultSchemeId == null ? null : Number(input.defaultSchemeId)
+  if (!Number.isFinite(timetableId) || timetableId <= 0) return { success: false, message: 'Некорректное расписание' }
+  if (defaultSchemeId != null && !schemeIds.includes(defaultSchemeId)) return { success: false, message: 'Схема по умолчанию должна входить в выбранный набор.' }
+  const actor = await authorize({ permission: 'schedule.edit', resource: { type: 'timetable', id: timetableId } })
+  const idsXml = `<schemes>${schemeIds.map((id, index) => `<scheme id="${id}" order="${index}" />`).join('')}</schemes>`
+  const pool = await getDbPool()
+  const tx = pool.transaction()
+  await tx.begin()
+  try {
+    const beforeJson = await getTimetableAuditSnapshot(tx, timetableId)
+    await tx.request()
+      .input('timetable_id', sql.Int, timetableId)
+      .input('default_scheme_id', sql.Int, defaultSchemeId)
+      .input('schemes_xml', sql.NVarChar(sql.MAX), idsXml)
+      .query(`
+        IF OBJECT_ID(N'msu_sched.dbo.TimetableBellSchema', N'U') IS NULL
+          RAISERROR(N'Примените sql/create_timetable_bell_schemas.sql.', 16, 1);
+
+        DECLARE @schemes TABLE (id INT NOT NULL PRIMARY KEY, sort_order INT NOT NULL);
+        DECLARE @xml XML = CONVERT(XML, @schemes_xml);
+        INSERT INTO @schemes(id, sort_order)
+        SELECT node.value('@id', 'INT'), node.value('@order', 'INT')
+        FROM @xml.nodes('/schemes/scheme') AS source(node);
+
+        IF EXISTS (SELECT 1 FROM @schemes s LEFT JOIN msu_sched.dbo.BellSchema b ON b.id = s.id WHERE b.id IS NULL)
+          RAISERROR(N'Одна из схем звонков больше не существует.', 16, 1);
+
+        DELETE FROM msu_sched.dbo.TimetableBellSchema WHERE timetable_id = @timetable_id;
+        INSERT INTO msu_sched.dbo.TimetableBellSchema(timetable_id, bell_schema_id, is_default, sort_order)
+        SELECT @timetable_id, id, CASE WHEN id = @default_scheme_id THEN 1 ELSE 0 END, sort_order
+        FROM @schemes;
+      `)
+    const afterJson = await getTimetableAuditSnapshot(tx, timetableId)
+    await appendScheduleAuditEvent(tx, {
+      actor,
+      timetableId,
+      entityType: 'Timetable',
+      entityId: timetableId,
+      operation: 'UPDATE',
+      reason: 'Изменение доступных схем звонков расписания',
+      beforeJson,
+      afterJson
+    })
+    await tx.commit()
+    return { success: true, message: 'Схемы звонков расписания сохранены.' }
+  } catch (error) {
+    try { await tx.rollback() } catch {}
+    return { success: false, message: error instanceof Error ? error.message : 'Не удалось сохранить схемы звонков.' }
+  }
+}
+
 export type TermDatesResult =
   |
     {

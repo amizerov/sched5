@@ -773,6 +773,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
             : Number(slotRow.para_number) - 1,
         paraNumId: slotRow?.paraNum_id == null ? null : Number(slotRow.paraNum_id),
         paraNum: slotRow?.para_number == null ? null : Number(slotRow.para_number),
+        bellSchemaId: slotRow?.bellSchema_id == null ? null : Number(slotRow.bellSchema_id),
         startTime: toHHmm(slotRow?.start_time),
         endTime: toHHmm(slotRow?.end_time),
         auditoriya: typeof slotRow?.room_name === 'string' && slotRow.room_name.trim()

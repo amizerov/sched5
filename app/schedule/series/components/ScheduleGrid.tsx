@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import type { SelectedPlacement } from '@/lib/series-placement-projection'
-import { absoluteIntervalsOverlap, createAbsolutePlacementFromGuide, snapIntervalToBellBoundary, snapMinuteToBellBoundary, type AbsolutePlacementInput } from '@/lib/series-placement-state'
+import { absoluteIntervalsOverlap, createAbsolutePlacementFromGuide, resolvePairForInterval, snapIntervalToBellBoundary, snapMinuteToBellBoundary, type AbsolutePlacementInput } from '@/lib/series-placement-state'
 
 export interface ScheduleSlot {
   id?: number | null
@@ -28,6 +28,7 @@ export interface StudentBusySlot { day: number; slot: number; paraNum?: number |
 interface ScheduleGridProps {
   selectedPlacements: SelectedPlacement[]
   timeSlots: TimeSlot[]
+  selectedBellSchemaId: number | null
   showBellGuides?: boolean
   teacherBusySlots?: TeacherBusySlot[]
   roomBusySlots?: RoomBusySlot[]
@@ -157,7 +158,7 @@ function timeGeometry(startTime: string, endTime: string, scale: TimelineScale):
   return { top, height: Math.max(0.4, Math.min(height, 100 - top)) }
 }
 
-export default function ScheduleGrid({ selectedPlacements, timeSlots, showBellGuides = true, teacherBusySlots = [], roomBusySlots = [], studentBusySlots = [], defaultLessonDurationMinutes = 90, onDeletePlacement, onEditPlacement, onCreatePlacement, onMovePlacement, onResizePlacement, onBlockedPlacement }: ScheduleGridProps) {
+export default function ScheduleGrid({ selectedPlacements, timeSlots, selectedBellSchemaId, showBellGuides = true, teacherBusySlots = [], roomBusySlots = [], studentBusySlots = [], defaultLessonDurationMinutes = 90, onDeletePlacement, onEditPlacement, onCreatePlacement, onMovePlacement, onResizePlacement, onBlockedPlacement }: ScheduleGridProps) {
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const interactionRef = useRef<Interaction | null>(null)
   const previewRef = useRef<Preview | null>(null)
@@ -219,7 +220,20 @@ export default function ScheduleGrid({ selectedPlacements, timeSlots, showBellGu
     const rawMinutes = timelineScale.startMinutes + ((clientY - rect.top) / rect.height) * timelineScale.durationMinutes
     const durationMinutes = Math.max(1, Math.min(timelineScale.durationMinutes, Math.round(defaultLessonDurationMinutes)))
     const startMinutes = Math.max(timelineScale.startMinutes, Math.min(timelineScale.endMinutes - durationMinutes, Math.round(rawMinutes)))
-    onCreatePlacement({ day, canonicalPairIndex: null, startTime: minutesToTime(startMinutes), endTime: minutesToTime(startMinutes + durationMinutes), placementMode: 'free' })
+    const startTime = minutesToTime(startMinutes)
+    const endTime = minutesToTime(startMinutes + durationMinutes)
+    const pair = showBellGuides ? resolvePairForInterval(startTime, endTime, timeSlots) : null
+    const isPair = pair != null && pair.kind !== 'free'
+    onCreatePlacement({
+      day,
+      canonicalPairIndex: isPair ? pair.canonicalPairIndex : null,
+      placementMode: isPair ? 'pair' : 'free',
+      paraNumId: isPair ? pair.paraNumId : null,
+      paraNum: isPair ? pair.paraNum : null,
+      bellSchemaId: isPair ? selectedBellSchemaId : null,
+      startTime,
+      endTime
+    })
   }
 
   const beginInteraction = (event: ReactPointerEvent, placement: SelectedPlacement, mode: Interaction['mode']) => {
@@ -340,7 +354,7 @@ export default function ScheduleGrid({ selectedPlacements, timeSlots, showBellGu
               <div key={day} className="relative min-h-0 cursor-crosshair border-r border-[#e5eaf0] last:border-r-0" style={{ backgroundImage: `repeating-linear-gradient(to bottom, transparent 0, transparent calc(${halfHourGridPercent}% - 1px), #edf1f5 ${halfHourGridPercent}%)` }} onClick={(event) => addAtPoint(dayIndex, event.clientY, event.currentTarget)} aria-label={`Добавить время занятия: ${day}`}>
                 {showBellGuides ? timeSlots.map((guide) => {
                   const geometry = timeGeometry(guide.startTime, guide.endTime, timelineScale)
-                  return geometry ? <button key={`${guide.paraNumId ?? guide.number ?? 'guide'}:${guide.startTime}:${guide.endTime}`} type="button" className="absolute left-0 right-0 z-0 overflow-hidden border-y border-dashed border-[#9eb8cf]/80 bg-[#eaf3fa]/25 text-left hover:bg-[#dcecf8]/45" style={{ top: `${geometry.top}%`, height: `${geometry.height}%` }} onClick={(event) => { event.stopPropagation(); onCreatePlacement(createAbsolutePlacementFromGuide(dayIndex, guide)) }} title={`Добавить занятие ${guide.number ? `${guide.number} пара, ` : ''}${guide.startTime}–${guide.endTime}`} aria-label={`Добавить занятие ${guide.number ? `${guide.number} пара, ` : ''}${guide.startTime}–${guide.endTime}`} /> : null
+                  return geometry ? <button key={`${guide.paraNumId ?? guide.number ?? 'guide'}:${guide.startTime}:${guide.endTime}`} type="button" className="absolute left-0 right-0 z-0 overflow-hidden border-y border-dashed border-[#9eb8cf]/80 bg-[#eaf3fa]/25 text-left hover:bg-[#dcecf8]/45" style={{ top: `${geometry.top}%`, height: `${geometry.height}%` }} onClick={(event) => { event.stopPropagation(); onCreatePlacement(createAbsolutePlacementFromGuide(dayIndex, guide, selectedBellSchemaId, timeSlots.indexOf(guide))) }} title={`Добавить занятие ${guide.number ? `${guide.number} пара, ` : ''}${guide.startTime}–${guide.endTime}`} aria-label={`Добавить занятие ${guide.number ? `${guide.number} пара, ` : ''}${guide.startTime}–${guide.endTime}`} /> : null
                 }) : null}
                 {busyBlocks.filter((block) => block.day === dayIndex).map((block) => {
                   const geometry = timeGeometry(block.startTime, block.endTime, timelineScale)

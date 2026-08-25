@@ -20,6 +20,7 @@ import {
   toAcademicYearString
 } from '../components/details'
 import { getTimetableCourseStorageKey, normalizeTimetableCourse, saveTimetableCourse } from '@/lib/timetable-course-context'
+import TimetableBellSchemesEditor from '../components/TimetableBellSchemesEditor'
 
 function computeNumTerm(kurs: number, semestr: number): number {
   const k = Number(kurs)
@@ -203,6 +204,7 @@ export default function TimetableEditorClient(props: {
               Архивное расписание доступно только для просмотра. Его свойства и содержимое нельзя изменить.
             </div>
           ) : null}
+          <TimetableBellSchemesEditor timetableId={props.timetable.id} readOnly={isReadOnly} />
           <TimetableDetailsForm
             timetable={props.timetable}
             form={form}

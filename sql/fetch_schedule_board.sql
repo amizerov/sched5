@@ -56,13 +56,25 @@ WHERE t.id = @effective_timetable_id
   AND NULLIF(LTRIM(RTRIM(t.academic_year)), N'') IS NOT NULL
 ORDER BY t.academic_year DESC, semester;
 
+DECLARE @board_bell_schema_id INT = 1;
+IF OBJECT_ID(N'dbo.TimetableBellSchema', N'U') IS NOT NULL
+BEGIN
+    DECLARE @bell_sql NVARCHAR(MAX) = N'
+      SELECT TOP (1) @resolved = bell_schema_id
+      FROM dbo.TimetableBellSchema
+      WHERE timetable_id = @timetable_id
+      ORDER BY is_default DESC, sort_order, bell_schema_id;';
+    EXEC sp_executesql @bell_sql, N'@timetable_id INT, @resolved INT OUTPUT',
+      @timetable_id = @effective_timetable_id, @resolved = @board_bell_schema_id OUTPUT;
+END;
+
 SELECT
     pn.[Number] AS pair_number,
     CONVERT(CHAR(5), xb.startTime, 108) AS start_time,
     CONVERT(CHAR(5), xb.endTime, 108) AS end_time
 FROM dbo.x_BellSchema_ParaNum AS xb
 INNER JOIN dbo.ParaNum AS pn ON pn.id = xb.paraNum_id
-WHERE xb.bellSchema_id = 1
+WHERE xb.bellSchema_id = @board_bell_schema_id
 ORDER BY pn.[Number];
 
 ;WITH AudienceStudents AS (

@@ -298,6 +298,7 @@ function buildPlacementsFromLessons(lessons: LessonRecord[]): SeriesPlacement[] 
       canonicalPairIndex: null,
       paraNumId: null,
       paraNum: null,
+      bellSchemaId: null,
       timeOverride: null,
       startTime: lesson.startTime,
       endTime: lesson.endTime,
@@ -330,6 +331,7 @@ function buildPlacementsFromTemplateSlots(templateSlots: SeriesTemplateSlot[], t
       canonicalPairIndex: canonicalPairIndex >= 0 ? canonicalPairIndex : null,
       paraNumId: templateSlot.paraNumId ?? null,
       paraNum: templateSlot.paraNum ?? null,
+      bellSchemaId: templateSlot.bellSchemaId ?? null,
       timeOverride: resolveLoadedSeriesSlotTimeOverride({
         columnAvailable: templateSlot.timeOverridePersisted === true,
         persistedValue: templateSlot.timeOverride,
@@ -526,6 +528,7 @@ type PlacementDraft = {
   placementMode: SeriesPlacementMode | null
   paraNumId: number | null
   paraNum: number | null
+  bellSchemaId: number | null
   timeOverride: boolean | null
   startTime: string
   endTime: string
@@ -681,9 +684,11 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   const [planLoadAssignments, setPlanLoadAssignments] = useState<Record<string, PlanLoadEditorAssignment>>({})
   const [persistedPlanLoads, setPersistedPlanLoads] = useState<CommonSeriesPlanLoadInput[]>([])
   const planLoadAssignmentsContextRef = useRef<string | null>(null)
-  const [selectedBellSchedule, setSelectedBellSchedule] = useState<number>(1)
+  const [selectedBellSchedule, setSelectedBellSchedule] = useState<number>(0)
+  const [persistedSeriesBellScheduleId, setPersistedSeriesBellScheduleId] = useState<number | null>(null)
   const [showBellGuides, setShowBellGuides] = useState(true)
   const [bellSchedules, setBellSchedules] = useState<BellSchedule[]>(DEFAULT_BELL_SCHEDULES)
+  const bellGuideChoiceRestoredRef = useRef(false)
   const [placements, setPlacements] = useState<SeriesPlacement[]>([])
   const selectedPlacements = useMemo(() => buildSelectedPlacements(placements), [placements])
   const [draftReadyStorageKey, setDraftReadyStorageKey] = useState<string | null>(null)
@@ -857,6 +862,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         startWeek: normalizeStartWeek(draft.startWeek, prev.weeks),
         skipWeeks: normalizeSkipWeeks(draft.skipWeeks)
       }))
+      bellGuideChoiceRestoredRef.current = true
       setSelectedBellSchedule(draft.selectedBellSchedule)
       setShowBellGuides(draft.showBellGuides)
       const restoredPlacementsRaw = draft.placements.length
@@ -1070,11 +1076,17 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     if (!Number.isSafeInteger(timetableId) || timetableId <= 0) return
     let cancelled = false
     getBellSchedules({ timetableId }).then((result) => {
-      if (cancelled || !result.success || result.schedules.length === 0) return
+      if (cancelled || !result.success) return
       setBellSchedules(result.schedules)
-      setSelectedBellSchedule((current) => result.schedules.some((scheme) => scheme.id === current)
+      if (result.schedules.length === 0) {
+        setSelectedBellSchedule(0)
+        setShowBellGuides(false)
+        return
+      }
+      setSelectedBellSchedule((current) => bellGuideChoiceRestoredRef.current && result.schedules.some((scheme) => scheme.id === current)
         ? current
-        : result.schedules[0].id)
+        : result.schedules.find((scheme) => scheme.isDefault)?.id ?? result.schedules[0].id)
+      if (!bellGuideChoiceRestoredRef.current) setShowBellGuides(true)
     })
     return () => { cancelled = true }
   }, [seriesCtx.timetableId])
@@ -1095,6 +1107,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         )
         const loadedWeeks = data.series.weeksCount ?? deriveWeeksFromLessons(loadedLessons)
         const nextBellScheduleId = data.series.bellScheduleId || 1
+        setPersistedSeriesBellScheduleId(data.series.bellScheduleId ?? null)
         const inferredWeekPattern = inferWeekPatternFromLessons(
           loadedLessons,
           loadedWeeks,
@@ -1174,8 +1187,6 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
           })
         }
 
-        setSelectedBellSchedule(nextBellScheduleId)
-        setShowBellGuides(true)
         setLessonRecords(loadedLessons)
         setSeriesRowVersion(data.series.rowVersion ?? null)
         setExpectedLessonVersions(loadedLessons.flatMap((lesson) => (
@@ -1512,6 +1523,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       placementMode: placement.placementMode,
       paraNumId: placement.paraNumId,
       paraNum: placement.paraNum,
+      bellSchemaId: placement.bellSchemaId,
       timeOverride: placement.timeOverride,
       startTime: placement.startTime,
       endTime: placement.endTime,
@@ -1525,7 +1537,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     setIsPlacementModalOpen(true)
   }
 
-  const openPlacementForCreate = (input: { day: number; canonicalPairIndex: number | null; startTime: string; endTime: string; placementMode: SeriesPlacementMode }) => {
+  const openPlacementForCreate = (input: { day: number; canonicalPairIndex: number | null; startTime: string; endTime: string; placementMode: SeriesPlacementMode; paraNumId: number | null; paraNum: number | null; bellSchemaId: number | null }) => {
     if (placements.filter((placement) => placement.day === input.day).length >= 6) {
       setOperationMessage('На один день пока можно разместить не более 6 занятий')
       return
@@ -1536,10 +1548,11 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       identity: null,
       clientId,
       day: input.day,
-      canonicalPairIndex: null,
-      placementMode: 'free',
-      paraNumId: null,
-      paraNum: null,
+      canonicalPairIndex: input.canonicalPairIndex,
+      placementMode: input.placementMode,
+      paraNumId: input.paraNumId,
+      paraNum: input.paraNum,
+      bellSchemaId: input.bellSchemaId,
       timeOverride: null,
       startTime: input.startTime,
       endTime: input.endTime,
@@ -1684,6 +1697,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       canonicalPairIndex: placementDraft.canonicalPairIndex,
       paraNumId: placementDraft.paraNumId,
       paraNum: placementDraft.paraNum,
+      bellSchemaId: placementDraft.bellSchemaId,
       timeOverride: placementDraft.timeOverride,
       startTime: placementDraft.startTime,
       endTime: placementDraft.endTime,
@@ -1699,7 +1713,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
           day: placementDraft.day,
           startTime: placementDraft.startTime,
           endTime: placementDraft.endTime
-        })
+        }, getCurrentTimeSlots(), showBellGuides ? selectedBellSchedule : null)
       : nextPlacementBase
     const nextPlacements = placementDraft.identity
       ? placements.map((placement) => placementIdentity(placement) === placementDraft.identity ? nextPlacement : placement)
@@ -1933,6 +1947,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   }
 
   const handleGridModeChange = (selection: number | 'free') => {
+    bellGuideChoiceRestoredRef.current = true
     if (selection === 'free') {
       setShowBellGuides(false)
       return
@@ -1952,7 +1967,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       return
     }
     const nextPlacements = placements.map((placement) => placementIdentity(placement) === identity
-      ? { ...updateAbsolutePlacement(placement, { day, startTime, endTime }), storageSlotIndex }
+      ? { ...updateAbsolutePlacement(placement, { day, startTime, endTime }, getCurrentTimeSlots(), showBellGuides ? selectedBellSchedule : null), storageSlotIndex }
       : placement)
     setPlacements(nextPlacements)
     const rebuilt = buildLessonsFromPlacements(lessonRecords, nextPlacements)
@@ -1966,7 +1981,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
           day: placement.day,
           startTime,
           endTime
-        })
+        }, getCurrentTimeSlots(), showBellGuides ? selectedBellSchedule : null)
       : placement)
     setPlacements(nextPlacements)
     const rebuilt = buildLessonsFromPlacements(lessonRecords, nextPlacements)
@@ -2030,10 +2045,9 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     const generatedSeries: SeriesLesson[] = []
 
     storedPlacements.forEach((placement) => {
-      const fallbackTimes = placement.canonicalPairIndex == null ? null : getCurrentTimeSlots()[placement.canonicalPairIndex]
       const slotTimes = {
-        startTime: placement.startTime || fallbackTimes?.startTime || '',
-        endTime: placement.endTime || fallbackTimes?.endTime || ''
+        startTime: placement.startTime,
+        endTime: placement.endTime
       }
       if (!slotTimes.startTime || !slotTimes.endTime) return
 
@@ -2229,7 +2243,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
             weeksCount: formData.weeks,
             startDate: templatePayload.startDate,
             endDate: templatePayload.endDate,
-            bellScheduleId: selectedBellSchedule,
+            bellScheduleId: persistedSeriesBellScheduleId ?? selectedBellSchedule,
             defaultRoomId: templatePayload.defaultRoomId,
             defaultRoomName: templatePayload.defaultRoomName,
             startWeek: templatePayload.startWeek,
@@ -2694,6 +2708,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         canonicalPairIndex: placement.canonicalPairIndex,
         paraNumId: placement.paraNumId,
         paraNum: placement.paraNum,
+        bellSchemaId: placement.bellSchemaId,
         startTime: placement.startTime,
         endTime: placement.endTime,
         auditoriya: placement.auditoriya,
@@ -2708,7 +2723,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       weeksCount: formData.weeks,
       startDate: termDates?.success ? termDates.startDate : null,
       endDate: termDates?.success ? termDates.endDate : null,
-      bellScheduleId: selectedBellSchedule,
+      bellScheduleId: isEditMode ? persistedSeriesBellScheduleId : selectedBellSchedule,
       defaultRoomId: formData.auditoriyaRoomId,
       defaultRoomName: formData.auditoriya,
       startWeek: formData.startWeek,
@@ -3257,6 +3272,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
             <ScheduleGrid
               selectedPlacements={selectedPlacements}
               timeSlots={getCurrentTimeSlots()}
+              selectedBellSchemaId={showBellGuides ? selectedBellSchedule : null}
               showBellGuides={showBellGuides}
               defaultLessonDurationMinutes={academicHoursToMinutes(plannedWeeklyHours)}
               teacherBusySlots={teacherBusySlots}

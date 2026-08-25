@@ -103,7 +103,8 @@ Conflicts AS
         ON other_slot.series_id <> cs.id
        AND other_slot.is_active = 1
        AND other_slot.day_of_week = candidate_slot.day_of_week
-       AND other_slot.slot_index = candidate_slot.slot_index
+       AND candidate_slot.start_time < other_slot.end_time
+       AND candidate_slot.end_time > other_slot.start_time
     INNER JOIN SeriesAudienceMembers AS other_members ON other_members.series_id = other_slot.series_id
     INNER JOIN TargetStudents AS ts ON ts.student_id = other_members.student_id
     GROUP BY cs.id
@@ -138,7 +139,8 @@ OUTER APPLY
             SELECT N'; ' + CASE ss.day_of_week
                 WHEN 0 THEN N'Пн' WHEN 1 THEN N'Вт' WHEN 2 THEN N'Ср'
                 WHEN 3 THEN N'Чт' WHEN 4 THEN N'Пт' WHEN 5 THEN N'Сб' ELSE N'—' END
-                + N' · ' + CAST(ss.slot_index + 1 AS NVARCHAR(10)) + N' пара'
+                + N' · ' + CONVERT(NVARCHAR(5), ss.start_time, 108) + N'–' + CONVERT(NVARCHAR(5), ss.end_time, 108)
+                + CASE WHEN ss.para_num IS NULL THEN N'' ELSE N' · ' + CAST(ss.para_num AS NVARCHAR(10)) + N' пара' END
                 + CASE WHEN NULLIF(LTRIM(RTRIM(ss.room_name)), N'') IS NULL THEN N'' ELSE N' · ' + ss.room_name END
             FROM msu_sched.dbo.SeriesSlot AS ss
             WHERE ss.series_id = cs.id AND ss.is_active = 1

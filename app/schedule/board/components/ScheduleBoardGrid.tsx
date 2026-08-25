@@ -250,6 +250,19 @@ export default function ScheduleBoardGrid({
     }
     return index
   }, [events, view])
+  const freeEventsByCell = useMemo(() => {
+    const index = new Map<string, ScheduleBoardEvent[]>()
+    for (const event of events) {
+      if (event.pairNumber != null) continue
+      for (const columnKey of eventColumnKeys(event, view)) {
+        const key = `${event.dayOfWeek}:free:${columnKey}`
+        const list = index.get(key) ?? []
+        list.push(event)
+        index.set(key, list)
+      }
+    }
+    return index
+  }, [events, view])
   useEffect(() => () => {
     if (previewTimerRef.current != null) {
       window.clearTimeout(previewTimerRef.current)
@@ -433,6 +446,47 @@ export default function ScheduleBoardGrid({
           </tr>
         </thead>
         <tbody>
+          {DAY_NAMES.flatMap((dayName, dayOfWeek) => {
+            const dayEvents = events.filter((event) => event.dayOfWeek === dayOfWeek && event.pairNumber == null)
+            if (dayEvents.length === 0) return []
+            return [(
+              <tr key={`${dayOfWeek}-outside-pairs`}>
+                <th className="sticky left-0 z-10 h-[116px] w-[155px] min-w-[155px] border-b border-r border-[#cbd5e1] bg-[#f4f8fc] px-3 py-2 align-top shadow-[2px_0_3px_rgba(15,23,42,0.06)]">
+                  <div className="text-sm font-semibold text-[#0b2b50]">{dayName}</div>
+                  <div className="mt-1 text-xs font-medium text-[#416986]">Вне пар</div>
+                </th>
+                {columns.map((column) => {
+                  const cellEvents = freeEventsByCell.get(`${dayOfWeek}:free:${column.key}`) ?? []
+                  const conflict = cellEvents.length > 1
+                  return (
+                    <td key={column.key} className={`h-[116px] min-w-[240px] border-b border-r border-[#cbd5e1] p-1.5 align-top ${conflict ? 'bg-[#fff1f1]' : 'bg-[#f8fbfe]'}`}>
+                      <div className="flex flex-col gap-1.5">
+                        {cellEvents.map((event) => (
+                          <ScheduleBoardEventCard
+                            key={`${event.scheduleId}-${event.seriesId}-${column.key}-${event.startTime}-${event.endTime}`}
+                            event={event}
+                            conflict={conflict}
+                            presentation={presentation}
+                            view={view}
+                            dragKey={`${event.scheduleId}:${column.key}:free`}
+                            onDragStart={(nextEvent, dragKey) => {
+                              previewCacheRef.current.clear()
+                              clearPreview()
+                              setDragged({ event: nextEvent, key: dragKey })
+                            }}
+                            onDragEnd={() => {
+                              setDragged(null)
+                              clearPreview()
+                            }}
+                          />
+                        ))}
+                      </div>
+                    </td>
+                  )
+                })}
+              </tr>
+            )]
+          })}
           {DAY_NAMES.flatMap((dayName, dayOfWeek) => slots.map((slot) => (
             <tr key={`${dayOfWeek}-${slot.pairNumber}`}>
               <th className="sticky left-0 z-10 h-[116px] w-[155px] min-w-[155px] border-b border-r border-[#cbd5e1] bg-[#fffdf8] px-3 py-2 align-top shadow-[2px_0_3px_rgba(15,23,42,0.06)]">

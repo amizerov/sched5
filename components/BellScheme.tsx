@@ -10,6 +10,7 @@ export interface TimeSlot {
 export interface BellSchedule {
   id: number;
   name: string;
+  isDefault?: boolean;
   timeSlots: TimeSlot[];
 }
 
@@ -66,5 +67,5 @@ export default function BellScheme({
 // Утилитарная функция для получения временных слотов по ID схемы
 export function getTimeSlotsByScheduleId(scheduleId: number, schedules: BellSchedule[] = DEFAULT_BELL_SCHEDULES): TimeSlot[] {
   const schedule = schedules.find(s => s.id === scheduleId);
-  return schedule ? schedule.timeSlots : (schedules[0]?.timeSlots ?? DEFAULT_BELL_SCHEDULES[0].timeSlots);
+  return schedule ? schedule.timeSlots : (schedules[0]?.timeSlots ?? []);
 }

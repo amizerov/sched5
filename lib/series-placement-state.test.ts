@@ -10,6 +10,7 @@ import {
   normalizeDraftPlacement,
   placementIdentity,
   placementsFromLegacyWeekTemplate,
+  resolvePairForInterval,
   snapIntervalToBellBoundary,
   snapMinuteToBellBoundary,
   updatePlacementTime,
@@ -27,6 +28,7 @@ function placement(patch: Partial<SeriesPlacement>): SeriesPlacement {
     canonicalPairIndex: null,
     paraNumId: null,
     paraNum: null,
+    bellSchemaId: null,
     timeOverride: null,
     startTime: '09:00',
     endTime: '10:00',
@@ -155,12 +157,35 @@ test('matching a pair by factual time does not create an anchor', () => {
   assert.equal(restored?.timeOverride, null)
 })
 
-test('absolute move preserves identity and clears every legacy pair anchor', () => {
+const standardPairs = [
+  { paraNumId: 1, number: 1, startTime: '08:30', endTime: '10:00' },
+  { paraNumId: 2, number: 2, startTime: '10:15', endTime: '11:45' },
+  { paraNumId: 3, number: 3, startTime: '12:00', endTime: '13:30' },
+  { paraNumId: 4, number: 4, startTime: '14:15', endTime: '15:45' },
+  { paraNumId: 5, number: 5, startTime: '16:00', endTime: '17:30' },
+  { paraNumId: 6, number: 6, startTime: '17:45', endTime: '19:15' }
+]
+
+test('pair resolver classifies exact contained and free intervals without changing time', () => {
+  assert.deepEqual(resolvePairForInterval('08:30', '10:00', standardPairs), { kind: 'exact', paraNumId: 1, paraNum: 1, canonicalPairIndex: 0 })
+  assert.deepEqual(resolvePairForInterval('14:15', '15:45', standardPairs), { kind: 'exact', paraNumId: 4, paraNum: 4, canonicalPairIndex: 3 })
+  for (const interval of [['08:30', '09:30'], ['08:45', '09:30'], ['09:00', '10:00']] as const) {
+    assert.equal(resolvePairForInterval(interval[0], interval[1], standardPairs).kind, 'contained')
+  }
+  assert.deepEqual(resolvePairForInterval('14:30', '15:30', standardPairs), { kind: 'contained', paraNumId: 4, paraNum: 4, canonicalPairIndex: 3 })
+  for (const interval of [['08:20', '09:30'], ['09:30', '10:30'], ['09:50', '10:20'], ['13:40', '16:20'], ['17:30', '18:30']] as const) {
+    assert.deepEqual(resolvePairForInterval(interval[0], interval[1], standardPairs), { kind: 'free', paraNumId: null, paraNum: null, canonicalPairIndex: null })
+  }
+  assert.deepEqual(resolvePairForInterval('08:29', '09:30', standardPairs).kind, 'free')
+  assert.deepEqual(resolvePairForInterval('09:00', '10:01', standardPairs).kind, 'free')
+})
+
+test('absolute move preserves identity and reclassifies by factual interval', () => {
   const source = placement({
     id: 1786, clientId: null, placementMode: 'pair', canonicalPairIndex: 2,
     paraNumId: 3, paraNum: 3, timeOverride: false, startTime: '12:00', endTime: '13:30'
   })
-  const moved = updateAbsolutePlacement(source, { day: 4, startTime: '13:07', endTime: '14:37' })
+  const moved = updateAbsolutePlacement(source, { day: 4, startTime: '13:07', endTime: '14:37' }, standardPairs, 7)
 
   assert.equal(placementIdentity(moved), 'series-slot:1786')
   assert.equal(moved.day, 4)
@@ -173,11 +198,14 @@ test('absolute move preserves identity and clears every legacy pair anchor', () 
   assert.equal(moved.timeOverride, null)
 })
 
-test('bell guide click copies factual time but creates no pair identity', () => {
-  assert.deepEqual(createAbsolutePlacementFromGuide(2, { startTime: '10:40', endTime: '12:10' }), {
+test('bell guide click copies factual time and pair classification', () => {
+  assert.deepEqual(createAbsolutePlacementFromGuide(2, { paraNumId: 22, number: 2, startTime: '10:40', endTime: '12:10' }, 7, 1), {
     day: 2,
-    canonicalPairIndex: null,
-    placementMode: 'free',
+    canonicalPairIndex: 1,
+    placementMode: 'pair',
+    paraNumId: 22,
+    paraNum: 2,
+    bellSchemaId: 7,
     startTime: '10:40',
     endTime: '12:10'
   })
@@ -185,8 +213,8 @@ test('bell guide click copies factual time but creates no pair identity', () => 
 
 test('drag and resize accept arbitrary minute values and may cross bell guides', () => {
   const source = placement({ clientId: 'minute-precision', startTime: '10:40', endTime: '12:10' })
-  const moved = updateAbsolutePlacement(source, { day: 3, startTime: '10:53', endTime: '12:23' })
-  const resized = updateAbsolutePlacement(moved, { day: 3, startTime: moved.startTime, endTime: '12:47' })
+  const moved = updateAbsolutePlacement(source, { day: 3, startTime: '10:53', endTime: '12:23' }, standardPairs, 7)
+  const resized = updateAbsolutePlacement(moved, { day: 3, startTime: moved.startTime, endTime: '12:47' }, standardPairs, 7)
   assert.deepEqual([resized.day, resized.startTime, resized.endTime], [3, '10:53', '12:47'])
   assert.equal(absoluteIntervalsOverlap(resized.startTime, resized.endTime, '10:40', '12:10'), true)
   assert.equal(absoluteIntervalsOverlap(resized.startTime, resized.endTime, '12:20', '13:50'), true)

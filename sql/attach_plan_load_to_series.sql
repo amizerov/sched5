@@ -131,9 +131,10 @@ IF EXISTS
     INNER JOIN msu_sched.dbo.SeriesSlot AS other_slot
         ON other_slot.series_id = other_members.series_id AND other_slot.is_active = 1
     INNER JOIN msu_sched.dbo.SeriesSlot AS candidate_slot
-        ON candidate_slot.series_id = @series_id AND candidate_slot.is_active = 1
+       ON candidate_slot.series_id = @series_id AND candidate_slot.is_active = 1
        AND candidate_slot.day_of_week = other_slot.day_of_week
-       AND candidate_slot.slot_index = other_slot.slot_index
+       AND candidate_slot.start_time < other_slot.end_time
+       AND candidate_slot.end_time > other_slot.start_time
     WHERE other_members.series_id <> @series_id
 )
 BEGIN
