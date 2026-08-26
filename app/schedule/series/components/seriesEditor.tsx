@@ -66,6 +66,8 @@ import {
   normalizeDraftPlacement,
   placementIdentity,
   placementsFromLegacyWeekTemplate,
+  replacePlacementByIdentity,
+  resolvePlacementDraftCapacity,
   updatePlacementTime,
   updateAbsolutePlacement,
   type SeriesPlacement
@@ -1538,7 +1540,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   }
 
   const openPlacementForCreate = (input: { day: number; canonicalPairIndex: number | null; startTime: string; endTime: string; placementMode: SeriesPlacementMode; paraNumId: number | null; paraNum: number | null; bellSchemaId: number | null }) => {
-    if (placements.filter((placement) => placement.day === input.day).length >= 6) {
+    if (!resolvePlacementDraftCapacity(placements, input.day, null).allowed) {
       setOperationMessage('На один день пока можно разместить не более 6 занятий')
       return
     }
@@ -1666,24 +1668,16 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       return
     }
 
-    const existing = placementDraft.identity
-      ? placements.find((placement) => placementIdentity(placement) === placementDraft.identity)
-      : null
-    const placementsOnTargetDay = placements.filter((placement) => (
-      placement.day === placementDraft.day
-      && (!placementDraft.identity || placementIdentity(placement) !== placementDraft.identity)
-    )).length
-    if (placementsOnTargetDay >= 6) {
+    const capacity = resolvePlacementDraftCapacity(placements, placementDraft.day, placementDraft.identity)
+    if (!capacity.allowed) {
+      if (capacity.reason === 'missing-placement') {
+        setOperationMessage('Редактируемое размещение больше не существует')
+        return
+      }
       setOperationMessage('На выбранный день уже размещено 6 занятий')
       return
     }
-    const storageSlotIndex = existing && existing.day === placementDraft.day
-      ? existing.storageSlotIndex
-      : allocateStorageSlotIndex(placements, placementDraft.day, placementDraft.identity, existing?.storageSlotIndex)
-    if (storageSlotIndex == null && existing) {
-      setOperationMessage('На выбранный день уже размещено 6 занятий')
-      return
-    }
+    const { existing, storageSlotIndex } = capacity
     const intervalWasEdited = !existing
       || existing.day !== placementDraft.day
       || existing.startTime !== placementDraft.startTime
@@ -1716,7 +1710,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         }, getCurrentTimeSlots(), showBellGuides ? selectedBellSchedule : null)
       : nextPlacementBase
     const nextPlacements = placementDraft.identity
-      ? placements.map((placement) => placementIdentity(placement) === placementDraft.identity ? nextPlacement : placement)
+      ? replacePlacementByIdentity(placements, placementDraft.identity, nextPlacement)
       : [...placements, nextPlacement]
 
     setPlacements(nextPlacements)

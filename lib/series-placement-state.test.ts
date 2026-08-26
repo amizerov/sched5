@@ -10,6 +10,8 @@ import {
   normalizeDraftPlacement,
   placementIdentity,
   placementsFromLegacyWeekTemplate,
+  replacePlacementByIdentity,
+  resolvePlacementDraftCapacity,
   resolvePairForInterval,
   snapIntervalToBellBoundary,
   snapMinuteToBellBoundary,
@@ -77,6 +79,114 @@ test('storage allocator supports six placements per day and rejects a seventh', 
   const six = Array.from({ length: 6 }, (_, index) => placement({ clientId: `p${index}`, storageSlotIndex: index }))
   assert.equal(allocateStorageSlotIndex(six, 0), null)
   assert.throws(() => assignStorageSlotIndexes([...six, placement({ clientId: 'p6' })]), /не более 6/)
+})
+
+test('placement modal capacity allows a sixth CREATE and rejects a seventh', () => {
+  const friday = Array.from({ length: 5 }, (_, index) => placement({
+    clientId: `friday-${index}`,
+    day: 4,
+    storageSlotIndex: index
+  }))
+
+  assert.equal(resolvePlacementDraftCapacity(friday, 4, null).allowed, true)
+  assert.deepEqual(resolvePlacementDraftCapacity([
+    ...friday,
+    placement({ clientId: 'friday-6', day: 4, storageSlotIndex: 5 })
+  ], 4, null), {
+    allowed: false,
+    existing: null,
+    storageSlotIndex: null,
+    reason: 'day-limit'
+  })
+})
+
+test('EDIT of the sixth client placement is allowed without a materialized storage index', () => {
+  const friday = Array.from({ length: 6 }, (_, index) => placement({
+    clientId: `friday-${index}`,
+    day: 4,
+    storageSlotIndex: index < 5 ? index : null
+  }))
+  const editingIdentity = placementIdentity(friday[5])
+  const result = resolvePlacementDraftCapacity(friday, 4, editingIdentity)
+
+  assert.equal(result.allowed, true)
+  assert.equal(result.existing, friday[5])
+  assert.equal(result.storageSlotIndex, null)
+})
+
+test('weekly and every-other-week EDIT replace the same placement and preserve its id', () => {
+  const persisted = placement({
+    id: 381,
+    clientId: null,
+    day: 4,
+    storageSlotIndex: 5,
+    skipWeeks: 0
+  })
+  const identity = placementIdentity(persisted)
+
+  assert.equal(resolvePlacementDraftCapacity([persisted], 4, identity).allowed, true)
+  const alternating = replacePlacementByIdentity([persisted], identity, { ...persisted, skipWeeks: 1 })
+  assert.equal(alternating.length, 1)
+  assert.equal(alternating[0].id, 381)
+  assert.equal(alternating[0].skipWeeks, 1)
+
+  assert.equal(resolvePlacementDraftCapacity(alternating, 4, identity).allowed, true)
+  const weekly = replacePlacementByIdentity(alternating, identity, { ...alternating[0], skipWeeks: 0 })
+  assert.equal(weekly.length, 1)
+  assert.equal(weekly[0].id, 381)
+  assert.equal(weekly[0].skipWeeks, 0)
+})
+
+test('time EDIT excludes the current placement and does not append a duplicate', () => {
+  const current = placement({ id: 381, clientId: null, day: 4, storageSlotIndex: 5 })
+  const other = placement({ id: 382, clientId: null, day: 4, storageSlotIndex: 0, startTime: '12:00', endTime: '13:30' })
+  const identity = placementIdentity(current)
+
+  assert.equal(resolvePlacementDraftCapacity([other, current], 4, identity).allowed, true)
+  const edited = replacePlacementByIdentity([other, current], identity, {
+    ...current,
+    startTime: '14:15',
+    endTime: '15:45'
+  })
+  assert.equal(edited.length, 2)
+  assert.equal(edited.filter((item) => item.id === 381).length, 1)
+  assert.deepEqual(
+    edited.find((item) => item.id === 381)?.startTime,
+    '14:15'
+  )
+})
+
+test('moving an EDIT checks the target day after removing it from the source day', () => {
+  const source = placement({ id: 381, clientId: null, day: 4, storageSlotIndex: 0 })
+  const fiveOnMonday = Array.from({ length: 5 }, (_, index) => placement({
+    id: 500 + index,
+    clientId: null,
+    day: 0,
+    storageSlotIndex: index
+  }))
+  const identity = placementIdentity(source)
+  const allowed = resolvePlacementDraftCapacity([source, ...fiveOnMonday], 0, identity)
+  assert.equal(allowed.allowed, true)
+  assert.equal(allowed.storageSlotIndex, 5)
+
+  const sixthOnMonday = placement({ id: 600, clientId: null, day: 0, storageSlotIndex: 5 })
+  assert.equal(
+    resolvePlacementDraftCapacity([source, ...fiveOnMonday, sixthOnMonday], 0, identity).allowed,
+    false
+  )
+})
+
+test('resource-conflict wiring excludes the edited slot but keeps conflicts with other slots', () => {
+  const editor = readFileSync('app/schedule/series/components/seriesEditor.tsx', 'utf8')
+  const grid = readFileSync('app/schedule/series/components/ScheduleGrid.tsx', 'utf8')
+  const editActions = readFileSync('app/schedule/series/[id]/actions.ts', 'utf8')
+  const placementSql = readFileSync('sql/check_schedule_placement.sql', 'utf8')
+
+  assert.match(editor, /excludeSeriesId: isEditMode \? Number\(editSeriesId\) : null/)
+  assert.match(grid, /placement\.identity !== identity/)
+  assert.match(editActions, /checkPlacement\(\{\s*scheduleId: resolvedScheduleId,/)
+  assert.match(placementSql, /schedule\.id <> @schedule_id/)
+  assert.doesNotMatch(placementSql, /series_id <> @series_id/)
 })
 
 test('duplicate loaded storage coordinates keep separate placement identities', () => {

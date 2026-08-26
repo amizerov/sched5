@@ -251,6 +251,76 @@ export function allocateStorageSlotIndex(
   return null
 }
 
+export type PlacementDraftCapacityResult =
+  | {
+      allowed: true
+      existing: SeriesPlacement | null
+      storageSlotIndex: number | null
+      reason: null
+    }
+  | {
+      allowed: false
+      existing: SeriesPlacement | null
+      storageSlotIndex: null
+      reason: 'missing-placement' | 'day-limit'
+    }
+
+/**
+ * Resolves CREATE/EDIT day capacity by the placement's stable identity.
+ * A new client-side placement may legitimately have no storage index until
+ * the final persistence adapter assigns one.
+ */
+export function resolvePlacementDraftCapacity(
+  placements: SeriesPlacement[],
+  targetDay: number,
+  editingIdentity: string | null
+): PlacementDraftCapacityResult {
+  const existing = editingIdentity
+    ? placements.find((placement) => placementIdentity(placement) === editingIdentity) ?? null
+    : null
+
+  if (editingIdentity && !existing) {
+    return { allowed: false, existing: null, storageSlotIndex: null, reason: 'missing-placement' }
+  }
+
+  const placementsOnTargetDay = placements.filter((placement) => (
+    placement.day === targetDay
+    && (!editingIdentity || placementIdentity(placement) !== editingIdentity)
+  )).length
+  if (placementsOnTargetDay >= MAX_STORAGE_PLACEMENTS_PER_DAY) {
+    return { allowed: false, existing, storageSlotIndex: null, reason: 'day-limit' }
+  }
+
+  if (!existing || existing.day === targetDay) {
+    return {
+      allowed: true,
+      existing,
+      storageSlotIndex: existing?.storageSlotIndex ?? null,
+      reason: null
+    }
+  }
+
+  const storageSlotIndex = allocateStorageSlotIndex(
+    placements,
+    targetDay,
+    editingIdentity,
+    existing.storageSlotIndex
+  )
+  return storageSlotIndex == null
+    ? { allowed: false, existing, storageSlotIndex: null, reason: 'day-limit' }
+    : { allowed: true, existing, storageSlotIndex, reason: null }
+}
+
+export function replacePlacementByIdentity(
+  placements: SeriesPlacement[],
+  identity: string,
+  replacement: SeriesPlacement
+): SeriesPlacement[] {
+  const index = placements.findIndex((placement) => placementIdentity(placement) === identity)
+  if (index < 0) throw new Error('Редактируемое размещение больше не существует')
+  return placements.map((placement, placementIndex) => placementIndex === index ? replacement : placement)
+}
+
 export function assignStorageSlotIndexes(placements: SeriesPlacement[]): SeriesPlacement[] {
   const assigned: SeriesPlacement[] = []
   for (const placement of placements) {
