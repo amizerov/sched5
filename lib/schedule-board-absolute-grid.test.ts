@@ -8,6 +8,7 @@ import type { ScheduleBoardEvent, ScheduleBoardTimeSlot } from '../app/schedule/
 import {
   buildScheduleBoardLaneLayout,
   buildScheduleBoardTimeline,
+  resolveScheduleBoardGuideAtPosition,
   scheduleBoardIntervalsOverlap,
   scheduleBoardTimeGeometry
 } from './schedule-board-absolute-layout'
@@ -125,4 +126,12 @@ test('overlapping events share column width while non-overlapping groups keep fu
   assert.deepEqual(lanes.get(1), { lane: 0, laneCount: 2 })
   assert.deepEqual(lanes.get(2), { lane: 1, laneCount: 2 })
   assert.deepEqual(lanes.get(3), { lane: 0, laneCount: 1 })
+})
+
+test('permanent absolute cell resolves a factual bell guide from pointer geometry', () => {
+  const timeline = buildScheduleBoardTimeline(timeSlots, [thursdayEvent])
+  const thirdPair = scheduleBoardTimeGeometry(timeSlots[2], timeline)
+  assert.ok(thirdPair)
+  const pointer = thirdPair.topPercent + thirdPair.heightPercent / 2
+  assert.equal(resolveScheduleBoardGuideAtPosition(timeSlots, timeline, pointer), timeSlots[2])
 })

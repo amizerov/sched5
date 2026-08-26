@@ -72,6 +72,35 @@ export function scheduleBoardTimeGeometry(
   }
 }
 
+/** Resolves the visual guide under the pointer, or the nearest guide while crossing a gap. */
+export function resolveScheduleBoardGuideAtPosition<T extends ScheduleBoardAbsoluteInterval>(
+  guides: T[],
+  timeline: ScheduleBoardTimeline,
+  positionPercent: number
+): T | null {
+  if (!Number.isFinite(positionPercent)) return null
+  const pointer = Math.max(0, Math.min(100, positionPercent))
+  let resolved: { guide: T; distance: number; centerDistance: number } | null = null
+
+  for (const guide of guides) {
+    const geometry = scheduleBoardTimeGeometry(guide, timeline)
+    if (!geometry) continue
+    const start = geometry.topPercent
+    const end = geometry.topPercent + geometry.heightPercent
+    const distance = pointer < start ? start - pointer : pointer > end ? pointer - end : 0
+    const centerDistance = Math.abs(pointer - (start + end) / 2)
+    if (
+      resolved == null
+      || distance < resolved.distance
+      || (distance === resolved.distance && centerDistance < resolved.centerDistance)
+    ) {
+      resolved = { guide, distance, centerDistance }
+    }
+  }
+
+  return resolved?.guide ?? null
+}
+
 export function scheduleBoardIntervalsOverlap(
   left: ScheduleBoardAbsoluteInterval,
   right: ScheduleBoardAbsoluteInterval

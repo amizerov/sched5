@@ -18,6 +18,7 @@ import {
 import {
   buildScheduleBoardLaneLayout,
   buildScheduleBoardTimeline,
+  resolveScheduleBoardGuideAtPosition,
   scheduleBoardIntervalsOverlap,
   scheduleBoardTimeGeometry
 } from '@/lib/schedule-board-absolute-layout'
@@ -66,6 +67,11 @@ type ScheduleBoardDropTarget = {
   startTime: string
   endTime: string
   column: ScheduleBoardColumn
+}
+
+type ResolvedScheduleBoardDropTarget = {
+  key: string
+  target: ScheduleBoardDropTarget
 }
 
 type DropPreview = {
@@ -427,6 +433,30 @@ export default function ScheduleBoardGrid({
     setActiveDropKey(key)
   }
 
+  const resolveDropTargetAtPointer = (
+    dayOfWeek: number,
+    column: ScheduleBoardColumn,
+    cellKeyValue: string,
+    clientY: number,
+    cell: HTMLTableCellElement
+  ): ResolvedScheduleBoardDropTarget | null => {
+    const bounds = cell.getBoundingClientRect()
+    if (bounds.height <= 0) return null
+    const positionPercent = ((clientY - bounds.top) / bounds.height) * 100
+    const slot = resolveScheduleBoardGuideAtPosition(slots, timeline, positionPercent)
+    if (!slot) return null
+    return {
+      key: `${cellKeyValue}:guide:${slot.startTime}:${slot.endTime}`,
+      target: {
+        dayOfWeek,
+        pairNumber: slot.pairNumber,
+        startTime: slot.startTime,
+        endTime: slot.endTime,
+        column
+      }
+    }
+  }
+
   if (!columns.length) {
     const empty = EMPTY_TITLES[view]
     return (
@@ -499,6 +529,35 @@ export default function ScheduleBoardGrid({
                   <td
                     key={column.key}
                     data-board-resource={column.key}
+                    onDragEnter={(dragEvent) => {
+                      if (!activeDragged) return
+                      const resolved = resolveDropTargetAtPointer(dayOfWeek, column, key, dragEvent.clientY, dragEvent.currentTarget)
+                      if (!resolved) return
+                      dragEvent.preventDefault()
+                      startPreview(activeDragged, column, resolved.key, resolved.target)
+                    }}
+                    onDragOver={(dragEvent) => {
+                      if (!activeDragged) return
+                      const resolved = resolveDropTargetAtPointer(dayOfWeek, column, key, dragEvent.clientY, dragEvent.currentTarget)
+                      if (!resolved) return
+                      if (activeDropKey !== resolved.key) {
+                        startPreview(activeDragged, column, resolved.key, resolved.target)
+                      }
+                      handleDragOver(dragEvent, activeDragged, column, resolved.key, resolved.target)
+                    }}
+                    onDrop={(dropEvent) => {
+                      if (!activeDragged) return
+                      const resolved = resolveDropTargetAtPointer(dayOfWeek, column, key, dropEvent.clientY, dropEvent.currentTarget)
+                      if (!resolved) return
+                      dropEvent.preventDefault()
+                      if (dropPreview?.key !== resolved.key || dropPreview.status !== 'allowed') return
+                      clearPreview()
+                      if (activeDragged.kind === 'event') {
+                        void onMoveEvent?.(activeDragged.event, resolved.target)
+                      } else {
+                        void onPlaceSeries?.(activeDragged.item, resolved.target)
+                      }
+                    }}
                     className={`relative w-[240px] min-w-[240px] overflow-hidden border-b border-r border-[#d8e1e9] p-0 align-top ${conflictingScheduleIds.size ? 'bg-[#fff8f8]' : 'bg-white/80'}`}
                     style={{
                       height: `${timelineHeight}px`,
@@ -508,14 +567,7 @@ export default function ScheduleBoardGrid({
                     {slots.map((slot) => {
                       const geometry = scheduleBoardTimeGeometry(slot, timeline)
                       if (!geometry) return null
-                      const dropKey = `${key}:guide:${slot.pairNumber}:${slot.startTime}:${slot.endTime}`
-                      const target: ScheduleBoardDropTarget = {
-                        dayOfWeek,
-                        pairNumber: slot.pairNumber,
-                        startTime: slot.startTime,
-                        endTime: slot.endTime,
-                        column
-                      }
+                      const dropKey = `${key}:guide:${slot.startTime}:${slot.endTime}`
                       const cellPreview = activeDropKey === dropKey && dropPreview?.key === dropKey ? dropPreview : null
                       const previewAlternatives = cellPreview ? visiblePreviewAlternatives(cellPreview.alternatives) : []
                       return (
@@ -523,24 +575,7 @@ export default function ScheduleBoardGrid({
                           key={`${slot.pairNumber}:${slot.startTime}:${slot.endTime}`}
                           data-drop-start-time={slot.startTime}
                           data-drop-end-time={slot.endTime}
-                          onDragEnter={(dragEvent) => {
-                            if (!activeDragged) return
-                            dragEvent.preventDefault()
-                            startPreview(activeDragged, column, dropKey, target)
-                          }}
-                          onDragOver={(dragEvent) => handleDragOver(dragEvent, activeDragged, column, dropKey, target)}
-                          onDrop={(dropEvent) => {
-                            if (!activeDragged) return
-                            dropEvent.preventDefault()
-                            if (dropPreview?.key !== dropKey || dropPreview.status !== 'allowed') return
-                            clearPreview()
-                            if (activeDragged.kind === 'event') {
-                              void onMoveEvent?.(activeDragged.event, target)
-                            } else {
-                              void onPlaceSeries?.(activeDragged.item, target)
-                            }
-                          }}
-                          className={`absolute inset-x-0 ${activeDragged ? 'z-20' : 'z-0'} border-y border-dashed border-[#9eb8cf]/70 transition-colors ${
+                          className={`pointer-events-none absolute inset-x-0 ${cellPreview ? 'z-20' : 'z-0'} border-y border-dashed border-[#9eb8cf]/70 transition-colors ${
                             cellPreview?.status === 'allowed'
                               ? 'bg-[#eaf8ef] ring-2 ring-inset ring-[#2f855a]'
                               : cellPreview?.status === 'blocked'
@@ -551,8 +586,7 @@ export default function ScheduleBoardGrid({
                           }`}
                           style={{
                             top: `${geometry.topPercent}%`,
-                            height: `${geometry.heightPercent}%`,
-                            pointerEvents: activeDragged ? 'auto' : 'none'
+                            height: `${geometry.heightPercent}%`
                           }}
                         >
                           {cellPreview ? (
