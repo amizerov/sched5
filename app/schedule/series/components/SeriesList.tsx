@@ -10,6 +10,7 @@ import CompatibleSeriesPicker from '@/components/modals/CompatibleSeriesPicker'
 import { autoFillScheduleV1 } from '@/lib/autosched/v1'
 import { loadFacultyFromSession, SelectedFaculty } from '@/lib/facultySession'
 import { summarizeLoadCoverage } from '@/lib/loadCoverage'
+import { formatSeriesSlotTimeRange } from '@/lib/series-slot-display'
 import { createSeriesEditorSessionKey, useSeriesContext } from '../../SeriesContext'
 import {
   getEducPlanSummary,
@@ -66,7 +67,9 @@ const WEEKDAY_SHORT_LABELS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', '�
 
 function formatSeriesSlot(slot: PlannedLoadWithSeriesItem['series'][number]['slotSummaries'][number]): string {
   const dayLabel = WEEKDAY_SHORT_LABELS[slot.dayOfWeek] ?? `День ${slot.dayOfWeek + 1}`
-  const pairLabel = slot.pairNumber == null ? 'пара не указана' : `${slot.pairNumber} пара`
+  const pairLabel = slot.pairNumber == null
+    ? formatSeriesSlotTimeRange(slot.startTime, slot.endTime)
+    : `${slot.pairNumber} пара`
   return `${dayLabel} · ${pairLabel} · ${slot.roomName || 'аудитория не указана'}`
 }
 

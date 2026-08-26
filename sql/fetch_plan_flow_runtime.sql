@@ -395,6 +395,8 @@ SELECT
         WHEN seriesSlot.placement_mode = 'pair' THEN paraNum.[Number]
         ELSE COALESCE(paraNum.[Number], seriesSlot.slot_index + 1)
     END AS pair_number,
+    CONVERT(CHAR(5), seriesSlot.start_time, 108) AS start_time,
+    CONVERT(CHAR(5), seriesSlot.end_time, 108) AS end_time,
     NULLIF(LTRIM(RTRIM(seriesSlot.room_name)), N'') AS room_name
 FROM dbo.SeriesSlot AS seriesSlot
 INNER JOIN #RelevantSeriesIds AS relevantSeries

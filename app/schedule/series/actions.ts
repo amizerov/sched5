@@ -127,6 +127,8 @@ export interface SeriesListItem {
   slotSummaries: Array<{
     dayOfWeek: number
     pairNumber: number | null
+    startTime: string
+    endTime: string
     roomName: string | null
   }>
   audienceNames: string[]
@@ -1737,6 +1739,8 @@ export async function getSeriesList(params?: {
             WHEN ss.placement_mode = 'pair' THEN pn.[Number]
             ELSE COALESCE(pn.[Number], ss.slot_index + 1)
           END AS pair_number,
+          CONVERT(CHAR(5), ss.start_time, 108) AS start_time,
+          CONVERT(CHAR(5), ss.end_time, 108) AS end_time,
           NULLIF(LTRIM(RTRIM(ss.room_name)), N'') AS room_name
         FROM dbo.SeriesSlot AS ss
         LEFT JOIN dbo.ParaNum AS pn ON pn.id = ss.paraNum_id
@@ -1779,6 +1783,8 @@ export async function getSeriesList(params?: {
           slots.push({
             dayOfWeek,
             pairNumber: pairNumber != null && Number.isFinite(pairNumber) ? pairNumber : null,
+            startTime: String(slotRow.start_time ?? '').slice(0, 5),
+            endTime: String(slotRow.end_time ?? '').slice(0, 5),
             roomName: slotRow.room_name == null ? null : String(slotRow.room_name)
           })
           slotSummariesBySeriesId.set(seriesId, slots)

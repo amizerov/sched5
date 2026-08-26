@@ -9,6 +9,7 @@ import { createSeriesEditorSessionKey, useSeriesContext } from '@/app/schedule/S
 import { ErrorCloud } from '@/components/InfoCloud'
 import type { PlanFlowCluster, PlanFlowsPageData } from '@/lib/plan-flow-types'
 import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
+import { formatSeriesSlotTimeRange } from '@/lib/series-slot-display'
 
 type SortColumn = 'discipline' | 'students' | 'type' | 'load' | 'coverage'
 type SortDirection = 'asc' | 'desc'
@@ -167,7 +168,9 @@ const WEEKDAY_SHORT_LABELS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', '�
 
 function formatSeriesSlot(slot: PlanFlowCluster['existingSeries'][number]['slotSummaries'][number]): string {
   const day = WEEKDAY_SHORT_LABELS[slot.dayOfWeek] ?? `День ${slot.dayOfWeek + 1}`
-  const pair = slot.pairNumber == null ? 'пара не указана' : `${slot.pairNumber} пара`
+  const pair = slot.pairNumber == null
+    ? formatSeriesSlotTimeRange(slot.startTime, slot.endTime)
+    : `${slot.pairNumber} пара`
   return `${day} · ${pair} · ${slot.roomName || 'аудитория не указана'}`
 }
 

@@ -563,6 +563,8 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
     slots.push({
       dayOfWeek: Math.max(0, Math.trunc(valueNumber(row.day_of_week))),
       pairNumber: positiveInt(row.pair_number),
+      startTime: String(row.start_time ?? '').slice(0, 5),
+      endTime: String(row.end_time ?? '').slice(0, 5),
       roomName: row.room_name == null ? null : String(row.room_name).trim() || null
     })
     slotSummariesBySeriesId.set(seriesId, slots)

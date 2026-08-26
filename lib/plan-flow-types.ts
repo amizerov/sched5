@@ -82,6 +82,8 @@ export type PlanFlowExistingSeries = {
   slotSummaries: Array<{
     dayOfWeek: number
     pairNumber: number | null
+    startTime: string
+    endTime: string
     roomName: string | null
   }>
 }
