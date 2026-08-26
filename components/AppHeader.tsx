@@ -197,6 +197,7 @@ export default function AppHeader({
 
     const handleFacultyChanged = () => {
       setSelectedFaculty(loadFacultyFromSession())
+      setSeriesNavigationContext(readSeriesNavigationContext())
     }
 
     window.addEventListener(FACULTY_CHANGED_EVENT, handleFacultyChanged)

@@ -1,6 +1,7 @@
 'use client'
 
-import { Faculty } from '@/app/groups/actions'
+import type { Faculty } from '@/app/groups/actions'
+import { resetActiveScheduleContext } from '@/lib/active-schedule-context'
 
 // Ключи для localStorage
 const FACULTY_KEY = 'selectedFaculty'
@@ -13,15 +14,33 @@ export interface SelectedFaculty {
   name: string
 }
 
+export interface FacultyChangedEventDetail extends SelectedFaculty {
+  previousId: number | null
+  didChange: boolean
+}
+
 /**
  * Сохраняет выбранный факультет в localStorage
  */
 export function saveFacultyToSession(faculty: Faculty): void {
   if (typeof window !== 'undefined') {
+    const previousFaculty = loadFacultyFromSession()
+    const nextFaculty: SelectedFaculty = { id: faculty.Nfirm, name: faculty.Firm_Name }
+    const didChange = previousFaculty !== null && previousFaculty.id !== nextFaculty.id
+
     localStorage.setItem(FACULTY_KEY, faculty.Firm_Name)
     localStorage.setItem(FACULTY_ID_KEY, faculty.Nfirm.toString())
+
+    if (didChange) {
+      resetActiveScheduleContext(nextFaculty)
+    }
+
     window.dispatchEvent(new CustomEvent(FACULTY_CHANGED_EVENT, {
-      detail: { id: faculty.Nfirm, name: faculty.Firm_Name }
+      detail: {
+        ...nextFaculty,
+        previousId: previousFaculty?.id ?? null,
+        didChange
+      } satisfies FacultyChangedEventDetail
     }))
   }
 }

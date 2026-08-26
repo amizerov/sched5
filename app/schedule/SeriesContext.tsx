@@ -2,8 +2,17 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { Semestr } from '@/app/schedule/timetable/actions'
-import { loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
+import {
+	FACULTY_CHANGED_EVENT,
+	loadFacultyFromSession,
+	type FacultyChangedEventDetail,
+	type SelectedFaculty
+} from '@/lib/facultySession'
 import type { PlanFlowSeriesContext } from '@/lib/plan-flow-types'
+import {
+	loadPersistedSeriesContext,
+	savePersistedSeriesContext
+} from '@/lib/series-context-storage'
 
 export type SeriesContextState = {
 	editorSessionKey: string | null
@@ -39,8 +48,6 @@ export type SeriesContextState = {
 	timetableId: number | null
 	timetableName: string | null
 }
-
-const STORAGE_KEY = 'sched5.seriesContext.v1'
 
 const DEFAULT_STATE: SeriesContextState = {
 	editorSessionKey: null,
@@ -84,18 +91,9 @@ export function createSeriesEditorSessionKey(): string {
 	return `${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
-function safeParseState(raw: string | null): SeriesContextState | null {
-	if (!raw) return null
-	try {
-		const data = JSON.parse(raw)
-		if (!data || typeof data !== 'object') return null
-		return {
-			...DEFAULT_STATE,
-			...data
-		}
-	} catch {
-		return null
-	}
+function loadStoredState(): SeriesContextState | null {
+	const data = loadPersistedSeriesContext()
+	return data ? { ...DEFAULT_STATE, ...data } as SeriesContextState : null
 }
 
 type SeriesContextValue = {
@@ -116,7 +114,7 @@ export function SeriesContextProvider(props: { children: React.ReactNode }) {
 
 	// Hydrate from sessionStorage and faculty session
 	useEffect(() => {
-		const stored = safeParseState(typeof window !== 'undefined' ? window.sessionStorage.getItem(STORAGE_KEY) : null)
+		const stored = loadStoredState()
 		const faculty = loadFacultyFromSession()
 
 		setStateInternal((prev) => {
@@ -130,14 +128,27 @@ export function SeriesContextProvider(props: { children: React.ReactNode }) {
 		setIsHydrated(true)
 	}, [])
 
+	useEffect(() => {
+		const handleFacultyChanged = (event: Event) => {
+			const detail = event instanceof CustomEvent
+				? event.detail as FacultyChangedEventDetail | null
+				: null
+			if (!detail?.didChange) return
+
+			setStateInternal({
+				...DEFAULT_STATE,
+				faculty: { id: detail.id, name: detail.name }
+			})
+		}
+
+		window.addEventListener(FACULTY_CHANGED_EVENT, handleFacultyChanged)
+		return () => window.removeEventListener(FACULTY_CHANGED_EVENT, handleFacultyChanged)
+	}, [])
+
 	// Persist to sessionStorage only after the initial hydration.
 	useEffect(() => {
 		if (!isHydrated) return
-		try {
-			window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state))
-		} catch {
-			// ignore
-		}
+		savePersistedSeriesContext(state)
 	}, [isHydrated, state])
 
 

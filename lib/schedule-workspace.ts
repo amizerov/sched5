@@ -36,3 +36,7 @@ export function saveScheduleWorkspaceHref(href: string): void {
     // Navigation remains usable with the default route when storage is unavailable.
   }
 }
+
+export function resetScheduleWorkspaceHref(): void {
+  saveScheduleWorkspaceHref(DEFAULT_SCHEDULE_WORKSPACE_HREF)
+}
