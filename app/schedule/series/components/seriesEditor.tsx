@@ -1205,7 +1205,14 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
 
           // Контекст потока является адресом возврата. Данные загруженной серии
           // не должны подменять в нём учебный план или курс.
-          if (isReturningToPlanFlow) return {}
+          if (isReturningToPlanFlow) {
+            return {
+              timetableId: prev.timetableId ?? data.series.timetableId ?? null,
+              timetableName: prev.timetableName ?? data.series.timetableName ?? null,
+              educPlanId: prev.educPlanId ?? data.series.educPlanId ?? null,
+              subPlanId: prev.subPlanId ?? data.series.subPlanId ?? null
+            }
+          }
 
           return {
             faculty: prev.faculty,

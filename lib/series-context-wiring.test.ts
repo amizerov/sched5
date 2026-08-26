@@ -23,3 +23,11 @@ test('сохранение серии получает курс только и�
   assert.doesNotMatch(editor, /kurs:\s*data\.series\.kursNumber/)
   assert.doesNotMatch(editor, /handleInputChange\('course'/)
 })
+
+test('загрузка существующей серии восстанавливает отсутствующую серверную идентичность контекста', () => {
+  const editor = read('app/schedule/series/components/seriesEditor.tsx')
+
+  assert.match(editor, /if \(isReturningToPlanFlow\) \{[\s\S]*?timetableId: prev\.timetableId \?\? data\.series\.timetableId \?\? null/)
+  assert.match(editor, /educPlanId: prev\.educPlanId \?\? data\.series\.educPlanId \?\? null/)
+  assert.match(editor, /subPlanId: prev\.subPlanId \?\? data\.series\.subPlanId \?\? null/)
+})

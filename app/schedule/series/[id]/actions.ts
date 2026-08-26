@@ -1166,6 +1166,21 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
     }
     const beforeSnapshot = JSON.parse(beforeJson) as { timetable_id?: number | null }
     const auditTimetableId = Number(beforeSnapshot.timetable_id)
+    const persistedSeriesContextResult = await tx.request()
+      .input('series_id', sql.Int, idNum)
+      .query(`
+        SELECT timetable_id, educplan_id
+        FROM ${MSU_SCHED}.Series WITH (UPDLOCK, HOLDLOCK)
+        WHERE id = @series_id;
+      `)
+    const authoritativeTimetableId = Number(persistedSeriesContextResult.recordset?.[0]?.timetable_id)
+    const authoritativeEducPlanId = Number(persistedSeriesContextResult.recordset?.[0]?.educplan_id)
+    if (!Number.isSafeInteger(authoritativeTimetableId) || authoritativeTimetableId <= 0) {
+      throw new Error('У существующей серии не указано расписание.')
+    }
+    if (!Number.isSafeInteger(authoritativeEducPlanId) || authoritativeEducPlanId <= 0) {
+      throw new Error('У существующей серии не указан учебный план.')
+    }
 
     const expectedSeriesRowVersion = requireExpectedRowVersion(data.series.rowVersion, 'Series')
     const expectedLessonVersions = (data.expectedLessonVersions ?? []).map((entry) => ({
@@ -1214,8 +1229,8 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         audienceId: row.audience_id == null ? null : Number(row.audience_id)
       }))
       planLoadsForSave = await resolvePlanLoadAudienceAssignments(tx, {
-        timetableId: Number(data.series.timetableId),
-        educPlanId: Number(data.series.educPlanId),
+        timetableId: authoritativeTimetableId,
+        educPlanId: authoritativeEducPlanId,
         planLoads: data.series.planLoads
       })
       if (!planLoadsForSave.length) {
@@ -1223,19 +1238,19 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       }
       const planLoadsToValidate = selectPlanLoadsRequiringValidation(planLoadsForSave, existingLinks)
       const planLoadsValidationError = await validatePlanLoadsForScheduling(tx, {
-        educPlanId: Number(data.series.educPlanId),
+        educPlanId: authoritativeEducPlanId,
         planLoads: planLoadsToValidate
       })
       if (planLoadsValidationError) throw new Error(planLoadsValidationError)
       const assignmentsValidationError = await validatePlanLoadAudienceAssignments(tx, {
-        educPlanId: Number(data.series.educPlanId),
+        educPlanId: authoritativeEducPlanId,
         planLoads: planLoadsToValidate
       })
       if (assignmentsValidationError) throw new Error(assignmentsValidationError)
       await lockSeriesPlanLoadAssignments(tx, planLoadsForSave.map((planLoad) => ({
-        timetableId: Number(data.series.timetableId),
+        timetableId: authoritativeTimetableId,
         facultyId: planLoad.nfirm,
-        educPlanId: Number(data.series.educPlanId),
+        educPlanId: authoritativeEducPlanId,
         subPlanId: planLoad.subPlanId,
         compTermId: planLoad.compTermId,
         subjectId: planLoad.subjectId,
@@ -1276,8 +1291,8 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       .input('classType_id', sql.Int, classTypeId)
       .input('subject_id', sql.Int, data.series.subjectId ?? null)
       .input('prepod_id', sql.Int, mainSeriesTeacherId)
-      .input('timetable_id', sql.Int, data.series.timetableId ?? null)
-      .input('educplan_id', sql.Int, data.series.educPlanId ?? null)
+      .input('timetable_id', sql.Int, authoritativeTimetableId)
+      .input('educplan_id', sql.Int, authoritativeEducPlanId)
       .input('expected_row_version', sql.VarBinary(8), expectedSeriesRowVersion)
 
     const optionalAssignments: string[] = []
@@ -1442,9 +1457,9 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       for (const planLoad of planLoadsForSave) {
         await upsertSeriesPlanLoadLink(tx, {
           seriesId: idNum,
-          timetableId: Number(data.series.timetableId),
+          timetableId: authoritativeTimetableId,
           facultyId: planLoad.nfirm,
-          educPlanId: Number(data.series.educPlanId),
+          educPlanId: authoritativeEducPlanId,
           subPlanId: planLoad.subPlanId,
           compTermId: planLoad.compTermId,
           subjectId: planLoad.subjectId,
@@ -1909,7 +1924,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         const placementCheck = await checkPlacement({
           scheduleId: resolvedScheduleId,
           seriesId: idNum,
-          timetableId: data.series.timetableId,
+          timetableId: authoritativeTimetableId,
           startDt: new Date(lesson.startDt),
           endDt: new Date(lesson.endDt),
           roomId: lesson.roomId,
