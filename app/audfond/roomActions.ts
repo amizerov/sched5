@@ -1,6 +1,6 @@
 'use server';
 
-import { getRoomOptions, type RoomOption } from '@/lib/rooms';
+import { getAllRoomOptions, type RoomOption } from '@/lib/rooms';
 
 export async function fetchRoomOptions(facultyId?: number): Promise<{
   success: boolean;
@@ -8,7 +8,7 @@ export async function fetchRoomOptions(facultyId?: number): Promise<{
   error?: string;
 }> {
   try {
-    const rooms = await getRoomOptions(facultyId);
+    const rooms = await getAllRoomOptions(facultyId);
     return { success: true, rooms };
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Не удалось загрузить список аудиторий';

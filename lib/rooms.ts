@@ -25,6 +25,7 @@ interface RoomRow {
   room_name: string | null
   building_name: string | null
   building_short: string | null
+  preferred_for_faculty: number | null
   capacity: number | null
   capacity_types: string | null
 }
@@ -38,6 +39,7 @@ export interface RoomOption {
   roomName?: string | null
   buildingName?: string | null
   buildingShort?: string | null
+  preferredForFaculty?: boolean
   capacity?: number | null
   capacityTypes?: string | null
 }
@@ -94,7 +96,7 @@ function dedupeRoomOptions(options: RoomOption[]): RoomOption[] {
   })
 }
 
-async function getMysqlRoomOptions(facultyId?: number): Promise<RoomOption[]> {
+async function getMysqlRoomOptions(facultyId?: number, includeAllFaculties = false): Promise<RoomOption[]> {
   const normalizedFacultyId = Number.isFinite(Number(facultyId)) && Number(facultyId) > 0
     ? Number(facultyId)
     : null
@@ -103,6 +105,7 @@ async function getMysqlRoomOptions(facultyId?: number): Promise<RoomOption[]> {
   let rows: unknown
   try {
     await connection.query('SET @pfid := ?', [normalizedFacultyId])
+    await connection.query('SET @include_all := ?', [includeAllFaculties ? 1 : 0])
     ;[rows] = await connection.query(getFetchRoomOptionsSql())
   } finally {
     connection.release()
@@ -117,6 +120,7 @@ async function getMysqlRoomOptions(facultyId?: number): Promise<RoomOption[]> {
     roomName: row.room_name,
     buildingName: row.building_name,
     buildingShort: row.building_short,
+    preferredForFaculty: Number(row.preferred_for_faculty) === 1,
     capacity: row.capacity,
     capacityTypes: row.capacity_types
   }))
@@ -125,6 +129,14 @@ async function getMysqlRoomOptions(facultyId?: number): Promise<RoomOption[]> {
 export async function getRoomOptions(facultyId?: number): Promise<RoomOption[]> {
   try {
     return dedupeRoomOptions(await getMysqlRoomOptions(facultyId))
+  } catch (error) {
+    throw new Error(toRoomCatalogErrorMessage(error))
+  }
+}
+
+export async function getAllRoomOptions(preferredFacultyId?: number): Promise<RoomOption[]> {
+  try {
+    return dedupeRoomOptions(await getMysqlRoomOptions(preferredFacultyId, true))
   } catch (error) {
     throw new Error(toRoomCatalogErrorMessage(error))
   }
