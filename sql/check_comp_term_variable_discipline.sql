@@ -7,6 +7,7 @@ SELECT TOP (1)
     ct.Fk_Spec_Treat AS SpecialTreatmentId,
     sno.Sup_Property AS SupProperty,
     sno.FK_Subject_Name AS SubjectId,
+    sno.PrK_Subject_Order AS SubjectOrderId,
     CONVERT(bit, CASE
         WHEN ISNULL(ct.Substitute, 0) IN (1, 2) THEN 1
         ELSE 0

@@ -855,6 +855,47 @@ ORDER BY event_row.occurred_at DESC, event_row.id DESC;
 
 > **Схема.** **Timetable / Series / Schedule** предметные изменения → append-only **ScheduleAuditEvent** автор, время, операция, причина, before_json, after_json
 
+### Синхронизация дисциплины при обычном сохранении
+
+Для серии из учебного плана каноническим идентификатором дисциплины является `NewStud.dbo.Subject_Name.PrK_Subject_Name`. Перед созданием шаблона сервер сравнивает `seriesData.subjectId` с `planLoads[].subjectId`. На обычном пути подплана, где массив нагрузок не передаётся, контрольное значение повторно читается как `Subject_Name_Order.FK_Subject_Name` по компоненту плана. Несовпадение, например `1037343` в устаревшем контексте редактора и `411908` в плановой нагрузке, останавливает сохранение с сообщением, содержащим оба ID.
+
+Непосредственно перед `SaveSeriesTemplate` helper `ensureLocalSubjectFromNewStud` в транзакции:
+
+1. Ищет точный `PrK_Subject_Name` в `NewStud.dbo.Subject_Name` и читает `Full_Subject_Name`.
+2. Проверяет `msu_sched.dbo.Subject.id` с тем же числовым ID.
+3. Если локальной строки нет, идемпотентно создаёт её с каноническими ID и названием.
+4. Передаёт этот же ID в `SaveSeriesTemplate`; проверка процедуры не ослабляется.
+
+Поиск преподавателей и кафедр через `nagruzka` не участвует в определении `Series.subject_id`. Похожее или нормализованное название для синхронизации предмета не используется. Если точного ID нет в NewStud, вся транзакция завершается диагностической ошибкой.
+
+Временная серверная диагностика `[series-save] subject identity` содержит `diagnosticId`, `seriesData.subjectId`, все `planLoads[].subjectId`, `subjectOrderId` и итоговый `dbo.Subject.id`.
+
+Проверка проблемной дисциплины в SSMS без изменения данных:
+
+```sql
+DECLARE @subject_id int = 411908;
+DECLARE @subject_order_id int = 151462;
+DECLARE @educ_plan_id int = 866;
+
+SELECT
+    sno.PrK_Subject_Order,
+    sno.FK_Plan,
+    sno.FK_Subject_Name,
+    sn.Full_Subject_Name
+FROM NewStud.dbo.Subject_Name_Order AS sno
+INNER JOIN NewStud.dbo.Subject_Name AS sn
+    ON sn.PrK_Subject_Name = sno.FK_Subject_Name
+WHERE sno.PrK_Subject_Order = @subject_order_id
+  AND sno.FK_Plan = @educ_plan_id
+  AND sn.PrK_Subject_Name = @subject_id;
+
+SELECT id, [Name]
+FROM msu_sched.dbo.Subject
+WHERE id = @subject_id;
+```
+
+`sql/create_common_series.sql` пока содержит собственный блок создания `dbo.Subject`. Он не изменён в рамках обычного пути сохранения; эту дублирующую логику следует позже перевести на единый механизм синхронизации.
+
 ## 11. Маршруты и исходные файлы
 
 | Назначение | Маршрут или файл |
@@ -864,6 +905,7 @@ ORDER BY event_row.occurred_at DESC, event_row.id DESC;
 | Исходный экран плановых нагрузок | `/schedule/timetable/[id]/flows` |
 | Клиентская логика, сетка и формулы | `app/schedule/series/components/seriesEditor.tsx` |
 | Создание Series, SeriesSlot и Schedule | `app/schedule/series/new/actions.ts` |
+| Точная синхронизация дисциплины NewStud → msu_sched | `lib/subject-references.ts` |
 | Регулярная занятость преподавателей | `sql/fetch_teacher_regular_busy_slots.sql` |
 | Регулярная занятость аудиторий | `sql/fetch_room_regular_busy_slots.sql` |
 | Регулярная занятость студентов | `sql/fetch_student_regular_busy_slots.sql` |

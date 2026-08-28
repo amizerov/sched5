@@ -20,6 +20,7 @@ import type { BellSchedule } from '@/components/BellScheme'
 import { normalizeSeriesPlacementMode, type SeriesPlacementMode } from '@/lib/series-placement-mode'
 import { normalizeSeriesSlotIdForSave } from '@/lib/series-slot-identity'
 import { normalizeSeriesSlotWriteTimeSemantics } from '@/lib/series-slot-time-override'
+import { assertSeriesSubjectConsistency, ensureLocalSubjectFromNewStud } from '@/lib/subject-references'
 
 let getTermDatesSql: string | null = null
 let checkCompTermVariableDisciplineSql: string | null = null
@@ -631,6 +632,7 @@ export interface SeriesData {
   subPlanId?: number | null
   audienceIds?: number[]
   subject: string
+  subjectOrderId?: number | null
   subjectId?: number  // Добавляем ID предмета
   componentId?: number | null
   lessonType: string
@@ -649,14 +651,26 @@ export interface SeriesData {
   planLoads?: CommonSeriesPlanLoadInput[]
 }
 
-async function validateSeriesComponentForCreation(seriesData: SeriesData): Promise<string | null> {
+interface SeriesComponentValidation {
+  error: string | null
+  subjectId: number | null
+  subjectOrderId: number | null
+}
+
+async function validateSeriesComponentForCreation(seriesData: SeriesData): Promise<SeriesComponentValidation> {
   const componentId = Number(seriesData.componentId)
-  if (!Number.isFinite(componentId) || componentId <= 0) return null
+  if (!Number.isFinite(componentId) || componentId <= 0) {
+    return { error: null, subjectId: null, subjectOrderId: null }
+  }
 
   const facultyId = Number(seriesData.facultetId)
   const planId = Number(seriesData.educPlanId)
   if (!Number.isFinite(facultyId) || facultyId <= 0) {
-    return 'Не удалось проверить компоненту учебного плана: не указан факультет.'
+    return {
+      error: 'Не удалось проверить компоненту учебного плана: не указан факультет.',
+      subjectId: null,
+      subjectOrderId: null
+    }
   }
 
   const pool = await getDbPool()
@@ -666,15 +680,25 @@ async function validateSeriesComponentForCreation(seriesData: SeriesData): Promi
     .input('Plan_ID', sql.Int, Number.isFinite(planId) && planId > 0 ? planId : null)
     .query(await getCheckCompTermVariableDisciplineSqlText())
   const row = result.recordset?.[0]
-  if (!row) return 'Не удалось проверить компоненту учебного плана.'
+  if (!row) {
+    return {
+      error: 'Не удалось проверить компоненту учебного плана.',
+      subjectId: null,
+      subjectOrderId: null
+    }
+  }
 
-  return getPlanLoadCreationError(classifyPlanLoadResolution({
-    substitute: row.Substitute == null ? null : Number(row.Substitute),
-    specialTreatmentId: row.SpecialTreatmentId == null ? null : Number(row.SpecialTreatmentId),
-    subjectOrderSubst: row.SubjectOrderSubst == null ? null : Number(row.SubjectOrderSubst),
-    supProperty: row.SupProperty == null ? null : Number(row.SupProperty),
-    subjectId: row.SubjectId == null ? null : Number(row.SubjectId)
-  }))
+  return {
+    error: getPlanLoadCreationError(classifyPlanLoadResolution({
+      substitute: row.Substitute == null ? null : Number(row.Substitute),
+      specialTreatmentId: row.SpecialTreatmentId == null ? null : Number(row.SpecialTreatmentId),
+      subjectOrderSubst: row.SubjectOrderSubst == null ? null : Number(row.SubjectOrderSubst),
+      supProperty: row.SupProperty == null ? null : Number(row.SupProperty),
+      subjectId: row.SubjectId == null ? null : Number(row.SubjectId)
+    })),
+    subjectId: row.SubjectId == null ? null : Number(row.SubjectId),
+    subjectOrderId: row.SubjectOrderId == null ? null : Number(row.SubjectOrderId)
+  }
 }
 
 export interface SeriesLesson {
@@ -1752,17 +1776,30 @@ export async function saveSeriesToDatabase(
       })
     )
 
-    const componentValidationError = seriesData.planLoads?.length
-      ? null
+    const componentValidation = seriesData.planLoads?.length
+      ? { error: null, subjectId: null, subjectOrderId: null }
       : await runSeriesSaveStage(
           diagnosticId,
           'sql.validateSeriesComponentForCreation',
           { componentId: Number(seriesData.componentId) || null },
           () => validateSeriesComponentForCreation(seriesData)
         )
-    if (componentValidationError) {
-      return { success: false, message: componentValidationError }
+    if (componentValidation.error) {
+      return { success: false, message: componentValidation.error }
     }
+
+    const canonicalSubjectId = assertSeriesSubjectConsistency(
+      seriesData.subjectId,
+      seriesData.planLoads?.length
+        ? seriesData.planLoads.map((planLoad) => planLoad.subjectId)
+        : componentValidation.subjectId == null
+          ? []
+          : [componentValidation.subjectId]
+    )
+    const canonicalSubjectOrderId = Number(seriesData.subjectOrderId)
+      || componentValidation.subjectOrderId
+      || Number(seriesData.planLoads?.[0]?.codOrderId)
+      || null
 
     const pool = await runSeriesSaveStage(
       diagnosticId,
@@ -1904,6 +1941,20 @@ export async function saveSeriesToDatabase(
             slots: await enrichTemplateSlotsWithResolvedRooms(template.slots, template.facultetId ?? seriesData.facultetId ?? null)
           }
         : undefined
+
+      const localSubject = await runSeriesSaveStage(
+        diagnosticId,
+        'sql.ensureLocalSubjectFromNewStud',
+        { subjectId: canonicalSubjectId },
+        () => ensureLocalSubjectFromNewStud(transaction, canonicalSubjectId)
+      )
+      console.info('[series-save] subject identity', {
+        diagnosticId,
+        'seriesData.subjectId': Number(seriesData.subjectId) || null,
+        'planLoads[].subjectId': seriesData.planLoads?.map((planLoad) => planLoad.subjectId) ?? [],
+        subjectOrderId: canonicalSubjectOrderId,
+        'dbo.Subject.id': localSubject.id
+      })
       
       seriesRequest.input('Name', sql.NVarChar(200), `${seriesData.subject} - ${seriesData.lessonType}`);
       // dbo.Type_Business: 1-основное, 2-магистратура, 3-специальное, 6-подготовительное, 7-стажировка
@@ -1911,7 +1962,7 @@ export async function saveSeriesToDatabase(
       const kursNumber = parseKursValue(seriesData.course)
       seriesRequest.input('Kurs', sql.Int, kursNumber);
       seriesRequest.input('Educ_Year', sql.Int, educYear); // 2025
-      seriesRequest.input('subject_id', sql.Int, seriesData.subjectId || null); // ID предмета из SubjectPicker
+      seriesRequest.input('subject_id', sql.Int, localSubject.id); // Канонический NewStud ID, синхронизированный с dbo.Subject
       seriesRequest.input('prepod_id', sql.Int, mainPrepodId); // ID главного преподавателя серии
       seriesRequest.input('classType_id', sql.Int, classTypeId); // ID типа занятия
       seriesRequest.input('hoursLoad', sql.Int, parseInt(seriesData.hours) || 0);
@@ -1923,7 +1974,7 @@ export async function saveSeriesToDatabase(
       const seriesResult = await runSeriesSaveStage(
         diagnosticId,
         'sql.SaveSeriesTemplate',
-        { subjectId: Number(seriesData.subjectId) || null, classTypeId },
+        { subjectId: localSubject.id, classTypeId },
         () => seriesRequest.query(`
           EXEC msu_sched..SaveSeriesTemplate
             @Name = @Name,

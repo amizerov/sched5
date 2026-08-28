@@ -2679,6 +2679,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       audienceIds: formData.audiences.map((audience) => audience.id),
       subject: formData.subject,
       subjectId: formData.subjectId,
+      subjectOrderId: formData.subjectOrderId ?? null,
       componentId: formData.componentId ?? null,
       lessonType: formData.lessonType,
       hours: formData.hours,
