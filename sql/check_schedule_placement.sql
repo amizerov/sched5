@@ -72,24 +72,29 @@ FROM @audience_document.nodes('/ids/audience') AS audience(node)
 WHERE CONVERT(INT, audience.node.value('(@id)[1]', 'NVARCHAR(20)')) > 0;
 
 -- Фактические студенты выбранных составов, включая дочерние составы.
-INSERT INTO @CandidateStudents (student_id)
-SELECT member.student_id
-FROM
+;WITH SelectedAudienceTree AS
 (
-    SELECT directMember.student_id
+    SELECT
+        selected.id AS audience_id,
+        CAST(N',' + CAST(selected.id AS nvarchar(20)) + N',' AS nvarchar(max)) AS visited_path
     FROM @AudienceIds AS selected
-    INNER JOIN msu_sched.dbo.AudienceMember AS directMember
-        ON directMember.audience_id = selected.id
 
-    UNION
+    UNION ALL
 
-    SELECT childMember.student_id
-    FROM @AudienceIds AS selected
+    SELECT
+        part.child_audience_id,
+        CAST(tree.visited_path + CAST(part.child_audience_id AS nvarchar(20)) + N',' AS nvarchar(max))
+    FROM SelectedAudienceTree AS tree
     INNER JOIN msu_sched.dbo.AudiencePart AS part
-        ON part.parent_audience_id = selected.id
-    INNER JOIN msu_sched.dbo.AudienceMember AS childMember
-        ON childMember.audience_id = part.child_audience_id
-) AS member;
+        ON part.parent_audience_id = tree.audience_id
+    WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS nvarchar(20)) + N',', tree.visited_path) = 0
+)
+INSERT INTO @CandidateStudents (student_id)
+SELECT DISTINCT member.student_id
+FROM SelectedAudienceTree AS tree
+INNER JOIN msu_sched.dbo.AudienceMember AS member
+    ON member.audience_id = tree.audience_id
+OPTION (MAXRECURSION 50);
 
 -- Первый result set: численность для проверки вместимости аудитории.
 SELECT
@@ -128,21 +133,31 @@ OtherAudiences AS
     SELECT link.schedule_id, link.audience_id
     FROM msu_sched.dbo.x_Schedule_Audience AS link
 ),
+OtherAudienceTree AS
+(
+    SELECT
+        link.schedule_id,
+        link.audience_id,
+        CAST(N',' + CAST(link.audience_id AS nvarchar(20)) + N',' AS nvarchar(max)) AS visited_path
+    FROM msu_sched.dbo.x_Schedule_Audience AS link
+
+    UNION ALL
+
+    SELECT
+        tree.schedule_id,
+        part.child_audience_id,
+        CAST(tree.visited_path + CAST(part.child_audience_id AS nvarchar(20)) + N',' AS nvarchar(max))
+    FROM OtherAudienceTree AS tree
+    INNER JOIN msu_sched.dbo.AudiencePart AS part
+        ON part.parent_audience_id = tree.audience_id
+    WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS nvarchar(20)) + N',', tree.visited_path) = 0
+),
 OtherStudents AS
 (
-    SELECT link.schedule_id, member.student_id
-    FROM msu_sched.dbo.x_Schedule_Audience AS link
+    SELECT tree.schedule_id, member.student_id
+    FROM OtherAudienceTree AS tree
     INNER JOIN msu_sched.dbo.AudienceMember AS member
-        ON member.audience_id = link.audience_id
-
-    UNION
-
-    SELECT link.schedule_id, member.student_id
-    FROM msu_sched.dbo.x_Schedule_Audience AS link
-    INNER JOIN msu_sched.dbo.AudiencePart AS part
-        ON part.parent_audience_id = link.audience_id
-    INNER JOIN msu_sched.dbo.AudienceMember AS member
-        ON member.audience_id = part.child_audience_id
+        ON member.audience_id = tree.audience_id
 )
 -- Второй result set: конфликтующие занятия.
 SELECT

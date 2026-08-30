@@ -20,6 +20,7 @@ import {
   listCompatibleAudiencesForSeries,
   listAudiences,
   previewAudienceStructure,
+  resolveEffectiveAudienceMemberIds,
   saveAudienceResult,
   searchEligibleStudentsForAudienceSource,
   searchAudienceOptions,
@@ -71,6 +72,10 @@ export async function previewAudienceStructureAction(
   input: AudienceStructurePreviewInput
 ): Promise<AudienceStructurePreview> {
   return previewAudienceStructure(input)
+}
+
+export async function resolveEffectiveAudienceMemberCountAction(audienceIds: number[]): Promise<number> {
+  return (await resolveEffectiveAudienceMemberIds(audienceIds)).length
 }
 
 export async function deleteAudienceAction(audienceId: number): Promise<void> {

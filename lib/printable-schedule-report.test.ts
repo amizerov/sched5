@@ -56,19 +56,21 @@ test('a manual factual time remains a separate printable event', () => {
   assert.equal(events.length, 2)
 })
 
-test('report query filters factual schedules by canonical audience education context', () => {
+test('report query filters factual schedules by effective child audience education context', () => {
   const source = readFileSync('sql/fetch_printable_course_schedule.sql', 'utf8')
   assert.match(source, /dbo\.Schedule AS sc/)
-  assert.match(source, /a\.education_level_id = @education_level_id/)
-  assert.match(source, /a\.education_form_id = @education_form_id/)
-  assert.match(source, /a\.course_no = @course_no/)
-  assert.match(source, /ap\.plan_id = @educ_plan_id/)
+  assert.match(source, /ScheduleAudienceTree/)
+  assert.match(source, /effective_audience\.education_level_id = @education_level_id/)
+  assert.match(source, /effective_audience\.education_form_id = @education_form_id/)
+  assert.match(source, /effective_audience\.course_no = @course_no/)
+  assert.match(source, /effective_plan\.plan_id = @educ_plan_id/)
   assert.match(source, /ISNULL\(sc\.is_cancelled, 0\) = 0/)
 })
 
 test('report columns use canonical NewStud academic groups', () => {
   const source = readFileSync('sql/fetch_printable_report_groups.sql', 'utf8')
   assert.match(source, /msu_sched\.dbo\.AudienceGroup AS ag/)
+  assert.match(source, /audience_tree/)
   assert.match(source, /dbo\.Group_Stud AS gs/)
   assert.match(source, /gs\.PrK_Group_Stud = ag\.group_id/)
   assert.match(source, /gs\.Group_Name/)
@@ -79,6 +81,7 @@ test('report columns use canonical NewStud academic groups', () => {
 test('report plan choices come from factual audience plan bindings', () => {
   const source = readFileSync('sql/fetch_printable_report_plans.sql', 'utf8')
   assert.match(source, /msu_sched\.dbo\.AudiencePlan AS ap/)
+  assert.match(source, /AudienceTree/)
   assert.match(source, /dbo\.Educ_Plan AS ep/)
   assert.match(source, /a\.education_level_id = @education_level_id/)
   assert.match(source, /a\.education_form_id = @education_form_id/)
@@ -88,6 +91,7 @@ test('report plan choices come from factual audience plan bindings', () => {
 test('report education forms come from canonical audience context', () => {
   const source = readFileSync('sql/fetch_printable_report_forms.sql', 'utf8')
   assert.match(source, /a\.education_form_id AS form_id/)
+  assert.match(source, /AudienceTree/)
   assert.match(source, /dbo\.Educ_Form AS ef/)
   assert.match(source, /a\.education_level_id = @education_level_id/)
 })

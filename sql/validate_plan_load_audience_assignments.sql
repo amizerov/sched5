@@ -327,8 +327,8 @@ FROM #Incoming;
 
 /*
   Участники хранятся один раз на состав, а не повторяются для каждой нагрузки.
-  Как и раньше, учитываются прямые участники и участники дочерних составов
-  первого уровня.
+  AudiencePart раскрывается рекурсивно тем же способом, что и в остальных
+  проверках фактического состава.
 */
 CREATE TABLE #AudienceStudents
 (
@@ -341,34 +341,33 @@ CREATE TABLE #AudienceStudents
   )
 );
 
-INSERT INTO #AudienceStudents (audience_id, student_id)
-SELECT DISTINCT
-  selected.audience_id,
-  member.student_id
-FROM #AudienceIds AS selected
-INNER JOIN msu_sched.dbo.AudienceMember AS member
-  ON member.audience_id = selected.audience_id
- AND (member.valid_from IS NULL OR member.valid_from <= @validation_time)
- AND (member.valid_to IS NULL OR member.valid_to >= @validation_time);
-
-INSERT INTO #AudienceStudents (audience_id, student_id)
-SELECT DISTINCT
-  selected.audience_id,
-  childMember.student_id
-FROM #AudienceIds AS selected
-INNER JOIN msu_sched.dbo.AudiencePart AS part
-  ON part.parent_audience_id = selected.audience_id
-INNER JOIN msu_sched.dbo.AudienceMember AS childMember
-  ON childMember.audience_id = part.child_audience_id
- AND (childMember.valid_from IS NULL OR childMember.valid_from <= @validation_time)
- AND (childMember.valid_to IS NULL OR childMember.valid_to >= @validation_time)
-WHERE NOT EXISTS
+;WITH AudienceTree AS
 (
-  SELECT 1
-  FROM #AudienceStudents AS existing
-  WHERE existing.audience_id = selected.audience_id
-    AND existing.student_id = childMember.student_id
-);
+  SELECT
+    selected.audience_id AS root_audience_id,
+    selected.audience_id,
+    CAST(N',' + CAST(selected.audience_id AS nvarchar(20)) + N',' AS nvarchar(max)) AS visited_path
+  FROM #AudienceIds AS selected
+
+  UNION ALL
+
+  SELECT
+    tree.root_audience_id,
+    part.child_audience_id,
+    CAST(tree.visited_path + CAST(part.child_audience_id AS nvarchar(20)) + N',' AS nvarchar(max))
+  FROM AudienceTree AS tree
+  INNER JOIN msu_sched.dbo.AudiencePart AS part
+    ON part.parent_audience_id = tree.audience_id
+  WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS nvarchar(20)) + N',', tree.visited_path) = 0
+)
+INSERT INTO #AudienceStudents (audience_id, student_id)
+SELECT DISTINCT tree.root_audience_id, member.student_id
+FROM AudienceTree AS tree
+INNER JOIN msu_sched.dbo.AudienceMember AS member
+  ON member.audience_id = tree.audience_id
+ AND (member.valid_from IS NULL OR member.valid_from <= @validation_time)
+ AND (member.valid_to IS NULL OR member.valid_to >= @validation_time)
+OPTION (MAXRECURSION 50);
 
 CREATE TABLE #AudienceCounts
 (
@@ -443,13 +442,18 @@ CREATE TABLE #InvalidStudents
 INSERT INTO #InvalidStudents (audience_id, student_id)
 SELECT member.audience_id, member.student_id
 FROM #AudienceStudents AS member
+INNER JOIN msu_sched.dbo.Audience AS audience ON audience.id = member.audience_id
 WHERE NOT EXISTS
 (
   SELECT 1
   FROM #AudienceTargetStudents AS target
   WHERE target.audience_id = member.audience_id
     AND target.student_id = member.student_id
-);
+)
+  -- Поток является общим фактическим составом и может включать студентов
+  -- других планов. Для него обязательна непустая целевая часть каждой
+  -- нагрузки, но посторонние для одной нагрузки участники не являются ошибкой.
+  AND audience.AudienceType <> N'stream';
 
 CREATE TABLE #InvalidCounts
 (

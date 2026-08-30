@@ -116,36 +116,30 @@ CREATE TABLE #AudienceStudent
     PRIMARY KEY (audience_id, student_id)
 );
 
-INSERT INTO #AudienceStudent (audience_id, student_id)
-SELECT DISTINCT
-    source_rows.audience_id,
-    source_rows.student_id
-FROM
+;WITH AudienceTree AS
 (
     SELECT
-        member.audience_id,
-        member.student_id
-    FROM dbo.AudienceMember AS member
-    INNER JOIN dbo.x_Series_Audience AS link
-        ON link.audience_id = member.audience_id
-    INNER JOIN #CandidateSeries AS candidate
-        ON candidate.series_id = link.series_id
+        link.audience_id AS root_audience_id,
+        link.audience_id,
+        CAST(N',' + CAST(link.audience_id AS nvarchar(20)) + N',' AS nvarchar(max)) AS visited_path
+    FROM dbo.x_Series_Audience AS link
+    INNER JOIN #CandidateSeries AS candidate ON candidate.series_id = link.series_id
 
-    UNION
+    UNION ALL
 
     SELECT
-        part.parent_audience_id,
-        member.student_id
-    FROM dbo.AudiencePart AS part
-    INNER JOIN dbo.AudienceMember AS member
-        ON member.audience_id = part.child_audience_id
-    INNER JOIN dbo.x_Series_Audience AS link
-        ON link.audience_id = part.parent_audience_id
-    INNER JOIN #CandidateSeries AS candidate
-        ON candidate.series_id = link.series_id
-) AS source_rows
-WHERE source_rows.audience_id IS NOT NULL
-  AND source_rows.student_id IS NOT NULL;
+        tree.root_audience_id,
+        part.child_audience_id,
+        CAST(tree.visited_path + CAST(part.child_audience_id AS nvarchar(20)) + N',' AS nvarchar(max))
+    FROM AudienceTree AS tree
+    INNER JOIN dbo.AudiencePart AS part ON part.parent_audience_id = tree.audience_id
+    WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS nvarchar(20)) + N',', tree.visited_path) = 0
+)
+INSERT INTO #AudienceStudent (audience_id, student_id)
+SELECT DISTINCT tree.root_audience_id, member.student_id
+FROM AudienceTree AS tree
+INNER JOIN dbo.AudienceMember AS member ON member.audience_id = tree.audience_id
+OPTION (MAXRECURSION 50);
 
 SELECT
     candidate.series_id,

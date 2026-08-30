@@ -18,11 +18,10 @@
 
 - Отчёт использует фактические строки `Schedule`, а не шаблон `SeriesSlot`. Ручные переносы поэтому не теряются.
 - Отменённые занятия (`Schedule.is_cancelled = 1`) не печатаются.
-- Уровень и курс определяются по каноническим полям связанных составов `Audience.education_level_id` и `Audience.course_no`.
-- Форма обучения определяется по `Audience.education_form_id`; название читается из `Educ_Form`.
-- Одна печатная форма всегда относится к одному `Educ_Plan`. Связь состава с планом проверяется через `AudiencePlan`; занятия и группы других планов в отчёт не подмешиваются.
+- Уровень, форма, курс и план среза определяются по effective local groups: запрос рекурсивно раскрывает `AudiencePart` и проверяет контекст каждой дочерней группы.
+- Одна печатная форма по-прежнему строится для выбранного `Educ_Plan`, но общая Series с mixed-stream попадает во все соответствующие срезы своих фактических групп.
 - Если у состава не заполнен учебный контекст, его занятия не попадут в выборку по уровню и курсу до исправления состава.
-- Колонки определяются по связям `AudienceGroup` у фактических составов занятия. Если у состава отсутствуют исходные группы, его нельзя корректно поместить в групповую колонку.
+- Колонки определяются по `AudienceGroup` effective-дочерних групп. Сам поток не обязан иметь прямые `AudienceGroup`.
 
 ## Технический поток
 
@@ -34,7 +33,7 @@
   → loadPrintableCourseSchedule(...)
   → sql/fetch_printable_report_groups.sql
   → sql/fetch_printable_course_schedule.sql
-  → Schedule + Series + x_Schedule_Audience + Audience
+  → Schedule + Series + x_Schedule_Audience + AudiencePart + AudienceGroup
   → группировка фактических экземпляров по day/start/end/resources
   → HTML-таблица Пн–Сб
   → window.print()
@@ -54,34 +53,49 @@ DECLARE @education_form_id INT = 1;  -- очная
 DECLARE @course_no INT = 1;
 DECLARE @educ_plan_id INT = 1;
 
-SELECT
-    sc.id,
-    sc.startDt,
-    sc.endDt,
-    s.[Name] AS series_name,
-    a.[Name] AS audience_name,
-    a.education_level_id,
-    a.course_no
-FROM msu_sched.dbo.Schedule AS sc
-INNER JOIN msu_sched.dbo.Series AS s ON s.id = sc.series_id
-INNER JOIN msu_sched.dbo.Timetable AS t ON t.id = s.timetable_id
-INNER JOIN msu_sched.dbo.Facultet AS f ON f.id = t.facultet_id
-INNER JOIN msu_sched.dbo.x_Schedule_Audience AS xsa ON xsa.schedule_id = sc.id
-INNER JOIN msu_sched.dbo.Audience AS a ON a.id = xsa.audience_id
-WHERE f.NFirm = @faculty_nfirm
-  AND t.id = @timetable_id
-  AND a.education_level_id = @education_level_id
-  AND a.education_form_id = @education_form_id
-  AND a.course_no = @course_no
-  AND EXISTS (
-      SELECT 1
-      FROM msu_sched.dbo.AudiencePlan AS ap
-      WHERE ap.audience_id = a.id
-        AND ap.nfirm = @faculty_nfirm
-        AND ap.plan_id = @educ_plan_id
-  )
-  AND ISNULL(sc.is_cancelled, 0) = 0
-ORDER BY sc.startDt, sc.id;
+;WITH AudienceTree AS
+(
+    SELECT
+        sc.id AS schedule_id,
+        xsa.audience_id AS root_audience_id,
+        xsa.audience_id,
+        CAST(N',' + CONVERT(nvarchar(20), xsa.audience_id) + N',' AS nvarchar(max)) AS visited_path
+    FROM msu_sched.dbo.Schedule AS sc
+    INNER JOIN msu_sched.dbo.Series AS s ON s.id = sc.series_id
+    INNER JOIN msu_sched.dbo.x_Schedule_Audience AS xsa ON xsa.schedule_id = sc.id
+    WHERE s.timetable_id = @timetable_id
+      AND ISNULL(sc.is_cancelled, 0) = 0
+
+    UNION ALL
+
+    SELECT
+        tree.schedule_id,
+        tree.root_audience_id,
+        part.child_audience_id,
+        CAST(tree.visited_path + CONVERT(nvarchar(20), part.child_audience_id) + N',' AS nvarchar(max))
+    FROM AudienceTree AS tree
+    INNER JOIN msu_sched.dbo.AudiencePart AS part
+        ON part.parent_audience_id = tree.audience_id
+    WHERE CHARINDEX(N',' + CONVERT(nvarchar(20), part.child_audience_id) + N',', tree.visited_path) = 0
+)
+SELECT DISTINCT
+    tree.schedule_id,
+    root.[Name] AS audience_name,
+    local_group.[Name] AS effective_group_name,
+    source_group.group_id
+FROM AudienceTree AS tree
+INNER JOIN msu_sched.dbo.Audience AS root ON root.id = tree.root_audience_id
+INNER JOIN msu_sched.dbo.Audience AS local_group ON local_group.id = tree.audience_id
+INNER JOIN msu_sched.dbo.AudienceGroup AS source_group ON source_group.audience_id = tree.audience_id
+INNER JOIN msu_sched.dbo.AudiencePlan AS plan_link
+    ON plan_link.audience_id = tree.audience_id
+   AND plan_link.nfirm = @faculty_nfirm
+   AND plan_link.plan_id = @educ_plan_id
+WHERE local_group.education_level_id = @education_level_id
+  AND local_group.education_form_id = @education_form_id
+  AND local_group.course_no = @course_no
+ORDER BY tree.schedule_id, effective_group_name
+OPTION (MAXRECURSION 50);
 ```
 
 ## Участвующие таблицы
@@ -92,8 +106,9 @@ ORDER BY sc.startDt, sc.id;
 | `Series` | дисциплина и принадлежность фактического занятия расписанию |
 | `Schedule` | фактические дата, начало, окончание, аудитория и преподаватель |
 | `x_Schedule_Audience` | составы слушателей конкретного занятия |
-| `Audience` | название состава, канонические уровень образования и курс |
-| `AudienceGroup` | связь состава с исходными академическими группами |
+| `Audience` | название локальной группы или потока и вычисленный учебный контекст |
+| `AudiencePart` | композиция потока из локальных учебных групп |
+| `AudienceGroup` | происхождение локальной группы из NewStud |
 | `AudiencePlan` | обязательная принадлежность состава выбранному учебному плану |
 | `NewStud.dbo.Group_Stud` | канонические названия групп для горизонтальной шкалы отчёта |
 | `NewStud.dbo.Educ_Plan` | название выбранного учебного плана |

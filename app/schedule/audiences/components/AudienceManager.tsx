@@ -19,6 +19,7 @@ import {
   listCompatibleAudiencesForSeriesAction,
   listAudienceSummariesAction,
   previewAudienceStructureAction,
+  resolveEffectiveAudienceMemberCountAction,
   saveAudienceAction,
   searchAudienceSourceGroupsAction,
   searchEligibleStudentsForAudienceSourceAction,
@@ -297,6 +298,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   const [loading, setLoading] = useState(false)
   const [detailLoading, setDetailLoading] = useState(false)
   const [actualMemberCount, setActualMemberCount] = useState(0)
+  const [streamMemberCount, setStreamMemberCount] = useState(0)
   const [participantsOpen, setParticipantsOpen] = useState(false)
   const [participantsTab, setParticipantsTab] = useState<'groups' | 'students'>('groups')
   const [contextGroups, setContextGroups] = useState<SourceGroupSummary[]>([])
@@ -381,6 +383,10 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
 
   useEffect(() => {
     if (!participantsOpen || !facultyId) return
+    if (editor.type === 'stream') {
+      setParticipantsLoading(false)
+      return
+    }
     if (hasPlanFlowContext) {
       let cancelled = false
       setParticipantsLoading(true)
@@ -526,7 +532,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       else setContextStudents([])
     }).finally(() => { if (!cancelled) setParticipantsLoading(false) })
     return () => { cancelled = true }
-  }, [createContext?.educPlanId, createContext?.numTerm, createContext?.subPlanId, createContext?.timetableId, createContext?.yearEnter, facultyId, flowGroupsKey, hasPlanFlowContext, isModal, loadedDetail?.educPlanId, loadedDetail?.id, loadedDetail?.numTerm, loadedDetail?.subPlanId, loadedDetail?.timetableId, loadedDetail?.yearEnter, participantsLoadMode, participantsOpen])
+  }, [createContext?.educPlanId, createContext?.numTerm, createContext?.subPlanId, createContext?.timetableId, createContext?.yearEnter, editor.type, facultyId, flowGroupsKey, hasPlanFlowContext, isModal, loadedDetail?.educPlanId, loadedDetail?.id, loadedDetail?.numTerm, loadedDetail?.subPlanId, loadedDetail?.timetableId, loadedDetail?.yearEnter, participantsLoadMode, participantsOpen])
   const [saving, setSaving] = useState(false)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [message, setMessage] = useState('')
@@ -593,15 +599,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     if (!isModal || editor.type !== 'stream' || !facultyId) return
 
     let cancelled = false
-    listCompatibleAudiencesForSeriesAction({
-      facultyId,
-      timetableId: loadedDetail?.timetableId ?? createContext?.timetableId ?? null,
-      planId: loadedDetail?.educPlanId ?? createContext?.educPlanId ?? null,
-      subPlanId: loadedDetail?.subPlanId ?? createContext?.subPlanId ?? null,
-      yearEnter: loadedDetail?.yearEnter ?? createContext?.yearEnter ?? null,
-      numTerm: loadedDetail?.numTerm ?? createContext?.numTerm ?? null,
-      includeAllFaculty: false
-    })
+    listAudienceSummariesAction({ facultyId, type: 'group', query: null })
       .then((result) => { if (!cancelled) setAllItems(result) })
       .catch(() => { if (!cancelled) setAllItems([]) })
 
@@ -647,7 +645,6 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       .catch(() => setSourceGroupStudents([]))
   }, [editor.baseGroup?.groupId, editor.type, facultyId])
 
-  const editorTimetableId = loadedDetail?.timetableId ?? createContext?.timetableId ?? null
   const canonicalEducationContext = useMemo<DerivedAudienceEducationContext | null>(() => {
     const educationLevelId = createContext?.educationLevelId ?? loadedDetail?.educationLevelId ?? null
     const educationFormId = createContext?.educationFormId ?? loadedDetail?.educationFormId ?? null
@@ -683,11 +680,24 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   const partOptions = useMemo(
     () => allItems.filter((item) => (
       item.id !== editor.id
-      && item.type !== 'stream'
-      && (!editorTimetableId || item.timetableId === editorTimetableId)
+      && item.type === 'group'
+      && item.isActive
+      && (item.sourceSystem == null || item.sourceSystem === 'manual')
     )),
-    [allItems, editor.id, editorTimetableId]
+    [allItems, editor.id]
   )
+
+  useEffect(() => {
+    if (editor.type !== 'stream' || editor.partIds.length === 0) {
+      setStreamMemberCount(0)
+      return
+    }
+    let cancelled = false
+    resolveEffectiveAudienceMemberCountAction(editor.partIds)
+      .then((count) => { if (!cancelled) setStreamMemberCount(count) })
+      .catch(() => { if (!cancelled) setStreamMemberCount(0) })
+    return () => { cancelled = true }
+  }, [editor.partIds, editor.type])
 
   const previewMemberIdsKey = useMemo(
     () => editor.members.map((member) => member.studentId).sort((left, right) => left - right).join(','),
@@ -698,6 +708,10 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     [editor.partIds]
   )
   useEffect(() => {
+    if (editor.type === 'stream') {
+      setStructurePreview(null)
+      return
+    }
     const previewContext = {
       facultyId,
       timetableId: createContext?.timetableId ?? null,
@@ -760,6 +774,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     createContext?.educationLevelName,
     createContext?.timetableId,
     editor.id,
+    editor.type,
     facultyId,
     previewMemberIdsKey,
     previewPartIdsKey
@@ -770,13 +785,10 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       return editor.baseGroup?.studentCount ?? sourceGroupStudents.length
     }
     if (editor.type === 'stream') {
-      return editor.partIds.reduce((sum, partId) => {
-        const audience = allItems.find((item) => item.id === partId)
-        return sum + (audience?.effectiveMemberCount ?? audience?.memberCount ?? audience?.expectedCount ?? 0)
-      }, 0)
+      return streamMemberCount
     }
     return editor.members.length
-  }, [allItems, editor.baseGroup?.studentCount, editor.members.length, editor.partIds, editor.type, sourceGroupStudents.length])
+  }, [editor.baseGroup?.studentCount, editor.members.length, editor.type, sourceGroupStudents.length, streamMemberCount])
   const displayedActualMemberCount = editor.type === 'stream' && editor.partIds.length > 0
     ? totalCount
     : editor.members.length
@@ -794,7 +806,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     [editor.members]
   )
   const individuallySelectedMemberCount = selectedIndividualMemberIds.size
-  const selectedGroupsCount = selectedContextGroupIds.size
+  const selectedGroupsCount = editor.type === 'stream' ? editor.partIds.length : selectedContextGroupIds.size
   const participantsSummary = selectedGroupsCount > 0
     ? `${selectedGroupsCount} ${pluralCount(selectedGroupsCount, 'группа', 'группы', 'групп')} · ${individuallySelectedMemberCount} ${pluralCount(individuallySelectedMemberCount, 'индивидуальный', 'индивидуальных', 'индивидуальных')} · Всего: ${displayedActualMemberCount} ${pluralCount(displayedActualMemberCount, 'студент', 'студента', 'студентов')}`
     : `${displayedActualMemberCount} ${pluralCount(displayedActualMemberCount, 'студент', 'студента', 'студентов')}`
@@ -969,6 +981,20 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       const assignedStudentIds = checked
         ? studentIds
         : (contextGroupMemberIds[group.groupId] ?? studentIds)
+      if (editor.type === 'group' && checked) {
+        setContextGroupMemberIds({ [group.groupId]: studentIds })
+        setSelectedContextGroupIds(new Set([group.groupId]))
+        setEditor((current) => ({
+          ...current,
+          name: current.name.trim() ? current.name : group.groupName,
+          baseGroup: group,
+          members: uniqueMembers([
+            ...current.members.filter((member) => member.memberSource === 'individual'),
+            ...students
+          ])
+        }))
+        return
+      }
       setContextGroupMemberIds((current) => {
         const next = { ...current }
         if (checked) next[group.groupId] = studentIds
@@ -1117,7 +1143,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       setError('Сначала выберите факультет')
       return
     }
-    if (structurePreview && !structurePreview.isCompatible) {
+    if (editor.type !== 'stream' && structurePreview && !structurePreview.isCompatible) {
       setError(structurePreview.incompatibilityReason ?? 'Планы участников несовместимы с текущим учебным планом серии')
       return
     }
@@ -1149,7 +1175,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         educationLevelName: createContext?.educationLevelName ?? loadedDetail?.educationLevelName ?? null,
         educationFormId: createContext?.educationFormId ?? loadedDetail?.educationFormId ?? null,
         educationFormName: createContext?.educationFormName ?? loadedDetail?.educationFormName ?? null,
-        lockEducationToPlan: Boolean(
+        lockEducationToPlan: editor.type !== 'stream' && Boolean(
           createContext?.educPlanId
           && createContext?.educationLevelId
           && createContext?.educationFormId
@@ -1162,13 +1188,13 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         comment: editor.comment,
         expectedCount,
         isActive: editor.isActive,
-        baseGroupId: editor.baseGroup?.groupId ?? null,
-        sourceGroupId: editor.baseGroup?.groupId ?? null,
-        sourceGroupIds: Array.from(selectedContextGroupIds),
-        sourceGroupMemberIds,
+        baseGroupId: editor.type === 'stream' ? null : editor.baseGroup?.groupId ?? null,
+        sourceGroupId: editor.type === 'stream' ? null : editor.baseGroup?.groupId ?? null,
+        sourceGroupIds: editor.type === 'stream' ? [] : Array.from(selectedContextGroupIds),
+        sourceGroupMemberIds: editor.type === 'stream' ? [] : sourceGroupMemberIds,
         individualMemberIds,
         sourceGroupName: editor.baseGroup?.groupName ?? null,
-        memberIds: editor.members.map((member) => member.studentId),
+        memberIds: editor.type === 'stream' ? individualMemberIds : editor.members.map((member) => member.studentId),
         partAudienceIds: editor.type === 'stream' ? editor.partIds : []
       })
       if (!result.ok) {
@@ -1423,6 +1449,41 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
             <div className={isModal ? 'flex min-h-0 flex-1 flex-col overflow-hidden px-5' : ''}>
             {isModal ? (
               <div className="flex min-h-0 flex-1 flex-col pt-4">
+                {editor.type === 'stream' ? (
+                  <>
+                    <div className="flex shrink-0 items-center gap-3 rounded-md border border-[#dbe4ee] bg-[#f8fafc] p-1 text-sm font-semibold">
+                      <span className="h-9 shrink-0 rounded bg-white px-5 py-2 text-[#2f6f9f] shadow-sm">Учебные группы</span>
+                      <input
+                        value={groupQuery}
+                        onChange={(event) => setGroupQuery(event.target.value)}
+                        placeholder="Поиск локальной учебной группы"
+                        className="h-9 min-w-0 flex-1 rounded-md border border-[#cbd5e1] bg-white px-3 text-sm font-normal outline-none focus:border-[#3b82b6] focus:ring-2 focus:ring-[#3b82b6]/25"
+                      />
+                    </div>
+                    <div className="mt-3 min-h-0 flex-1 overflow-y-auto rounded-md border border-[#e2e8f0]">
+                      {partOptions
+                        .filter((audience) => !groupQuery.trim() || audience.name.toLocaleLowerCase('ru').includes(groupQuery.trim().toLocaleLowerCase('ru')))
+                        .map((audience) => {
+                          const checked = editor.partIds.includes(audience.id)
+                          return (
+                            <label key={audience.id} className={`flex cursor-pointer items-start gap-3 border-b border-[#e2e8f0] px-4 py-3 text-sm last:border-b-0 ${checked ? 'bg-[#eaf3fb]' : 'bg-white hover:bg-[#f8fbff]'}`}>
+                              <input type="checkbox" checked={checked} onChange={(event) => togglePart(audience.id, event.target.checked)} />
+                              <span className="min-w-0">
+                                <span className="block truncate font-semibold text-[#0b2b50]">{audience.name} <span className="font-normal text-[#64748b]">(ID {audience.id})</span></span>
+                                <span className="block truncate text-xs text-[#64748b]">
+                                  {countLabel(audience)} · {audience.groups.length > 0
+                                    ? `NewStud: ${audience.groups.map((group) => `${group.groupName} (#${group.groupId})`).join(', ')}`
+                                    : 'без исходной группы NewStud'}
+                                </span>
+                              </span>
+                            </label>
+                          )
+                        })}
+                      {partOptions.length === 0 ? <div className="py-10 text-center text-sm text-[#64748b]">Сначала создайте локальные учебные группы</div> : null}
+                    </div>
+                  </>
+                ) : (
+                  <>
                 <div className="flex shrink-0 items-center gap-3 rounded-md border border-[#dbe4ee] bg-[#f8fafc] p-1 text-sm font-semibold">
                   <button type="button" onClick={() => setParticipantsTab('groups')} className={`h-9 shrink-0 cursor-pointer rounded px-5 ${participantsTab === 'groups' ? 'bg-white text-[#2f6f9f] shadow-sm' : 'text-[#64748b]'}`}>Группы</button>
                   <button type="button" onClick={() => setParticipantsTab('students')} className={`h-9 shrink-0 cursor-pointer rounded px-5 ${participantsTab === 'students' ? 'bg-white text-[#2f6f9f] shadow-sm' : 'text-[#64748b]'}`}>Студенты</button>
@@ -1558,6 +1619,8 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                     {!participantsLoading && participantsTab === 'students' && visibleContextStudents.length === 0 ? <div className="py-10 text-center text-sm text-[#64748b]">Студенты выбранного контекста не найдены</div> : null}
                   </div>
                 </div>
+                  </>
+                )}
               </div>
             ) : null}
             {isModal ? (

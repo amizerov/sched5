@@ -1,8 +1,8 @@
 /*
   Совместимость сохранённых составов с выбранной компонентой нагрузки.
 
-  Проверка выполняется по фактическим AudienceMember, включая участников
-  дочерних составов первого уровня, как в валидаторе сохранения серии.
+  Проверка выполняется по единому фактическому набору AudienceMember,
+  рекурсивно раскрывая AudiencePart.
   Для ручной проверки замените параметры и XML фактическими значениями.
 */
 
@@ -53,30 +53,33 @@ CREATE TABLE #AudienceStudents
   PRIMARY KEY CLUSTERED (audience_id, student_id)
 );
 
-INSERT INTO #AudienceStudents (audience_id, student_id)
-SELECT DISTINCT selected.audience_id, member.student_id
-FROM #AudienceIds AS selected
-INNER JOIN msu_sched.dbo.AudienceMember AS member
-  ON member.audience_id = selected.audience_id
- AND (member.valid_from IS NULL OR member.valid_from <= @validation_time)
- AND (member.valid_to IS NULL OR member.valid_to >= @validation_time);
-
-INSERT INTO #AudienceStudents (audience_id, student_id)
-SELECT DISTINCT selected.audience_id, childMember.student_id
-FROM #AudienceIds AS selected
-INNER JOIN msu_sched.dbo.AudiencePart AS part
-  ON part.parent_audience_id = selected.audience_id
-INNER JOIN msu_sched.dbo.AudienceMember AS childMember
-  ON childMember.audience_id = part.child_audience_id
- AND (childMember.valid_from IS NULL OR childMember.valid_from <= @validation_time)
- AND (childMember.valid_to IS NULL OR childMember.valid_to >= @validation_time)
-WHERE NOT EXISTS
+;WITH AudienceTree AS
 (
-  SELECT 1
-  FROM #AudienceStudents AS existing
-  WHERE existing.audience_id = selected.audience_id
-    AND existing.student_id = childMember.student_id
-);
+  SELECT
+    selected.audience_id AS root_audience_id,
+    selected.audience_id,
+    CAST(N',' + CAST(selected.audience_id AS nvarchar(20)) + N',' AS nvarchar(max)) AS visited_path
+  FROM #AudienceIds AS selected
+
+  UNION ALL
+
+  SELECT
+    tree.root_audience_id,
+    part.child_audience_id,
+    CAST(tree.visited_path + CAST(part.child_audience_id AS nvarchar(20)) + N',' AS nvarchar(max))
+  FROM AudienceTree AS tree
+  INNER JOIN msu_sched.dbo.AudiencePart AS part
+    ON part.parent_audience_id = tree.audience_id
+  WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS nvarchar(20)) + N',', tree.visited_path) = 0
+)
+INSERT INTO #AudienceStudents (audience_id, student_id)
+SELECT DISTINCT tree.root_audience_id, member.student_id
+FROM AudienceTree AS tree
+INNER JOIN msu_sched.dbo.AudienceMember AS member
+  ON member.audience_id = tree.audience_id
+ AND (member.valid_from IS NULL OR member.valid_from <= @validation_time)
+ AND (member.valid_to IS NULL OR member.valid_to >= @validation_time)
+OPTION (MAXRECURSION 50);
 
 CREATE TABLE #StudentIds
 (
@@ -252,6 +255,7 @@ SELECT
   compatibility.audience_id,
   CASE
     WHEN compatibility.audience_count <= 0 THEN 0
+    WHEN audience.AudienceType = N'stream' AND compatibility.eligible_count > 0 THEN 1
     WHEN compatibility.unknown_plan_count > 0 THEN 0
     WHEN compatibility.different_plan_count > 0 THEN 0
     WHEN compatibility.eligible_count <> compatibility.audience_count THEN 0
@@ -259,6 +263,7 @@ SELECT
   END AS is_compatible,
   CASE
     WHEN compatibility.audience_count <= 0 THEN N'в составе нет участников'
+    WHEN audience.AudienceType = N'stream' AND compatibility.eligible_count > 0 THEN N'поток содержит участников текущей нагрузки'
     WHEN compatibility.unknown_plan_count > 0 THEN N'не удалось определить план студента'
     WHEN compatibility.different_plan_count > 0 THEN N'другой учебный план'
     WHEN compatibility.eligible_count = 0 THEN N'не подходит подплан'
@@ -266,6 +271,7 @@ SELECT
     ELSE N'совместим с текущей серией'
   END AS compatibility_reason
 FROM #Compatibility AS compatibility
+INNER JOIN msu_sched.dbo.Audience AS audience ON audience.id = compatibility.audience_id
 ORDER BY compatibility.audience_id
 OPTION (RECOMPILE);
 

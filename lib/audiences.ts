@@ -7,6 +7,7 @@ import { getGroupsBySubject, getStudentGroupsForSubplan } from './groups'
 import { evaluateSeriesAudienceEducationCompatibility } from './audience-compatibility'
 import { buildDerivedAudienceEducationContext, type AudienceEducationContextRow } from './audience-education-context'
 import { getSeriesMetadataColumns } from './seriesMetadata'
+import { validateAudiencePartSelection } from './audience-composition-policy'
 import {
   isSqlUniqueConstraintError,
   resolveAudienceMembershipType,
@@ -280,23 +281,28 @@ async function getAudienceMemberCount(executor: DbExecutor, audienceId: number):
   const result = await requestOf(executor)
     .input('audience_id', sql.Int, audienceId)
     .query(`
-      WITH direct_members AS (
-        SELECT am.student_id
-        FROM ${MSU_SCHED}.AudienceMember am
-        WHERE am.audience_id = @audience_id
-      ),
-      child_members AS (
-        SELECT am.student_id
-        FROM ${MSU_SCHED}.AudiencePart ap
-        JOIN ${MSU_SCHED}.AudienceMember am ON am.audience_id = ap.child_audience_id
-        WHERE ap.parent_audience_id = @audience_id
-      )
-      SELECT COUNT(DISTINCT student_id) AS member_count
-      FROM (
-        SELECT student_id FROM direct_members
+      WITH AudienceTree AS (
+        SELECT
+          @audience_id AS root_audience_id,
+          @audience_id AS audience_id,
+          CAST(N',' + CAST(@audience_id AS nvarchar(20)) + N',' AS nvarchar(max)) AS visited_path
+
         UNION ALL
-        SELECT student_id FROM child_members
-      ) src
+
+        SELECT
+          tree.root_audience_id,
+          part.child_audience_id,
+          CAST(tree.visited_path + CAST(part.child_audience_id AS nvarchar(20)) + N',' AS nvarchar(max))
+        FROM AudienceTree AS tree
+        INNER JOIN ${MSU_SCHED}.AudiencePart AS part
+          ON part.parent_audience_id = tree.audience_id
+        WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS nvarchar(20)) + N',', tree.visited_path) = 0
+      )
+      SELECT COUNT(DISTINCT member.student_id) AS member_count
+      FROM AudienceTree AS tree
+      INNER JOIN ${MSU_SCHED}.AudienceMember AS member
+        ON member.audience_id = tree.audience_id
+      OPTION (MAXRECURSION 50)
     `)
 
   const value = Number(result.recordset?.[0]?.member_count)
@@ -417,6 +423,50 @@ export async function getAudienceRelations(audienceId: number, timetableId: numb
       totalMs: Date.now() - startedAt
     })
   }
+}
+
+async function resolveEffectiveAudienceMemberIdsFromExecutor(
+  executor: DbExecutor,
+  audienceIds: number[]
+): Promise<number[]> {
+  const ids = parseNumericArray(audienceIds)
+  if (!ids.length) return []
+
+  const result = await requestOf(executor).query(`
+    WITH roots(audience_id) AS (
+      SELECT audience_id FROM (VALUES ${numericValuesSql(ids)}) AS values_list(audience_id)
+    ),
+    AudienceTree AS (
+      SELECT
+        root.audience_id,
+        CAST(N',' + CAST(root.audience_id AS nvarchar(20)) + N',' AS nvarchar(max)) AS visited_path
+      FROM roots AS root
+
+      UNION ALL
+
+      SELECT
+        part.child_audience_id,
+        CAST(tree.visited_path + CAST(part.child_audience_id AS nvarchar(20)) + N',' AS nvarchar(max))
+      FROM AudienceTree AS tree
+      INNER JOIN ${MSU_SCHED}.AudiencePart AS part
+        ON part.parent_audience_id = tree.audience_id
+      WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS nvarchar(20)) + N',', tree.visited_path) = 0
+    )
+    SELECT DISTINCT member.student_id
+    FROM AudienceTree AS tree
+    INNER JOIN ${MSU_SCHED}.AudienceMember AS member
+      ON member.audience_id = tree.audience_id
+    ORDER BY member.student_id
+    OPTION (MAXRECURSION 50)
+  `)
+
+  return parseNumericArray((result.recordset ?? []).map((row: any) => row.student_id))
+}
+
+export async function resolveEffectiveAudienceMemberIds(audienceIds: number[]): Promise<number[]> {
+  if (!(await hasAudienceTables())) return []
+  const pool = await getDbPool()
+  return resolveEffectiveAudienceMemberIdsFromExecutor(pool, audienceIds)
 }
 
 async function previewAudienceStructureFromExecutor(
@@ -810,21 +860,30 @@ async function getAudienceSummaryRows(executor: DbExecutor, filtersSql: string, 
     WITH desired(audience_id) AS (
       SELECT audience_id FROM (VALUES ${desiredValues}) AS ids(audience_id)
     ),
-    all_members AS (
+    AudienceTree AS (
       SELECT
-        d.audience_id,
-        am.student_id
-      FROM desired d
-      INNER JOIN ${MSU_SCHED}.AudienceMember am ON am.audience_id = d.audience_id
+        desired.audience_id AS root_audience_id,
+        desired.audience_id,
+        CAST(N',' + CAST(desired.audience_id AS nvarchar(20)) + N',' AS nvarchar(max)) AS visited_path
+      FROM desired
 
       UNION ALL
 
       SELECT
-        d.audience_id,
+        tree.root_audience_id,
+        part.child_audience_id,
+        CAST(tree.visited_path + CAST(part.child_audience_id AS nvarchar(20)) + N',' AS nvarchar(max))
+      FROM AudienceTree AS tree
+      INNER JOIN ${MSU_SCHED}.AudiencePart AS part
+        ON part.parent_audience_id = tree.audience_id
+      WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS nvarchar(20)) + N',', tree.visited_path) = 0
+    ),
+    all_members AS (
+      SELECT
+        tree.root_audience_id AS audience_id,
         am.student_id
-      FROM desired d
-      INNER JOIN ${MSU_SCHED}.AudiencePart ap ON ap.parent_audience_id = d.audience_id
-      INNER JOIN ${MSU_SCHED}.AudienceMember am ON am.audience_id = ap.child_audience_id
+      FROM AudienceTree AS tree
+      INNER JOIN ${MSU_SCHED}.AudienceMember am ON am.audience_id = tree.audience_id
     )
     SELECT
       d.audience_id,
@@ -832,6 +891,7 @@ async function getAudienceSummaryRows(executor: DbExecutor, filtersSql: string, 
     FROM desired d
     LEFT JOIN all_members members ON members.audience_id = d.audience_id
     GROUP BY d.audience_id
+    OPTION (MAXRECURSION 50)
   `).finally(() => logListAudiencesTiming('counts batch SQL', countsStartedAt, { audienceCount: audienceIds.length }))
 
   const [groupsResult, sourcesResult, countsResult] = await Promise.all([
@@ -900,26 +960,44 @@ async function getAudienceSummaryRows(executor: DbExecutor, filtersSql: string, 
 }
 
 async function validateAudienceParts(executor: DbExecutor, audienceId: number | null, partAudienceIds: number[]): Promise<void> {
+  const requestedIds = (partAudienceIds ?? [])
+    .map((value) => Number(value))
+    .filter((value) => Number.isInteger(value) && value > 0)
   const safePartAudienceIds = parseNumericArray(partAudienceIds)
   if (!safePartAudienceIds.length) return
 
-  if (audienceId != null && safePartAudienceIds.includes(audienceId)) {
-    throw new AudienceValidationError('Состав не может содержать сам себя')
+  if (audienceId != null) {
+    const parentResult = await requestOf(executor)
+      .input('audience_id', sql.Int, audienceId)
+      .query(`SELECT TOP 1 id FROM ${MSU_SCHED}.Audience WHERE id = @audience_id`)
+    if (!parentResult.recordset?.length) {
+      throw new AudienceValidationError(`Родительский состав ID ${audienceId} не найден`)
+    }
   }
 
-  const nested = await requestOf(executor)
+  const children = await requestOf(executor)
     .query(`
       WITH desired(id) AS (
         SELECT id FROM (VALUES ${numericValuesSql(safePartAudienceIds)}) AS v(id)
       )
-      SELECT TOP 1 ap.parent_audience_id
-      FROM ${MSU_SCHED}.AudiencePart ap
-      JOIN desired d ON d.id = ap.parent_audience_id
+      SELECT
+        desired.id,
+        audience.[AudienceType] AS audience_type,
+        ISNULL(audience.is_active, 1) AS is_active
+      FROM desired
+      LEFT JOIN ${MSU_SCHED}.Audience AS audience ON audience.id = desired.id
     `)
 
-  if (nested.recordset?.length) {
-    throw new AudienceValidationError('Поддерживается только один уровень вложенности составов')
-  }
+  const validationError = validateAudiencePartSelection({
+    parentAudienceId: audienceId,
+    requestedChildIds: requestedIds,
+    children: (children.recordset ?? []).map((row: any) => ({
+      id: Number(row.id),
+      type: row.audience_type == null ? null : String(row.audience_type),
+      isActive: Boolean(row.is_active)
+    }))
+  })
+  if (validationError) throw new AudienceValidationError(validationError)
 }
 
 async function replaceAudienceMembers(
@@ -993,7 +1071,10 @@ async function replaceAudienceSources(
     for (const sourceGroupId of sourceGroupIds) {
       await requestOf(executor)
         .input('audience_id', sql.Int, audienceId)
-        .input('source_system', sql.NVarChar(40), resolvedSourceSystem ?? 'newstud')
+        // AudienceSource describes provenance, not Audience identity. A manual
+        // local group may therefore have a NewStud source without becoming a
+        // canonical newstud Audience.
+        .input('source_system', sql.NVarChar(40), 'newstud')
         .input('source_entity', sql.NVarChar(40), 'group')
         .input('source_key', sql.NVarChar(120), String(sourceGroupId))
         .query(`
@@ -1653,13 +1734,27 @@ export async function listAudienceRegistry(args: {
   request.input('offset', sql.Int, offset)
 
   const result = await request.query(`
-      WITH all_members AS (
-        SELECT am.audience_id, am.student_id
-        FROM ${MSU_SCHED}.AudienceMember am
-        UNION
-        SELECT ap.parent_audience_id, am.student_id
-        FROM ${MSU_SCHED}.AudiencePart ap
-        JOIN ${MSU_SCHED}.AudienceMember am ON am.audience_id = ap.child_audience_id
+      WITH AudienceTree AS (
+        SELECT
+          audience.id AS root_audience_id,
+          audience.id AS audience_id,
+          CAST(N',' + CAST(audience.id AS nvarchar(20)) + N',' AS nvarchar(max)) AS visited_path
+        FROM ${MSU_SCHED}.Audience AS audience
+
+        UNION ALL
+
+        SELECT
+          tree.root_audience_id,
+          part.child_audience_id,
+          CAST(tree.visited_path + CAST(part.child_audience_id AS nvarchar(20)) + N',' AS nvarchar(max))
+        FROM AudienceTree AS tree
+        INNER JOIN ${MSU_SCHED}.AudiencePart AS part ON part.parent_audience_id = tree.audience_id
+        WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS nvarchar(20)) + N',', tree.visited_path) = 0
+      ),
+      all_members AS (
+        SELECT tree.root_audience_id AS audience_id, member.student_id
+        FROM AudienceTree AS tree
+        INNER JOIN ${MSU_SCHED}.AudienceMember AS member ON member.audience_id = tree.audience_id
       ),
       member_counts AS (
         SELECT audience_id, COUNT(DISTINCT student_id) AS member_count
@@ -2014,23 +2109,31 @@ export async function listCompatibleAudiencesForSeries(args: {
       WITH desired(audience_id) AS (
         SELECT audience_id FROM (VALUES ${desiredValues}) AS ids(audience_id)
       ),
-      all_members AS (
+      AudienceTree AS (
         SELECT
-          d.audience_id,
-          am.student_id,
-          am.membership_type
-        FROM desired d
-        JOIN ${MSU_SCHED}.AudienceMember am ON am.audience_id = d.audience_id
+          desired.audience_id AS root_audience_id,
+          desired.audience_id,
+          CAST(N',' + CAST(desired.audience_id AS nvarchar(20)) + N',' AS nvarchar(max)) AS visited_path
+        FROM desired
 
         UNION ALL
 
         SELECT
-          d.audience_id,
+          tree.root_audience_id,
+          part.child_audience_id,
+          CAST(tree.visited_path + CAST(part.child_audience_id AS nvarchar(20)) + N',' AS nvarchar(max))
+        FROM AudienceTree AS tree
+        INNER JOIN ${MSU_SCHED}.AudiencePart AS part
+          ON part.parent_audience_id = tree.audience_id
+        WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS nvarchar(20)) + N',', tree.visited_path) = 0
+      ),
+      all_members AS (
+        SELECT
+          tree.root_audience_id AS audience_id,
           am.student_id,
           am.membership_type
-        FROM desired d
-        JOIN ${MSU_SCHED}.AudiencePart ap ON ap.parent_audience_id = d.audience_id
-        JOIN ${MSU_SCHED}.AudienceMember am ON am.audience_id = ap.child_audience_id
+        FROM AudienceTree AS tree
+        JOIN ${MSU_SCHED}.AudienceMember am ON am.audience_id = tree.audience_id
       )
       SELECT
         d.audience_id,
@@ -2039,6 +2142,7 @@ export async function listCompatibleAudiencesForSeries(args: {
       FROM desired d
       LEFT JOIN all_members members ON members.audience_id = d.audience_id
       GROUP BY d.audience_id
+      OPTION (MAXRECURSION 50)
     `).finally(() => logCompatibleAudiencesTiming('counts batch SQL', countsStartedAt))
 
     const compatibilityPromise = evaluateFactualCompatibility
@@ -2209,12 +2313,13 @@ async function replaceNormalizedAudienceRelations(
   structure?: AudienceStructurePreview | null
 ): Promise<void> {
   const nfirm = normalizeOptionalId(input.facultyId)
-  const groupIds = parseNumericArray([
+  const isStream = normalizeAudienceType(input.type) === 'stream'
+  const groupIds = isStream ? [] : parseNumericArray([
     ...(input.sourceGroupIds ?? []),
     input.sourceGroupId ?? input.baseGroupId ?? 0
   ])
-  const planId = normalizeOptionalId(input.educPlanId)
-  const subplanId = normalizeOptionalId(input.subPlanId)
+  const planId = isStream ? null : normalizeOptionalId(input.educPlanId)
+  const subplanId = isStream ? null : normalizeOptionalId(input.subPlanId)
 
   await requestOf(executor)
     .input('audience_id', sql.Int, audienceId)
@@ -2310,6 +2415,36 @@ async function replaceNormalizedAudienceRelations(
         WHERE existing.audience_id = @audience_id
           AND existing.nfirm = groupLink.nfirm
           AND existing.subplan_id = studentGroup.FK_Sub_Plan
+      );
+
+    -- Контекст потока является объединением контекстов его локальных групп.
+    -- Он используется для поиска и представления, но не ограничивает композицию.
+    INSERT INTO ${MSU_SCHED}.AudiencePlan (audience_id, nfirm, plan_id)
+    SELECT DISTINCT @audience_id, childPlan.nfirm, childPlan.plan_id
+    FROM ${MSU_SCHED}.AudiencePart AS part
+    INNER JOIN ${MSU_SCHED}.AudiencePlan AS childPlan
+      ON childPlan.audience_id = part.child_audience_id
+    WHERE part.parent_audience_id = @audience_id
+      AND NOT EXISTS (
+        SELECT 1
+        FROM ${MSU_SCHED}.AudiencePlan AS existing
+        WHERE existing.audience_id = @audience_id
+          AND existing.nfirm = childPlan.nfirm
+          AND existing.plan_id = childPlan.plan_id
+      );
+
+    INSERT INTO ${MSU_SCHED}.AudienceSubplan (audience_id, nfirm, subplan_id)
+    SELECT DISTINCT @audience_id, childSubplan.nfirm, childSubplan.subplan_id
+    FROM ${MSU_SCHED}.AudiencePart AS part
+    INNER JOIN ${MSU_SCHED}.AudienceSubplan AS childSubplan
+      ON childSubplan.audience_id = part.child_audience_id
+    WHERE part.parent_audience_id = @audience_id
+      AND NOT EXISTS (
+        SELECT 1
+        FROM ${MSU_SCHED}.AudienceSubplan AS existing
+        WHERE existing.audience_id = @audience_id
+          AND existing.nfirm = childSubplan.nfirm
+          AND existing.subplan_id = childSubplan.subplan_id
       );
   `)
 
@@ -2658,6 +2793,12 @@ export async function saveAudienceResult(
   let memberIds = parseNumericArray(input.memberIds)
   const sourceGroupMemberIds = input.sourceGroupMemberIds == null ? undefined : parseNumericArray(input.sourceGroupMemberIds)
   const individualMemberIds = input.individualMemberIds == null ? undefined : parseNumericArray(input.individualMemberIds)
+  if (requestedType === 'stream' && sourceGroupMemberIds != null) {
+    const sourceMembers = new Set(sourceGroupMemberIds)
+    memberIds = individualMemberIds != null
+      ? [...individualMemberIds]
+      : memberIds.filter((studentId) => !sourceMembers.has(studentId))
+  }
   const expectedCount = normalizeExpectedCount(input.expectedCount)
   const scopeType = normalizeScopeType(input.scopeType)
   const timetableId = normalizeOptionalId(input.timetableId)
@@ -2667,22 +2808,32 @@ export async function saveAudienceResult(
   const numTerm = normalizeOptionalId(input.numTerm)
   const yearEnter = normalizeOptionalId(input.yearEnter)
   const parentAudienceId = normalizeOptionalId(input.parentAudienceId)
-  const lockEducationToPlan = input.lockEducationToPlan === true
+  const lockEducationToPlan = input.lockEducationToPlan === true && requestedType !== 'stream'
   const lockedEducationFormId = normalizeOptionalId(input.educationFormId)
   const lockedEducationLevelId = normalizeOptionalId(input.educationLevelId)
   let educationFormIdForWrite = lockedEducationFormId
   let educationLevelIdForWrite = lockedEducationLevelId
   const type = requestedType
   const effectiveBaseGroupId = normalizedBaseGroupId
+  const requestedSourceGroupIds = parseNumericArray([
+    ...(input.sourceGroupIds ?? []),
+    input.sourceGroupId ?? input.baseGroupId ?? 0
+  ])
 
   if (type === 'group' && effectiveBaseGroupId == null) {
     return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Для академической группы нужно выбрать базовую группу' }
+  }
+  if (type === 'group' && requestedSourceGroupIds.length !== 1) {
+    return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Для локальной учебной группы нужно выбрать ровно одну исходную группу NewStud' }
   }
   if (type === 'subgroup' && (effectiveBaseGroupId == null || memberIds.length === 0)) {
     return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Для подгруппы нужно выбрать базовую академическую группу и хотя бы одного студента' }
   }
   if (type === 'stream' && partAudienceIds.length === 0 && memberIds.length === 0 && expectedCount == null) {
     return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Для потока добавьте группы, студентов, дочерний состав или укажите ожидаемую численность' }
+  }
+  if (type !== 'stream' && partAudienceIds.length > 0) {
+    return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Дочерние учебные группы можно включать только в поток' }
   }
   if (type === 'virtual' && normalizedAudienceId == null && !input.allowEmpty && memberIds.length === 0 && partAudienceIds.length === 0 && expectedCount == null) {
     return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Для произвольного состава добавьте студентов, дочерний состав или ожидаемую численность' }
@@ -2715,6 +2866,21 @@ export async function saveAudienceResult(
         code: String(existingRow.code ?? '').trim() || null,
         sourceSystem: String(existingRow.source_system ?? '').trim() || null,
         externalId: String(existingRow.external_id ?? '').trim() || null
+      }
+
+      if (type === 'stream') {
+        const legacyGroupsResult = await requestOf(transaction)
+          .input('audience_id', sql.Int, normalizedAudienceId)
+          .query(`
+            SELECT COUNT(*) AS group_count
+            FROM ${MSU_SCHED}.AudienceGroup
+            WHERE audience_id = @audience_id;
+          `)
+        if (Number(legacyGroupsResult.recordset?.[0]?.group_count) > 0) {
+          throw new AudienceValidationError(
+            'Этот поток хранит прямые группы NewStud по старой модели. Сначала явно сопоставьте их с локальными учебными группами; автоматическое сопоставление по названию запрещено.'
+          )
+        }
       }
     }
     const canonicalNewStudGroupId = normalizeOptionalId(options.canonicalNewStudGroupId)
@@ -2921,8 +3087,18 @@ export async function saveAudienceResult(
       individualMemberIds
     )
     await replaceAudienceParts(transaction, persistedId, partAudienceIds)
-    await replaceAudienceSources(transaction, persistedId, input, sourceSystem, externalId)
-    await replaceNormalizedAudienceRelations(transaction, persistedId, input, structure)
+    const relationInput = type === 'stream'
+      ? {
+          ...input,
+          baseGroupId: null,
+          sourceGroupId: null,
+          sourceGroupIds: [],
+          educPlanId: null,
+          subPlanId: null
+        }
+      : input
+    await replaceAudienceSources(transaction, persistedId, relationInput, sourceSystem, externalId)
+    await replaceNormalizedAudienceRelations(transaction, persistedId, relationInput, structure)
     await syncAudienceAndParentEducationContexts(transaction, persistedId, !lockEducationToPlan)
 
     await transaction.commit()
@@ -3829,6 +4005,7 @@ async function validateSeriesAudienceEducationCompatibility(
         series_form.[name] AS series_form_name,
         audience.id AS audience_id,
         audience.[Name] AS audience_name,
+        audience.[AudienceType] AS audience_type,
         audience.education_level_id AS audience_level_id,
         audience_level.[name] AS audience_level_name,
         audience.education_form_id AS audience_form_id,
@@ -3850,6 +4027,10 @@ async function validateSeriesAudienceEducationCompatibility(
     `)
 
   for (const row of result.recordset || []) {
+    // Поток является объединением фактических групп и закономерно может иметь
+    // mixed-контекст. Уровень/форма здесь являются описанием участников, а не
+    // запретом на привязку потока к занятию.
+    if (String(row.audience_type) === 'stream') continue
     const compatibility = evaluateSeriesAudienceEducationCompatibility({
       seriesLevel: { id: row.series_level_id == null ? null : Number(row.series_level_id), name: normalizeOptionalText(row.series_level_name) },
       seriesForm: { id: row.series_form_id == null ? null : Number(row.series_form_id), name: normalizeOptionalText(row.series_form_name) },

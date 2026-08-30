@@ -77,16 +77,27 @@ INNER JOIN dbo.ParaNum AS pn ON pn.id = xb.paraNum_id
 WHERE xb.bellSchema_id = @board_bell_schema_id
 ORDER BY pn.[Number];
 
-;WITH AudienceStudents AS (
-    SELECT am.audience_id, am.student_id
-    FROM dbo.AudienceMember AS am
+;WITH AudienceTree AS (
+    SELECT
+        audience.id AS root_audience_id,
+        audience.id AS audience_id,
+        CAST(N',' + CAST(audience.id AS nvarchar(20)) + N',' AS nvarchar(max)) AS visited_path
+    FROM dbo.Audience AS audience
 
-    UNION
+    UNION ALL
 
-    SELECT ap.parent_audience_id, am.student_id
-    FROM dbo.AudiencePart AS ap
-    INNER JOIN dbo.AudienceMember AS am
-        ON am.audience_id = ap.child_audience_id
+    SELECT
+        tree.root_audience_id,
+        part.child_audience_id,
+        CAST(tree.visited_path + CAST(part.child_audience_id AS nvarchar(20)) + N',' AS nvarchar(max))
+    FROM AudienceTree AS tree
+    INNER JOIN dbo.AudiencePart AS part ON part.parent_audience_id = tree.audience_id
+    WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS nvarchar(20)) + N',', tree.visited_path) = 0
+),
+AudienceStudents AS (
+    SELECT tree.root_audience_id AS audience_id, member.student_id
+    FROM AudienceTree AS tree
+    INNER JOIN dbo.AudienceMember AS member ON member.audience_id = tree.audience_id
 ),
 AudienceCounts AS (
     SELECT audience_id, COUNT(*) AS student_count

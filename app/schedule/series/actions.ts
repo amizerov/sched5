@@ -1159,21 +1159,29 @@ async function getSeriesStudentCoverage(seriesItems: SeriesListItem[]): Promise<
         FROM desired d
         JOIN ${MSU_SCHED}.x_Series_PlanLoad AS link ON link.series_id = d.series_id
       ),
+      audience_tree AS (
+        SELECT
+          link.link_id,
+          link.audience_id,
+          CAST(N',' + CAST(link.audience_id AS nvarchar(20)) + N',' AS nvarchar(max)) AS visited_path
+        FROM plan_load_links AS link
+        WHERE link.audience_id IS NOT NULL
+
+        UNION ALL
+
+        SELECT
+          tree.link_id,
+          part.child_audience_id,
+          CAST(tree.visited_path + CAST(part.child_audience_id AS nvarchar(20)) + N',' AS nvarchar(max))
+        FROM audience_tree AS tree
+        INNER JOIN ${MSU_SCHED}.AudiencePart AS part ON part.parent_audience_id = tree.audience_id
+        WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS nvarchar(20)) + N',', tree.visited_path) = 0
+      ),
       link_students AS (
-        SELECT link.link_id, member.student_id
-        FROM plan_load_links AS link
+        SELECT tree.link_id, member.student_id
+        FROM audience_tree AS tree
         INNER JOIN ${MSU_SCHED}.AudienceMember AS member
-          ON member.audience_id = link.audience_id
-         AND (member.valid_from IS NULL OR member.valid_from <= SYSUTCDATETIME())
-         AND (member.valid_to IS NULL OR member.valid_to >= SYSUTCDATETIME())
-
-        UNION
-
-        SELECT link.link_id, member.student_id
-        FROM plan_load_links AS link
-        INNER JOIN ${MSU_SCHED}.AudiencePart AS part ON part.parent_audience_id = link.audience_id
-        INNER JOIN ${MSU_SCHED}.AudienceMember AS member
-          ON member.audience_id = part.child_audience_id
+          ON member.audience_id = tree.audience_id
          AND (member.valid_from IS NULL OR member.valid_from <= SYSUTCDATETIME())
          AND (member.valid_to IS NULL OR member.valid_to >= SYSUTCDATETIME())
       )
@@ -1185,6 +1193,7 @@ async function getSeriesStudentCoverage(seriesItems: SeriesListItem[]): Promise<
         student.student_id
       FROM plan_load_links AS link
       LEFT JOIN link_students AS student ON student.link_id = link.link_id
+      OPTION (MAXRECURSION 50)
     END
     ELSE
     BEGIN

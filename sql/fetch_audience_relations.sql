@@ -62,7 +62,7 @@ ORDER BY
 
 /*
   Build the effective member set of the current audience once.
-  Effective members = direct members + members of immediate child audiences.
+  Effective members are resolved recursively through AudiencePart.
 */
 DROP TABLE IF EXISTS #CurrentMember;
 
@@ -72,22 +72,26 @@ CREATE TABLE #CurrentMember
     CONSTRAINT PK_CurrentMember PRIMARY KEY CLUSTERED
 );
 
-INSERT INTO #CurrentMember (student_id)
-SELECT source.student_id
-FROM
+;WITH AudienceTree AS
 (
-  SELECT am.student_id
-  FROM msu_sched.dbo.AudienceMember AS am
-  WHERE am.audience_id = @audience_id
+  SELECT
+    @audience_id AS audience_id,
+    CAST(N',' + CAST(@audience_id AS nvarchar(20)) + N',' AS nvarchar(max)) AS visited_path
 
-  UNION
+  UNION ALL
 
-  SELECT am.student_id
-  FROM msu_sched.dbo.AudiencePart AS part
-  INNER JOIN msu_sched.dbo.AudienceMember AS am
-    ON am.audience_id = part.child_audience_id
-  WHERE part.parent_audience_id = @audience_id
-) AS source;
+  SELECT
+    part.child_audience_id,
+    CAST(tree.visited_path + CAST(part.child_audience_id AS nvarchar(20)) + N',' AS nvarchar(max))
+  FROM AudienceTree AS tree
+  INNER JOIN msu_sched.dbo.AudiencePart AS part ON part.parent_audience_id = tree.audience_id
+  WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS nvarchar(20)) + N',', tree.visited_path) = 0
+)
+INSERT INTO #CurrentMember (student_id)
+SELECT DISTINCT member.student_id
+FROM AudienceTree AS tree
+INNER JOIN msu_sched.dbo.AudienceMember AS member ON member.audience_id = tree.audience_id
+OPTION (MAXRECURSION 50);
 
 DECLARE @current_member_count int =
 (
@@ -187,28 +191,29 @@ CREATE TABLE #CandidateMember
     PRIMARY KEY CLUSTERED (audience_id, student_id)
 );
 
-INSERT INTO #CandidateMember (audience_id, student_id)
-SELECT effective_member.audience_id, effective_member.student_id
-FROM
+;WITH CandidateAudienceTree AS
 (
   SELECT
+    candidate.audience_id AS root_audience_id,
     candidate.audience_id,
-    am.student_id
+    CAST(N',' + CAST(candidate.audience_id AS nvarchar(20)) + N',' AS nvarchar(max)) AS visited_path
   FROM #CandidateAudience AS candidate
-  INNER JOIN msu_sched.dbo.AudienceMember AS am
-    ON am.audience_id = candidate.audience_id
 
-  UNION
+  UNION ALL
 
   SELECT
-    candidate.audience_id,
-    am.student_id
-  FROM #CandidateAudience AS candidate
-  INNER JOIN msu_sched.dbo.AudiencePart AS part
-    ON part.parent_audience_id = candidate.audience_id
-  INNER JOIN msu_sched.dbo.AudienceMember AS am
-    ON am.audience_id = part.child_audience_id
-) AS effective_member;
+    tree.root_audience_id,
+    part.child_audience_id,
+    CAST(tree.visited_path + CAST(part.child_audience_id AS nvarchar(20)) + N',' AS nvarchar(max))
+  FROM CandidateAudienceTree AS tree
+  INNER JOIN msu_sched.dbo.AudiencePart AS part ON part.parent_audience_id = tree.audience_id
+  WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS nvarchar(20)) + N',', tree.visited_path) = 0
+)
+INSERT INTO #CandidateMember (audience_id, student_id)
+SELECT DISTINCT tree.root_audience_id, member.student_id
+FROM CandidateAudienceTree AS tree
+INNER JOIN msu_sched.dbo.AudienceMember AS member ON member.audience_id = tree.audience_id
+OPTION (MAXRECURSION 50);
 
 DROP TABLE IF EXISTS #CandidateCount;
 

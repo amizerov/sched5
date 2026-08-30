@@ -48,21 +48,31 @@ SET NOCOUNT ON;
         ON a.id = xsa.audience_id
     WHERE xsa.series_id = @series_id
 ),
+AudienceTree AS
+(
+    SELECT
+        la.id AS root_audience_id,
+        la.id AS audience_id,
+        CAST(N',' + CAST(la.id AS nvarchar(20)) + N',' AS nvarchar(max)) AS visited_path
+    FROM LinkedAudience AS la
+
+    UNION ALL
+
+    SELECT
+        tree.root_audience_id,
+        part.child_audience_id,
+        CAST(tree.visited_path + CAST(part.child_audience_id AS nvarchar(20)) + N',' AS nvarchar(max))
+    FROM AudienceTree AS tree
+    INNER JOIN msu_sched.dbo.AudiencePart AS part
+        ON part.parent_audience_id = tree.audience_id
+    WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS nvarchar(20)) + N',', tree.visited_path) = 0
+),
 AudienceStudents AS
 (
-    SELECT la.id AS audience_id, am.student_id
-    FROM LinkedAudience AS la
+    SELECT tree.root_audience_id AS audience_id, am.student_id
+    FROM AudienceTree AS tree
     INNER JOIN msu_sched.dbo.AudienceMember AS am
-        ON am.audience_id = la.id
-
-    UNION
-
-    SELECT la.id AS audience_id, am.student_id
-    FROM LinkedAudience AS la
-    INNER JOIN msu_sched.dbo.AudiencePart AS ap
-        ON ap.parent_audience_id = la.id
-    INNER JOIN msu_sched.dbo.AudienceMember AS am
-        ON am.audience_id = ap.child_audience_id
+        ON am.audience_id = tree.audience_id
 )
 SELECT
     la.*,
@@ -80,4 +90,5 @@ GROUP BY
     la.role_type
 ORDER BY
     CASE WHEN la.role_type = N'primary' THEN 0 ELSE 1 END,
-    la.name;
+    la.name
+OPTION (MAXRECURSION 50);

@@ -13,6 +13,55 @@
 -- APP_QUERY_START
 SET NOCOUNT ON;
 
+;WITH ScheduleAudienceTree AS
+(
+    SELECT
+        xsa.schedule_id,
+        xsa.audience_id AS root_audience_id,
+        xsa.audience_id,
+        CAST(N',' + CONVERT(NVARCHAR(20), xsa.audience_id) + N',' AS NVARCHAR(MAX)) AS visited_path
+    FROM dbo.x_Schedule_Audience AS xsa
+
+    UNION ALL
+
+    SELECT
+        tree.schedule_id,
+        tree.root_audience_id,
+        part.child_audience_id,
+        CAST(tree.visited_path + CONVERT(NVARCHAR(20), part.child_audience_id) + N',' AS NVARCHAR(MAX))
+    FROM ScheduleAudienceTree AS tree
+    INNER JOIN dbo.AudiencePart AS part ON part.parent_audience_id = tree.audience_id
+    WHERE CHARINDEX(N',' + CONVERT(NVARCHAR(20), part.child_audience_id) + N',', tree.visited_path) = 0
+),
+MatchingScheduleAudience AS
+(
+    SELECT DISTINCT tree.schedule_id, tree.root_audience_id
+    FROM ScheduleAudienceTree AS tree
+    INNER JOIN dbo.Audience AS effective_audience ON effective_audience.id = tree.audience_id
+    INNER JOIN dbo.AudiencePlan AS effective_plan
+      ON effective_plan.audience_id = effective_audience.id
+     AND effective_plan.nfirm = @faculty_nfirm
+     AND effective_plan.plan_id = @educ_plan_id
+    WHERE effective_audience.education_level_id = @education_level_id
+      AND effective_audience.education_form_id = @education_form_id
+      AND effective_audience.course_no = @course_no
+      AND ISNULL(effective_audience.is_active, 1) = 1
+),
+MatchingScheduleGroup AS
+(
+    SELECT DISTINCT tree.schedule_id, group_link.group_id
+    FROM ScheduleAudienceTree AS tree
+    INNER JOIN dbo.Audience AS effective_audience ON effective_audience.id = tree.audience_id
+    INNER JOIN dbo.AudiencePlan AS effective_plan
+      ON effective_plan.audience_id = effective_audience.id
+     AND effective_plan.nfirm = @faculty_nfirm
+     AND effective_plan.plan_id = @educ_plan_id
+    INNER JOIN dbo.AudienceGroup AS group_link ON group_link.audience_id = tree.audience_id
+    WHERE effective_audience.education_level_id = @education_level_id
+      AND effective_audience.education_form_id = @education_form_id
+      AND effective_audience.course_no = @course_no
+      AND ISNULL(effective_audience.is_active, 1) = 1
+)
 SELECT
     sc.id AS schedule_id,
     sc.series_id,
@@ -27,19 +76,9 @@ SELECT
         SELECT N', ' + matching_audience.audience_name
         FROM (
             SELECT DISTINCT COALESCE(NULLIF(LTRIM(RTRIM(a2.[ShortName])), N''), NULLIF(LTRIM(RTRIM(a2.[Name])), N''), CONCAT(N'Состав #', a2.id)) AS audience_name
-            FROM dbo.x_Schedule_Audience AS xsa2
-            INNER JOIN dbo.Audience AS a2 ON a2.id = xsa2.audience_id
-            WHERE xsa2.schedule_id = sc.id
-              AND a2.education_level_id = @education_level_id
-              AND a2.education_form_id = @education_form_id
-              AND a2.course_no = @course_no
-              AND EXISTS (
-                  SELECT 1
-                  FROM dbo.AudiencePlan AS ap2
-                  WHERE ap2.audience_id = a2.id
-                    AND ap2.nfirm = @faculty_nfirm
-                    AND ap2.plan_id = @educ_plan_id
-              )
+            FROM MatchingScheduleAudience AS matching
+            INNER JOIN dbo.Audience AS a2 ON a2.id = matching.root_audience_id
+            WHERE matching.schedule_id = sc.id
               AND ISNULL(a2.is_active, 1) = 1
         ) AS matching_audience
         ORDER BY matching_audience.audience_name
@@ -48,22 +87,9 @@ SELECT
     STUFF((
         SELECT N',' + CONVERT(NVARCHAR(20), matching_group.group_id)
         FROM (
-            SELECT DISTINCT ag2.group_id
-            FROM dbo.x_Schedule_Audience AS xsa3
-            INNER JOIN dbo.Audience AS a3 ON a3.id = xsa3.audience_id
-            INNER JOIN dbo.AudienceGroup AS ag2 ON ag2.audience_id = a3.id
-            WHERE xsa3.schedule_id = sc.id
-              AND a3.education_level_id = @education_level_id
-              AND a3.education_form_id = @education_form_id
-              AND a3.course_no = @course_no
-              AND EXISTS (
-                  SELECT 1
-                  FROM dbo.AudiencePlan AS ap3
-                  WHERE ap3.audience_id = a3.id
-                    AND ap3.nfirm = @faculty_nfirm
-                    AND ap3.plan_id = @educ_plan_id
-              )
-              AND ISNULL(a3.is_active, 1) = 1
+            SELECT DISTINCT matching.group_id
+            FROM MatchingScheduleGroup AS matching
+            WHERE matching.schedule_id = sc.id
         ) AS matching_group
         ORDER BY matching_group.group_id
         FOR XML PATH(N''), TYPE
@@ -96,19 +122,8 @@ WHERE t.id = @timetable_id
   AND ISNULL(sc.is_cancelled, 0) = 0
   AND EXISTS (
       SELECT 1
-      FROM dbo.x_Schedule_Audience AS xsa
-      INNER JOIN dbo.Audience AS a ON a.id = xsa.audience_id
-      WHERE xsa.schedule_id = sc.id
-        AND a.education_level_id = @education_level_id
-        AND a.education_form_id = @education_form_id
-        AND a.course_no = @course_no
-        AND EXISTS (
-            SELECT 1
-            FROM dbo.AudiencePlan AS ap
-            WHERE ap.audience_id = a.id
-              AND ap.nfirm = @faculty_nfirm
-              AND ap.plan_id = @educ_plan_id
-        )
-        AND ISNULL(a.is_active, 1) = 1
+      FROM MatchingScheduleAudience AS matching
+      WHERE matching.schedule_id = sc.id
   )
-ORDER BY sc.startDt, sc.id;
+ORDER BY sc.startDt, sc.id
+OPTION (MAXRECURSION 50);
