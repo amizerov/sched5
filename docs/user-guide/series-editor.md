@@ -98,7 +98,7 @@ DECLARE @series_id INT = 1;
 
 В раскрытом списке плановых нагрузок серия показывает номер пары, если у размещения есть такая метка. Для размещения без номера пары вместо текста «пара не указана» выводится фактический интервал `start_time - end_time`, например `9:30 - 11:15`.
 | Обозначения занятости | В левой карточке легенды синий цвет обозначает собственный слот серии, красный — занятость преподавателя, оранжевый — занятость аудитории, фиолетовый — занятость студентов выбранного состава. Цвет занимает весь фон карточки занятости. Если один интервал занят несколькими видами ресурсов, фон делится на соответствующие цветные части, а подписи сохраняют расшифровку каждого признака. | Легенда только объясняет уже рассчитанную occupancy и не участвует в серверной проверке конфликтов. |
-| Размещено / По плану | Сравнивает сумму академических часов выбранных слотов с нормативом нагрузки. | Это вычисляемые значения UI, отдельными полями не сохраняются. |
+| Размещено / По плану | Сравнивает сумму педагогической нагрузки выбранных слотов с нормативом. В окне слота поле «Часы нагрузки» можно изменить независимо от календарного времени. | Нагрузка одного появления хранится в `SeriesSlot.academic_hours`; время занятости хранится отдельно в `start_time/end_time`. |
 
 ## 4. Как считаются недели и часы
 
@@ -106,7 +106,7 @@ DECLARE @series_id INT = 1;
 
 > plannedSemesterHours = totalHours, если оно пришло из нагрузки иначе plannedSemesterHours = hoursPerWeek × weeksCount
 
-На примере экрана: `2 ч/нед × 18 недель = 36 ч`. Нагрузка `1 ч/нед` размещается одной полной парой через неделю, поэтому для неё редактор по умолчанию выбирает `skipWeeks=1`.
+На примере экрана: `2 ч/нед × 18 недель = 36 ч`. Нагрузка `1 ч/нед` по умолчанию размещается одним 45-минутным занятием каждую неделю; периодичность пользователь меняет отдельно.
 
 ### Какие недели входят в слот
 
@@ -121,9 +121,9 @@ DECLARE @series_id INT = 1;
 
 ### Индикатор «Размещено»
 
-> slotHours = ((endTime − startTime) / 45 минут) × numberOfIncludedWeeks; placedHours = Σ slotHours по всем выбранным слотам
+> slotHours = SeriesSlot.academic_hours × numberOfIncludedWeeks; placedHours = Σ slotHours по всем выбранным слотам
 
-Длительность переводится в академические часы. Поэтому занятие 90 минут каждую неделю в течение 18 недель даёт 36 часов, а занятие 45 минут каждую неделю — 18 часов. Нагрузка `1 ч/нед` не меняет периодичность на «через неделю»: по умолчанию это одно 45-минутное занятие каждую неделю. Индикатор считает время шаблонных слотов, а не продолжительность уже сохранённых занятий через `DATEDIFF`.
+Календарный интервал и педагогическая нагрузка независимы. Например, слот `09:00–10:35` занимает аудиторию и ресурсы все 95 минут, но при `academic_hours=2` покрывает ровно 2 часа нагрузки; за 18 недель это 36 часов. Изменение времени, перенос и переключение разметки звонков не пересчитывают сохранённые часы нагрузки. Для нового слота редактор предлагает значение по его исходному интервалу, после чего оно становится самостоятельным и доступно в окне слота. Для старого слота с `academic_hours IS NULL` значение однократно выводится из длительности с учётом пяти минут сетки звонков и закрепляется при следующем обычном сохранении. Нагрузка `1 ч/нед` по умолчанию остаётся одним 45-минутным занятием каждую неделю.
 
 ## 5. Как из сетки получаются конкретные даты
 
@@ -762,14 +762,19 @@ DECLARE @series_id int = 1159;
 
 SELECT scheduleRow.series_id,
        SUM(CASE WHEN ISNULL(scheduleRow.is_cancelled, 0) = 0 THEN 1 ELSE 0 END) AS active_lesson_count,
-       CAST(SUM(CASE WHEN ISNULL(scheduleRow.is_cancelled, 0) = 0
-                     THEN DATEDIFF(minute, scheduleRow.startDt, scheduleRow.endDt)
-                     ELSE 0 END) / 45.0 AS decimal(10,2)) AS actual_hours,
+       CAST(SUM(CASE WHEN ISNULL(scheduleRow.is_cancelled, 0) = 0 THEN
+                         COALESCE(seriesSlot.academic_hours,
+                           CASE WHEN ABS(DATEDIFF(minute, scheduleRow.startDt, scheduleRow.endDt)
+                                    - ROUND(DATEDIFF(minute, scheduleRow.startDt, scheduleRow.endDt) / 45.0, 0) * 45) <= 5
+                                THEN ROUND(DATEDIFF(minute, scheduleRow.startDt, scheduleRow.endDt) / 45.0, 0)
+                                ELSE DATEDIFF(minute, scheduleRow.startDt, scheduleRow.endDt) / 45.0 END)
+                     ELSE 0 END) AS decimal(10,2)) AS actual_hours,
        SUM(CASE WHEN ISNULL(scheduleRow.is_manual_override, 0) = 1 THEN 1 ELSE 0 END) AS manual_lesson_count,
        SUM(CASE WHEN ISNULL(scheduleRow.is_cancelled, 0) = 1 THEN 1 ELSE 0 END) AS cancelled_lesson_count,
        SUM(CASE WHEN scheduleRow.series_slot_id IS NULL THEN 1 ELSE 0 END) AS additional_lesson_count,
        MAX(scheduleRow.manual_override_at) AS last_manual_override_at
 FROM msu_sched.dbo.Schedule AS scheduleRow
+LEFT JOIN msu_sched.dbo.SeriesSlot AS seriesSlot ON seriesSlot.id = scheduleRow.series_slot_id
 WHERE scheduleRow.series_id = @series_id
 GROUP BY scheduleRow.series_id;
 ```
@@ -843,7 +848,7 @@ ORDER BY event_row.occurred_at DESC, event_row.id DESC;
 
 > **Внимание.** Перед первым сохранением аудитории серии без слота примените идемпотентный скрипт `sql/update_series_default_room.sql` к базе `msu_sched`. Он добавляет nullable-поля `Series.room_id`/`room_name` и внешний ключ на `Room`; существующие серии не изменяются.
 
-> **Схема.** **Timetable** id, факультет, период, row_version 1 → N **Series** шаблон, предмет, главный преподаватель, аудитория по умолчанию, row_version 1 → N **SeriesSlot** день, технический slot_index, optional paraNum anchor, nullable time_override, legacy placement_mode, самостоятельные start_time/end_time, недели, аудитория размещения
+> **Схема.** **Timetable** id, факультет, период, row_version 1 → N **Series** шаблон, предмет, главный преподаватель, аудитория по умолчанию, row_version 1 → N **SeriesSlot** день, технический slot_index, optional paraNum anchor, nullable time_override, legacy placement_mode, самостоятельные start_time/end_time, academic_hours, недели, аудитория размещения
 
 > **Схема.** **SeriesSlot** устойчивое положение шаблона 1 → N **Schedule** series_slot_id, occurrence_no, is_cancelled, manual override, row_version N ↔ N **x_Schedule_Prepod** N → 1 **Prepod**
 

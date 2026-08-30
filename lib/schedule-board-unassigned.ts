@@ -9,6 +9,12 @@ export type ScheduleBoardUnassignedItem = {
   audienceName: string | null
   audienceIds: number[]
   audienceNames: string[]
+  studyGroups: Array<{
+    id: number
+    name: string
+    studentCount: number
+    audienceIds: number[]
+  }>
   teacherName: string | null
   teacherIds: number[]
   teacherNames: string[]
@@ -45,6 +51,30 @@ function parseNamesCsv(value: unknown): string[] {
     .split('||')
     .map((item) => item.trim())
     .filter(Boolean)))
+}
+
+function parseStudyGroups(value: unknown): ScheduleBoardUnassignedItem['studyGroups'] {
+  const groups = new Map<number, ScheduleBoardUnassignedItem['studyGroups'][number]>()
+  for (const item of String(value ?? '').split('||')) {
+    const [rawId, rawName, rawCount, rawAudienceId] = item.split('~')
+    const id = positiveInteger(rawId)
+    const audienceId = positiveInteger(rawAudienceId)
+    if (!id || !audienceId) continue
+    const existing = groups.get(id)
+    if (existing) {
+      if (!existing.audienceIds.includes(audienceId)) existing.audienceIds.push(audienceId)
+      continue
+    }
+    groups.set(id, {
+      id,
+      name: String(rawName ?? '').trim() || `Группа #${id}`,
+      studentCount: Math.max(0, Math.trunc(Number(rawCount) || 0)),
+      audienceIds: [audienceId]
+    })
+  }
+  return Array.from(groups.values()).sort((left, right) =>
+    left.name.localeCompare(right.name, 'ru', { numeric: true }) || left.id - right.id
+  )
 }
 
 function firstText(values: string[]): string | null {
@@ -89,6 +119,7 @@ export function buildScheduleBoardUnassignedItems(
       audienceName: firstText(audienceNames),
       audienceIds,
       audienceNames,
+      studyGroups: parseStudyGroups(row.study_groups),
       teacherName: firstText(teacherNames),
       teacherIds,
       teacherNames,

@@ -1681,7 +1681,12 @@ export async function getSeriesList(params?: {
     // считалась покрытой на 100%. Источником фактического объёма является Schedule.
     const actualPlannedHoursExpression = `CAST(COALESCE(SUM(CASE
       WHEN sc.startDt IS NOT NULL AND sc.endDt IS NOT NULL
-        THEN DATEDIFF(MINUTE, sc.startDt, sc.endDt) / 45.0
+        THEN COALESCE(seriesSlot.academic_hours, CASE
+          WHEN ABS(DATEDIFF(MINUTE, sc.startDt, sc.endDt)
+            - ROUND(DATEDIFF(MINUTE, sc.startDt, sc.endDt) / 45.0, 0) * 45) <= 5
+          THEN ROUND(DATEDIFF(MINUTE, sc.startDt, sc.endDt) / 45.0, 0)
+          ELSE DATEDIFF(MINUTE, sc.startDt, sc.endDt) / 45.0
+        END)
       ELSE 0
     END), 0) AS DECIMAL(10,1))`
 
@@ -1706,6 +1711,7 @@ export async function getSeriesList(params?: {
       LEFT JOIN ${MSU_SCHED}.Timetable t ON t.id = s.timetable_id
       LEFT JOIN ${MSU_SCHED}.Prepod p ON p.id = s.prepod_id
       LEFT JOIN ${MSU_SCHED}.Schedule sc ON sc.series_id = s.id
+      LEFT JOIN ${MSU_SCHED}.SeriesSlot seriesSlot ON seriesSlot.id = sc.series_slot_id
       ${whereClauses.length ? `WHERE ${whereClauses.join(' AND ')}` : ''}
       GROUP BY
         s.id,

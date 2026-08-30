@@ -84,7 +84,7 @@ export default function ScheduleBoardToolbar({
           onChange={(event) => onViewChange(event.target.value as ScheduleBoardView)}
           className="h-9 rounded-md border border-[#cbd5e1] bg-white px-2 text-sm text-[#334155]"
         >
-          <option value="audiences">По составам</option>
+          <option value="audiences">По учебным группам</option>
           <option value="rooms">По аудиториям</option>
           <option value="teachers">По преподавателям</option>
         </select>

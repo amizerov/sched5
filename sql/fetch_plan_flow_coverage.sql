@@ -1,6 +1,7 @@
 /*
   Облегчённый runtime-запрос для процентов покрытия в списке учебных планов.
-  Он не загружает преподавателей, названия составов, группы и слоты серий.
+  Он не загружает преподавателей, названия составов, группы и список слотов;
+  из SeriesSlot читается только сохранённая нагрузка занятия.
 */
 DECLARE @timetable_id int = 2204;
 DECLARE @nfirm int = 5;
@@ -35,7 +36,12 @@ CREATE CLUSTERED INDEX IX_CoverageLinks_Load
 
 SELECT
     scheduleRow.series_id,
-    CAST(SUM(DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt) / 45.0) AS decimal(10, 2)) AS actual_hours
+    CAST(SUM(COALESCE(seriesSlot.academic_hours, CASE
+        WHEN ABS(DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt)
+            - ROUND(DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt) / 45.0, 0) * 45) <= 5
+        THEN ROUND(DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt) / 45.0, 0)
+        ELSE DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt) / 45.0
+    END)) AS decimal(10, 2)) AS actual_hours
 INTO #CoverageSeriesHours
 FROM dbo.Schedule AS scheduleRow
 INNER JOIN
@@ -44,6 +50,8 @@ INNER JOIN
     FROM #CoverageLinks
 ) AS relevantSeries
     ON relevantSeries.series_id = scheduleRow.series_id
+LEFT JOIN dbo.SeriesSlot AS seriesSlot
+    ON seriesSlot.id = scheduleRow.series_slot_id
 WHERE ISNULL(scheduleRow.is_cancelled, 0) = 0
 GROUP BY scheduleRow.series_id;
 

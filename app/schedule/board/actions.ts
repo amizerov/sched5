@@ -310,9 +310,11 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
   })
 
   const audienceMap = new Map<number, ScheduleBoardAudience>()
+  const studyGroupMap = new Map<number, ScheduleBoardData['studyGroups'][number]>()
   const eventMap = new Map<string, {
     event: ScheduleBoardEvent
     audienceIds: Set<number>
+    studyGroupIds: Set<number>
     teacherIds: Set<number>
     scheduleRefsById: Map<number, ScheduleBoardScheduleRef>
   }>()
@@ -334,6 +336,23 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
       studentCount: Math.max(0, Number(row.student_count) || 0)
     })
     const audience = audienceMap.get(audienceId)!
+    const studyGroupId = positiveInteger(row.study_group_id)
+    const studyGroupName = String(row.study_group_name ?? '').trim()
+    const studyGroupStudentCount = Math.max(0, Number(row.study_group_student_count) || 0)
+    if (studyGroupId) {
+      const existingGroup = studyGroupMap.get(studyGroupId)
+      if (existingGroup) {
+        if (!existingGroup.audienceIds.includes(audienceId)) existingGroup.audienceIds.push(audienceId)
+        existingGroup.studentCount = Math.max(existingGroup.studentCount, studyGroupStudentCount)
+      } else {
+        studyGroupMap.set(studyGroupId, {
+          id: studyGroupId,
+          name: studyGroupName || `Группа #${studyGroupId}`,
+          studentCount: studyGroupStudentCount,
+          audienceIds: [audienceId]
+        })
+      }
+    }
     const teacherId = positiveInteger(row.teacher_id)
     const teacherName = String(row.teacher_name ?? '').trim()
     const roomId = positiveInteger(row.room_id)
@@ -381,6 +400,19 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
         existing.audienceIds.add(audienceId)
         existing.event.audiences.push(audience)
       }
+      if (studyGroupId) {
+        const eventGroup = existing.event.studyGroups.find((group) => group.id === studyGroupId)
+        if (eventGroup) {
+          if (!eventGroup.audienceIds.includes(audienceId)) eventGroup.audienceIds.push(audienceId)
+          eventGroup.studentCount = Math.max(eventGroup.studentCount, studyGroupStudentCount)
+        } else {
+          existing.studyGroupIds.add(studyGroupId)
+          existing.event.studyGroups.push({
+            ...studyGroupMap.get(studyGroupId)!,
+            audienceIds: [audienceId]
+          })
+        }
+      }
       if (teacherId && teacherName && !existing.teacherIds.has(teacherId)) {
         existing.teacherIds.add(teacherId)
         existing.event.teachers.push({ id: teacherId, name: teacherName })
@@ -410,6 +442,10 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
         skipWeeks,
         audienceId,
         audiences: [audience],
+        studyGroups: studyGroupId ? [{
+          ...studyGroupMap.get(studyGroupId)!,
+          audienceIds: [audienceId]
+        }] : [],
         occurrenceCount: positiveInteger(row.occurrence_count) ?? 1,
         firstLessonDate: isoDateValue(row.first_lesson_date),
         lastLessonDate: isoDateValue(row.last_lesson_date),
@@ -418,6 +454,7 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
         lockMask: Math.max(0, Number(row.lock_mask) || 0)
       },
       audienceIds: new Set([audienceId]),
+      studyGroupIds: new Set(studyGroupId ? [studyGroupId] : []),
       teacherIds: new Set(teacherId ? [teacherId] : []),
       scheduleRefsById: new Map(scheduleRefs.map((ref) => [ref.id, ref]))
     })
@@ -425,6 +462,7 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
 
   const events = Array.from(eventMap.values()).map(({ event, scheduleRefsById }) => {
     event.audiences.sort((left, right) => left.name.localeCompare(right.name, 'ru', { numeric: true }))
+    event.studyGroups.sort((left, right) => left.name.localeCompare(right.name, 'ru', { numeric: true }))
     event.teachers.sort((left, right) => left.name.localeCompare(right.name, 'ru'))
     event.scheduleRefs = Array.from(scheduleRefsById.values()).sort((left, right) =>
       left.lessonDate.localeCompare(right.lessonDate) || left.id - right.id
@@ -436,6 +474,9 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
 
   const audiences = Array.from(audienceMap.values()).sort((left, right) =>
     left.name.localeCompare(right.name, 'ru', { numeric: true })
+  )
+  const studyGroups = Array.from(studyGroupMap.values()).sort((left, right) =>
+    left.name.localeCompare(right.name, 'ru', { numeric: true }) || left.id - right.id
   )
 
   if (process.env.NODE_ENV === 'development') {
@@ -458,6 +499,7 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
     periods,
     timeSlots,
     audiences,
+    studyGroups,
     audienceContexts,
     events,
     unassignedItems: unassigned.items,

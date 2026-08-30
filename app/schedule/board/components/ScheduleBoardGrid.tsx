@@ -13,6 +13,7 @@ import {
 import {
   buildScheduleBoardColumns,
   eventColumnKeys,
+  scheduleBoardEventSpans,
   type ScheduleBoardColumn
 } from '@/lib/schedule-board-view'
 import {
@@ -29,6 +30,7 @@ import type {
   ScheduleBoardMoveAlternative,
   ScheduleBoardMovePreview,
   ScheduleBoardTimeSlot,
+  ScheduleBoardStudyGroup,
   ScheduleBoardView
 } from '../types'
 
@@ -44,8 +46,8 @@ const FALLBACK_TIMES: ScheduleBoardTimeSlot[] = [
 
 const EMPTY_TITLES: Record<ScheduleBoardView, { title: string; description: string }> = {
   audiences: {
-    title: 'Нет серий с составами',
-    description: 'Для рабочего расписания не найдены размещённые серии, связанные с сохранёнными составами.'
+    title: 'Нет серий с учебными группами',
+    description: 'Для рабочего расписания не найдены размещённые серии, связанные с учебными группами.'
   },
   rooms: {
     title: 'Нет занятий с аудиториями',
@@ -201,6 +203,7 @@ function ColumnHeader({ column }: { column: ScheduleBoardColumn }) {
 
 export default function ScheduleBoardGrid({
   audiences,
+  studyGroups = [],
   events,
   unassignedItems,
   draggedUnassignedItem,
@@ -213,6 +216,7 @@ export default function ScheduleBoardGrid({
   onPlaceSeries
 }: {
   audiences: ScheduleBoardAudience[]
+  studyGroups?: ScheduleBoardStudyGroup[]
   events: ScheduleBoardEvent[]
   unassignedItems: ScheduleBoardUnassignedItem[]
   draggedUnassignedItem: ScheduleBoardUnassignedItem | null
@@ -250,8 +254,8 @@ export default function ScheduleBoardGrid({
   const timelineHeight = Math.max(696, Math.round(timeline.durationMinutes * 1.08))
   const halfHourGridPercent = (30 / timeline.durationMinutes) * 100
   const columns = useMemo(
-    () => buildScheduleBoardColumns(view, audiences, events, unassignedItems),
-    [audiences, events, unassignedItems, view]
+    () => buildScheduleBoardColumns(view, audiences, studyGroups, events, unassignedItems),
+    [audiences, events, studyGroups, unassignedItems, view]
   )
   const activeDragged: ScheduleBoardDragSource | null = dragged
     ? { kind: 'event', event: dragged.event, key: dragged.key }
@@ -273,6 +277,16 @@ export default function ScheduleBoardGrid({
     }
     return index
   }, [events, view])
+  const eventSpanByStart = useMemo(() => {
+    const spans = new Map<string, number>()
+    if (view !== 'audiences') return spans
+    for (const event of events) {
+      for (const span of scheduleBoardEventSpans(event, view, columns)) {
+        spans.set(`${event.scheduleId}:${span.startColumnKey}`, span.columnCount)
+      }
+    }
+    return spans
+  }, [columns, events, view])
   useEffect(() => () => {
     if (previewTimerRef.current != null) {
       window.clearTimeout(previewTimerRef.current)
@@ -305,9 +319,9 @@ export default function ScheduleBoardGrid({
         return column.missing ? 'Выберите колонку конкретной аудитории.' : null
       }
       if (view === 'audiences') {
-        return column.audienceId && source.item.audienceIds.includes(column.audienceId)
+        return column.audienceIds?.some((audienceId) => source.item.audienceIds.includes(audienceId))
           ? null
-          : 'Перетащите серию в колонку одного из её составов слушателей.'
+          : 'Перетащите серию в колонку одной из её учебных групп.'
       }
       return column.teacherId && source.item.teacherIds.includes(column.teacherId)
         ? null
@@ -330,7 +344,7 @@ export default function ScheduleBoardGrid({
     if (eventColumnKeys(event, view).includes(column.key)) return null
     return view === 'teachers'
       ? 'В этом разрезе перенос не меняет преподавателя. Перенесите карточку внутри колонки текущего преподавателя.'
-      : 'В этом разрезе перенос не меняет состав слушателей. Перенесите карточку внутри колонки текущего состава.'
+      : 'В этом разрезе перенос не меняет состав слушателей. Перенесите карточку внутри колонки текущей учебной группы.'
   }
 
   const clearPreview = () => {
@@ -341,6 +355,20 @@ export default function ScheduleBoardGrid({
     previewRequestRef.current += 1
     setActiveDropKey(null)
     setDropPreview(null)
+  }
+
+  const resolveTargetAudience = (
+    source: ScheduleBoardDragSource,
+    target: ScheduleBoardDropTarget
+  ): ScheduleBoardDropTarget => {
+    if (view !== 'audiences') return target
+    const sourceAudienceIds = source.kind === 'event'
+      ? source.event.audiences.map((audience) => audience.id)
+      : source.item.audienceIds
+    const audienceId = target.column.audienceIds?.find((id) => sourceAudienceIds.includes(id))
+      ?? target.column.audienceId
+      ?? null
+    return { ...target, column: { ...target.column, audienceId } }
   }
 
   const startPreview = (
@@ -386,14 +414,15 @@ export default function ScheduleBoardGrid({
       previewTimerRef.current = null
       void (async () => {
         let result: ScheduleBoardMovePreview
+        const resolvedTarget = resolveTargetAudience(source, target)
         try {
           if (source.kind === 'event') {
             result = onPreviewMove
-              ? await onPreviewMove(source.event, target)
+              ? await onPreviewMove(source.event, resolvedTarget)
               : { allowed: true, message: 'Можно перенести: конфликтов не найдено.', alternatives: [] }
           } else {
             result = onPreviewPlaceSeries
-              ? await onPreviewPlaceSeries(source.item, target)
+              ? await onPreviewPlaceSeries(source.item, resolvedTarget)
               : { allowed: false, message: 'Размещение серии недоступно.', alternatives: [] }
           }
         } catch (error) {
@@ -553,12 +582,12 @@ export default function ScheduleBoardGrid({
                       if (dropPreview?.key !== resolved.key || dropPreview.status !== 'allowed') return
                       clearPreview()
                       if (activeDragged.kind === 'event') {
-                        void onMoveEvent?.(activeDragged.event, resolved.target)
+                        void onMoveEvent?.(activeDragged.event, resolveTargetAudience(activeDragged, resolved.target))
                       } else {
-                        void onPlaceSeries?.(activeDragged.item, resolved.target)
+                        void onPlaceSeries?.(activeDragged.item, resolveTargetAudience(activeDragged, resolved.target))
                       }
                     }}
-                    className={`relative w-[240px] min-w-[240px] overflow-hidden border-b border-r border-[#d8e1e9] p-0 align-top ${conflictingScheduleIds.size ? 'bg-[#fff8f8]' : 'bg-white/80'}`}
+                    className={`relative w-[240px] min-w-[240px] ${view === 'audiences' ? 'overflow-visible' : 'overflow-hidden'} border-b border-r border-[#d8e1e9] p-0 align-top ${conflictingScheduleIds.size ? 'bg-[#fff8f8]' : 'bg-white/80'}`}
                     style={{
                       height: `${timelineHeight}px`,
                       backgroundImage: `repeating-linear-gradient(to bottom, transparent 0, transparent calc(${halfHourGridPercent}% - 1px), #edf1f5 ${halfHourGridPercent}%)`
@@ -626,6 +655,10 @@ export default function ScheduleBoardGrid({
                     {cellEvents.map((event) => {
                       const geometry = scheduleBoardTimeGeometry(event, timeline)
                       if (!geometry) return null
+                      const audienceSpan = view === 'audiences'
+                        ? eventSpanByStart.get(`${event.scheduleId}:${column.key}`)
+                        : 1
+                      if (!audienceSpan) return null
                       const lane = laneLayout.get(event.scheduleId) ?? { lane: 0, laneCount: 1 }
                       return (
                         <div
@@ -640,7 +673,9 @@ export default function ScheduleBoardGrid({
                             top: `${geometry.topPercent}%`,
                             height: `${geometry.heightPercent}%`,
                             left: `calc(${(lane.lane * 100) / lane.laneCount}% + 6px)`,
-                            width: `calc(${100 / lane.laneCount}% - 12px)`
+                            width: view === 'audiences' && audienceSpan > 1
+                              ? `calc(${audienceSpan * 100}% - 12px)`
+                              : `calc(${100 / lane.laneCount}% - 12px)`
                           }}
                         >
                           <ScheduleBoardEventCard

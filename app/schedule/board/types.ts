@@ -17,6 +17,14 @@ export type ScheduleBoardAudience = {
   studentCount: number
 }
 
+export type ScheduleBoardStudyGroup = {
+  id: number
+  name: string
+  studentCount: number
+  /** Root compositions whose recursive structure contains this study group. */
+  audienceIds: number[]
+}
+
 export type ScheduleBoardContextFilter = {
   educationLevelId: number | null
   educationFormId: number | null
@@ -90,6 +98,7 @@ export type ScheduleBoardEvent = {
   skipWeeks: number
   audienceId: number
   audiences: ScheduleBoardAudience[]
+  studyGroups: ScheduleBoardStudyGroup[]
   occurrenceCount: number
   firstLessonDate: string | null
   lastLessonDate: string | null
@@ -104,6 +113,7 @@ export type ScheduleBoardData = {
   periods: ScheduleBoardPeriod[]
   timeSlots: ScheduleBoardTimeSlot[]
   audiences: ScheduleBoardAudience[]
+  studyGroups: ScheduleBoardStudyGroup[]
   audienceContexts: ScheduleBoardAudienceContext[]
   events: ScheduleBoardEvent[]
   unassignedItems: ScheduleBoardUnassignedItem[]

@@ -108,13 +108,21 @@ export function filterScheduleBoardData(
     data.audienceContexts.filter((row) => matches(row, filter)).map((row) => row.audienceId)
   )
   const audiences = data.audiences.filter((audience) => audienceIds.has(audience.id))
+  const studyGroups = (data.studyGroups ?? []).flatMap((group) => {
+    const matchingAudienceIds = group.audienceIds.filter((audienceId) => audienceIds.has(audienceId))
+    return matchingAudienceIds.length ? [{ ...group, audienceIds: matchingAudienceIds }] : []
+  })
   const events = data.events.flatMap((event) => {
     const matchingAudiences = event.audiences.filter((audience) => audienceIds.has(audience.id))
     if (!matchingAudiences.length) return []
     return [{
       ...event,
       audienceId: matchingAudiences[0].id,
-      audiences: matchingAudiences
+      audiences: matchingAudiences,
+      studyGroups: (event.studyGroups ?? []).flatMap((group) => {
+        const matchingAudienceIds = group.audienceIds.filter((audienceId) => audienceIds.has(audienceId))
+        return matchingAudienceIds.length ? [{ ...group, audienceIds: matchingAudienceIds }] : []
+      })
     }]
   })
   const unassignedItems = data.unassignedItems.flatMap((item) => {
@@ -126,9 +134,13 @@ export function filterScheduleBoardData(
       ...item,
       audienceIds: matchingIndexes.map((index) => item.audienceIds[index]),
       audienceNames: matchingIndexes.map((index) => item.audienceNames[index] ?? `Состав #${item.audienceIds[index]}`),
-      audienceName: matchingIndexes.map((index) => item.audienceNames[index]).filter(Boolean).join(', ') || null
+      audienceName: matchingIndexes.map((index) => item.audienceNames[index]).filter(Boolean).join(', ') || null,
+      studyGroups: (item.studyGroups ?? []).flatMap((group) => {
+        const matchingAudienceIds = group.audienceIds.filter((audienceId) => audienceIds.has(audienceId))
+        return matchingAudienceIds.length ? [{ ...group, audienceIds: matchingAudienceIds }] : []
+      })
     }]
   })
 
-  return { ...data, audiences, events, unassignedItems }
+  return { ...data, audiences, studyGroups, events, unassignedItems }
 }

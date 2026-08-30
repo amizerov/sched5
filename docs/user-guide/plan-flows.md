@@ -164,14 +164,18 @@ DECLARE @num_term int = 5;
       AND link.num_term = @num_term
 )
 SELECT scheduleRow.series_id,
-       SUM(DATEDIFF(MINUTE,scheduleRow.startDt,scheduleRow.endDt)/45.0)
-         AS actual_hours
+       SUM(COALESCE(seriesSlot.academic_hours,
+           CASE WHEN ABS(DATEDIFF(MINUTE,scheduleRow.startDt,scheduleRow.endDt)
+                    - ROUND(DATEDIFF(MINUTE,scheduleRow.startDt,scheduleRow.endDt)/45.0,0)*45) <= 5
+                THEN ROUND(DATEDIFF(MINUTE,scheduleRow.startDt,scheduleRow.endDt)/45.0,0)
+                ELSE DATEDIFF(MINUTE,scheduleRow.startDt,scheduleRow.endDt)/45.0 END)) AS actual_hours
 FROM msu_sched.dbo.Schedule AS scheduleRow
 JOIN RelevantSeries AS selected ON selected.series_id = scheduleRow.series_id
+LEFT JOIN msu_sched.dbo.SeriesSlot AS seriesSlot ON seriesSlot.id = scheduleRow.series_slot_id
 GROUP BY scheduleRow.series_id;
 ```
 
-Один академический час принят равным 45 минутам. Для выбора состава приоритет таков: уже связанный через `x_Series_PlanLoad` состав; единственный точный состав подплана и дисциплины; единственный общий состав подплана; единственный состав подплана вообще. Несколько кандидатов дают признак неоднозначности.
+Покрытие сохранённого шаблонного занятия определяется `SeriesSlot.academic_hours`, а не физической длительностью `Schedule`: пара `09:00–10:35` с нагрузкой 2 часа покрывает 2 часа, хотя ресурсы заняты 95 минут. Расчёт через длительность используется только как совместимый fallback для старого слота с `academic_hours IS NULL` или индивидуального занятия без `series_slot_id`. Для выбора состава приоритет таков: уже связанный через `x_Series_PlanLoad` состав; единственный точный состав подплана и дисциплины; единственный общий состав подплана; единственный состав подплана вообще. Несколько кандидатов дают признак неоднозначности.
 
 ## 6. Точная формула покрытия одной нагрузки
 
@@ -247,7 +251,7 @@ GROUP BY scheduleRow.series_id;
 
 ### АИС расписания
 
-> **Схема.** **Timetable** 1→N **Series** 1→N **Schedule** actualHours
+> **Схема.** **Timetable** 1→N **Series** 1→N **SeriesSlot** academic_hours 1→N **Schedule** series_slot_id; для строк без сохранённой нагрузки действует fallback по startDt/endDt
 
 > **Схема.** **Series** N↔N **x_Series_PlanLoad** логическая ссылка **Comp_Term**
 

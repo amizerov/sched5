@@ -302,6 +302,7 @@ BEGIN
         end_week INT NULL,
         skip_weeks TINYINT NULL,
         [comment] NVARCHAR(500) NULL,
+        academic_hours DECIMAL(8, 2) NULL,
         is_active BIT NOT NULL CONSTRAINT DF_SeriesSlot_is_active DEFAULT (1),
         created_at DATETIME2(0) NOT NULL CONSTRAINT DF_SeriesSlot_created_at DEFAULT (SYSUTCDATETIME()),
         updated_at DATETIME2(0) NOT NULL CONSTRAINT DF_SeriesSlot_updated_at DEFAULT (SYSUTCDATETIME()),
@@ -365,6 +366,22 @@ BEGIN
     UPDATE dbo.SeriesSlot
     SET paraNum_id = ISNULL(NULLIF(para_num, 0), slot_index + 1)
     WHERE paraNum_id IS NULL;
+END
+GO
+
+IF OBJECT_ID(N'dbo.SeriesSlot', N'U') IS NOT NULL
+   AND COL_LENGTH(N'dbo.SeriesSlot', N'academic_hours') IS NULL
+BEGIN
+    ALTER TABLE dbo.SeriesSlot ADD academic_hours DECIMAL(8, 2) NULL;
+END
+GO
+
+IF OBJECT_ID(N'dbo.SeriesSlot', N'U') IS NOT NULL
+   AND OBJECT_ID(N'dbo.CK_SeriesSlot_AcademicHours', N'C') IS NULL
+BEGIN
+    ALTER TABLE dbo.SeriesSlot WITH CHECK
+    ADD CONSTRAINT CK_SeriesSlot_AcademicHours
+    CHECK (academic_hours IS NULL OR academic_hours > 0);
 END
 GO
 

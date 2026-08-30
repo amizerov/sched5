@@ -588,6 +588,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
                sc.is_cancelled,
                templateSlot.day_of_week AS planned_day_of_week,
                templateSlot.slot_index AS planned_slot_index,
+               templateSlot.academic_hours,
                sc.[comment],
                sc.lock_mask,
                (
@@ -647,6 +648,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
             pn.Number AS para_number,
             ss.start_time,
             ss.end_time,
+            ss.academic_hours,
             ss.room_id,
             ss.room_name,
             ss.bellSchema_id,
@@ -672,6 +674,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
             CAST(NULL AS INT) AS para_number,
             CAST(NULL AS TIME(0)) AS start_time,
             CAST(NULL AS TIME(0)) AS end_time,
+            CAST(NULL AS DECIMAL(8,2)) AS academic_hours,
             CAST(NULL AS INT) AS room_id,
             CAST(NULL AS NVARCHAR(200)) AS room_name,
             CAST(NULL AS INT) AS bellSchema_id,
@@ -776,6 +779,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         bellSchemaId: slotRow?.bellSchema_id == null ? null : Number(slotRow.bellSchema_id),
         startTime: toHHmm(slotRow?.start_time),
         endTime: toHHmm(slotRow?.end_time),
+        academicHours: slotRow?.academic_hours == null ? null : Number(slotRow.academic_hours),
         auditoriya: typeof slotRow?.room_name === 'string' && slotRow.room_name.trim()
           ? slotRow.room_name.trim()
           : slotRow?.room_id == null
@@ -910,6 +914,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         date: toIsoDate(r.startDt),
         startTime: toHHmm(r.startDt),
         endTime: toHHmm(r.endDt),
+        academicHours: r.academic_hours == null ? null : Number(r.academic_hours),
         subject: subjectName,
         lessonType: classTypeLabel(r.classType_id == null ? classTypeId : Number(r.classType_id)),
         prepods: prepodsBySchedule.get(String(r.id)) ?? [],

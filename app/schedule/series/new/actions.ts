@@ -21,6 +21,7 @@ import { normalizeSeriesPlacementMode, type SeriesPlacementMode } from '@/lib/se
 import { normalizeSeriesSlotIdForSave } from '@/lib/series-slot-identity'
 import { normalizeSeriesSlotWriteTimeSemantics } from '@/lib/series-slot-time-override'
 import { assertSeriesSubjectConsistency, ensureLocalSubjectFromNewStud } from '@/lib/subject-references'
+import { durationToAcademicHours } from '@/lib/academic-hours'
 
 let getTermDatesSql: string | null = null
 let checkCompTermVariableDisciplineSql: string | null = null
@@ -911,6 +912,7 @@ export interface SeriesTemplateSlot {
   bellSchemaId?: number | null
   startTime: string
   endTime: string
+  academicHours?: number | null
   auditoriya: string
   roomId?: number | null
   startWeek?: number | null
@@ -1328,6 +1330,14 @@ function toWeekParityDbValue(value: SeriesWeekParity): number {
 function normalizeTemplateSlots(slots: SeriesTemplateSlot[] | null | undefined): SeriesTemplateSlot[] {
   const seen = new Set<string>()
 
+  const inferAcademicHours = (slot: SeriesTemplateSlot): number => {
+    const savedHours = Number(slot?.academicHours)
+    if (Number.isFinite(savedHours) && savedHours > 0) return savedHours
+    const [startHour, startMinute] = String(slot?.startTime ?? '').split(':').map(Number)
+    const [endHour, endMinute] = String(slot?.endTime ?? '').split(':').map(Number)
+    return durationToAcademicHours((endHour * 60 + endMinute) - (startHour * 60 + startMinute)) || 2
+  }
+
   return (slots ?? [])
     .map((slot) => ({
       id: normalizeSeriesSlotIdForSave(slot?.id),
@@ -1342,6 +1352,7 @@ function normalizeTemplateSlots(slots: SeriesTemplateSlot[] | null | undefined):
       bellSchemaId: slot?.bellSchemaId == null ? null : Number(slot.bellSchemaId),
       startTime: String(slot?.startTime ?? '').slice(0, 5),
       endTime: String(slot?.endTime ?? '').slice(0, 5),
+      academicHours: inferAcademicHours(slot),
       auditoriya: String(slot?.auditoriya ?? '').trim(),
       roomId: slot?.roomId == null ? null : Number(slot.roomId),
       startWeek: slot?.startWeek == null ? null : normalizeStartWeek(slot.startWeek),
@@ -1353,6 +1364,7 @@ function normalizeTemplateSlots(slots: SeriesTemplateSlot[] | null | undefined):
       if (!Number.isInteger(slot.day) || slot.day < 0 || slot.day > 5) return false
       if (!Number.isInteger(slot.slot) || slot.slot < 0 || slot.slot > 5) return false
       if (!slot.startTime || !slot.endTime) return false
+      if (!Number.isFinite(slot.academicHours) || slot.academicHours <= 0) return false
 
       const key = `${slot.day}|${slot.slot}`
       if (seen.has(key)) return false
@@ -1533,6 +1545,7 @@ export async function syncSeriesTemplate(
       .input('para_num', sql.Int, timeSemantics.paraNum)
       .input('start_time', sql.NVarChar(5), slot.startTime)
       .input('end_time', sql.NVarChar(5), slot.endTime)
+      .input('academic_hours', sql.Decimal(8, 2), slot.academicHours)
       .input('room_id', sql.Int, slot.roomId ?? null)
       .input('room_name', sql.NVarChar(200), slot.auditoriya || null)
       .input('bellSchema_id', sql.Int, slot.bellSchemaId ?? null)
@@ -1572,6 +1585,7 @@ export async function syncSeriesTemplate(
                 para_num = @para_num,
                 start_time = CAST(@start_time AS time(0)),
                 end_time = CAST(@end_time AS time(0)),
+                academic_hours = @academic_hours,
                 room_id = @room_id,
                 room_name = @room_name,
                 bellSchema_id = @bellSchema_id,
@@ -1624,6 +1638,7 @@ export async function syncSeriesTemplate(
             para_num,
             start_time,
             end_time,
+            academic_hours,
             room_id,
             room_name,
             bellSchema_id,
@@ -1639,6 +1654,7 @@ export async function syncSeriesTemplate(
             @para_num,
             CAST(@start_time AS time(0)),
             CAST(@end_time AS time(0)),
+            @academic_hours,
             @room_id,
             @room_name,
             @bellSchema_id,
@@ -1687,7 +1703,7 @@ export async function syncSeriesTemplate(
           DECLARE @sql NVARCHAR(MAX) = N'INSERT INTO msu_sched.dbo.SeriesSlot (' + @columns + N') VALUES (' + @values + N');';
           EXEC sp_executesql
             @sql,
-            N'@series_id INT, @placement_mode VARCHAR(10), @time_override BIT, @day_of_week TINYINT, @slot_index TINYINT, @paraNum_id INT, @para_num INT, @start_time NVARCHAR(5), @end_time NVARCHAR(5), @room_id INT, @room_name NVARCHAR(200), @bellSchema_id INT, @slot_start_week INT, @slot_end_week INT, @slot_skip_weeks TINYINT, @slot_comment NVARCHAR(500)',
+            N'@series_id INT, @placement_mode VARCHAR(10), @time_override BIT, @day_of_week TINYINT, @slot_index TINYINT, @paraNum_id INT, @para_num INT, @start_time NVARCHAR(5), @end_time NVARCHAR(5), @academic_hours DECIMAL(8,2), @room_id INT, @room_name NVARCHAR(200), @bellSchema_id INT, @slot_start_week INT, @slot_end_week INT, @slot_skip_weeks TINYINT, @slot_comment NVARCHAR(500)',
             @series_id = @series_id,
             @placement_mode = @placement_mode,
             @time_override = @time_override,
@@ -1697,6 +1713,7 @@ export async function syncSeriesTemplate(
             @para_num = @para_num,
             @start_time = @start_time,
             @end_time = @end_time,
+            @academic_hours = @academic_hours,
             @room_id = @room_id,
             @room_name = @room_name,
             @bellSchema_id = @bellSchema_id,

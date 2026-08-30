@@ -141,6 +141,69 @@ FROM AudienceTree AS tree
 INNER JOIN dbo.AudienceMember AS member ON member.audience_id = tree.audience_id
 OPTION (MAXRECURSION 50);
 
+CREATE TABLE #AudienceStudyGroup
+(
+    audience_id int NOT NULL,
+    group_id int NOT NULL,
+    group_name nvarchar(200) NOT NULL,
+    student_count int NOT NULL,
+    PRIMARY KEY (audience_id, group_id)
+);
+
+;WITH AudienceTree AS
+(
+    SELECT
+        link.audience_id AS root_audience_id,
+        link.audience_id,
+        CAST(N',' + CAST(link.audience_id AS nvarchar(20)) + N',' AS nvarchar(max)) AS visited_path
+    FROM dbo.x_Series_Audience AS link
+    INNER JOIN #CandidateSeries AS candidate ON candidate.series_id = link.series_id
+
+    UNION ALL
+
+    SELECT
+        tree.root_audience_id,
+        part.child_audience_id,
+        CAST(tree.visited_path + CAST(part.child_audience_id AS nvarchar(20)) + N',' AS nvarchar(max))
+    FROM AudienceTree AS tree
+    INNER JOIN dbo.AudiencePart AS part ON part.parent_audience_id = tree.audience_id
+    WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS nvarchar(20)) + N',', tree.visited_path) = 0
+)
+INSERT INTO #AudienceStudyGroup (audience_id, group_id, group_name, student_count)
+SELECT
+    tree.root_audience_id,
+    groupLink.group_id,
+    MAX(COALESCE(
+        NULLIF(LTRIM(RTRIM(studentGroup.Group_Name)), N''),
+        NULLIF(LTRIM(RTRIM(groupAudience.[Name])), N''),
+        CONCAT(N'Группа #', groupLink.group_id)
+    )),
+    COUNT(DISTINCT entrant.PrK_Entrant)
+FROM AudienceTree AS tree
+INNER JOIN dbo.AudienceGroup AS groupLink ON groupLink.audience_id = tree.audience_id
+LEFT JOIN dbo.Audience AS groupAudience ON groupAudience.id = tree.audience_id
+LEFT JOIN NewStud.dbo.Group_Stud AS studentGroup
+    ON studentGroup.NFirm = groupLink.nfirm
+   AND studentGroup.PrK_Group_Stud = groupLink.group_id
+   AND (
+        groupLink.group_owner IS NULL
+        OR LTRIM(RTRIM(groupLink.group_owner)) = N''
+        OR CONVERT(nvarchar(40), studentGroup.Owner) = LTRIM(RTRIM(groupLink.group_owner))
+   )
+LEFT JOIN #AudienceStudent AS rootStudent
+    ON rootStudent.audience_id = tree.root_audience_id
+LEFT JOIN NewStud.dbo.Entrant AS entrant
+    ON entrant.PrK_Entrant = rootStudent.student_id
+   AND entrant.NFirm = groupLink.nfirm
+   AND entrant.FK_Group_Stud = groupLink.group_id
+   AND (
+        groupLink.group_owner IS NULL
+        OR LTRIM(RTRIM(groupLink.group_owner)) = N''
+        OR CONVERT(nvarchar(40), entrant.Owner_Group) = LTRIM(RTRIM(groupLink.group_owner))
+   )
+GROUP BY tree.root_audience_id, groupLink.group_id
+OPTION (MAXRECURSION 50);
+
 SELECT
     candidate.series_id,
     candidate.series_name,
@@ -151,6 +214,7 @@ SELECT
     teacher_list.teacher_names,
     audience_list.audience_ids,
     audience_list.audience_names,
+    study_group_list.study_groups,
     ISNULL(audience_counts.student_count, 0) AS student_count,
     candidate.room_id,
     candidate.room_name,
@@ -236,6 +300,30 @@ OUTER APPLY
 ) AS audience_list
 OUTER APPLY
 (
+    SELECT STUFF((
+        SELECT
+            N'||' + CONVERT(nvarchar(20), source.group_id)
+            + N'~' + REPLACE(REPLACE(source.group_name, N'~', N' '), N'||', N' ')
+            + N'~' + CONVERT(nvarchar(20), source.student_count)
+            + N'~' + CONVERT(nvarchar(20), source.audience_id)
+        FROM
+        (
+            SELECT DISTINCT
+                projection.group_id,
+                projection.group_name,
+                projection.student_count,
+                projection.audience_id
+            FROM dbo.x_Series_Audience AS link
+            INNER JOIN #AudienceStudyGroup AS projection
+                ON projection.audience_id = link.audience_id
+            WHERE link.series_id = candidate.series_id
+        ) AS source
+        ORDER BY source.group_name, source.group_id, source.audience_id
+        FOR XML PATH(N''), TYPE
+    ).value(N'.', N'nvarchar(max)'), 1, 2, N'') AS study_groups
+) AS study_group_list
+OUTER APPLY
+(
     SELECT COUNT(DISTINCT audience_student.student_id) AS student_count
     FROM dbo.x_Series_Audience AS link
     INNER JOIN #AudienceStudent AS audience_student
@@ -248,4 +336,5 @@ ORDER BY
     candidate.series_id;
 
 DROP TABLE #AudienceStudent;
+DROP TABLE #AudienceStudyGroup;
 DROP TABLE #CandidateSeries;

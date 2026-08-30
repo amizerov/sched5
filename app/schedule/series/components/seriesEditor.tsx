@@ -304,6 +304,9 @@ function buildPlacementsFromLessons(lessons: LessonRecord[]): SeriesPlacement[] 
       timeOverride: null,
       startTime: lesson.startTime,
       endTime: lesson.endTime,
+      academicHours: lesson.academicHours ?? (durationToAcademicHours(
+        (new Date(`2000-01-01T${lesson.endTime}:00`).getTime() - new Date(`2000-01-01T${lesson.startTime}:00`).getTime()) / 60000
+      ) || 2),
       auditoriya: lesson.auditoriya || '',
       roomId: lesson.roomId ?? null,
       startWeek: null,
@@ -347,6 +350,11 @@ function buildPlacementsFromTemplateSlots(templateSlots: SeriesTemplateSlot[], t
       day: templateSlot.day,
       startTime: templateSlot.startTime,
       endTime: templateSlot.endTime,
+      academicHours: Number(templateSlot.academicHours) > 0
+        ? Number(templateSlot.academicHours)
+        : durationToAcademicHours(
+          (new Date(`2000-01-01T${templateSlot.endTime}:00`).getTime() - new Date(`2000-01-01T${templateSlot.startTime}:00`).getTime()) / 60000
+        ) || 2,
       auditoriya: templateSlot.auditoriya || '',
       roomId: templateSlot.roomId ?? null,
       startWeek: templateSlot.startWeek ?? null,
@@ -427,15 +435,11 @@ function countWeeks(startWeek: number, endWeek: number, weekPattern: number): nu
   return count
 }
 
-function calcSlotHours(slot: Pick<SeriesPlacement, 'startWeek' | 'endWeek' | 'skipWeeks' | 'startTime' | 'endTime'>, semesterWeeks: number, fallbackStartWeek: number, fallbackSkipWeeks: number): number {
+function calcSlotHours(slot: Pick<SeriesPlacement, 'startWeek' | 'endWeek' | 'skipWeeks' | 'academicHours'>, semesterWeeks: number, fallbackStartWeek: number, fallbackSkipWeeks: number): number {
   const endWeek = normalizeStartWeek(slot.endWeek ?? semesterWeeks, semesterWeeks)
   const startWeek = normalizeStartWeek(slot.startWeek ?? fallbackStartWeek, endWeek)
   const skipWeeks = normalizeSkipWeeks(slot.skipWeeks ?? fallbackSkipWeeks)
-  const [startHour, startMinute] = String(slot.startTime ?? '').split(':').map(Number)
-  const [endHour, endMinute] = String(slot.endTime ?? '').split(':').map(Number)
-  const durationMinutes = (endHour * 60 + endMinute) - (startHour * 60 + startMinute)
-  const academicHours = durationToAcademicHours(durationMinutes) || 2
-  return academicHours * countWeeks(startWeek, endWeek, skipWeeks)
+  return slot.academicHours * countWeeks(startWeek, endWeek, skipWeeks)
 }
 
 function calcPlacedHours(slots: SeriesPlacement[], semesterWeeks: number, fallbackStartWeek: number, fallbackSkipWeeks: number): number {
@@ -534,6 +538,7 @@ type PlacementDraft = {
   timeOverride: boolean | null
   startTime: string
   endTime: string
+  academicHours: number
   startWeek: number
   endWeek: number
   skipWeeks: number
@@ -1536,6 +1541,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       timeOverride: placement.timeOverride,
       startTime: placement.startTime,
       endTime: placement.endTime,
+      academicHours: placement.academicHours,
       startWeek: normalizeStartWeek(placement.startWeek ?? formData.startWeek, formData.weeks),
       endWeek: normalizeStartWeek(placement.endWeek ?? formData.weeks, formData.weeks),
       skipWeeks: normalizeSkipWeeks(placement.skipWeeks ?? formData.skipWeeks),
@@ -1565,6 +1571,9 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       timeOverride: null,
       startTime: input.startTime,
       endTime: input.endTime,
+      academicHours: durationToAcademicHours(
+        (new Date(`2000-01-01T${input.endTime}:00`).getTime() - new Date(`2000-01-01T${input.startTime}:00`).getTime()) / 60000
+      ) || Math.max(1, Number(formData.hours) || 2),
       startWeek: normalizeStartWeek(formData.startWeek, formData.weeks),
       endWeek: normalizeStartWeek(formData.weeks, formData.weeks),
       skipWeeks: normalizeSkipWeeks(formData.skipWeeks),
@@ -1667,6 +1676,10 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       setOperationMessage('Время окончания должно быть позже времени начала')
       return
     }
+    if (!Number.isFinite(placementDraft.academicHours) || placementDraft.academicHours <= 0) {
+      setOperationMessage('Укажите положительное количество академических часов нагрузки')
+      return
+    }
 
     const startWeek = normalizeStartWeek(placementDraft.startWeek, formData.weeks)
     const endWeek = normalizeStartWeek(placementDraft.endWeek, formData.weeks)
@@ -1702,6 +1715,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       timeOverride: placementDraft.timeOverride,
       startTime: placementDraft.startTime,
       endTime: placementDraft.endTime,
+      academicHours: placementDraft.academicHours,
       auditoriya: placementDraft.auditoriya,
       roomId: placementDraft.roomId,
       startWeek,
@@ -2713,6 +2727,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         bellSchemaId: placement.bellSchemaId,
         startTime: placement.startTime,
         endTime: placement.endTime,
+        academicHours: placement.academicHours,
         auditoriya: placement.auditoriya,
         roomId: placement.roomId,
         startWeek: placement.startWeek ?? formData.startWeek,
@@ -3525,6 +3540,18 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
                     </select>
                   </label>
                 </div>
+                <label className="w-[190px] text-sm font-semibold text-[#020817]">
+                  Часы нагрузки
+                  <input
+                    aria-label="Академические часы нагрузки"
+                    type="number"
+                    min={0.25}
+                    step={0.25}
+                    value={placementDraft.academicHours}
+                    onChange={(event) => setPlacementDraft((current) => current ? { ...current, academicHours: Number(event.target.value) } : current)}
+                    className="mt-1 h-9 w-full rounded-md border border-[#cbd5e1] px-2 font-normal text-[#020817]"
+                  />
+                </label>
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
                   <label className="text-sm font-semibold text-[#020817]">Аудитория
                     <div className="mt-1 flex h-9 items-center rounded-md border border-[#cbd5e1] bg-[#f8fafc] px-2 font-normal">

@@ -1,6 +1,7 @@
 import type {
   ScheduleBoardAudience,
   ScheduleBoardEvent,
+  ScheduleBoardStudyGroup,
   ScheduleBoardView
 } from '@/app/schedule/board/types'
 import type { ScheduleBoardUnassignedItem } from '@/lib/schedule-board-unassigned'
@@ -13,7 +14,13 @@ export type ScheduleBoardColumn = {
   roomId?: number | null
   roomName?: string | null
   audienceId?: number | null
+  audienceIds?: number[]
   teacherId?: number | null
+}
+
+export type ScheduleBoardEventSpan = {
+  startColumnKey: string
+  columnCount: number
 }
 
 const MISSING_ROOM_KEY = 'room:missing'
@@ -37,34 +44,77 @@ export function eventColumnKeys(event: ScheduleBoardEvent, view: ScheduleBoardVi
       ? event.teachers.map((teacher) => `teacher:${teacher.id}`)
       : [MISSING_TEACHER_KEY]
   }
-  return event.audiences.map((audience) => `audience:${audience.id}`)
+  return event.studyGroups?.length
+    ? event.studyGroups.map((group) => `group:${group.id}`)
+    : event.audiences.map((audience) => `audience:${audience.id}`)
+}
+
+/** Groups adjacent projections of one lesson into visual horizontal bands. */
+export function scheduleBoardEventSpans(
+  event: ScheduleBoardEvent,
+  view: ScheduleBoardView,
+  columns: ScheduleBoardColumn[]
+): ScheduleBoardEventSpan[] {
+  const eventKeys = new Set(eventColumnKeys(event, view))
+  const spans: ScheduleBoardEventSpan[] = []
+  let current: ScheduleBoardEventSpan | null = null
+
+  for (const column of columns) {
+    if (!eventKeys.has(column.key)) {
+      current = null
+      continue
+    }
+    if (current) {
+      current.columnCount += 1
+    } else {
+      current = { startColumnKey: column.key, columnCount: 1 }
+      spans.push(current)
+    }
+  }
+
+  return spans
 }
 
 export function buildScheduleBoardColumns(
   view: ScheduleBoardView,
   audiences: ScheduleBoardAudience[],
+  studyGroups: ScheduleBoardStudyGroup[],
   events: ScheduleBoardEvent[],
   unassignedItems: ScheduleBoardUnassignedItem[] = []
 ): ScheduleBoardColumn[] {
   if (view === 'audiences') {
-    const availableAudiences = new Map(audiences.map((audience) => [audience.id, audience]))
+    const availableGroups = new Map(studyGroups.map((group) => [group.id, { ...group, audienceIds: [...group.audienceIds] }]))
     for (const item of unassignedItems) {
-      item.audienceIds.forEach((audienceId, index) => {
-        if (availableAudiences.has(audienceId)) return
-        availableAudiences.set(audienceId, {
-          id: audienceId,
-          name: item.audienceNames[index] ?? `Состав #${audienceId}`,
-          studentCount: item.audienceIds.length === 1 ? item.studentCount : 0
-        })
-      })
+      for (const group of item.studyGroups ?? []) {
+        const existing = availableGroups.get(group.id)
+        if (existing) {
+          for (const audienceId of group.audienceIds) {
+            if (!existing.audienceIds.includes(audienceId)) existing.audienceIds.push(audienceId)
+          }
+        } else {
+          availableGroups.set(group.id, { ...group, audienceIds: [...group.audienceIds] })
+        }
+      }
     }
-    return Array.from(availableAudiences.values()).map((audience) => ({
+    const groupColumns = Array.from(availableGroups.values()).map((group) => ({
+      key: `group:${group.id}`,
+      name: group.name,
+      subtitle: group.studentCount > 0 ? `${group.studentCount} студентов` : 'учебная группа',
+      missing: false,
+      audienceId: group.audienceIds[0] ?? null,
+      audienceIds: group.audienceIds
+    }))
+    const representedAudienceIds = new Set(groupColumns.flatMap((column) => column.audienceIds))
+    const fallbackColumns = audiences.filter((audience) => !representedAudienceIds.has(audience.id)).map((audience) => ({
       key: `audience:${audience.id}`,
       name: audience.name,
       subtitle: audience.studentCount > 0 ? `${audience.studentCount} студентов` : 'состав слушателей',
       missing: false,
-      audienceId: audience.id
-    })).sort((left, right) => left.name.localeCompare(right.name, 'ru', { numeric: true }))
+      audienceId: audience.id,
+      audienceIds: [audience.id]
+    }))
+    return [...groupColumns, ...fallbackColumns]
+      .sort((left, right) => left.name.localeCompare(right.name, 'ru', { numeric: true }))
   }
 
   const columns = new Map<string, ScheduleBoardColumn>()

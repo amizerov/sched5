@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import Alert from '@/components/Alert';
+import { durationToAcademicHours } from '@/lib/academic-hours';
 
 export interface LessonRecord {
   id: string
@@ -9,6 +10,7 @@ export interface LessonRecord {
   date: string
   startTime: string
   endTime: string
+  academicHours?: number | null
   subject: string
   lessonType: string
   prepods: string[]
@@ -67,7 +69,10 @@ export default function LessonsTable({
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
       return sum + 2
     }
-    const hours = (end.getTime() - start.getTime()) / 1000 / 60 / 45
+    const savedAcademicHours = Number(lesson.academicHours)
+    const hours = Number.isFinite(savedAcademicHours) && savedAcademicHours > 0
+      ? savedAcademicHours
+      : durationToAcademicHours((end.getTime() - start.getTime()) / 1000 / 60)
     return sum + (Number.isFinite(hours) && hours > 0 ? hours : 2)
   }, 0)
   const [pageIndex, setPageIndex] = useState(0)

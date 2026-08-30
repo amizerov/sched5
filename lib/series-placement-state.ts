@@ -1,4 +1,5 @@
 import { normalizeSeriesPlacementMode, type SeriesPlacementMode } from './series-placement-mode'
+import { durationToAcademicHours } from './academic-hours'
 
 export const MAX_STORAGE_PLACEMENTS_PER_DAY = 6
 
@@ -17,6 +18,8 @@ export type SeriesPlacement = {
   timeOverride: boolean | null
   startTime: string
   endTime: string
+  /** Pedagogical workload per occurrence; independent of wall-clock duration. */
+  academicHours: number
   auditoriya: string
   roomId: number | null
   startWeek: number | null
@@ -387,6 +390,17 @@ export function normalizeDraftPlacement(value: unknown): SeriesPlacement | null 
   const timeOverride = hasPairAnchor && typeof source.timeOverride === 'boolean'
     ? source.timeOverride
     : null
+  const startTime = String(source.startTime ?? '').slice(0, 5)
+  const endTime = String(source.endTime ?? '').slice(0, 5)
+  const [startHour, startMinute] = startTime.split(':').map(Number)
+  const [endHour, endMinute] = endTime.split(':').map(Number)
+  const inferredAcademicHours = durationToAcademicHours(
+    (endHour * 60 + endMinute) - (startHour * 60 + startMinute)
+  ) || 2
+  const academicHoursValue = Number(source.academicHours)
+  const academicHours = Number.isFinite(academicHoursValue) && academicHoursValue > 0
+    ? academicHoursValue
+    : inferredAcademicHours
 
   return {
     id: normalizedId,
@@ -399,8 +413,9 @@ export function normalizeDraftPlacement(value: unknown): SeriesPlacement | null 
     paraNum,
     bellSchemaId,
     timeOverride,
-    startTime: String(source.startTime ?? '').slice(0, 5),
-    endTime: String(source.endTime ?? '').slice(0, 5),
+    startTime,
+    endTime,
+    academicHours,
     auditoriya: String(source.auditoriya ?? ''),
     roomId: source.roomId == null ? null : Number(source.roomId),
     startWeek: source.startWeek == null ? null : Number(source.startWeek),

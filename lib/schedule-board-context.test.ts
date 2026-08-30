@@ -37,6 +37,12 @@ const event = (scheduleId: number, audienceIds: number[], roomId: number, teache
   skipWeeks: 0,
   audienceId: audienceIds[0],
   audiences: audienceIds.map(audience),
+  studyGroups: audienceIds.map((audienceId) => ({
+    id: 1000 + audienceId,
+    name: `Группа ${audienceId}`,
+    studentCount: audienceId * 10,
+    audienceIds: [audienceId]
+  })),
   occurrenceCount: 18,
   firstLessonDate: null,
   lastLessonDate: null,
@@ -51,11 +57,18 @@ const data: ScheduleBoardData = {
   periods: [],
   timeSlots: [],
   audiences: [audience(1), audience(2), audience(3)],
+  studyGroups: [1, 2, 3].map((audienceId) => ({
+    id: 1000 + audienceId,
+    name: `Группа ${audienceId}`,
+    studentCount: audienceId * 10,
+    audienceIds: [audienceId]
+  })),
   audienceContexts: contexts,
   events: [event(101, [1, 2], 11, 101), event(102, [3], 22, 202)],
   unassignedItems: [{
     key: 'series:1', seriesId: 1, subjectName: 'Очередь X', lessonType: 'Лекция', subPlanName: 'Подплан',
     audienceName: 'Состав 1, Состав 3', audienceIds: [1, 3], audienceNames: ['Состав 1', 'Состав 3'],
+    studyGroups: [1, 3].map((audienceId) => ({ id: 1000 + audienceId, name: `Группа ${audienceId}`, studentCount: audienceId * 10, audienceIds: [audienceId] })),
     teacherName: 'Преподаватель 101', teacherIds: [101], teacherNames: ['Преподаватель 101'],
     roomId: null, roomName: null, studentCount: 40, totalHours: 18, remainingHours: 18,
     coveragePercent: 0, status: 'unassigned', reason: null, canCreateSeriesNow: false
@@ -98,6 +111,7 @@ test('specific plan keeps a shared event through its matching audience', () => {
   const result = filterScheduleBoardData(data, { ...EMPTY_SCHEDULE_BOARD_CONTEXT_FILTER, educPlanId: 10 })
   assert.deepEqual(result.events.map((item) => item.scheduleId), [101])
   assert.deepEqual(result.events[0].audiences.map((item) => item.id), [1])
+  assert.deepEqual(result.events[0].studyGroups.map((item) => item.id), [1001])
 })
 
 test('foreign event disappears when none of its audiences match', () => {
@@ -107,14 +121,15 @@ test('foreign event disappears when none of its audiences match', () => {
 
 test('room and teacher columns contain only resources of remaining events', () => {
   const result = filterScheduleBoardData(data, { ...EMPTY_SCHEDULE_BOARD_CONTEXT_FILTER, educPlanId: 30 })
-  assert.deepEqual(buildScheduleBoardColumns('rooms', result.audiences, result.events).map((item) => item.key), ['room:22'])
-  assert.deepEqual(buildScheduleBoardColumns('teachers', result.audiences, result.events).map((item) => item.key), ['teacher:202'])
+  assert.deepEqual(buildScheduleBoardColumns('rooms', result.audiences, result.studyGroups, result.events).map((item) => item.key), ['room:22'])
+  assert.deepEqual(buildScheduleBoardColumns('teachers', result.audiences, result.studyGroups, result.events).map((item) => item.key), ['teacher:202'])
 })
 
 test('unassigned queue uses the same shared-audience semantics', () => {
   const result = filterScheduleBoardData(data, { ...EMPTY_SCHEDULE_BOARD_CONTEXT_FILTER, educPlanId: 30 })
   assert.equal(result.unassignedItems.length, 1)
   assert.deepEqual(result.unassignedItems[0].audienceIds, [3])
+  assert.deepEqual(result.unassignedItems[0].studyGroups.map((item) => item.id), [1003])
 })
 
 test('changing an upper filter invalidates incompatible lower values', () => {

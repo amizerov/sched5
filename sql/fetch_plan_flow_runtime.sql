@@ -111,7 +111,12 @@ ScheduleHours AS
 (
     SELECT
         scheduleRow.series_id,
-        CAST(SUM(DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt) / 45.0) AS DECIMAL(10, 2)) AS actual_hours
+        CAST(SUM(COALESCE(seriesSlot.academic_hours, CASE
+            WHEN ABS(DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt)
+                - ROUND(DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt) / 45.0, 0) * 45) <= 5
+            THEN ROUND(DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt) / 45.0, 0)
+            ELSE DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt) / 45.0
+        END)) AS DECIMAL(10, 2)) AS actual_hours
     FROM dbo.Schedule AS scheduleRow
     INNER JOIN
     (
@@ -119,6 +124,8 @@ ScheduleHours AS
         FROM RelevantPlanLoadLinks
     ) AS relevantSeries
         ON relevantSeries.series_id = scheduleRow.series_id
+    LEFT JOIN dbo.SeriesSlot AS seriesSlot
+        ON seriesSlot.id = scheduleRow.series_slot_id
     WHERE ISNULL(scheduleRow.is_cancelled, 0) = 0
     GROUP BY scheduleRow.series_id
 )
@@ -317,13 +324,20 @@ SELECT
     COUNT(*) AS lessons_count,
     CAST
     (
-        SUM(DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt) / 45.0)
+        SUM(COALESCE(seriesSlot.academic_hours, CASE
+            WHEN ABS(DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt)
+                - ROUND(DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt) / 45.0, 0) * 45) <= 5
+            THEN ROUND(DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt) / 45.0, 0)
+            ELSE DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt) / 45.0
+        END))
         AS DECIMAL(10, 2)
     ) AS planned_hours
 INTO #SeriesScheduleStats
 FROM dbo.Schedule AS scheduleRow
 INNER JOIN #RelevantSeriesIds AS relevant
     ON relevant.series_id = scheduleRow.series_id
+LEFT JOIN dbo.SeriesSlot AS seriesSlot
+    ON seriesSlot.id = scheduleRow.series_slot_id
 WHERE ISNULL(scheduleRow.is_cancelled, 0) = 0
 GROUP BY scheduleRow.series_id;
 

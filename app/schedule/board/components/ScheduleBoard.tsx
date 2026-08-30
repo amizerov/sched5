@@ -37,6 +37,7 @@ const EMPTY_DATA: ScheduleBoardData = {
   periods: [],
   timeSlots: [],
   audiences: [],
+  studyGroups: [],
   audienceContexts: [],
   events: [],
   unassignedItems: [],
@@ -564,6 +565,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
         ) : (
           <ScheduleBoardGrid
             audiences={visibleData.audiences}
+            studyGroups={visibleData.studyGroups}
             events={visibleData.events}
             unassignedItems={visibleData.unassignedItems}
             draggedUnassignedItem={draggedUnassignedItem}

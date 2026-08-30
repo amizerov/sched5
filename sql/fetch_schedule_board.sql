@@ -77,12 +77,29 @@ INNER JOIN dbo.ParaNum AS pn ON pn.id = xb.paraNum_id
 WHERE xb.bellSchema_id = @board_bell_schema_id
 ORDER BY pn.[Number];
 
-;WITH AudienceTree AS (
+;WITH RelevantSchedules AS (
+    SELECT schedule.*
+    FROM dbo.Schedule AS schedule
+    INNER JOIN dbo.Series AS series ON series.id = schedule.series_id
+    WHERE series.timetable_id = @effective_timetable_id
+      AND ISNULL(schedule.is_cancelled, 0) = 0
+      AND (
+        @week_start IS NULL
+        OR (schedule.startDt >= @week_start AND schedule.startDt < @week_end)
+      )
+),
+RelevantAudiences AS (
+    SELECT DISTINCT link.audience_id
+    FROM RelevantSchedules AS schedule
+    INNER JOIN dbo.x_Schedule_Audience AS link ON link.schedule_id = schedule.id
+),
+AudienceTree AS (
     SELECT
         audience.id AS root_audience_id,
         audience.id AS audience_id,
         CAST(N',' + CAST(audience.id AS nvarchar(20)) + N',' AS nvarchar(max)) AS visited_path
     FROM dbo.Audience AS audience
+    INNER JOIN RelevantAudiences AS relevant ON relevant.audience_id = audience.id
 
     UNION ALL
 
@@ -104,16 +121,41 @@ AudienceCounts AS (
     FROM AudienceStudents
     GROUP BY audience_id
 ),
-RelevantSchedules AS (
-    SELECT schedule.*
-    FROM dbo.Schedule AS schedule
-    INNER JOIN dbo.Series AS series ON series.id = schedule.series_id
-    WHERE series.timetable_id = @effective_timetable_id
-      AND ISNULL(schedule.is_cancelled, 0) = 0
-      AND (
-        @week_start IS NULL
-        OR (schedule.startDt >= @week_start AND schedule.startDt < @week_end)
-      )
+AudienceStudyGroups AS (
+    SELECT
+        tree.root_audience_id AS audience_id,
+        groupLink.group_id,
+        MAX(COALESCE(
+            NULLIF(LTRIM(RTRIM(studentGroup.Group_Name)), N''),
+            NULLIF(LTRIM(RTRIM(groupAudience.[Name])), N''),
+            CONCAT(N'Группа #', groupLink.group_id)
+        )) AS group_name,
+        COUNT(DISTINCT entrant.PrK_Entrant) AS student_count
+    FROM AudienceTree AS tree
+    INNER JOIN dbo.AudienceGroup AS groupLink
+        ON groupLink.audience_id = tree.audience_id
+    LEFT JOIN dbo.Audience AS groupAudience
+        ON groupAudience.id = tree.audience_id
+    LEFT JOIN NewStud.dbo.Group_Stud AS studentGroup
+        ON studentGroup.NFirm = groupLink.nfirm
+       AND studentGroup.PrK_Group_Stud = groupLink.group_id
+       AND (
+            groupLink.group_owner IS NULL
+            OR LTRIM(RTRIM(groupLink.group_owner)) = N''
+            OR CONVERT(nvarchar(40), studentGroup.Owner) = LTRIM(RTRIM(groupLink.group_owner))
+       )
+    LEFT JOIN AudienceStudents AS rootStudent
+        ON rootStudent.audience_id = tree.root_audience_id
+    LEFT JOIN NewStud.dbo.Entrant AS entrant
+        ON entrant.PrK_Entrant = rootStudent.student_id
+       AND entrant.NFirm = groupLink.nfirm
+       AND entrant.FK_Group_Stud = groupLink.group_id
+       AND (
+            groupLink.group_owner IS NULL
+            OR LTRIM(RTRIM(groupLink.group_owner)) = N''
+            OR CONVERT(nvarchar(40), entrant.Owner_Group) = LTRIM(RTRIM(groupLink.group_owner))
+       )
+    GROUP BY tree.root_audience_id, groupLink.group_id
 ),
 ScheduleTeacherRows AS (
     SELECT
@@ -171,7 +213,10 @@ FactRows AS (
             NULLIF(LTRIM(RTRIM(a.[ShortName])), N''),
             CONCAT(N'Состав #', a.id)
         ) AS audience_name,
-        COALESCE(ac.student_count, 0) AS student_count
+        COALESCE(ac.student_count, 0) AS student_count,
+        studyGroup.group_id AS study_group_id,
+        studyGroup.group_name AS study_group_name,
+        studyGroup.student_count AS study_group_student_count
     FROM RelevantSchedules AS sc
     INNER JOIN dbo.Series AS s ON s.id = sc.series_id
     INNER JOIN dbo.x_Schedule_Audience AS xsa ON xsa.schedule_id = sc.id
@@ -179,6 +224,7 @@ FactRows AS (
     LEFT JOIN ScheduleTeacherRows AS teacher ON teacher.schedule_id = sc.id
     LEFT JOIN dbo.Room AS r ON r.id = sc.room_id
     LEFT JOIN AudienceCounts AS ac ON ac.audience_id = a.id
+    LEFT JOIN AudienceStudyGroups AS studyGroup ON studyGroup.audience_id = a.id
     WHERE COALESCE(a.is_active, 1) = 1
 )
 SELECT
@@ -211,6 +257,9 @@ SELECT
     audience_id,
     audience_name,
     student_count,
+    study_group_id,
+    study_group_name,
+    study_group_student_count,
     COUNT(*) AS occurrence_count,
     MIN(lesson_date) AS first_lesson_date,
     MAX(lesson_date) AS last_lesson_date,
@@ -235,7 +284,10 @@ GROUP BY
     is_manual_override,
     audience_id,
     audience_name,
-    student_count
+    student_count,
+    study_group_id,
+    study_group_name,
+    study_group_student_count
 ORDER BY
     audience_name,
     day_of_week,
