@@ -26,6 +26,7 @@
 | Разобраться в вычислениях учебного контекста состава | [`architecture/audience-education-context.md`](architecture/audience-education-context.md) |
 | Проверить границы автопланировщика v1 | [`architecture/autoscheduling-v1.md`](architecture/autoscheduling-v1.md) |
 | Понять текущие и целевые интеграции | [`integrations/`](integrations/) |
+| Подготовить универсальный файл расписания | [`integrations/schedule-interchange-format.md`](integrations/schedule-interchange-format.md) |
 | Запустить автоматические и ручные проверки | [`operations/testing.md`](operations/testing.md) |
 | Найти исторический исходный материал | [`legacy/`](legacy/README.md) |
 
@@ -71,6 +72,7 @@
 |---|---|
 | [`integrations/index.md`](integrations/index.md) | Действующее прямое чтение `NewStud`, `nagruzka`, `lk` и запись в `msu_sched` |
 | [`integrations/import-principles.md`](integrations/import-principles.md) | Целевые принципы версионируемых транспортных пакетов |
+| [`integrations/schedule-interchange-format.md`](integrations/schedule-interchange-format.md) | Контракт parser → interchange → resolution → import для расписаний |
 | [`integrations/max-mini-app.md`](integrations/max-mini-app.md) | Первый мобильный экран расписания студента для MAX и границы временной идентификации |
 
 Архитектурные решения в формате ADR следует добавлять только после появления реально принятого решения, требующего фиксации причин и последствий. Пустые ADR заранее не создаются.

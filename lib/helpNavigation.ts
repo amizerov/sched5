@@ -63,6 +63,7 @@ export const HELP_NAVIGATION: HelpNavigationGroup[] = [
     documents: [
       { id: 'integrations-index', title: 'Интеграционный контур', navTitle: 'Обзор интеграций', file: 'integrations/index.md', href: '/help/integrations' },
       { id: 'import-principles', title: 'Принципы импорта данных', navTitle: 'Принципы импорта', file: 'integrations/import-principles.md', href: '/help/integrations/import-principles' },
+      { id: 'schedule-interchange-format', title: 'Универсальный формат обмена расписанием', navTitle: 'Формат расписания', file: 'integrations/schedule-interchange-format.md', href: '/help/integrations/schedule-interchange-format' },
       { id: 'max-mini-app', title: 'Студенческое мини-приложение для MAX', navTitle: 'Приложение MAX', file: 'integrations/max-mini-app.md', href: '/help/integrations/max-mini-app' }
     ]
   },

@@ -32,5 +32,6 @@ lk / MySQL ────┘
 - [Системный обзор](../system-overview.md);
 - [Аудиторный фонд](../user-guide/audfond.md);
 - [Учебный контекст состава](../architecture/audience-education-context.md);
-- [Модель данных](../db-model-notes.md).
+- [Универсальный формат обмена расписанием](schedule-interchange-format.md);
+- [Модель данных](../db-model-notes.md);
 - [Студенческое мини-приложение для MAX](max-mini-app.md).

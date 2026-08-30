@@ -1,0 +1,106 @@
+{
+  "format": "ais-schedule-interchange",
+  "version": 1,
+  "source": {
+    "type": "html",
+    "name": "ФизФакСпец21.html",
+    "documentId": "sha256:6fcfc868af7b149f117fcf36e2e7ae519f09451d3ce9c9fa93638ae271553443",
+    "generatedAt": null
+  },
+  "context": {
+    "academicYear": "2026-2027",
+    "semester": "autumn",
+    "faculty": {
+      "externalId": null,
+      "name": "Физический факультет"
+    },
+    "educationLevel": "specialist",
+    "educationForm": "full_time",
+    "course": 2,
+    "timezone": "Europe/Moscow",
+    "calendar": null
+  },
+  "resources": {
+    "audiences": [
+      { "key": "group:201", "kind": "study_group", "externalId": null, "name": "201", "attributes": { "speciality": "астрономия" } },
+      { "key": "group:202", "kind": "study_group", "externalId": null, "name": "202" },
+      { "key": "group:203", "kind": "study_group", "externalId": null, "name": "203" },
+      { "key": "group:204", "kind": "study_group", "externalId": null, "name": "204" },
+      { "key": "group:205", "kind": "study_group", "externalId": null, "name": "205" },
+      { "key": "group:206", "kind": "study_group", "externalId": null, "name": "206" },
+      { "key": "group:207", "kind": "study_group", "externalId": null, "name": "207" },
+      { "key": "group:208", "kind": "study_group", "externalId": null, "name": "208" },
+      { "key": "group:209", "kind": "study_group", "externalId": null, "name": "209" }
+    ],
+    "teachers": [
+      {
+        "key": "teacher:пронин-п-и",
+        "externalId": null,
+        "name": "Пронин П. И.",
+        "position": "доцент"
+      }
+    ],
+    "rooms": [
+      {
+        "key": "room:юфа",
+        "externalId": null,
+        "name": "ЮФА",
+        "building": null
+      }
+    ]
+  },
+  "activities": [
+    {
+      "key": "html:day1:09:00:cell1",
+      "subject": {
+        "externalId": null,
+        "name": "Теоретическая механика"
+      },
+      "classType": null,
+      "audienceKeys": [
+        "group:201",
+        "group:202",
+        "group:203",
+        "group:204",
+        "group:205",
+        "group:206",
+        "group:207",
+        "group:208",
+        "group:209"
+      ],
+      "teacherKeys": ["teacher:пронин-п-и"],
+      "placements": [
+        {
+          "key": "html:day1:09:00:cell1:slot",
+          "day": "MON",
+          "startTime": "09:00",
+          "endTime": "10:35",
+          "academicHours": 2,
+          "roomKey": "room:юфа",
+          "recurrence": {
+            "kind": "term_weeks",
+            "startWeek": 1,
+            "endWeek": null,
+            "intervalWeeks": 1,
+            "excludedWeeks": []
+          },
+          "sourcePair": "1",
+          "comment": null
+        }
+      ],
+      "source": {
+        "locator": "table:0/row:3/cell:2",
+        "rawText": "ТЕОРЕТИЧЕСКАЯ МЕХАНИКА ЮФА доц. Пронин П. И."
+      },
+      "notes": [],
+      "warnings": [
+        {
+          "code": "CLASS_TYPE_UNRESOLVED",
+          "message": "Тип занятия отсутствует в исходном HTML.",
+          "locator": "table:0/row:3/cell:2"
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

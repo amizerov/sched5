@@ -1,0 +1,374 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sched5.local/schemas/ais-schedule-interchange-v1.schema.json",
+  "title": "AIS Schedule Interchange Format v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "version", "source", "context", "resources", "activities", "warnings"],
+  "properties": {
+    "format": { "const": "ais-schedule-interchange" },
+    "version": { "const": 1 },
+    "source": { "$ref": "#/$defs/source" },
+    "context": { "$ref": "#/$defs/context" },
+    "resources": { "$ref": "#/$defs/resources" },
+    "activities": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/activity" }
+    },
+    "warnings": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/warning" }
+    },
+    "extensions": { "$ref": "#/$defs/extensions" }
+  },
+  "$defs": {
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": ".*\\S.*"
+    },
+    "nullableExternalId": {
+      "oneOf": [
+        { "$ref": "#/$defs/nonEmptyString" },
+        { "type": "null" }
+      ]
+    },
+    "extensions": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "namedIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["externalId", "name"],
+      "properties": {
+        "externalId": { "$ref": "#/$defs/nullableExternalId" },
+        "name": { "$ref": "#/$defs/nonEmptyString" }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "name", "documentId", "generatedAt"],
+      "properties": {
+        "type": { "$ref": "#/$defs/nonEmptyString" },
+        "name": { "$ref": "#/$defs/nonEmptyString" },
+        "documentId": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "generatedAt": {
+          "oneOf": [
+            { "type": "string", "format": "date-time" },
+            { "type": "null" }
+          ]
+        },
+        "extensions": { "$ref": "#/$defs/extensions" }
+      }
+    },
+    "calendar": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["startDate", "endDate", "weekCount"],
+      "properties": {
+        "startDate": { "type": "string", "format": "date" },
+        "endDate": { "type": "string", "format": "date" },
+        "weekCount": {
+          "oneOf": [
+            { "type": "integer", "minimum": 1 },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["academicYear", "semester", "faculty", "educationLevel", "educationForm", "course", "timezone"],
+      "properties": {
+        "academicYear": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{4}$"
+        },
+        "semester": { "enum": ["autumn", "spring", "other"] },
+        "faculty": { "$ref": "#/$defs/namedIdentity" },
+        "educationLevel": {
+          "oneOf": [
+            { "enum": ["bachelor", "specialist", "master", "postgraduate", "secondary_professional", "unknown"] },
+            { "type": "null" }
+          ]
+        },
+        "educationForm": {
+          "oneOf": [
+            { "enum": ["full_time", "part_time", "extramural", "unknown"] },
+            { "type": "null" }
+          ]
+        },
+        "course": {
+          "oneOf": [
+            { "type": "integer", "minimum": 1 },
+            { "type": "null" }
+          ]
+        },
+        "timezone": { "$ref": "#/$defs/nonEmptyString" },
+        "calendar": {
+          "oneOf": [
+            { "$ref": "#/$defs/calendar" },
+            { "type": "null" }
+          ]
+        },
+        "extensions": { "$ref": "#/$defs/extensions" }
+      }
+    },
+    "attributeValue": {
+      "type": ["string", "number", "boolean", "null"]
+    },
+    "audience": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "kind", "externalId", "name"],
+      "properties": {
+        "key": { "$ref": "#/$defs/nonEmptyString" },
+        "kind": { "enum": ["study_group", "stream", "subgroup", "individual", "unknown"] },
+        "externalId": { "$ref": "#/$defs/nullableExternalId" },
+        "name": { "$ref": "#/$defs/nonEmptyString" },
+        "attributes": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/attributeValue" }
+        },
+        "extensions": { "$ref": "#/$defs/extensions" }
+      }
+    },
+    "teacher": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "externalId", "name", "position"],
+      "properties": {
+        "key": { "$ref": "#/$defs/nonEmptyString" },
+        "externalId": { "$ref": "#/$defs/nullableExternalId" },
+        "name": { "$ref": "#/$defs/nonEmptyString" },
+        "position": {
+          "oneOf": [
+            { "$ref": "#/$defs/nonEmptyString" },
+            { "type": "null" }
+          ]
+        },
+        "extensions": { "$ref": "#/$defs/extensions" }
+      }
+    },
+    "room": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "externalId", "name", "building"],
+      "properties": {
+        "key": { "$ref": "#/$defs/nonEmptyString" },
+        "externalId": { "$ref": "#/$defs/nullableExternalId" },
+        "name": { "$ref": "#/$defs/nonEmptyString" },
+        "building": {
+          "oneOf": [
+            { "$ref": "#/$defs/nonEmptyString" },
+            { "type": "null" }
+          ]
+        },
+        "capacity": {
+          "oneOf": [
+            { "type": "integer", "minimum": 0 },
+            { "type": "null" }
+          ]
+        },
+        "extensions": { "$ref": "#/$defs/extensions" }
+      }
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["audiences", "teachers", "rooms"],
+      "properties": {
+        "audiences": { "type": "array", "items": { "$ref": "#/$defs/audience" } },
+        "teachers": { "type": "array", "items": { "$ref": "#/$defs/teacher" } },
+        "rooms": { "type": "array", "items": { "$ref": "#/$defs/room" } }
+      }
+    },
+    "subject": {
+      "$ref": "#/$defs/namedIdentity"
+    },
+    "classType": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "externalId", "name"],
+      "properties": {
+        "code": {
+          "oneOf": [
+            { "enum": ["lecture", "seminar", "laboratory", "practicum", "assessment", "exam", "physical_education", "other"] },
+            { "type": "null" }
+          ]
+        },
+        "externalId": { "$ref": "#/$defs/nullableExternalId" },
+        "name": { "$ref": "#/$defs/nonEmptyString" }
+      }
+    },
+    "sourceFragment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["locator", "rawText"],
+      "properties": {
+        "locator": { "$ref": "#/$defs/nonEmptyString" },
+        "rawText": { "$ref": "#/$defs/nonEmptyString" },
+        "extensions": { "$ref": "#/$defs/extensions" }
+      }
+    },
+    "warning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "enum": [
+            "SOURCE_AMBIGUITY",
+            "SUBJECT_UNRESOLVED",
+            "CLASS_TYPE_UNRESOLVED",
+            "AUDIENCE_UNRESOLVED",
+            "TEACHER_UNRESOLVED",
+            "ROOM_UNRESOLVED",
+            "RECURRENCE_UNRESOLVED",
+            "MULTIPLE_MATCHES",
+            "UNSUPPORTED_SOURCE_FRAGMENT"
+          ]
+        },
+        "message": { "$ref": "#/$defs/nonEmptyString" },
+        "locator": {
+          "oneOf": [
+            { "$ref": "#/$defs/nonEmptyString" },
+            { "type": "null" }
+          ]
+        },
+        "resourceKey": {
+          "oneOf": [
+            { "$ref": "#/$defs/nonEmptyString" },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "termWeeksRecurrence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "startWeek", "endWeek", "intervalWeeks", "excludedWeeks"],
+      "properties": {
+        "kind": { "const": "term_weeks" },
+        "startWeek": { "type": "integer", "minimum": 1 },
+        "endWeek": {
+          "oneOf": [
+            { "type": "integer", "minimum": 1 },
+            { "type": "null" }
+          ]
+        },
+        "intervalWeeks": { "type": "integer", "minimum": 1 },
+        "excludedWeeks": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    "explicitDatesRecurrence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "dates"],
+      "properties": {
+        "kind": { "const": "explicit_dates" },
+        "dates": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "format": "date" }
+        }
+      }
+    },
+    "recurrence": {
+      "oneOf": [
+        { "$ref": "#/$defs/termWeeksRecurrence" },
+        { "$ref": "#/$defs/explicitDatesRecurrence" }
+      ]
+    },
+    "placement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "day", "startTime", "endTime", "academicHours", "roomKey", "recurrence"],
+      "properties": {
+        "key": { "$ref": "#/$defs/nonEmptyString" },
+        "day": { "enum": ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"] },
+        "startTime": { "type": "string", "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" },
+        "endTime": { "type": "string", "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" },
+        "academicHours": { "type": "number", "exclusiveMinimum": 0 },
+        "roomKey": {
+          "oneOf": [
+            { "$ref": "#/$defs/nonEmptyString" },
+            { "type": "null" }
+          ]
+        },
+        "recurrence": { "$ref": "#/$defs/recurrence" },
+        "sourcePair": {
+          "oneOf": [
+            { "$ref": "#/$defs/nonEmptyString" },
+            { "type": "null" }
+          ]
+        },
+        "comment": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "null" }
+          ]
+        },
+        "source": {
+          "oneOf": [
+            { "$ref": "#/$defs/sourceFragment" },
+            { "type": "null" }
+          ]
+        },
+        "extensions": { "$ref": "#/$defs/extensions" }
+      }
+    },
+    "activity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "subject", "classType", "audienceKeys", "teacherKeys", "placements", "source", "notes", "warnings"],
+      "properties": {
+        "key": { "$ref": "#/$defs/nonEmptyString" },
+        "subject": { "$ref": "#/$defs/subject" },
+        "classType": {
+          "oneOf": [
+            { "$ref": "#/$defs/classType" },
+            { "type": "null" }
+          ]
+        },
+        "audienceKeys": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/nonEmptyString" }
+        },
+        "teacherKeys": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/nonEmptyString" }
+        },
+        "placements": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/placement" }
+        },
+        "source": { "$ref": "#/$defs/sourceFragment" },
+        "notes": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "warnings": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/warning" }
+        },
+        "extensions": { "$ref": "#/$defs/extensions" }
+      }
+    }
+  }
+}
