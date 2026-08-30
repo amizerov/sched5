@@ -1,0 +1,35 @@
+﻿.marquee-container {
+	background-color: #ffd;
+	position:relative;
+	overflow: hidden;
+	height: 2em;
+}
+.marquee {
+	height: 2em;
+	white-space: nowrap;
+	position: absolute;
+	top: 0.3em;
+	left:10000px;
+}
+.marquee, .marquee p {
+	padding: 0 !important;
+	margin: 0 !important;
+/*	line-height: 1em !important; */
+}
+.marquee a {
+	font-size: 1.2em;
+	padding: 0 10em 0 0 !important;
+	margin: 0 !important;
+	text-decoration: none;
+	color: inherit;
+}
+.marquee br {
+	display: none;
+}
+, .marquee h4 {
+	font-weight: bold;
+}
+.marquee p, .marquee h4 {
+	display: inline;
+}
+

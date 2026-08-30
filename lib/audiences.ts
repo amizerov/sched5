@@ -7,6 +7,11 @@ import { getGroupsBySubject, getStudentGroupsForSubplan } from './groups'
 import { evaluateSeriesAudienceEducationCompatibility } from './audience-compatibility'
 import { buildDerivedAudienceEducationContext, type AudienceEducationContextRow } from './audience-education-context'
 import { getSeriesMetadataColumns } from './seriesMetadata'
+import {
+  isSqlUniqueConstraintError,
+  resolveAudienceMembershipType,
+  resolveAudienceWriteIdentity
+} from './audience-save-policy'
 import type {
   AudienceCheckSummary,
   AudienceGroupSeed,
@@ -934,15 +939,12 @@ async function replaceAudienceMembers(
   for (const studentId of memberIds) {
     const includedThroughGroup = sourceGroupMemberIdSet?.has(studentId) ?? false
     const includedIndividually = individualMemberIdSet?.has(studentId) ?? false
-    const resolvedMembershipType = includedThroughGroup && includedIndividually
-      ? 'group_and_individual'
-      : includedThroughGroup
-        ? 'source_group'
-        : includedIndividually
-          ? 'manual'
-          : sourceGroupMemberIdSet
-            ? 'manual'
-            : membershipType
+    const resolvedMembershipType = resolveAudienceMembershipType({
+      defaultMembershipType: membershipType,
+      includedThroughGroup,
+      includedIndividually,
+      sourceGroupMembershipProvided: sourceGroupMemberIdSet != null
+    })
     await requestOf(executor)
       .input('audience_id', sql.Int, audienceId)
       .input('student_id', sql.Int, studentId)
@@ -2625,7 +2627,19 @@ export async function getAudienceById(audienceId: number): Promise<AudienceDetai
 
 class AudienceValidationError extends Error {}
 
-export async function saveAudienceResult(input: AudienceUpsertInput): Promise<AudienceSaveResult> {
+interface AudienceSaveOptions {
+  canonicalNewStudGroupId?: number | null
+  automatedCreateIdentity?: {
+    code: string | null
+    sourceSystem: string
+    externalId: string | null
+  } | null
+}
+
+export async function saveAudienceResult(
+  input: AudienceUpsertInput,
+  options: AudienceSaveOptions = {}
+): Promise<AudienceSaveResult> {
   if (!(await hasAudienceTables())) {
     throw new Error('Схема составов слушателей не создана. Сначала выполните sql/create_audience_tables.sql')
   }
@@ -2633,7 +2647,7 @@ export async function saveAudienceResult(input: AudienceUpsertInput): Promise<Au
   const name = String(input.name ?? '').trim()
   if (!name) return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Название состава обязательно' }
 
-  const type = normalizeAudienceType(input.type)
+  const requestedType = normalizeAudienceType(input.type)
   const facultyId = Number(input.facultyId)
   const normalizedFacultyId = Number.isFinite(facultyId) && facultyId > 0 ? facultyId : null
   const audienceId = Number(input.id)
@@ -2658,11 +2672,13 @@ export async function saveAudienceResult(input: AudienceUpsertInput): Promise<Au
   const lockedEducationLevelId = normalizeOptionalId(input.educationLevelId)
   let educationFormIdForWrite = lockedEducationFormId
   let educationLevelIdForWrite = lockedEducationLevelId
+  const type = requestedType
+  const effectiveBaseGroupId = normalizedBaseGroupId
 
-  if (type === 'group' && normalizedBaseGroupId == null) {
+  if (type === 'group' && effectiveBaseGroupId == null) {
     return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Для академической группы нужно выбрать базовую группу' }
   }
-  if (type === 'subgroup' && (normalizedBaseGroupId == null || memberIds.length === 0)) {
+  if (type === 'subgroup' && (effectiveBaseGroupId == null || memberIds.length === 0)) {
     return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Для подгруппы нужно выбрать базовую академическую группу и хотя бы одного студента' }
   }
   if (type === 'stream' && partAudienceIds.length === 0 && memberIds.length === 0 && expectedCount == null) {
@@ -2677,10 +2693,42 @@ export async function saveAudienceResult(input: AudienceUpsertInput): Promise<Au
   await transaction.begin()
 
   try {
+    let existingIdentity: {
+      code: string | null
+      sourceSystem: string | null
+      externalId: string | null
+    } | null = null
+    if (normalizedAudienceId != null) {
+      const existingResult = await requestOf(transaction)
+        .input('audience_id', sql.Int, normalizedAudienceId)
+        .query(`
+          SELECT
+            audience.[Code] AS code,
+            audience.source_system,
+            audience.external_id
+          FROM ${MSU_SCHED}.Audience AS audience WITH (UPDLOCK, HOLDLOCK)
+          WHERE audience.id = @audience_id;
+        `)
+      const existingRow = existingResult.recordset?.[0]
+      if (!existingRow) throw new AudienceValidationError(`Состав ID ${normalizedAudienceId} не найден`)
+      existingIdentity = {
+        code: String(existingRow.code ?? '').trim() || null,
+        sourceSystem: String(existingRow.source_system ?? '').trim() || null,
+        externalId: String(existingRow.external_id ?? '').trim() || null
+      }
+    }
+    const canonicalNewStudGroupId = normalizeOptionalId(options.canonicalNewStudGroupId)
+    const writeIdentity = resolveAudienceWriteIdentity({
+      requestedType,
+      existingIdentity,
+      canonicalNewStudGroupId,
+      automatedCreateIdentity: options.automatedCreateIdentity
+    })
+
     await validateAudienceParts(transaction, normalizedAudienceId, partAudienceIds)
 
-    if (type === 'group' && normalizedFacultyId != null && normalizedBaseGroupId != null && memberIds.length === 0) {
-      const groupStudents = await getSourceGroupStudents({ facultyId: normalizedFacultyId, groupId: normalizedBaseGroupId })
+    if (type === 'group' && normalizedFacultyId != null && effectiveBaseGroupId != null && memberIds.length === 0) {
+      const groupStudents = await getSourceGroupStudents({ facultyId: normalizedFacultyId, groupId: effectiveBaseGroupId })
       memberIds = groupStudents.map((student) => student.studentId)
     }
 
@@ -2713,12 +2761,28 @@ export async function saveAudienceResult(input: AudienceUpsertInput): Promise<Au
 
     const comment = String(input.comment ?? input.note ?? '').trim() || null
     const shortName = String(input.shortName ?? '').trim() || name
-    const code = String(input.code ?? '').trim() || (type === 'group' && normalizedBaseGroupId != null ? `group:${normalizedBaseGroupId}` : null)
-    const sourceSystem = String(input.sourceSystem ?? '').trim() || (normalizedBaseGroupId != null ? 'newstud' : 'manual')
-    const externalId = String(input.externalId ?? '').trim() || (normalizedBaseGroupId != null ? String(normalizedBaseGroupId) : null)
+    const code = writeIdentity.code
+    const sourceSystem = writeIdentity.sourceSystem
+    const externalId = writeIdentity.externalId
     const isActive = input.isActive ?? true
 
     let persistedId = normalizedAudienceId
+    let reusedCanonicalGroup = false
+
+    if (persistedId == null && canonicalNewStudGroupId != null) {
+      const existingGroupResult = await requestOf(transaction)
+        .input('code', sql.NVarChar(80), code)
+        .query(`
+          SELECT TOP 1 audience.id
+          FROM ${MSU_SCHED}.Audience AS audience WITH (UPDLOCK, HOLDLOCK)
+          WHERE audience.[Code] = @code;
+        `)
+      const existingGroupId = Number(existingGroupResult.recordset?.[0]?.id)
+      if (Number.isInteger(existingGroupId) && existingGroupId > 0) {
+        persistedId = existingGroupId
+        reusedCanonicalGroup = true
+      }
+    }
 
     if (persistedId == null) {
       const duplicateCandidates = await requestOf(transaction)
@@ -2792,7 +2856,7 @@ export async function saveAudienceResult(input: AudienceUpsertInput): Promise<Au
           )
         `)
       persistedId = Number(insertResult.recordset?.[0]?.id)
-    } else {
+    } else if (!reusedCanonicalGroup) {
       await requestOf(transaction)
         .input('id', sql.Int, persistedId)
         .input('name', sql.NVarChar(200), name)
@@ -2875,8 +2939,11 @@ export async function saveAudienceResult(input: AudienceUpsertInput): Promise<Au
   }
 }
 
-export async function saveAudience(input: AudienceUpsertInput): Promise<AudienceDetail> {
-  const result = await saveAudienceResult(input)
+export async function saveAudience(
+  input: AudienceUpsertInput,
+  options: AudienceSaveOptions = {}
+): Promise<AudienceDetail> {
+  const result = await saveAudienceResult(input, options)
   if (result.ok) return result.audience
   if (result.code === 'AUDIENCE_DUPLICATE') {
     throw new AudienceValidationError(`${result.message}: ${result.existingMemberCount} участника(ов) (ID ${result.existingAudienceId})`)
@@ -2915,6 +2982,22 @@ export async function deleteAudience(audienceId: number): Promise<void> {
   }
 }
 
+async function getAudienceByCode(code: string): Promise<AudienceDetail | null> {
+  const normalizedCode = String(code ?? '').trim()
+  if (!normalizedCode) return null
+
+  const pool = await getDbPool()
+  const result = await pool.request()
+    .input('code', sql.NVarChar(80), normalizedCode)
+    .query(`
+      SELECT TOP 1 a.id
+      FROM ${MSU_SCHED}.Audience AS a
+      WHERE a.[Code] = @code;
+    `)
+  const id = Number(result.recordset?.[0]?.id)
+  return Number.isInteger(id) && id > 0 ? getAudienceById(id) : null
+}
+
 export async function ensureGroupAudience(args: {
   facultyId: number
   groupId: number
@@ -2928,44 +3011,32 @@ export async function ensureGroupAudience(args: {
     throw new Error('Некорректные параметры группы для создания состава')
   }
 
-  const existing = (await listAudiences({ facultyId, type: 'group', query: groupName }))
-    .find((item) => item.baseGroupId === groupId)
+  const code = `group:${groupId}`
+  const existing = await getAudienceByCode(code)
   if (existing) return existing
 
-  const pool = await getDbPool()
-  const byCodeResult = await pool.request()
-    .input('faculty_id', sql.Int, facultyId)
-    .input('code', sql.NVarChar(80), `group:${groupId}`)
-    .query(`
-      SELECT TOP 1 a.id
-      FROM ${MSU_SCHED}.Audience a
-      WHERE a.[Code] = @code
-        AND (a.faculty_id = @faculty_id OR a.faculty_id IS NULL)
-      ORDER BY a.updated_at DESC, a.id DESC
-    `)
-
-  const existingByCodeId = Number(byCodeResult.recordset?.[0]?.id)
-  if (Number.isFinite(existingByCodeId) && existingByCodeId > 0) {
-    const existingByCode = await getAudienceById(existingByCodeId)
-    if (existingByCode) return existingByCode
+  try {
+    return await saveAudience({
+      name: groupName,
+      shortName: groupName,
+      code,
+      type: 'group',
+      facultyId,
+      courseNo: null,
+      sourceSystem: 'newstud',
+      externalId: String(groupId),
+      sourceGroupId: groupId,
+      sourceGroupName: groupName,
+      baseGroupId: groupId,
+      note: 'Создан автоматически из исходной группы'
+    }, { canonicalNewStudGroupId: groupId })
+  } catch (error) {
+    if (isSqlUniqueConstraintError(error)) {
+      const raced = await getAudienceByCode(code)
+      if (raced) return raced
+    }
+    throw error
   }
-
-  const detail = await saveAudience({
-    name: groupName,
-    shortName: groupName,
-    code: `group:${groupId}`,
-    type: 'group',
-    facultyId,
-    courseNo: null,
-    sourceSystem: 'newstud',
-    externalId: String(groupId),
-    sourceGroupId: groupId,
-    sourceGroupName: groupName,
-    baseGroupId: groupId,
-    note: 'Создан автоматически из исходной группы'
-  })
-
-  return detail
 }
 
 function normalizeCreateGroupSeed(group: AudienceGroupSeed | CreateAudienceFromGroupInput): CreateAudienceFromGroupInput | null {
@@ -3117,15 +3188,6 @@ type AudienceContextKey = {
   subjectId: number | null
 }
 
-function buildSourceGroupsAudienceCode(groupIds: number[], context: AudienceContextKey): string {
-  const baseCode = groupIds.length === 1 ? `group:${groupIds[0]}` : `groups:${groupIds.join('+')}`
-  const contextParts = [
-    context.timetableId ? `tt${context.timetableId}` : null
-  ].filter(Boolean)
-
-  return contextParts.length ? `${baseCode}:${contextParts.join(':')}` : baseCode
-}
-
 async function findAudienceByExactSourceGroups(
   facultyId: number,
   groupIds: number[],
@@ -3135,21 +3197,6 @@ async function findAudienceByExactSourceGroups(
   if (!safeGroupIds.length) return null
 
   const pool = await getDbPool()
-  const code = buildSourceGroupsAudienceCode(safeGroupIds, context)
-  const byCodeResult = await pool.request()
-    .input('faculty_id', sql.Int, facultyId)
-    .input('code', sql.NVarChar(80), code)
-    .query(`
-      SELECT TOP 1 a.id
-      FROM ${MSU_SCHED}.Audience a
-      WHERE a.[Code] = @code
-        AND (a.faculty_id = @faculty_id OR a.faculty_id IS NULL)
-      ORDER BY a.updated_at DESC, a.id DESC
-    `)
-
-  const byCodeId = Number(byCodeResult.recordset?.[0]?.id)
-  if (Number.isFinite(byCodeId) && byCodeId > 0) return byCodeId
-
   const result = await pool.request()
     .input('faculty_id', sql.Int, facultyId)
     .input('group_count', sql.Int, safeGroupIds.length)
@@ -3166,6 +3213,9 @@ async function findAudienceByExactSourceGroups(
         JOIN desired d ON d.group_id = groupLink.group_id
         WHERE groupLink.nfirm = @faculty_id
           AND (a.faculty_id = @faculty_id OR a.faculty_id IS NULL)
+          AND a.AudienceType = N'stream'
+          AND a.source_system = N'manual'
+          AND a.[Code] IS NULL
           AND (
             (@timetable_id IS NULL AND a.timetable_id IS NULL)
             OR a.timetable_id = @timetable_id
@@ -3254,7 +3304,6 @@ export async function createAudienceFromSourceGroups(input: CreateAudienceFromSo
   }
   const expectedCount = memberIds.length || uniqueGroups.reduce((sum, group) => sum + Math.max(0, Number(group.studentCount ?? 0)), 0)
   const resolvedName = String(input.name ?? '').trim() || uniqueGroups.map((group) => group.groupName).join(' + ')
-  const isSingleGroup = uniqueGroups.length === 1
   const planId = normalizeOptionalId(input.planId)
   const subPlanId = normalizeOptionalId(input.subPlanId)
   const yearEnter = normalizeOptionalId(input.yearEnter)
@@ -3265,7 +3314,7 @@ export async function createAudienceFromSourceGroups(input: CreateAudienceFromSo
   const audienceContext = { timetableId, planId, subPlanId, yearEnter, numTerm, subjectId }
   const existingId = await findAudienceByExactSourceGroups(facultyId, groupIds, audienceContext)
 
-  if (!isSingleGroup && expectedCount <= 0) {
+  if (expectedCount <= 0) {
     throw new Error('В выбранных группах нет активных студентов')
   }
 
@@ -3273,15 +3322,15 @@ export async function createAudienceFromSourceGroups(input: CreateAudienceFromSo
     id: existingId,
     name: resolvedName,
     shortName: resolvedName,
-    code: buildSourceGroupsAudienceCode(groupIds, audienceContext),
-    type: isSingleGroup ? 'group' : 'stream',
+    code: null,
+    type: 'stream',
     facultyId,
-    sourceSystem: 'newstud',
-    externalId: isSingleGroup ? String(groupIds[0]) : `groups:${groupIds.join(',')}`,
-    baseGroupId: isSingleGroup ? groupIds[0] : null,
-    sourceGroupId: isSingleGroup ? groupIds[0] : null,
+    sourceSystem: 'manual',
+    externalId: null,
+    baseGroupId: null,
+    sourceGroupId: null,
     sourceGroupIds: groupIds,
-    sourceGroupName: isSingleGroup ? uniqueGroups[0].groupName : null,
+    sourceGroupName: null,
     expectedCount: expectedCount > 0 ? expectedCount : null,
     scopeType,
     timetableId,
@@ -3434,13 +3483,14 @@ export async function createAudienceFromStudentSplit(input: CreateAudienceFromSt
   for (let index = 0; index < buckets.length; index += 1) {
     const bucket = buckets[index]
     const kindLabel = splitKindLabel(bucket.kind)
+    const childExternalId = `${bucket.kind}:${Date.now()}:${index + 1}`
     const child = await saveAudience({
       name: bucket.name,
       shortName: bucket.name,
       type: 'virtual',
       facultyId,
       sourceSystem: 'virtual_plan_split',
-      externalId: `${bucket.kind}:${Date.now()}:${index + 1}`,
+      externalId: childExternalId,
       expectedCount: bucket.memberIds.length,
       scopeType,
       timetableId,
@@ -3452,17 +3502,24 @@ export async function createAudienceFromStudentSplit(input: CreateAudienceFromSt
       note: `${kindLabel}. Создано из списка активных студентов АИС Студент.`,
       memberIds: bucket.memberIds,
       partAudienceIds: []
+    }, {
+      automatedCreateIdentity: {
+        code: null,
+        sourceSystem: 'virtual_plan_split',
+        externalId: childExternalId
+      }
     })
     children.push(child)
   }
 
+  const parentExternalId = `parent:${Date.now()}`
   const parent = await saveAudience({
     name: parentName,
     shortName: parentName,
     type: 'stream',
     facultyId,
     sourceSystem: 'virtual_plan_split',
-    externalId: `parent:${Date.now()}`,
+    externalId: parentExternalId,
     expectedCount: allMemberIds.length,
     scopeType,
     timetableId,
@@ -3474,6 +3531,12 @@ export async function createAudienceFromStudentSplit(input: CreateAudienceFromSt
     note: `Родительский поток. Создано дочерних составов: ${children.length}.`,
     memberIds: allMemberIds,
     partAudienceIds: children.map((child) => child.id)
+  }, {
+    automatedCreateIdentity: {
+      code: null,
+      sourceSystem: 'virtual_plan_split',
+      externalId: parentExternalId
+    }
   })
 
   const linkedChildren: AudienceSummary[] = []
@@ -3529,6 +3592,7 @@ export async function createSmallAudienceFromStudents(input: CreateSmallAudience
   const timetableId = normalizeOptionalId(input.timetableId)
   const scopeType = input.scopeType ?? 'plan'
   const kindLabel = splitKindLabel(kind)
+  const externalId = `${kind}:${Date.now()}`
 
   return saveAudience({
     name,
@@ -3536,7 +3600,7 @@ export async function createSmallAudienceFromStudents(input: CreateSmallAudience
     type: 'virtual',
     facultyId,
     sourceSystem: 'virtual_plan_split',
-    externalId: `${kind}:${Date.now()}`,
+    externalId,
     expectedCount: memberIds.length,
     scopeType,
     timetableId,
@@ -3548,6 +3612,12 @@ export async function createSmallAudienceFromStudents(input: CreateSmallAudience
     note: `${kindLabel}. Создано из списка активных студентов АИС Студент.`,
     memberIds,
     partAudienceIds: []
+  }, {
+    automatedCreateIdentity: {
+      code: null,
+      sourceSystem: 'virtual_plan_split',
+      externalId
+    }
   })
 }
 

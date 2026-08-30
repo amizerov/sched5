@@ -840,37 +840,6 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   const allVisibleParticipantsSelected = visibleParticipantIds.length > 0 && selectedVisibleParticipantCount === visibleParticipantIds.length
 
   useEffect(() => {
-    if (!isModal || editor.id != null) return
-    const groupCount = selectedContextGroupIds.size
-    const individualCount = selectedIndividualMemberIds.size
-    const individualGroupIds = new Set(selectedIndividualMembers.map((member) => member.groupId).filter((groupId) => groupId > 0))
-    const subgroupBase = groupCount === 0 && individualCount > 0 && individualGroupIds.size === 1
-      ? contextGroups.find((group) => group.groupId === Array.from(individualGroupIds)[0]) ?? null
-      : null
-    const inferredType: AudienceType = groupCount > 0 && individualCount > 0
-      ? 'virtual'
-      : groupCount > 1
-        ? 'stream'
-        : groupCount === 1
-          ? 'group'
-          : subgroupBase
-            ? 'subgroup'
-            : individualCount > 0
-              ? 'virtual'
-              : 'group'
-    const inferredBaseGroup = inferredType === 'group'
-      ? selectedContextGroups[0] ?? null
-      : inferredType === 'subgroup'
-        ? subgroupBase
-        : null
-    setEditor((current) => (
-      current.type === inferredType && current.baseGroup?.groupId === inferredBaseGroup?.groupId
-        ? current
-        : { ...current, type: inferredType, baseGroup: inferredBaseGroup }
-    ))
-  }, [contextGroups, editor.id, isModal, selectedContextGroupIds, selectedContextGroups, selectedIndividualMemberIds, selectedIndividualMembers])
-
-  useEffect(() => {
     if (!participantsSelectAllRef.current) return
     participantsSelectAllRef.current.indeterminate = selectedVisibleParticipantCount > 0 && !allVisibleParticipantsSelected
   }, [allVisibleParticipantsSelected, selectedVisibleParticipantCount])

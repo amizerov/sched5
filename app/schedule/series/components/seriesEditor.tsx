@@ -2874,6 +2874,11 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     </div>
   )
 
+  const headerEducPlanId = Number(formData.educPlanId ?? seriesCtx.educPlanId)
+  const headerSubjectId = Number(formData.subjectId ?? seriesCtx.subjectId)
+  const displayedHeaderEducPlanId = Number.isInteger(headerEducPlanId) && headerEducPlanId > 0 ? headerEducPlanId : null
+  const displayedHeaderSubjectId = Number.isInteger(headerSubjectId) && headerSubjectId > 0 ? headerSubjectId : null
+
   return (
     <>
       <AppShell
@@ -2890,11 +2895,19 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
                 {isEditMode ? 'Редактор серии' : 'Создание серии занятий'}
               </h1>
               <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-5 gap-y-1 text-sm text-[#64748b]">
-                <span className="min-w-0 truncate" title={seriesCtx.educPlanName ?? ''}>
+                <span
+                  className="min-w-0 truncate"
+                  title={`${seriesCtx.educPlanName ?? '—'}${displayedHeaderEducPlanId != null ? ` (ID: ${displayedHeaderEducPlanId})` : ''}`}
+                >
                   Учебный план: <strong className="text-[#1e293b]">{seriesCtx.educPlanName ?? '—'}</strong>
+                  {displayedHeaderEducPlanId != null ? <span> (ID: {displayedHeaderEducPlanId})</span> : null}
                 </span>
-                <span className="min-w-0 truncate" title={formData.subject}>
+                <span
+                  className="min-w-0 truncate"
+                  title={`${formData.subject || '—'}${displayedHeaderSubjectId != null ? ` (ID: ${displayedHeaderSubjectId})` : ''}`}
+                >
                   Предмет: <strong className="text-[#1e293b]">{formData.subject || '—'}</strong>
+                  {displayedHeaderSubjectId != null ? <span> (ID: {displayedHeaderSubjectId})</span> : null}
                 </span>
               </div>
             </div>

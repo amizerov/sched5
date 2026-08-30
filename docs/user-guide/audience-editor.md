@@ -40,6 +40,49 @@
 | Описание | Свободный комментарий к составу. |
 | Участники | Число выбранных групп, индивидуально добавленных студентов и итоговое число уникальных студентов. |
 
+### Семантический тип и идентичность исходной группы
+
+Каноническая учебная группа и пользовательский состав являются разными записями `Audience`. Каноническая группа имеет тип `group`, источник `newstud` и глобально уникальный код `group:<Group_Stud ID>`. Для пользовательского состава тип задаётся явно в поле «Тип состава» и не вычисляется по количеству выбранных групп. Поэтому пользовательский состав с одной исходной группой может иметь `AudienceType = 'group'`, а поток — `AudienceType = 'stream'`.
+
+Обычный новый пользовательский состав сохраняется с независимой manual identity:
+
+- `AudienceType` равен явно выбранному значению;
+- `Code = NULL`;
+- `source_system = 'manual'`;
+- `scope_type = 'timetable'`;
+- выбранная группа записывается непосредственно в `AudienceGroup` нового потока;
+- студенты группы записываются в `AudienceMember` нового потока с `membership_type = 'source_group'`.
+
+`baseGroupId` и `sourceGroupIds` описывают содержимое состава, но не формируют его `Code`, `source_system` или `external_id`. При редактировании identity-поля сохраняются из существующей строки: manual остаётся manual, canonical newstud остаётся canonical, а выбранный `AudienceType` меняется независимо.
+
+Выбор группы не создаёт связь `AudiencePart`: современные пользовательские составы хранят исходные группы через `AudienceGroup`. Каноническая запись `group:<id>` остаётся самостоятельным справочным объектом и может создаваться только через `ensureGroupAudience`. Helper сначала ищет её по точному глобально уникальному `Audience.Code`; при конкурентном `INSERT` и ошибке 2601/2627 повторно читает победившую запись по тому же коду.
+
+Проверка модели для одной исходной группы без изменения данных:
+
+```sql
+DECLARE @group_id int = 32291;
+DECLARE @manual_audience_id int = 277;
+DECLARE @group_code nvarchar(80) = N'group:' + CONVERT(nvarchar(20), @group_id);
+
+SELECT id, [Name], [Code], AudienceType, source_system, scope_type
+FROM msu_sched.dbo.Audience
+WHERE [Code] = @group_code OR id = @manual_audience_id
+ORDER BY id;
+
+SELECT audience_id, nfirm, group_id
+FROM msu_sched.dbo.AudienceGroup
+WHERE audience_id = @manual_audience_id;
+
+SELECT membership_type, COUNT(*) AS member_count
+FROM msu_sched.dbo.AudienceMember
+WHERE audience_id = @manual_audience_id
+GROUP BY membership_type;
+
+SELECT COUNT(*) AS part_count
+FROM msu_sched.dbo.AudiencePart
+WHERE parent_audience_id = @manual_audience_id;
+```
+
 ## 4. Как собирается итоговый список студентов
 
 > **Схема.** **Выбранные группы** Студенты группы загружаются из учебной базы и передаются как участники состава. + **Отдельные студенты** Добавленные вручную записи входят в `AudienceMember` . + **Вложенные составы** `AudiencePart` раскрывается рекурсивно, затем читаются их `AudienceMember` . → **Уникальные участники** Повторяющиеся `student_id` объединяются во временной таблице `#SelectedStudents` .
