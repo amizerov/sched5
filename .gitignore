@@ -23,6 +23,8 @@
 # .NET schedule importers
 /importers/**/bin/
 /importers/**/obj/
+/importers/out/
+/importers/.vs/
 
 # misc
 .DS_Store
