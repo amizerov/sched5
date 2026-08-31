@@ -20,6 +20,10 @@
 # production
 /build
 
+# .NET schedule importers
+/importers/**/bin/
+/importers/**/obj/
+
 # misc
 .DS_Store
 *.pem
