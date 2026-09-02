@@ -25,7 +25,8 @@ type RoomPickerPreferences = {
 const DEFAULT_SORT: SortState = { column: 'capacity', direction: 'desc' };
 const PREFERENCES_STORAGE_KEY_PREFIX = 'schedule.roomPicker.preferences.v2';
 const LEGACY_PREFERENCES_STORAGE_KEY_PREFIX = 'schedule.roomPicker.preferences.v1';
-const FACULTY_BUILDINGS_FILTER = '__current_faculty_buildings__';
+const FACULTY_ROOMS_FILTER = '__current_faculty_rooms__';
+const LEGACY_FACULTY_BUILDINGS_FILTER = '__current_faculty_buildings__';
 const SORT_COLUMNS = new Set<SortColumn>(['room', 'building', 'type', 'capacity']);
 
 function preferencesStorageKey(facultyId?: number): string {
@@ -87,7 +88,10 @@ const RoomPicker: React.FC<RoomPickerProps> = ({ isOpen, onClose, onSelect, facu
       const currentSaved = window.localStorage.getItem(currentPreferencesKey);
       const saved = currentSaved ?? window.localStorage.getItem(legacyPreferencesStorageKey(facultyId));
       const parsed = saved ? JSON.parse(saved) as Partial<RoomPickerPreferences> : null;
-      restoredBuildingFilter = typeof parsed?.buildingFilter === 'string' ? parsed.buildingFilter : '';
+      const savedBuildingFilter = typeof parsed?.buildingFilter === 'string' ? parsed.buildingFilter : '';
+      restoredBuildingFilter = savedBuildingFilter === LEGACY_FACULTY_BUILDINGS_FILTER
+        ? FACULTY_ROOMS_FILTER
+        : savedBuildingFilter;
       hasSavedPreferences = currentSaved != null
         ? parsed != null && typeof parsed === 'object'
         : Boolean(restoredBuildingFilter);
@@ -127,9 +131,9 @@ const RoomPicker: React.FC<RoomPickerProps> = ({ isOpen, onClose, onSelect, facu
           setRooms(loadedRooms);
           setBuildingFilter(() => {
             if (!hasSavedPreferences) {
-              return preferredBuildings.size > 0 ? FACULTY_BUILDINGS_FILTER : '';
+              return preferredBuildings.size > 0 ? FACULTY_ROOMS_FILTER : '';
             }
-            if (restoredBuildingFilter === FACULTY_BUILDINGS_FILTER) {
+            if (restoredBuildingFilter === FACULTY_ROOMS_FILTER) {
               return preferredBuildings.size > 0 ? restoredBuildingFilter : '';
             }
             return !restoredBuildingFilter || availableBuildings.has(restoredBuildingFilter)
@@ -180,7 +184,6 @@ const RoomPicker: React.FC<RoomPickerProps> = ({ isOpen, onClose, onSelect, facu
     .filter((room) => room.preferredForFaculty)
     .map(getBuilding)))
     .sort((left, right) => left.localeCompare(right, 'ru', { numeric: true })), [rooms]);
-  const preferredBuildingSet = useMemo(() => new Set(preferredBuildings), [preferredBuildings]);
   const typeOptions = useMemo(() => Array.from(new Set(rooms.map(getCapacityType)))
     .sort((left, right) => left.localeCompare(right, 'ru', { numeric: true })), [rooms]);
   const capacityOptions = useMemo(() => Array.from(new Set(rooms
@@ -190,8 +193,8 @@ const RoomPicker: React.FC<RoomPickerProps> = ({ isOpen, onClose, onSelect, facu
 
   const filteredAndSortedRooms = useMemo(() => {
     const filtered = rooms.filter((room) => {
-      if (buildingFilter === FACULTY_BUILDINGS_FILTER && !preferredBuildingSet.has(getBuilding(room))) return false;
-      if (buildingFilter && buildingFilter !== FACULTY_BUILDINGS_FILTER && getBuilding(room) !== buildingFilter) return false;
+      if (buildingFilter === FACULTY_ROOMS_FILTER && !room.preferredForFaculty) return false;
+      if (buildingFilter && buildingFilter !== FACULTY_ROOMS_FILTER && getBuilding(room) !== buildingFilter) return false;
       if (typeFilter && getCapacityType(room) !== typeFilter) return false;
       if (capacityFilter && String(getCapacity(room) ?? '') !== capacityFilter) return false;
       return true;
@@ -224,7 +227,7 @@ const RoomPicker: React.FC<RoomPickerProps> = ({ isOpen, onClose, onSelect, facu
       if (result !== 0) return result * direction;
       return getRoomToken(left).localeCompare(getRoomToken(right), 'ru', { numeric: true, sensitivity: 'base' });
     });
-  }, [buildingFilter, capacityFilter, preferredBuildingSet, rooms, sort, typeFilter]);
+  }, [buildingFilter, capacityFilter, rooms, sort, typeFilter]);
 
   const toggleSort = (column: SortColumn) => {
     setSort((current) => ({
@@ -280,11 +283,11 @@ const RoomPicker: React.FC<RoomPickerProps> = ({ isOpen, onClose, onSelect, facu
         <button type="button" onClick={() => toggleSort('building')} className="min-w-0 cursor-pointer truncate text-left font-semibold uppercase tracking-wider hover:text-[#1d4f72]">
           Корпус <span className={sort.column === 'building' ? 'text-[#2f6f9f]' : 'text-[#94a3b8]'}>{sortMarker('building')}</span>
         </button>
-        <label className="group relative h-6 w-6 shrink-0" title={buildingFilter === FACULTY_BUILDINGS_FILTER ? `Корпуса факультета: ${preferredBuildings.join(', ')}` : buildingFilter ? `Корпус: ${buildingFilter}` : 'Фильтр по корпусу'}>
+        <label className="group relative h-6 w-6 shrink-0" title={buildingFilter === FACULTY_ROOMS_FILTER ? `Аудитории текущего факультета; корпуса: ${preferredBuildings.join(', ')}` : buildingFilter ? `Корпус: ${buildingFilter}` : 'Фильтр по корпусу'}>
           <select value={buildingFilter} onChange={(event) => setBuildingFilter(event.target.value)} className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0" aria-label="Фильтр по корпусу">
             <option value="">Все корпуса</option>
             {preferredBuildings.length > 0 ? (
-              <option value={FACULTY_BUILDINGS_FILTER}>Корпуса текущего факультета: {preferredBuildings.join(', ')}</option>
+              <option value={FACULTY_ROOMS_FILTER}>Аудитории текущего факультета</option>
             ) : null}
             {buildingOptions.map((building) => <option key={building} value={building}>{building}</option>)}
           </select>
