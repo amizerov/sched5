@@ -43,6 +43,7 @@ CREATE TABLE #TeachingChair
     faculty_id int NOT NULL,
     faculty_name nvarchar(500) NULL,
     source_code varchar(10) NOT NULL,
+    teaching_count int NOT NULL,
     PRIMARY KEY (chair_name, faculty_id)
 );
 
@@ -56,12 +57,13 @@ SELECT educ_year.Prk_Educ_Year
 FROM nagruzka.dbo.Educ_Year AS educ_year
 WHERE educ_year.Start_Year = @academic_year_start;
 
-INSERT INTO #TeachingChair (chair_name, faculty_id, faculty_name, source_code)
-SELECT DISTINCT
+INSERT INTO #TeachingChair (chair_name, faculty_id, faculty_name, source_code, teaching_count)
+SELECT
     LTRIM(RTRIM(CONVERT(nvarchar(400), chair.Name_Chair))),
     activity.Dept_Num,
     CAST(NULL AS nvarchar(500)),
-    'plan'
+    'plan',
+    COUNT(*)
 FROM #ResolvedSubject AS subject
 CROSS JOIN #RelevantEducYear AS educ_year
 INNER JOIN nagruzka.dbo.Teacher_Activity AS activity
@@ -74,6 +76,9 @@ INNER JOIN nagruzka.dbo.Chair AS chair
 WHERE activity.Plan_Fact = 1
   AND activity.Target_Dept_Num = @faculty_nfirm
   AND NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(400), chair.Name_Chair))), N'') IS NOT NULL
+GROUP BY
+    LTRIM(RTRIM(CONVERT(nvarchar(400), chair.Name_Chair))),
+    activity.Dept_Num
 OPTION (FORCE ORDER, LOOP JOIN, RECOMPILE);
 
 IF NOT EXISTS (SELECT 1 FROM #TeachingChair)
@@ -85,12 +90,13 @@ BEGIN
     FROM nagruzka.dbo.Educ_Year AS educ_year
     WHERE educ_year.Start_Year < @academic_year_start;
 
-    INSERT INTO #TeachingChair (chair_name, faculty_id, faculty_name, source_code)
-    SELECT DISTINCT
+    INSERT INTO #TeachingChair (chair_name, faculty_id, faculty_name, source_code, teaching_count)
+    SELECT
         LTRIM(RTRIM(CONVERT(nvarchar(400), chair.Name_Chair))),
         activity.Dept_Num,
         CAST(NULL AS nvarchar(500)),
-        'history'
+        'history',
+        COUNT(*)
     FROM #ResolvedSubject AS subject
     CROSS JOIN #RelevantEducYear AS educ_year
     INNER JOIN nagruzka.dbo.Teacher_Activity AS activity
@@ -103,6 +109,9 @@ BEGIN
     WHERE activity.Plan_Fact = 2
       AND activity.Target_Dept_Num = @faculty_nfirm
       AND NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(400), chair.Name_Chair))), N'') IS NOT NULL
+    GROUP BY
+        LTRIM(RTRIM(CONVERT(nvarchar(400), chair.Name_Chair))),
+        activity.Dept_Num
     OPTION (FORCE ORDER, LOOP JOIN, RECOMPILE);
 END;
 
@@ -121,6 +130,7 @@ SELECT
     chair_name AS Chair_Name,
     faculty_id AS Faculty_Id,
     faculty_name AS Faculty_Name,
-    source_code AS Source_Code
+    source_code AS Source_Code,
+    teaching_count AS Teaching_Count
 FROM #TeachingChair
-ORDER BY faculty_name, chair_name;
+ORDER BY teaching_count DESC, chair_name, faculty_name;

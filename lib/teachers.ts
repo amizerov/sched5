@@ -202,6 +202,7 @@ interface TeachingChairRow {
   Faculty_Id?: number | null
   Faculty_Name?: string | null
   Source_Code?: string | null
+  Teaching_Count?: number | null
 }
 
 function asActivityMatch(value: unknown): TeacherActivityMatch {
@@ -713,11 +714,22 @@ export async function getTeachingChairs(
     .query(query)
 
   const rows = (result.recordset ?? []) as TeachingChairRow[]
-  const chairNames = Array.from(new Set(
-    rows
-      .map((row) => String(row.Chair_Name ?? '').trim())
-      .filter(Boolean),
-  )).sort((left, right) => left.localeCompare(right, 'ru'))
+  const chairCounts = new Map<string, number>()
+  for (const row of rows) {
+    const chairName = String(row.Chair_Name ?? '').trim()
+    if (!chairName) continue
+    const teachingCount = Number(row.Teaching_Count)
+    chairCounts.set(
+      chairName,
+      (chairCounts.get(chairName) ?? 0)
+        + (Number.isFinite(teachingCount) && teachingCount > 0 ? teachingCount : 0),
+    )
+  }
+  const chairNames = Array.from(chairCounts)
+    .sort(([leftName, leftCount], [rightName, rightCount]) => (
+      rightCount - leftCount || leftName.localeCompare(rightName, 'ru')
+    ))
+    .map(([chairName]) => chairName)
   const facultyNames = Array.from(new Set(
     rows
       .filter((row) => {

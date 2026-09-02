@@ -2849,6 +2849,12 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   const teachingFacultiesLabel = teachingChairs.facultyNames.length === 1
     ? 'Факультет:'
     : 'Факультеты:'
+  const historicalOtherChairs = teachingChairs.source === 'history'
+    ? teachingChairs.chairNames.slice(1)
+    : []
+  const visibleTeachingChairs = historicalOtherChairs.length > 0
+    ? `${teachingChairs.chairNames[0]} и др.`
+    : teachingChairs.chairNames.join(', ')
   const seriesContextCard = (
     <div className={`${cardClassName} p-3`}>
       <h2 className="mb-3 text-sm font-bold text-[#163a5f]">Контекст серии</h2>
@@ -2880,7 +2886,12 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       </dl>
       {teachingChairs.chairNames.length > 0 ? (
         <div className="mt-3 border-t border-[#e2e8f0] pt-3 text-xs leading-5 text-[#1e293b]">
-          <div><span className="text-[#71849a]">{teachingChairsLabel}</span> <strong>{teachingChairs.chairNames.join(', ')}</strong></div>
+          <div>
+            <span className="text-[#71849a]">{teachingChairsLabel}</span>{' '}
+            <strong title={historicalOtherChairs.length > 0 ? `Другие кафедры: ${historicalOtherChairs.join(', ')}` : undefined}>
+              {visibleTeachingChairs}
+            </strong>
+          </div>
           {teachingChairs.facultyNames.length > 0 ? (
             <div><span className="text-[#71849a]">{teachingFacultiesLabel}</span> <strong>{teachingChairs.facultyNames.join(', ')}</strong></div>
           ) : null}
