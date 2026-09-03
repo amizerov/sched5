@@ -69,6 +69,7 @@ function readSeriesNavigationContext(): SeriesNavigationContext {
 
 function getHeaderTitle(pathname: string): string {
   if (pathname === '/schedule/board') return 'Шахматка расписания'
+  if (pathname === '/reports') return 'Печатная форма расписания'
   if (pathname === '/educplans' || pathname.startsWith('/educplans/')) return 'Учебные планы'
   if (pathname === '/groups' || pathname.startsWith('/groups/')) return 'Составы слушателей'
   if (pathname === '/audfond' || pathname.startsWith('/audfond/')) return 'Аудиторный фонд'

@@ -7,11 +7,28 @@
     DECLARE @education_level_id INT = 1;
     DECLARE @education_form_id INT = 1;
     DECLARE @course_no INT = 1;
-    DECLARE @educ_plan_id INT = 1;
+    DECLARE @educ_plan_id INT = NULL; -- NULL = все учебные планы
 */
 
 -- APP_QUERY_START
 SET NOCOUNT ON;
+
+CREATE TABLE #RelevantPlan
+(
+    plan_id INT NOT NULL PRIMARY KEY
+);
+
+IF @educ_plan_id IS NULL
+BEGIN
+    INSERT INTO #RelevantPlan (plan_id)
+    SELECT DISTINCT ap.plan_id
+    FROM dbo.AudiencePlan AS ap
+    WHERE ap.nfirm = @faculty_nfirm;
+END
+ELSE
+BEGIN
+    INSERT INTO #RelevantPlan (plan_id) VALUES (@educ_plan_id);
+END;
 
 ;WITH ScheduleAudienceTree AS
 (
@@ -41,7 +58,8 @@ MatchingScheduleAudience AS
     INNER JOIN dbo.AudiencePlan AS effective_plan
       ON effective_plan.audience_id = effective_audience.id
      AND effective_plan.nfirm = @faculty_nfirm
-     AND effective_plan.plan_id = @educ_plan_id
+    INNER JOIN #RelevantPlan AS relevant_plan
+      ON relevant_plan.plan_id = effective_plan.plan_id
     WHERE effective_audience.education_level_id = @education_level_id
       AND effective_audience.education_form_id = @education_form_id
       AND effective_audience.course_no = @course_no
@@ -55,7 +73,8 @@ MatchingScheduleGroup AS
     INNER JOIN dbo.AudiencePlan AS effective_plan
       ON effective_plan.audience_id = effective_audience.id
      AND effective_plan.nfirm = @faculty_nfirm
-     AND effective_plan.plan_id = @educ_plan_id
+    INNER JOIN #RelevantPlan AS relevant_plan
+      ON relevant_plan.plan_id = effective_plan.plan_id
     INNER JOIN dbo.AudienceGroup AS group_link ON group_link.audience_id = tree.audience_id
     WHERE effective_audience.education_level_id = @education_level_id
       AND effective_audience.education_form_id = @education_form_id
@@ -126,4 +145,4 @@ WHERE t.id = @timetable_id
       WHERE matching.schedule_id = sc.id
   )
 ORDER BY sc.startDt, sc.id
-OPTION (MAXRECURSION 50);
+OPTION (MAXRECURSION 50, RECOMPILE);

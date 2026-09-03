@@ -2,63 +2,26 @@
   Run in NewStud.
 
   DECLARE @faculty_nfirm INT = 270;
-  DECLARE @timetable_id INT = 2204;
-  DECLARE @education_level_id INT = 1;
-  DECLARE @education_form_id INT = 1;
+  DECLARE @academic_year_start INT = 2026;
   DECLARE @course_no INT = 1;
   DECLARE @educ_plan_id INT = 1;
 */
 -- APP_QUERY_START
-WITH audience_tree AS (
-  SELECT
-    sc.id AS schedule_id,
-    xsa.audience_id AS root_audience_id,
-    xsa.audience_id,
-    CAST(N',' + CONVERT(NVARCHAR(20), xsa.audience_id) + N',' AS NVARCHAR(MAX)) AS visited_path
-  FROM msu_sched.dbo.Schedule AS sc
-  INNER JOIN msu_sched.dbo.Series AS s ON s.id = sc.series_id
-  INNER JOIN msu_sched.dbo.Timetable AS t ON t.id = s.timetable_id
-  INNER JOIN msu_sched.dbo.x_Schedule_Audience AS xsa ON xsa.schedule_id = sc.id
-  WHERE t.id = @timetable_id
-    AND ISNULL(sc.is_cancelled, 0) = 0
+DECLARE @year_enter INT = @academic_year_start - (@course_no - 1);
 
-  UNION ALL
-
+WITH relevant_groups AS (
   SELECT
-    tree.schedule_id,
-    tree.root_audience_id,
-    part.child_audience_id,
-    CAST(tree.visited_path + CONVERT(NVARCHAR(20), part.child_audience_id) + N',' AS NVARCHAR(MAX))
-  FROM audience_tree AS tree
-  INNER JOIN msu_sched.dbo.AudiencePart AS part ON part.parent_audience_id = tree.audience_id
-  WHERE CHARINDEX(N',' + CONVERT(NVARCHAR(20), part.child_audience_id) + N',', tree.visited_path) = 0
-),
-relevant_groups AS (
-  SELECT DISTINCT
-    ag.group_id,
-    ag.nfirm,
+    gs.NFirm AS nfirm,
+    gs.PrK_Group_Stud AS group_id,
     gs.Owner AS group_owner,
-    COALESCE(NULLIF(LTRIM(RTRIM(gs.Group_Name)), N''), CONVERT(NVARCHAR(30), ag.group_id)) AS group_name
-  FROM audience_tree AS tree
-  INNER JOIN msu_sched.dbo.Audience AS a ON a.id = tree.audience_id
-  INNER JOIN msu_sched.dbo.AudiencePlan AS ap
-    ON ap.audience_id = a.id
-   AND ap.nfirm = @faculty_nfirm
-   AND ap.plan_id = @educ_plan_id
-  INNER JOIN msu_sched.dbo.AudienceGroup AS ag ON ag.audience_id = tree.audience_id
-  LEFT JOIN dbo.Group_Stud AS gs
-    ON gs.Nfirm = ag.nfirm
-   AND gs.PrK_Group_Stud = ag.group_id
-   AND (
-     ag.group_owner IS NULL
-     OR LTRIM(RTRIM(ag.group_owner)) = N''
-     OR CONVERT(NVARCHAR(40), gs.Owner) = LTRIM(RTRIM(ag.group_owner))
-   )
-  WHERE ag.nfirm = @faculty_nfirm
-    AND a.education_level_id = @education_level_id
-    AND a.education_form_id = @education_form_id
-    AND a.course_no = @course_no
-    AND ISNULL(a.is_active, 1) = 1
+    COALESCE(NULLIF(LTRIM(RTRIM(gs.Group_Name)), N''), CONVERT(NVARCHAR(30), gs.PrK_Group_Stud)) AS group_name
+  FROM dbo.Plan_Year_Enter AS pye
+  INNER JOIN dbo.Group_Stud AS gs
+    ON gs.NFirm = pye.NFirm
+   AND gs.FK_Plan_Year = pye.PrK_Plan_Year
+  WHERE pye.NFirm = @faculty_nfirm
+    AND pye.FK_Plan = @educ_plan_id
+    AND pye.Year_Enter = @year_enter
 ),
 latest_status AS (
   SELECT
@@ -90,5 +53,5 @@ LEFT JOIN latest_status AS ls
  AND ls.FK_Entrant = en.PrK_Entrant
  AND ls.rn = 1
 GROUP BY rg.group_id
+HAVING COUNT(DISTINCT CASE WHEN ls.FK_Status_Type IN (1,2,3,4,5,9) THEN en.PrK_Entrant END) > 0
 ORDER BY MAX(rg.group_name), rg.group_id
-OPTION (MAXRECURSION 50);
