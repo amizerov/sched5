@@ -39,6 +39,7 @@ export const HELP_NAVIGATION: HelpNavigationGroup[] = [
       { id: 'lesson-editor', title: 'Добавление и редактирование отдельного занятия', navTitle: 'Редактор занятия', file: 'user-guide/lesson-editor.md', href: '/help/user-guide/lesson-editor', apiSlug: 'lesson-editor' },
       { id: 'schedule-board', title: 'Шахматка фактического расписания', navTitle: 'Шахматка', file: 'user-guide/schedule-board.md', href: '/help/user-guide/schedule-board', apiSlug: 'schedule-board' },
       { id: 'reports', title: 'Печатная форма расписания', navTitle: 'Печатная форма', file: 'user-guide/reports.md', href: '/help/user-guide/reports', apiSlug: 'reports' },
+      { id: 'room-occupancy-report', title: 'Загруженность аудиторий', navTitle: 'Загруженность аудиторий', file: 'user-guide/room-occupancy-report.md', href: '/help/user-guide/room-occupancy-report', apiSlug: 'room-occupancy-report' },
       { id: 'groups', title: 'Составы слушателей', navTitle: 'Составы слушателей', file: 'user-guide/groups.md', href: '/help/user-guide/groups', apiSlug: 'groups' },
       { id: 'audience-editor', title: 'Редактор состава слушателей', navTitle: 'Редактор состава', file: 'user-guide/audience-editor.md', href: '/help/user-guide/audience-editor', apiSlug: 'audience-editor' },
       { id: 'teacher-picker', title: 'Как подбираются преподаватели', navTitle: 'Подбор преподавателей', file: 'user-guide/teacher-picker.md', href: '/help/user-guide/teacher-picker', apiSlug: 'teacher-picker' },

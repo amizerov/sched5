@@ -69,6 +69,7 @@ function readSeriesNavigationContext(): SeriesNavigationContext {
 
 function getHeaderTitle(pathname: string): string {
   if (pathname === '/schedule/board') return 'Шахматка расписания'
+  if (pathname === '/reports/room-occupancy') return 'Загруженность аудиторий'
   if (pathname === '/reports') return 'Печатная форма расписания'
   if (pathname === '/educplans' || pathname.startsWith('/educplans/')) return 'Учебные планы'
   if (pathname === '/groups' || pathname.startsWith('/groups/')) return 'Составы слушателей'
@@ -91,6 +92,7 @@ function shouldShowPageHelp(pathname: string): boolean {
     || pathname === '/schedule/timetable'
     || pathname === '/schedule/board'
     || pathname === '/reports'
+    || pathname === '/reports/room-occupancy'
     || /^\/schedule\/timetable\/\d+$/.test(pathname)
     || /^\/schedule\/timetable\/\d+\/flows$/.test(pathname)
     || pathname === '/schedule/series/new'
@@ -108,6 +110,31 @@ function ScheduleHeaderSteps({
   selectedFaculty: SelectedFaculty | null
   onOpenFacultyPicker: () => void
 }) {
+  if (pathname === '/reports' || pathname.startsWith('/reports/')) {
+    const reports = [
+      { href: '/reports', label: 'Печатная форма расписания' },
+      { href: '/reports/room-occupancy', label: 'Загруженность аудиторий' }
+    ]
+
+    return (
+      <nav aria-label="Разделы отчётов" className="flex h-full min-w-0 items-center gap-8 overflow-x-auto sm:gap-12">
+        {reports.map((report) => {
+          const active = pathname === report.href
+          return (
+            <Link
+              key={report.href}
+              href={report.href}
+              className={`inline-flex shrink-0 items-center text-lg font-bold transition-colors sm:text-xl ${active ? 'text-slate-950' : 'text-[#0b2b50] hover:text-[#2f6f9f]'}`}
+              aria-current={active ? 'page' : undefined}
+            >
+              {report.label}
+            </Link>
+          )
+        })}
+      </nav>
+    )
+  }
+
   const activeStep = getScheduleStep(pathname)
 
   if (activeStep !== null) {
