@@ -4,11 +4,13 @@ import { readFileSync } from 'fs'
 import path from 'path'
 import sql from 'mssql'
 import { cacheLife, cacheTag } from 'next/cache'
-import { getDbPool, getMsuSchedDbPool } from './db'
+import { getMsuSchedDbPool } from './db'
 import { calculateStudentHourCoverage } from './loadCoverage'
 import { buildExactFlowCompatibilityKey, buildPlanFlowClusters } from './plan-flows'
 import { classifyPlanLoadResolution, resolutionStateToReplacementKind } from './plan-load-resolution'
 import { getPlanLoadAvailability } from './plan-load-availability'
+import { fetchPlanDisciplineRows } from './fetch-plan-disciplines'
+import { fetchPlanFlowListeners } from './fetch-plan-flow-listeners'
 import type {
   PlanFlowExistingSeries,
   PlanFlowLoadCandidate,
@@ -38,9 +40,9 @@ type AudienceBucket = {
 type NewStudPlanFlowData = {
   rawLoadRows: Record<string, unknown>[]
   listenerRows: Record<string, unknown>[]
+  educPlanName: string | null
 }
 
-const fetchLoadsSql = readFileSync(path.join(process.cwd(), 'sql', 'fetch_plan_flow_loads.sql'), 'utf8')
 const fetchRuntimeSqlPath = path.join(process.cwd(), 'sql', 'fetch_plan_flow_runtime.sql')
 const fetchCoverageSqlPath = path.join(process.cwd(), 'sql', 'fetch_plan_flow_coverage.sql')
 const productionFetchRuntimeSql = process.env.NODE_ENV === 'production'
@@ -120,32 +122,77 @@ function makeLoadKey(compTermId: number, classTypeId: number): string {
   return `${compTermId}|${classTypeId}`
 }
 
+function planLoadActivity(activityType: unknown): {
+  classTypeId: number
+  classTypeName: string
+  kind: PlanLoadKind
+} {
+  const classTypeName = String(activityType ?? '').trim()
+  const normalized = classTypeName.toLowerCase()
+  if (normalized.includes('\u043b\u0435\u043a')) return { classTypeId: 1, classTypeName, kind: 'lecture' }
+  if (normalized.includes('\u0441\u0435\u043c')) return { classTypeId: 2, classTypeName, kind: 'seminar' }
+  if (normalized.includes('\u043b\u0430\u0431')) return { classTypeId: 3, classTypeName, kind: 'laboratory' }
+  if (normalized.includes('\u043f\u0440\u0430\u043a')) return { classTypeId: 4, classTypeName, kind: 'practice' }
+  throw new Error(`Unsupported plan-load activity type: ${classTypeName || '(empty)'}`)
+}
+
+function mapPlanDisciplineRow(row: Record<string, unknown>, educPlanName: string | null): Record<string, unknown> {
+  const activity = planLoadActivity(row.Activity_Type)
+  return {
+    comp_term_id: row.Component_ID ?? row.PrK_Comp_Term,
+    educ_plan_name: educPlanName,
+    cod_order_id: row.Subject_Order_ID ?? row.PrK_Subject_Order,
+    sub_plan_id: row.Sub_Plan_ID ?? row.PrK_Sub_Plan,
+    sub_plan_num: row.Sub_Plan_Num,
+    sub_plan_name: row.Sub_Plan_Name,
+    subject_id: row.Subject_ID,
+    subject_name: row.Subject_Name ?? row.Discipline_Name,
+    num_term: row.Num_Term,
+    weeks_count: row.Weeks_Count ?? row.weeksCount,
+    class_type_id: activity.classTypeId,
+    class_type_name: activity.classTypeName,
+    load_kind: activity.kind,
+    hours_per_week: row.Hours_Per_Week ?? row.hoursPerWeek,
+    total_hours: row.Total_Hours ?? row.totalHours,
+    substitute: row.Substitute,
+    subject_order_subst: row.SubjectOrderSubst,
+    sup_property: row.SupProperty,
+    special_treatment_id: row.SpecialTreatmentId,
+    target_group_count: row.Group_Count,
+    target_student_count: row.Student_Count,
+    replacement_kind: row.ReplacementKind
+  }
+}
+
 async function loadNewStudPlanFlowData(
   nfirm: number,
   educPlanId: number,
-  yearEnter: number,
-  numTerm: number
+  academicYear: number,
+  course: number,
+  semesterInCourse: number
 ): Promise<NewStudPlanFlowData> {
   'use cache'
 
   cacheLife('max')
-  cacheTag(`plan-flows-newstud:${nfirm}:${educPlanId}:${yearEnter}:${numTerm}`)
+  cacheTag(`plan-flows-newstud:${nfirm}:${educPlanId}:${academicYear}:${course}:${semesterInCourse}`)
 
-  const mainPool = await getDbPool()
-  const result = await mainPool.request()
-    .input('nfirm', sql.Int, nfirm)
-    .input('educ_plan_id', sql.Int, educPlanId)
-    .input('year_enter', sql.Int, yearEnter)
-    .input('num_term', sql.Int, numTerm)
-    .query(fetchLoadsSql)
-
-  const recordsets = (result.recordsets ?? []) as Record<string, unknown>[][]
-  const rawLoadRows = recordsets[0] ?? (result.recordset as Record<string, unknown>[] | undefined) ?? []
-  const listenerRows = recordsets[1] ?? []
+  const yearEnter = academicYear - course + 1
+  const [disciplineRows, listenerData] = await Promise.all([
+    fetchPlanDisciplineRows({
+      nFirm: nfirm,
+      planId: educPlanId,
+      subPlanId: null,
+      academicYear,
+      course,
+      semesterInCourse
+    }),
+    fetchPlanFlowListeners({ nFirm: nfirm, planId: educPlanId, yearEnter })
+  ])
 
   return {
-    rawLoadRows: rawLoadRows.map((row) => ({ ...row })),
-    listenerRows: listenerRows.map((row) => ({ ...row }))
+    rawLoadRows: disciplineRows.map((row) => mapPlanDisciplineRow(row, listenerData.educPlanName)),
+    listenerRows: listenerData.rows,
+    educPlanName: listenerData.educPlanName
   }
 }
 
@@ -165,13 +212,14 @@ export async function loadPlanFlowCoverageSummary(
 ): Promise<PlanFlowCoverageSummary> {
   const totalStartedAt = performance.now()
   const yearEnter = input.academicYearStart - input.kurs + 1
-  const numTerm = (input.kurs - 1) * 2 + input.semestr
   const { rawLoadRows, listenerRows } = await loadNewStudPlanFlowData(
     input.facultyId,
     input.educPlanId,
-    yearEnter,
-    numTerm
+    input.academicYearStart,
+    input.kurs,
+    input.semestr
   )
+  const numTerm = positiveInt(rawLoadRows[0]?.num_term) ?? 0
 
   const targetStudentIdsBySubPlanId = new Map<number, Set<number>>()
   for (const row of listenerRows) {
@@ -263,15 +311,16 @@ export async function loadPlanFlowCoverageSummary(
 export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlowsPageData> {
   const totalStartedAt = performance.now()
   const yearEnter = input.academicYearStart - input.kurs + 1
-  const numTerm = (input.kurs - 1) * 2 + input.semestr
 
   const loadsStartedAt = performance.now()
-  const { rawLoadRows, listenerRows } = await loadNewStudPlanFlowData(
+  const { rawLoadRows, listenerRows, educPlanName } = await loadNewStudPlanFlowData(
     input.facultyId,
     input.educPlanId,
-    yearEnter,
-    numTerm
+    input.academicYearStart,
+    input.kurs,
+    input.semestr
   )
+  const numTerm = positiveInt(rawLoadRows[0]?.num_term) ?? 0
   const groupKeysBySubPlanId = new Map<number, Set<string>>()
   const studentIdsBySubPlanGroupKey = new Map<string, Set<number>>()
   const listenerGroupsBySubPlanId = new Map<number, Map<string, {
@@ -613,7 +662,7 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
     facultyId: input.facultyId,
     facultyName: input.facultyName,
     educPlanId: input.educPlanId,
-    educPlanName: String(rawLoadRows[0]?.educ_plan_name ?? `План ID ${input.educPlanId}`).trim(),
+    educPlanName: educPlanName ?? `План ID ${input.educPlanId}`,
     academicYearStart: input.academicYearStart,
     kurs: input.kurs,
     semestr: input.semestr,

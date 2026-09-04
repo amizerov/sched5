@@ -75,21 +75,16 @@ DECLARE @Educ_Level INT = 0;    -- 0 — все уровни
 
 ### Проверка плановых нагрузок выбранного плана
 
-Основной запрос находится в `sql/fetch_plan_disciplines.sql`. Для проверки всех подпланов оставьте `@Sub_Plan_ID = NULL`; конкретный идентификатор задавайте только для проверки явного пользовательского фильтра.
+Основной запрос находится в `sql/fetch_plan_disciplines.sql` и уже содержит самодостаточный блок тестовых параметров. Для проверки всех подпланов оставьте `@Sub_Plan_ID = NULL`; конкретный идентификатор задавайте только для проверки явного пользовательского фильтра. Приложение вызывает тот же файл через `fetchPlanDisciplineRows()` и перед выполнением удаляет только блок между `TEST_PARAMS_BEGIN` и `TEST_PARAMS_END`.
 
 ```sql
-USE NewStud;
-
-DECLARE @NFirm INT = 100;
-DECLARE @PrK_Plan INT = 671;
-DECLARE @AcademicYear INT = 2025;
-DECLARE @Course INT = 1;
-DECLARE @SemesterInCourse INT = 1;
-DECLARE @Sub_Plan_ID INT = NULL; -- NULL = все подпланы выбранного плана
-
--- Далее выполнить содержимое sql/fetch_plan_disciplines.sql
--- в том же окне запроса после блока DECLARE.
+-- TEST_PARAMS_BEGIN
+DECLARE @NFirm INT = 1, @PrK_Plan INT = 671, @Sub_Plan_ID INT = NULL;
+DECLARE @AcademicYear INT = 2026, @Course INT = 1, @SemesterInCourse INT = 1;
+-- TEST_PARAMS_END
 ```
+
+Откройте `sql/fetch_plan_disciplines.sql` в базе `NewStud` и выполните целиком: дополнительных `DECLARE` перед файлом не требуется.
 
 `Comp_Term` ограничивается подпланами выбранного `PrK_Plan`. `Bloc` подключается через `LEFT JOIN`, поэтому отсутствующий блок оставляет компоненту в выдаче с пустым названием блока. Результат содержит отдельные идентификаторы подплана, порядка дисциплины и семестровой компоненты; совпадающие названия дисциплин из разных подпланов остаются разными записями.
 

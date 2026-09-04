@@ -1,10 +1,7 @@
 'use server'
 
-import { getDbPool } from './db'
-import { readFile } from 'fs/promises'
-import path from 'path'
-import sql from 'mssql'
 import { classifyPlanLoadResolution, type PlanLoadResolutionState } from './plan-load-resolution'
+import { fetchPlanDisciplineRows } from './fetch-plan-disciplines'
 
 export type ReplacementKind =
   | 'NONE'
@@ -69,20 +66,6 @@ function normalizeReplacementKind(value: unknown): ReplacementKind {
   }
 }
 
-let fetchPlanDisciplinesSql: string | null = null
-
-async function getFetchPlanDisciplinesSql(): Promise<string> {
-  if (process.env.NODE_ENV !== 'production') {
-    return readFile(path.join(process.cwd(), 'sql', 'fetch_plan_disciplines.sql'), 'utf8')
-  }
-
-  if (!fetchPlanDisciplinesSql) {
-    fetchPlanDisciplinesSql = await readFile(path.join(process.cwd(), 'sql', 'fetch_plan_disciplines.sql'), 'utf8')
-  }
-
-  return fetchPlanDisciplinesSql
-}
-
 function normalizePositiveInt(value: unknown): number | null {
   const numeric = Number(value)
   return Number.isFinite(numeric) && numeric > 0 ? Math.trunc(numeric) : null
@@ -138,17 +121,16 @@ export async function getSubjects(
       }
     }
 
-    const pool = await getDbPool()
-    const result = await pool.request()
-      .input('NFirm', sql.Int, facultyId)
-      .input('PrK_Plan', sql.Int, normalizedPlanId)
-      .input('AcademicYear', sql.Int, yearStudy)
-      .input('Course', sql.Int, course)
-      .input('SemesterInCourse', sql.Int, semester)
-      .input('Sub_Plan_ID', sql.Int, normalizePositiveInt(subPlanId))
-      .query(await getFetchPlanDisciplinesSql())
+    const rows = await fetchPlanDisciplineRows({
+      nFirm: facultyId,
+      planId: normalizedPlanId,
+      academicYear: yearStudy,
+      course,
+      semesterInCourse: semester,
+      subPlanId: normalizePositiveInt(subPlanId)
+    })
 
-    const subjects = (result.recordset || []).map((row: any): Subject => {
+    const subjects = rows.map((row: any): Subject => {
       const activityType = row.Activity_Type == null ? '' : String(row.Activity_Type).trim()
       const hoursPerWeek = row.Hours_Per_Week == null && row.hoursPerWeek == null
         ? 0
@@ -171,7 +153,7 @@ export async function getSubjects(
         Subject_ID: row.Subject_ID == null ? 0 : Number(row.Subject_ID),
         Subject_Order_ID: row.Subject_Order_ID == null ? undefined : Number(row.Subject_Order_ID),
         Subject_Name: String(subjectName).trim(),
-        Num_Term: row.Num_Term == null ? (course - 1) * 2 + semester : Number(row.Num_Term),
+        Num_Term: row.Num_Term == null ? 0 : Number(row.Num_Term),
         ...buildHoursForActivity(activityType, hoursPerWeek),
         Activity_Type: activityType,
         Hours_Per_Week: hoursPerWeek,

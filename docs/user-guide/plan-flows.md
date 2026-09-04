@@ -38,62 +38,21 @@
 
 > **Год поступления** `yearEnter = academicYearStart − kurs + 1` .
 
-> **Номер семестра плана** `numTerm = (kurs − 1) × 2 + semestr` .
+> **Номер семестра плана** определяется внутри `sql/fetch_plan_disciplines.sql` по строкам `Graph` выбранного плана и курса. TypeScript не вычисляет `NumTerm` формулой.
 
 Название расписания не дублируется в заголовке страницы: текущий рабочий контейнер выбирается в реестре расписаний. Серверная цепочка: `PlanFlowsClient → loadPlanFlowsAction → getTimetableById → loadPlanFlows`.
 
 ## 2. Какой запрос получает дисциплины и нагрузки
 
-Исходные строки получает полный файл `sql/fetch_plan_flow_loads.sql`. Он выполняется в базе учебной системы с параметрами `@nfirm`, `@educ_plan_id`, `@year_enter`, `@num_term` и возвращает **два recordset**: компоненты нагрузок и участников групп.
+Единственный источник дисциплин и нормативных нагрузок — `sql/fetch_plan_disciplines.sql`. Общий executor `fetchPlanDisciplineRows()` в `lib/fetch-plan-disciplines.ts` удаляет из файла только блок `TEST_PARAMS_BEGIN/TEST_PARAMS_END`, привязывает `NFirm`, `PrK_Plan`, `Sub_Plan_ID`, `AcademicYear`, `Course`, `SemesterInCourse` и возвращает исходный recordset без потери полей. Этим executor пользуются `/educplans`, справочник дисциплин, рабочий план и расчёт покрытия в списке планов.
 
-Оба recordset кэшируются серверным механизмом Next.js `use cache` с профилем `cacheLife('max')`. В ключ входят `NFirm`, `educPlanId`, `yearEnter` и `numTerm`. Поэтому повторное открытие того же рабочего плана не обращается к `NewStud`, а при переходе на другой план автоматически используется отдельная запись кэша. Динамические данные из `msu_sched` — серии, составы, занятия и покрытие — не кэшируются и перечитываются при каждом открытии.
+Канонические строки и отдельно полученные membership-данные кэшируются серверным механизмом Next.js `use cache` с профилем `cacheLife('max')`. В ключ входят `NFirm`, `educPlanId`, `AcademicYear`, `Course` и `SemesterInCourse`. Детальные идентификаторы групп и студентов читает `sql/fetch_plan_flow_listeners.sql`; этот запрос не определяет дисциплины, `Comp_Term` или виды нагрузки. Динамические данные из `msu_sched` — серии, составы, занятия и покрытие — не кэшируются и перечитываются при каждом открытии.
 
-### Ключевая часть выборки компонентов
+### Самостоятельная проверка канонической выборки
 
-```sql
-DECLARE @nfirm int = 5;
-DECLARE @educ_plan_id int = 866;
-DECLARE @year_enter int = 2023;
-DECLARE @num_term int = 5;
+Файл `sql/fetch_plan_disciplines.sql` самодостаточен для SSMS. Его тестовый блок объявляет `@NFirm = 1`, `@PrK_Plan = 671`, `@Sub_Plan_ID = NULL`, `@AcademicYear = 2026`, `@Course = 1`, `@SemesterInCourse = 1`. При вызове из приложения этот блок не исполняется; внутренние `@YearEnter` и `@NumTerm` остаются в выполняемой части SQL.
 
-;WITH Components AS (
-  SELECT ct.PrK_Comp_Term AS comp_term_id,
-         ct.CodOrderID AS cod_order_id,
-         ct.FK_Sub_Plan AS sub_plan_id,
-         sp.Sub_Plan_Num, sp.Sub_Plan_Name,
-         sno.FK_Subject_Name AS subject_id,
-         sn.Full_Subject_Name AS subject_name,
-         ct.Num_Term, ct.Quan_Week AS weeks_count,
-         ct.Lect_Load, ct.Sem_Load, ct.Lab_Load, ct.Pract_Load,
-         ct.Substitute, sno.Subst, sno.Sup_Property,
-         ct.Fk_Spec_Treat AS special_treatment_id
-  FROM dbo.Comp_Term ct
-  JOIN dbo.Sub_Plan sp
-    ON sp.NFirm=ct.NFirm AND sp.PrK_Sub_Plan=ct.FK_Sub_Plan
-   AND sp.FK_Plan=@educ_plan_id
-  JOIN dbo.Subject_Name_Order sno
-    ON sno.NFirm=ct.NFirm AND sno.PrK_Subject_Order=ct.CodOrderID
-   AND sno.FK_Plan=@educ_plan_id
-  JOIN dbo.Subject_Name sn
-    ON sn.NFirm=sno.Sub_NFirm AND sn.PrK_Subject_Name=sno.FK_Subject_Name
-  WHERE ct.NFirm=@nfirm AND ct.Num_Term=@num_term
-    AND ct.Beg_Act<=@year_enter
-    AND (ct.End_Act=0 OR ct.End_Act>=@year_enter)
-)
-SELECT c.*, v.class_type_id, v.class_type_name, v.load_kind,
-       CONVERT(decimal(8,2),v.hours_per_week) hours_per_week
-FROM Components c
-CROSS APPLY (VALUES
- (1,N'Лекция',N'lecture',c.Lect_Load),
- (2,N'Семинар',N'seminar',c.Sem_Load),
- (3,N'Лабораторная работа',N'laboratory',c.Lab_Load),
- (4,N'Практикум',N'practice',c.Pract_Load)
-) v(class_type_id,class_type_name,load_kind,hours_per_week)
-WHERE ISNULL(v.hours_per_week,0)>0
-  AND ISNULL(c.weeks_count,0)>0;
-```
-
-Таким образом, одна запись `Comp_Term` может дать до четырёх отдельных кандидатов: по одному на каждый ненулевой вид нагрузки. Нулевые часы, нулевые недели, подпланы без групп или без студентов отбрасываются до кластеризации.
+Одна запись `Comp_Term` может дать до четырёх отдельных кандидатов: по одному на каждый ненулевой вид нагрузки. Наличие строки не зависит от `Student_Count` или `Group_Count`: нулевой контингент означает пока не определённый состав, а не отсутствие плановой нагрузки. Идентичность строки сохраняется как `PrK_Sub_Plan + PrK_Comp_Term + PrK_Subject_Order + Activity_Type`.
 
 ## 3. Как определяется контингент подплана
 
@@ -267,7 +226,8 @@ GROUP BY scheduleRow.series_id;
 | Оркестрация загрузки | `lib/load-plan-flows.ts` |
 | Ключ и кластеризация | `lib/plan-flows.ts` |
 | Формулы покрытия | `lib/loadCoverage.ts` |
-| Нормативные нагрузки | `sql/fetch_plan_flow_loads.sql` |
+| Нормативные нагрузки | `sql/fetch_plan_disciplines.sql` через `lib/fetch-plan-disciplines.ts` |
+| Детальный целевой контингент | `sql/fetch_plan_flow_listeners.sql` |
 | Серии и составы | `sql/fetch_plan_flow_runtime.sql` |
 
 > **Внимание.** Серия является шаблоном, а Schedule — самостоятельным занятием. Обычное сохранение серии не должно уничтожать ручные изменения конкретных занятий; полная перезапись выполняется только после явного выбора пользователя.

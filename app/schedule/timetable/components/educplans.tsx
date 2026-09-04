@@ -506,6 +506,7 @@ export function EducPlansTable(props: {
 		setIsSubplansLoading(true)
 
 		fetchSchedulableSubplans({
+			nFirm: Number(props.nFirm),
 			planId: plan.id,
 			academicYearStart: props.academicYearStart,
 			course: props.kurs,

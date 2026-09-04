@@ -12,6 +12,7 @@ import type { PlanLoadResolutionState } from '@/lib/plan-load-resolution'
 import { validatePlanLoadsForScheduling } from '@/lib/plan-load-validation'
 import { syncSeriesAudiencesFromPlanLoads } from '@/lib/audiences'
 import { loadPlanFlows } from '@/lib/load-plan-flows'
+import { fetchPlanFlowListeners } from '@/lib/fetch-plan-flow-listeners'
 import sql from 'mssql'
 import { authorize } from '@/lib/auth/authorization'
 
@@ -1243,15 +1244,11 @@ async function getTargetStudentsBySubPlan(params: {
   yearEnter: number
   numTerm: number
 }): Promise<TargetStudentsBySubPlan> {
-  const pool = await getDbPool()
-  const result = await pool.request()
-    .input('nfirm', sql.Int, params.facultyId)
-    .input('educ_plan_id', sql.Int, params.educPlanId)
-    .input('year_enter', sql.Int, params.yearEnter)
-    .input('num_term', sql.Int, params.numTerm)
-    .query(readFileSync(path.join(process.cwd(), 'sql', 'fetch_plan_flow_loads.sql'), 'utf8'))
-  const recordsets = (result.recordsets ?? []) as any[]
-  const listenerRows = (recordsets[1] ?? []) as any[]
+  const { rows: listenerRows } = await fetchPlanFlowListeners({
+    nFirm: params.facultyId,
+    planId: params.educPlanId,
+    yearEnter: params.yearEnter
+  })
   const targets = new Map<number, Set<number>>()
   for (const row of listenerRows) {
     const subPlanId = Number(row.sub_plan_id)

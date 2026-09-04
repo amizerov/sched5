@@ -281,7 +281,7 @@ function GroupsContent() {
   }, [plans])
 
   useEffect(() => {
-    if (!planId || !selectedPlan) {
+    if (!planId || !selectedPlan || !selectedFaculty?.id) {
       setSubPlans([])
       setSubPlanId(null)
       return
@@ -290,6 +290,7 @@ function GroupsContent() {
     let cancelled = false
     setSubPlansLoading(true)
     fetchSchedulableSubplans({
+      nFirm: selectedFaculty.id,
       planId,
       academicYearStart,
       course,

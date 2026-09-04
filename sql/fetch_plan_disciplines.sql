@@ -1,7 +1,12 @@
 SET NOCOUNT ON;
 
+-- TEST_PARAMS_BEGIN
+DECLARE @NFirm INT = 1, @PrK_Plan INT = 671, @Sub_Plan_ID INT = NULL;
+DECLARE @AcademicYear INT = 2026, @Course INT = 1, @SemesterInCourse INT = 1;
+-- TEST_PARAMS_END
+
 DECLARE @YearEnter INT = @AcademicYear - @Course + 1;
-DECLARE @NumTerm INT;
+DECLARE @NumTerm INT = 1;
 
 SELECT
     @NumTerm = courseTerms.Term
