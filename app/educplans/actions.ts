@@ -381,14 +381,17 @@ export async function fetchPlanDisciplines(params: {
   academicYear: number
   course: number
   semesterInCourse: SemesterOption
+  subPlanId?: number | null
 }): Promise<PlanDisciplineRow[]> {
   const { nFirm, planId, academicYear, course, semesterInCourse } = params
+  const explicitSubPlanId = params.subPlanId == null ? null : Number(params.subPlanId)
 
   if (!Number.isFinite(nFirm) || nFirm <= 0) return []
   if (!Number.isFinite(planId) || planId <= 0) return []
   if (!Number.isFinite(academicYear) || academicYear < 1950) return []
   if (!Number.isFinite(course) || course < 1) return []
   if (semesterInCourse !== 1 && semesterInCourse !== 2) return []
+  if (explicitSubPlanId !== null && (!Number.isInteger(explicitSubPlanId) || explicitSubPlanId <= 0)) return []
 
   try {
     const pool = await getDbPool()
@@ -399,7 +402,9 @@ export async function fetchPlanDisciplines(params: {
       .input('AcademicYear', sql.Int, academicYear)
       .input('Course', sql.Int, course)
       .input('SemesterInCourse', sql.Int, semesterInCourse)
-      .input('Sub_Plan_ID', sql.Int, null)
+      // NULL means the whole education plan. A subplan is filtered only when
+      // the caller passes an explicit user selection.
+      .input('Sub_Plan_ID', sql.Int, explicitSubPlanId)
       .query(await getFetchPlanDisciplinesSql())
 
     return (result.recordset || []).map((row: any) => ({

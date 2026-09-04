@@ -1,7 +1,27 @@
 SET NOCOUNT ON;
 
 DECLARE @YearEnter INT = @AcademicYear - @Course + 1;
-DECLARE @NumTerm INT = (@Course - 1) * 2 + @SemesterInCourse;
+DECLARE @NumTerm INT;
+
+SELECT
+    @NumTerm = courseTerms.Term
+FROM
+(
+    SELECT
+        distinctTerms.Term,
+        ROW_NUMBER() OVER (ORDER BY distinctTerms.Term) AS SemesterInCourse
+    FROM
+    (
+        SELECT DISTINCT
+            g.Term
+        FROM dbo.Graph g
+        WHERE g.NFirm = @NFirm
+          AND g.FK_Plan = @PrK_Plan
+          AND g.Course = @Course
+          AND g.Term > 0
+    ) distinctTerms
+) courseTerms
+WHERE courseTerms.SemesterInCourse = @SemesterInCourse;
 
 ;WITH LastStatus AS
 (
@@ -120,7 +140,7 @@ Components AS
     INNER JOIN dbo.Subject_Name sn
         ON sn.NFirm = sno.Sub_NFirm
        AND sn.PrK_Subject_Name = sno.FK_Subject_Name
-    INNER JOIN dbo.Bloc b
+    LEFT JOIN dbo.Bloc b
         ON b.PrK_Bloc = sno.FK_Bloc
     INNER JOIN dbo.Sub_Plan sp
         ON sp.NFirm = ct.NFirm
@@ -178,12 +198,14 @@ ComponentRows AS
 SELECT
     cr.Short_Name_Bloc AS Block_Name,
     cr.FK_Subject_Name AS Subject_ID,
+    cr.PrK_Subject_Order AS PrK_Subject_Order,
     cr.PrK_Subject_Order AS Subject_Order_ID,
     cr.Full_Subject_Name AS Discipline_Name,
     cr.Full_Subject_Name AS Subject_Name,
     cr.Activity_Type AS Activity_Type,
     cr.Hours_Per_Week AS Hours_Per_Week,
     cr.Hours_Per_Week AS hoursPerWeek,
+    cr.PrK_Sub_Plan AS PrK_Sub_Plan,
     cr.PrK_Sub_Plan AS Sub_Plan_ID,
     cr.Sub_Plan_Num AS Sub_Plan_Num,
     cr.Sub_Plan_Name AS Sub_Plan_Name,
@@ -208,6 +230,7 @@ SELECT
         WHEN cr.Sub_Plan_Num = 0 THEN ISNULL(ps.Group_Count, 0)
         ELSE ISNULL(sps.Group_Count, 0)
     END AS Group_Count,
+    cr.PrK_Comp_Term AS PrK_Comp_Term,
     cr.PrK_Comp_Term AS Component_ID,
     cr.Substitute AS Substitute,
     cr.SubjectOrderSubst AS SubjectOrderSubst,
