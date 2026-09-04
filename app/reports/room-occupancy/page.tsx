@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
@@ -17,12 +17,14 @@ import {
 
 import AppShell from '@/components/AppShell'
 import { OperationMessageCloud } from '@/components/InfoCloud'
+import HelpDocumentDialog from '@/components/modals/HelpDocumentDialog'
 import {
   buildDemoRoomLessons,
   ROOM_OCCUPANCY_ROWS,
   ROOM_OCCUPANCY_SOURCE_FILE,
   type RoomOccupancyRow
 } from '@/lib/mock-room-occupancy'
+import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
 
 type SortKey = 'room' | 'capacity' | 'lessons' | 'occupiedHours' | 'timeUtilization' | 'avgStudents' | 'capacityUtilization'
 type SortDirection = 'asc' | 'desc'
@@ -88,6 +90,13 @@ export default function RoomOccupancyPage() {
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc')
   const [selectedRoom, setSelectedRoom] = useState<RoomOccupancyRow | null>(null)
   const [message, setMessage] = useState('')
+  const [helpOpen, setHelpOpen] = useState(false)
+
+  useEffect(() => {
+    const openHelp = () => setHelpOpen(true)
+    window.addEventListener(OPEN_PAGE_HELP_EVENT, openHelp)
+    return () => window.removeEventListener(OPEN_PAGE_HELP_EVENT, openHelp)
+  }, [])
 
   const buildings = useMemo(() => Array.from(new Set(ROOM_OCCUPANCY_ROWS.map((row) => row.building).filter((value): value is string => Boolean(value)))).sort(), [])
   const rooms = useMemo(() => ROOM_OCCUPANCY_ROWS.map((row) => row.room).sort((left, right) => left.localeCompare(right, 'ru', { numeric: true })), [])
@@ -254,6 +263,14 @@ export default function RoomOccupancyPage() {
       </div> : null}
 
       <OperationMessageCloud isVisible={Boolean(message)} message={message} onClose={() => setMessage('')} />
+      <HelpDocumentDialog
+        open={helpOpen}
+        onClose={() => setHelpOpen(false)}
+        title="Справка: загруженность аудиторий"
+        summary="Источник помещений, демонстрационные показатели и работа с отчётом"
+        slug="room-occupancy-report"
+        frameTitle="Справка по загруженности аудиторий"
+      />
     </AppShell>
   )
 }
