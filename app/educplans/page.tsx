@@ -968,7 +968,7 @@ function EducPlansContent() {
 		setDisciplines([])
 		setDisciplinesError('')
 
-		fetchSubplans(planMeta.id, Number(yearStart), Number(course))
+		fetchSubplans(selectedFaculty.id, planMeta.id, Number(yearStart), Number(course))
 			.then((rows) => {
 				if (selectedPlanIdRef.current !== planMeta.id) return
 				setSubplans(rows)

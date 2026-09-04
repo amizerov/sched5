@@ -40,7 +40,7 @@ WHERE courseTerms.SemesterInCourse = @SemesterInCourse;
             ORDER BY s.Status_Date DESC, s.PrK_Status DESC
         ) AS rn
     FROM dbo.Status s
-    WHERE s.NFirm = @NFirm and datediff(Year, Status_Date, getdate()) < 3
+    WHERE s.NFirm = @NFirm
 ),
 ActiveEntrants AS
 (
@@ -51,13 +51,15 @@ ActiveEntrants AS
     WHERE rn = 1
       AND FK_Status_Type IN (1, 2, 3, 4, 5, 9)
 ),
-PlanStudents AS
+PlanEntrants AS
 (
-    SELECT
+    SELECT DISTINCT
         pye.NFirm,
         pye.FK_Plan,
-        COUNT(DISTINCT gs.PrK_Group_Stud) AS Group_Count,
-        COUNT(DISTINCT en.PrK_Entrant) AS Student_Count
+        gs.PrK_Group_Stud,
+        gs.Owner AS Owner_Group,
+        gs.FK_Sub_Plan AS Physical_Sub_Plan_ID,
+        en.PrK_Entrant
     FROM dbo.Plan_Year_Enter pye
     INNER JOIN dbo.Group_Stud gs
         ON gs.NFirm = pye.NFirm
@@ -72,37 +74,112 @@ PlanStudents AS
     WHERE pye.NFirm = @NFirm
       AND pye.FK_Plan = @PrK_Plan
       AND pye.Year_Enter = @YearEnter
+),
+PlanStudents AS
+(
+    SELECT
+        planEntrant.NFirm,
+        planEntrant.FK_Plan,
+        COUNT(DISTINCT planEntrant.PrK_Entrant) AS Student_Count
+    FROM PlanEntrants AS planEntrant
     GROUP BY
-        pye.NFirm,
-        pye.FK_Plan
+        planEntrant.NFirm,
+        planEntrant.FK_Plan
+),
+PlanGroupMembership AS
+(
+    SELECT DISTINCT
+        planEntrant.NFirm,
+        planEntrant.FK_Plan,
+        planEntrant.PrK_Group_Stud,
+        planEntrant.Owner_Group
+    FROM PlanEntrants AS planEntrant
+),
+PlanGroups AS
+(
+    SELECT
+        planGroup.NFirm,
+        planGroup.FK_Plan,
+        COUNT(*) AS Group_Count
+    FROM PlanGroupMembership AS planGroup
+    GROUP BY
+        planGroup.NFirm,
+        planGroup.FK_Plan
+),
+StudentSubplans AS
+(
+    SELECT DISTINCT
+        planEntrant.NFirm,
+        planEntrant.FK_Plan,
+        subPlan.PrK_Sub_Plan,
+        planEntrant.PrK_Entrant,
+        planEntrant.PrK_Group_Stud,
+        planEntrant.Owner_Group
+    FROM PlanEntrants AS planEntrant
+    INNER JOIN dbo.Sub_Plan AS subPlan
+        ON subPlan.NFirm = planEntrant.NFirm
+       AND subPlan.FK_Plan = planEntrant.FK_Plan
+       AND subPlan.Sub_Plan_Num <> 0
+       AND ISNULL(subPlan.IsExt, 0) <> 55
+    WHERE planEntrant.Physical_Sub_Plan_ID = subPlan.PrK_Sub_Plan
+       OR EXISTS
+       (
+           SELECT 1
+           FROM dbo.Entrant_Subplan AS entrantSubPlan
+           WHERE entrantSubPlan.NFirm = planEntrant.NFirm
+             AND entrantSubPlan.FK_Entrant = planEntrant.PrK_Entrant
+             AND entrantSubPlan.FK_Sub_Plan = subPlan.PrK_Sub_Plan
+       )
+),
+SubPlanStudentCounts AS
+(
+    SELECT
+        membership.NFirm,
+        membership.FK_Plan,
+        membership.PrK_Sub_Plan,
+        COUNT(DISTINCT membership.PrK_Entrant) AS Student_Count
+    FROM StudentSubplans AS membership
+    GROUP BY
+        membership.NFirm,
+        membership.FK_Plan,
+        membership.PrK_Sub_Plan
+),
+SubPlanGroupMembership AS
+(
+    SELECT DISTINCT
+        membership.NFirm,
+        membership.FK_Plan,
+        membership.PrK_Sub_Plan,
+        membership.PrK_Group_Stud,
+        membership.Owner_Group
+    FROM StudentSubplans AS membership
+),
+SubPlanGroupCounts AS
+(
+    SELECT
+        membership.NFirm,
+        membership.FK_Plan,
+        membership.PrK_Sub_Plan,
+        COUNT(*) AS Group_Count
+    FROM SubPlanGroupMembership AS membership
+    GROUP BY
+        membership.NFirm,
+        membership.FK_Plan,
+        membership.PrK_Sub_Plan
 ),
 SubPlanStudents AS
 (
     SELECT
-        pye.NFirm,
-        pye.FK_Plan,
-        gs.FK_Sub_Plan,
-        COUNT(DISTINCT gs.PrK_Group_Stud) AS Group_Count,
-        COUNT(DISTINCT en.PrK_Entrant) AS Student_Count
-    FROM dbo.Plan_Year_Enter pye
-    INNER JOIN dbo.Group_Stud gs
-        ON gs.NFirm = pye.NFirm
-       AND gs.FK_Plan_Year = pye.PrK_Plan_Year
-    INNER JOIN dbo.Entrant en
-        ON en.NFirm = gs.NFirm
-       AND en.FK_Group_Stud = gs.PrK_Group_Stud
-       AND en.Owner_Group = gs.Owner
-    INNER JOIN ActiveEntrants ae
-        ON ae.NFirm = en.NFirm
-       AND ae.FK_Entrant = en.PrK_Entrant
-    WHERE pye.NFirm = @NFirm
-      AND pye.FK_Plan = @PrK_Plan
-      AND pye.Year_Enter = @YearEnter
-      AND gs.FK_Sub_Plan IS NOT NULL
-    GROUP BY
-        pye.NFirm,
-        pye.FK_Plan,
-        gs.FK_Sub_Plan
+        students.NFirm,
+        students.FK_Plan,
+        students.PrK_Sub_Plan,
+        ISNULL(groups.Group_Count, 0) AS Group_Count,
+        students.Student_Count
+    FROM SubPlanStudentCounts AS students
+    LEFT JOIN SubPlanGroupCounts AS groups
+        ON groups.NFirm = students.NFirm
+       AND groups.FK_Plan = students.FK_Plan
+       AND groups.PrK_Sub_Plan = students.PrK_Sub_Plan
 ),
 Components AS
 (
@@ -232,7 +309,7 @@ SELECT
         ELSE ISNULL(sps.Student_Count, 0)
     END AS Student_Count,
     CASE
-        WHEN cr.Sub_Plan_Num = 0 THEN ISNULL(ps.Group_Count, 0)
+        WHEN cr.Sub_Plan_Num = 0 THEN ISNULL(pg.Group_Count, 0)
         ELSE ISNULL(sps.Group_Count, 0)
     END AS Group_Count,
     cr.PrK_Comp_Term AS PrK_Comp_Term,
@@ -291,10 +368,13 @@ OUTER APPLY
 LEFT JOIN PlanStudents ps
     ON ps.NFirm = cr.NFirm
    AND ps.FK_Plan = @PrK_Plan
+LEFT JOIN PlanGroups pg
+    ON pg.NFirm = cr.NFirm
+   AND pg.FK_Plan = @PrK_Plan
 LEFT JOIN SubPlanStudents sps
     ON sps.NFirm = cr.NFirm
    AND sps.FK_Plan = @PrK_Plan
-   AND sps.FK_Sub_Plan = cr.PrK_Sub_Plan
+   AND sps.PrK_Sub_Plan = cr.PrK_Sub_Plan
 ORDER BY
     cr.Sub_Plan_Num,
     cr.Sub_Plan_Name,

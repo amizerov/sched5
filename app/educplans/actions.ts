@@ -230,7 +230,8 @@ export async function fetchEducPlanDictionaries(): Promise<EducPlanDictionaries>
   }
 }
 
-export async function fetchSubplans(planId: number, yearStart: number, course: number): Promise<SubPlanRow[]> {
+export async function fetchSubplans(nFirm: number, planId: number, yearStart: number, course: number): Promise<SubPlanRow[]> {
+  if (!Number.isFinite(nFirm) || nFirm <= 0) return []
   if (!Number.isFinite(planId) || planId <= 0) return []
   if (!Number.isFinite(yearStart) || !Number.isFinite(course)) return []
   const startedAt = performance.now()
@@ -243,6 +244,7 @@ export async function fetchSubplans(planId: number, yearStart: number, course: n
     const pool = await getDbPool()
     logDevTiming('fetchSubplans', 'DB connection', poolStartedAt)
     const request = pool.request()
+      .input('NFirm', sql.Int, nFirm)
       .input('PrK_Plan', sql.Int, planId)
       .input('YearEnter', sql.Int, yearEnter)
     const sqlFileStartedAt = performance.now()
@@ -294,7 +296,7 @@ export async function fetchSchedulableSubplans(params: {
   if (!Number.isFinite(course) || course < 1) return []
   if (semesterInCourse !== 1 && semesterInCourse !== 2) return []
 
-  const allSubplans = await fetchSubplans(planId, academicYearStart, course)
+  const allSubplans = await fetchSubplans(nFirm, planId, academicYearStart, course)
   if (!allSubplans.length) return []
 
   try {
