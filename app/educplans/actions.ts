@@ -44,6 +44,7 @@ export interface SubPlanRow {
   specialtyTypeId: number | null
   specialtyTypeName: string | null
   specialtyName: string | null
+  activeGroups: number
   activeStudents: number
   individualStudents: number
   subjectCount?: number
@@ -57,6 +58,7 @@ export interface PlanDisciplineRow {
   activityType: string
   hoursPerWeek: number
   subplanSpecialization: string | null
+  subPlanNumber: number | null
   studentCount: number
   groupCount: number
   componentId: number
@@ -265,6 +267,7 @@ export async function fetchSubplans(nFirm: number, planId: number, yearStart: nu
       specialtyTypeId: row.Specialty_Type_ID == null ? null : Number(row.Specialty_Type_ID),
       specialtyTypeName: row.Specialty_Type_Name == null ? null : String(row.Specialty_Type_Name).trim(),
       specialtyName: row.Specialty_Name == null ? null : String(row.Specialty_Name).trim(),
+      activeGroups: row.Active_Groups == null ? 0 : Number(row.Active_Groups),
       activeStudents: row.Active_Students == null ? 0 : Number(row.Active_Students),
       individualStudents: row.Individual_Students == null ? 0 : Number(row.Individual_Students)
     }))
@@ -328,12 +331,12 @@ export async function fetchSchedulableSubplans(params: {
           : subplan.activeStudents
 
         const subjectCount = subjectOrdersBySubplanId.get(subplan.subPlanId)?.size ?? 0
-        const canSchedule = activeStudents > 0 && subjectCount > 0
-        const reason = activeStudents <= 0
-          ? 'Нет активных студентов'
-          : subjectCount <= 0
-            ? 'Нет актуальных предметов для выбранного курса и семестра'
-            : null
+        // Контингент нового набора может быть ещё не распределён по подпланам.
+        // Это не делает сам подплан и его плановые нагрузки недоступными.
+        const canSchedule = subjectCount > 0
+        const reason = subjectCount <= 0
+          ? 'Нет актуальных предметов для выбранного курса и семестра'
+          : null
 
         return { ...subplan, activeStudents, subjectCount, canSchedule, reason }
       })
@@ -379,6 +382,7 @@ export async function fetchPlanDisciplines(params: {
       activityType: row.Activity_Type == null ? '' : String(row.Activity_Type).trim(),
       hoursPerWeek: row.Hours_Per_Week == null ? 0 : Number(row.Hours_Per_Week),
       subplanSpecialization: row.Subplan_Specialization == null ? null : String(row.Subplan_Specialization).trim(),
+      subPlanNumber: row.Sub_Plan_Num == null ? null : Number(row.Sub_Plan_Num),
       studentCount: row.Student_Count == null ? 0 : Number(row.Student_Count),
       groupCount: row.Group_Count == null ? 0 : Number(row.Group_Count),
       componentId: row.Component_ID == null ? 0 : Number(row.Component_ID),

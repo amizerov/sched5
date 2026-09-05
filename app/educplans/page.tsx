@@ -55,6 +55,11 @@ type PlanModalGeometry = {
 const PLAN_MODAL_GEOMETRY_STORAGE_KEY = 'educplans.planModal.geometry'
 const PLAN_MODAL_MIN_WIDTH = 640
 const PLAN_MODAL_MIN_HEIGHT = 420
+
+function isUnassignedSubplanContingent(subPlanNumber: string | number | null, groupCount: number, studentCount: number): boolean {
+	return Number(subPlanNumber) > 0 && groupCount <= 0 && studentCount <= 0
+}
+
 function parseAcademicYearStart(value: string): number | null {
 	const year = Number.parseInt(value.trim().slice(0, 4), 10)
 	return Number.isFinite(year) && year > 1900 ? year : null
@@ -622,15 +627,24 @@ function PlanModal({
 												</tr>
 											</thead>
 											<tbody>
-												{sortedSubplans.map((subplan) => (
+											{sortedSubplans.map((subplan) => {
+												const isContingentUnassigned = isUnassignedSubplanContingent(
+													subplan.subPlanNumber,
+													subplan.activeGroups,
+													subplan.activeStudents
+												)
+												return (
 													<tr key={subplan.subPlanId} className="even:bg-[#fafafa] hover:bg-[#fff5c7]">
 														<td className="border-b border-r border-[#dddddd] px-2 py-2 text-right">{subplan.subPlanNumber || '—'}</td>
 														<td className="border-b border-r border-[#dddddd] px-2 py-2">{subplan.subPlanName}</td>
 														<td className="border-b border-r border-[#dddddd] px-2 py-2 text-right">{subplan.specialtyCount}</td>
-														<td className="border-b border-r border-[#dddddd] px-2 py-2 text-right">{subplan.activeStudents}</td>
+														<td className={`border-b border-r border-[#dddddd] px-2 py-2 ${isContingentUnassigned ? 'text-left text-xs text-[#64748b]' : 'text-right'}`}>
+															{isContingentUnassigned ? 'Контингент не распределён' : subplan.activeStudents}
+														</td>
 														<td className="border-b border-[#dddddd] px-2 py-2 text-right">{subplan.individualStudents}</td>
 													</tr>
-												))}
+												)
+											})}
 											</tbody>
 										</table>
 									</div>
@@ -662,17 +676,32 @@ function PlanModal({
 												</tr>
 											</thead>
 											<tbody>
-												{sortedDisciplines.map((discipline, index) => (
+											{sortedDisciplines.map((discipline, index) => {
+												const isContingentUnassigned = isUnassignedSubplanContingent(
+													discipline.subPlanNumber,
+													discipline.groupCount,
+													discipline.studentCount
+												)
+												return (
 													<tr key={`${discipline.componentId}-${discipline.activityType}-${index}`} className="even:bg-[#fafafa] hover:bg-[#fff5c7]">
 														<td className="border-b border-r border-[#dddddd] px-2 py-2">{discipline.blockName || '—'}</td>
 														<td className="border-b border-r border-[#dddddd] px-2 py-2">{discipline.disciplineName || '—'}</td>
 														<td className="border-b border-r border-[#dddddd] px-2 py-2">{discipline.activityType || '—'}</td>
 														<td className="border-b border-r border-[#dddddd] px-2 py-2 text-right">{discipline.hoursPerWeek}</td>
 														<td className="border-b border-r border-[#dddddd] px-2 py-2">{discipline.subplanSpecialization || '—'}</td>
-														<td className="border-b border-r border-[#dddddd] px-2 py-2 text-right">{discipline.studentCount}</td>
-														<td className="border-b border-[#dddddd] px-2 py-2 text-right">{discipline.groupCount}</td>
+														{isContingentUnassigned ? (
+															<td colSpan={2} className="border-b border-[#dddddd] px-2 py-2 text-left text-xs text-[#64748b]">
+																Контингент подплана не распределён
+															</td>
+														) : (
+															<>
+																<td className="border-b border-r border-[#dddddd] px-2 py-2 text-right">{discipline.studentCount}</td>
+																<td className="border-b border-[#dddddd] px-2 py-2 text-right">{discipline.groupCount}</td>
+															</>
+														)}
 													</tr>
-												))}
+												)
+											})}
 											</tbody>
 										</table>
 									</div>

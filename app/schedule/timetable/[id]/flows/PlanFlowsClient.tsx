@@ -92,6 +92,12 @@ function groupsLabel(value: number): string {
   return `${value} групп`
 }
 
+function hasUnassignedSubplanContingent(cluster: PlanFlowCluster): boolean {
+  return cluster.groupCount <= 0
+    && cluster.distinctStudentCount <= 0
+    && cluster.loads.some((load) => Number(load.subPlanNum) > 0)
+}
+
 function seriesLabel(value: number): string {
   const mod10 = value % 10
   const mod100 = value % 100
@@ -740,6 +746,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                 const unresolvedLoad = cluster.loads.find((load) => load.resolutionState !== 'schedulable') ?? null
                 const isUnresolved = unresolvedLoad != null
                 const hasOvercoverage = cluster.loads.some((load) => (load.coveragePercent ?? 0) > 100)
+                const isSubplanContingentUnassigned = hasUnassignedSubplanContingent(cluster)
                 const subPlans = subPlanSummary(cluster)
                 return (
                   <Fragment key={cluster.key}>
@@ -791,9 +798,20 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                           <div className="ml-8 mt-1 text-xs leading-5 text-[#64748b]">{unresolvedLoad.resolutionReason}</div>
                         ) : null}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-4 text-sm text-[#020817]">
-                        <div className="font-semibold">{groupsLabel(cluster.groupCount)}</div>
-                        <div className="text-[#64748b]">{cluster.distinctStudentCount} студ.</div>
+                      <td className="px-4 py-4 text-sm text-[#020817]">
+                        {isSubplanContingentUnassigned ? (
+                          <div
+                            className="max-w-44 text-xs font-medium leading-5 text-[#64748b]"
+                            title="Студенты нового набора ещё не распределены по подпланам в учебной системе"
+                          >
+                            Контингент подплана не распределён
+                          </div>
+                        ) : (
+                          <>
+                            <div className="font-semibold">{groupsLabel(cluster.groupCount)}</div>
+                            <div className="text-[#64748b]">{cluster.distinctStudentCount} студ.</div>
+                          </>
+                        )}
                       </td>
                       <td className="whitespace-nowrap px-4 py-4">
                         <span className="inline-flex rounded-full bg-[#3b7fb3]/12 px-2 py-1 text-xs font-semibold text-[#2f6f9f]">{classTypeLabel(cluster.classTypeName)}</span>

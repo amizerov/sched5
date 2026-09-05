@@ -30,6 +30,22 @@ function CoverageCell({ coverage }: { coverage: SubplanLoadCoverage | undefined 
 	)
 }
 
+function SubplanStudentsCell({ subplan, activeStudents }: { subplan: SubPlanRow; activeStudents: number }) {
+	const isMainSubplan = String(subplan.subPlanNumber ?? '').trim() === '0'
+	if (!isMainSubplan && activeStudents <= 0) {
+		return (
+			<span
+				className="inline-block max-w-36 text-xs font-medium leading-4 text-[#64748b]"
+				title="Студенты нового набора ещё не распределены по этому подплану"
+			>
+				Контингент не распределён
+			</span>
+		)
+	}
+
+	return <>{activeStudents}</>
+}
+
 type StoredEducPlanFilters = {
 	educLevelFilter: number
 	fkFormEducFilter: number
@@ -745,7 +761,7 @@ export function EducPlansTable(props: {
 														<p className="text-sm text-red-500">{subplansError}</p>
 													) : subplans.length === 0 ? (
 														<div className="rounded-lg border border-dashed border-[#cbd5e1] bg-[#f8fafc] px-4 py-5">
-															<p className="text-sm text-[#475569]">Для выбранного курса и семестра нет подпланов с активными студентами.</p>
+													<p className="text-sm text-[#475569]">Для выбранного плана нет доступных подпланов.</p>
 																<p className="mt-1 text-xs text-[#64748b]">Нагрузки всего плана открываются кликом по строке учебного плана.</p>
 														</div>
 													) : (
@@ -778,7 +794,7 @@ export function EducPlansTable(props: {
 																			>
 																				<td className="px-4 py-2 text-sm">{subplan.subPlanNumber || '—'}</td>
 																				<td className="px-4 py-2 text-sm font-semibold">{subplan.subPlanName}</td>
-																				<td className="px-4 py-2 text-sm">{activeStudents}</td>
+														<td className="px-4 py-2 text-sm"><SubplanStudentsCell subplan={subplan} activeStudents={activeStudents} /></td>
 																				<td className="px-4 py-2 text-sm">{subplan.subjectCount ?? 0}</td>
 																						<td className="px-4 py-2 text-sm">
 																							<CoverageCell coverage={coverageBySubplanId.get(subplan.subPlanId)} />
@@ -821,7 +837,7 @@ export function EducPlansTable(props: {
 							<p className="text-sm text-red-500">{subplansError}</p>
 						) : subplans.length === 0 ? (
 							<div className="rounded-lg border border-dashed border-[#cbd5e1] bg-[#f8fafc] px-4 py-5">
-								<p className="text-sm text-[#475569]">Для выбранного курса и семестра нет подпланов с активными студентами.</p>
+								<p className="text-sm text-[#475569]">Для выбранного плана нет доступных подпланов.</p>
 								<button
 									type="button"
 									onClick={() => goToSeriesList(activePlanForLegacyBlock, null)}
@@ -860,7 +876,7 @@ export function EducPlansTable(props: {
 												>
 													<td className="px-4 py-2 text-sm">{subplan.subPlanNumber || '—'}</td>
 													<td className="px-4 py-2 text-sm font-semibold">{subplan.subPlanName}</td>
-													<td className="px-4 py-2 text-sm">{activeStudents}</td>
+											<td className="px-4 py-2 text-sm"><SubplanStudentsCell subplan={subplan} activeStudents={activeStudents} /></td>
 													<td className="px-4 py-2 text-sm">{subplan.subjectCount ?? 0}</td>
 											<td className="px-4 py-2 text-sm">
 												<CoverageCell coverage={coverageBySubplanId.get(subplan.subPlanId)} />
