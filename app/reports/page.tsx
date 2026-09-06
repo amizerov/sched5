@@ -7,6 +7,7 @@ import { listTimetablesByFaculty, type TimetableRow } from '@/app/schedule/timet
 import AppShell from '@/components/AppShell'
 import { loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
 import { buildPrintableMatrixCells, type PrintableReportGroup, type PrintableScheduleEvent } from '@/lib/printable-schedule-report'
+import { resolveReportWorkingTimetable } from '@/lib/report-working-context'
 import { loadPrintableCourseSchedule, loadPrintableReportForms, loadPrintableReportGroups, loadPrintableReportPlans, type PrintableReportForm, type PrintableReportPlan } from './actions'
 
 const DAYS = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота']
@@ -37,16 +38,18 @@ function readReportContext(): ReportContext {
     const educationFormId = Number(parsed.formEducId ?? parsed.educationFormId)
     const courseNo = Number(parsed.kurs)
     const educPlanId = Number(parsed.educPlanId)
+    const faculty = fallbackFaculty ?? (Number.isInteger(facultyId) && facultyId > 0
+      ? { id: facultyId, name: String(storedFaculty?.name ?? '') }
+      : null)
+    const storedContextMatchesFaculty = faculty !== null && faculty.id === facultyId
     return {
-      faculty: Number.isInteger(facultyId) && facultyId > 0
-        ? { id: facultyId, name: String(storedFaculty?.name ?? fallbackFaculty?.name ?? '') }
-        : fallbackFaculty,
-      timetableId: Number.isInteger(timetableId) && timetableId > 0 ? timetableId : null,
-      timetableName: String(parsed.timetableName ?? '').trim() || null,
-      educationLevelId: Number.isInteger(educationLevelId) && educationLevelId > 0 ? educationLevelId : null,
-      educationFormId: Number.isInteger(educationFormId) && educationFormId > 0 ? educationFormId : null,
-      courseNo: Number.isInteger(courseNo) && courseNo > 0 ? courseNo : null,
-      educPlanId: Number.isInteger(educPlanId) && educPlanId > 0 ? educPlanId : null
+      faculty,
+      timetableId: storedContextMatchesFaculty && Number.isInteger(timetableId) && timetableId > 0 ? timetableId : null,
+      timetableName: storedContextMatchesFaculty ? String(parsed.timetableName ?? '').trim() || null : null,
+      educationLevelId: storedContextMatchesFaculty && Number.isInteger(educationLevelId) && educationLevelId > 0 ? educationLevelId : null,
+      educationFormId: storedContextMatchesFaculty && Number.isInteger(educationFormId) && educationFormId > 0 ? educationFormId : null,
+      courseNo: storedContextMatchesFaculty && Number.isInteger(courseNo) && courseNo > 0 ? courseNo : null,
+      educPlanId: storedContextMatchesFaculty && Number.isInteger(educPlanId) && educPlanId > 0 ? educPlanId : null
     }
   } catch {
     return { faculty: fallbackFaculty, timetableId: null, timetableName: null, educationLevelId: null, educationFormId: null, courseNo: null, educPlanId: null }
@@ -65,6 +68,7 @@ function lessonKey(event: PrintableScheduleEvent): string {
 export default function ReportsPage() {
   const [context, setContext] = useState<ReportContext | null>(null)
   const [timetable, setTimetable] = useState<TimetableRow | null>(null)
+  const [timetableContextState, setTimetableContextState] = useState<'idle' | 'loading' | 'ready' | 'no-faculty' | 'no-timetables' | 'no-working' | 'error'>('idle')
   const [educationLevelId, setEducationLevelId] = useState('1')
   const [forms, setForms] = useState<PrintableReportForm[]>([])
   const [educationFormId, setEducationFormId] = useState('')
@@ -94,16 +98,37 @@ export default function ReportsPage() {
   useEffect(() => {
     let cancelled = false
     setTimetable(null)
-    if (!context?.faculty || !context.timetableId) return
+    setMessage('')
+    if (!context?.faculty) {
+      setTimetableContextState('no-faculty')
+      return
+    }
+    setTimetableContextState('loading')
     listTimetablesByFaculty(context.faculty.id).then((result) => {
       if (cancelled) return
-      if (!result.success) return setMessage(result.message)
-      const current = result.rows.find((row) => row.id === context.timetableId) ?? null
-      setTimetable(current)
-      if (!current) setMessage('Расписание из рабочего контекста больше недоступно.')
+      if (!result.success) {
+        setTimetableContextState('error')
+        setMessage(result.message)
+        return
+      }
+      const resolution = resolveReportWorkingTimetable(result.rows)
+      setTimetableContextState(resolution.state)
+      setTimetable(resolution.timetable)
+      if (resolution.timetable) {
+        setContext((current) => current ? {
+          ...current,
+          timetableId: resolution.timetable.id,
+          timetableName: resolution.timetable.name
+        } : current)
+      }
+    }).catch((error) => {
+      if (cancelled) return
+      console.error('Failed to load report working timetable context', error)
+      setTimetableContextState('error')
+      setMessage('Не удалось определить рабочее расписание факультета.')
     })
     return () => { cancelled = true }
-  }, [context])
+  }, [context?.faculty?.id])
 
   useEffect(() => {
     let cancelled = false
@@ -210,14 +235,14 @@ export default function ReportsPage() {
     : null
 
   async function buildReport() {
-    if (!context?.faculty || !context.timetableId) return setMessage('Сначала откройте рабочее расписание, чтобы установить контекст отчёта.')
+    if (!context?.faculty || !timetable) return setMessage('Для формирования отчёта требуется рабочее расписание факультета.')
     if (!selectedForm) return setMessage('Выберите форму обучения.')
     if (!selectedGroupIds.length) return setMessage('Выберите хотя бы одну группу.')
     setLoading(true)
     setMessage('')
     const result = await loadPrintableCourseSchedule({
       facultyNFirm: context.faculty.id,
-      timetableId: context.timetableId,
+      timetableId: timetable.id,
       educationLevelId: Number(educationLevelId),
       educationFormId: Number(educationFormId),
       courseNo: Number(courseNo),
@@ -238,13 +263,21 @@ export default function ReportsPage() {
     setEvents(null)
   }
 
-  const contextMissing = context && (!context.faculty || !context.timetableId)
+  const contextNotice = timetableContextState === 'loading' || timetableContextState === 'idle'
+    ? 'Определяем рабочее расписание факультета…'
+    : timetableContextState === 'no-faculty'
+      ? 'Сначала выберите факультет.'
+      : timetableContextState === 'no-timetables'
+        ? 'У факультета пока нет расписаний. Сначала создайте рабочее расписание в разделе «Расписание».'
+        : timetableContextState === 'no-working'
+          ? 'У факультета не назначено рабочее расписание. Сначала выберите его в разделе «Расписание».'
+          : null
 
   return (
     <AppShell width="full" showFooter={false} mainClassName="px-4 pb-6 pt-5">
       <section className="report-page">
         <div className="report-controls rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-          {contextMissing ? <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">Сначала откройте нужное рабочее расписание. После этого вернитесь в «Отчёты».</div> : (
+          {contextNotice ? <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">{contextNotice}</div> : timetableContextState === 'ready' ? (
             <>
               <div className="mb-4 rounded-md border border-blue-100 bg-blue-50/60 p-3">
                 <dl className="grid gap-x-5 gap-y-2 text-sm sm:grid-cols-2 xl:grid-cols-5">
@@ -269,7 +302,7 @@ export default function ReportsPage() {
                 </div>
               </div>
             </>
-          )}
+          ) : null}
           {message ? <p className="mt-3 text-sm text-slate-600">{message}</p> : null}
         </div>
 
