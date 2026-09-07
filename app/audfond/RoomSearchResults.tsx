@@ -1,9 +1,11 @@
 'use client'
 
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 
 import type { RoomSearchResult } from './actions'
+import RoomEditorDialog from './RoomEditorDialog'
+import type { RoomEditorData } from './roomActions'
 
 type RoomSearchResultsProps = {
   rooms: RoomSearchResult[]
@@ -51,11 +53,17 @@ export default function RoomSearchResults({
   onPageSizeChange
 }: RoomSearchResultsProps) {
   const router = useRouter()
+  const [selectedRoomId, setSelectedRoomId] = useState<number | null>(null)
+  const [savedRooms, setSavedRooms] = useState<Record<number, RoomEditorData>>({})
   const pageCount = Math.max(1, Math.ceil(totalRooms / pageSize))
+  const displayedRooms = useMemo(
+    () => rooms.map((room) => savedRooms[room.room_id] ? { ...room, ...savedRooms[room.room_id] } : room),
+    [rooms, savedRooms]
+  )
   const groups = useMemo(() => {
     const grouped = new Map<number, { building: RoomSearchResult; rooms: RoomSearchResult[] }>()
 
-    rooms.forEach((room) => {
+    displayedRooms.forEach((room) => {
       const current = grouped.get(room.building_id)
       if (current) {
         current.rooms.push(room)
@@ -65,7 +73,7 @@ export default function RoomSearchResults({
     })
 
     return Array.from(grouped.values())
-  }, [rooms])
+  }, [displayedRooms])
 
   if (totalRooms === 0) {
     return (
@@ -125,11 +133,11 @@ export default function RoomSearchResults({
                       key={room.room_id}
                       tabIndex={0}
                       role="link"
-                      onClick={() => router.push(`/audfond/${room.building_id}`)}
+                      onClick={() => setSelectedRoomId(room.room_id)}
                       onKeyDown={(event) => {
                         if (event.key === 'Enter' || event.key === ' ') {
                           event.preventDefault()
-                          router.push(`/audfond/${room.building_id}`)
+                          setSelectedRoomId(room.room_id)
                         }
                       }}
                       className={`${index % 2 === 0 ? 'bg-white' : 'bg-[#fbfdff]'} cursor-pointer transition-colors hover:bg-[#eaf3fb] focus:bg-[#eaf3fb] focus:outline-none`}
@@ -175,6 +183,11 @@ export default function RoomSearchResults({
           </label>
         </div>
       </div>
+      <RoomEditorDialog
+        roomId={selectedRoomId}
+        onClose={() => setSelectedRoomId(null)}
+        onSaved={(room) => setSavedRooms((current) => ({ ...current, [room.room_id]: room }))}
+      />
     </div>
   )
 }

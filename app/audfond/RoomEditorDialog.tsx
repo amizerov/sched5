@@ -13,7 +13,6 @@ import {
   oneCHeaderClassName,
   oneCPanelClassName,
   oneCWindowClassName,
-  ResizeHandles,
   useWindowChrome
 } from '@/components/modals/windowChrome'
 
@@ -26,11 +25,8 @@ type RoomEditorDialogProps = {
 type RoomEditorForm = {
   roomNumber: string
   roomName: string
-  floorMin: string
-  floorMax: string
   area: string
   facultyId: string
-  isFitForDisabled: boolean
   comment: string
   capacity: string
 }
@@ -42,11 +38,8 @@ function toForm(room: RoomEditorData): RoomEditorForm {
   return {
     roomNumber: room.room_number || '',
     roomName: room.room_name || '',
-    floorMin: room.floor_min == null ? '' : String(room.floor_min),
-    floorMax: room.floor_max == null ? '' : String(room.floor_max),
     area: room.area == null ? '' : String(room.area),
     facultyId: room.msu_faculty_id == null ? '' : String(room.msu_faculty_id),
-    isFitForDisabled: room.is_fit_for_disabled,
     comment: room.comment || '',
     capacity: room.capacity == null ? '' : String(room.capacity)
   }
@@ -58,12 +51,12 @@ function optionalNumber(value: string): number | null {
 }
 
 export default function RoomEditorDialog({ roomId, onClose, onSaved }: RoomEditorDialogProps) {
-  const initialWindowState = useMemo(() => ({ x: 410, y: 110, width: 720, height: 620 }), [])
-  const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
+  const initialWindowState = useMemo(() => ({ x: 410, y: 110, width: 600, height: 544 }), [])
+  const { windowStyle, handleHeaderMouseDown } = useWindowChrome({
     defaultState: initialWindowState,
     minWidth: 600,
-    minHeight: 500,
-    storageKey: 'audfond.roomEditorDialog'
+    minHeight: 544,
+    storageKey: 'audfond.roomEditorDialog.fixed.v1'
   })
   const [room, setRoom] = useState<RoomEditorData | null>(null)
   const [form, setForm] = useState<RoomEditorForm | null>(null)
@@ -123,11 +116,8 @@ export default function RoomEditorDialog({ roomId, onClose, onSaved }: RoomEdito
       version: room.version,
       roomNumber: form.roomNumber,
       roomName: form.roomName,
-      floorMin: optionalNumber(form.floorMin),
-      floorMax: optionalNumber(form.floorMax),
       area: optionalNumber(form.area),
       facultyId: optionalNumber(form.facultyId),
-      isFitForDisabled: form.isFitForDisabled,
       comment: form.comment,
       primaryCapacityPivotId: room.primary_capacity_pivot_id,
       capacity: optionalNumber(form.capacity)
@@ -147,7 +137,7 @@ export default function RoomEditorDialog({ roomId, onClose, onSaved }: RoomEdito
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center" role="dialog" aria-modal="true" aria-labelledby="room-editor-title">
       <div className="absolute inset-0 bg-slate-900/20" onClick={() => { if (!isPending) onClose() }} />
-      <div className={`${oneCWindowClassName} relative z-10 flex flex-col overflow-hidden select-none`} style={windowStyle}>
+      <div className={`${oneCWindowClassName} relative z-10 flex flex-col overflow-hidden select-none`} style={{ ...windowStyle, width: 600, height: 544 }}>
         <div className={`${oneCHeaderClassName} flex items-center justify-between gap-4`} onMouseDown={handleHeaderMouseDown}>
           <div className="min-w-0">
             <h2 id="room-editor-title" className="truncate text-lg font-semibold text-[#111827]">Редактор аудитории</h2>
@@ -178,14 +168,6 @@ export default function RoomEditorDialog({ roomId, onClose, onSaved }: RoomEdito
 
               <div className="grid gap-4 md:grid-cols-2">
                 <div>
-                  <label htmlFor="room-editor-floor-min" className={labelClassName}>Нижний этаж</label>
-                  <input id="room-editor-floor-min" type="number" step="1" value={form.floorMin} onChange={(event) => updateField('floorMin', event.target.value)} className={inputClassName} />
-                </div>
-                <div>
-                  <label htmlFor="room-editor-floor-max" className={labelClassName}>Верхний этаж</label>
-                  <input id="room-editor-floor-max" type="number" step="1" value={form.floorMax} onChange={(event) => updateField('floorMax', event.target.value)} className={inputClassName} />
-                </div>
-                <div>
                   <label htmlFor="room-editor-area" className={labelClassName}>Площадь, м²</label>
                   <input id="room-editor-area" type="number" min="0" step="0.01" value={form.area} onChange={(event) => updateField('area', event.target.value)} className={inputClassName} />
                 </div>
@@ -206,11 +188,6 @@ export default function RoomEditorDialog({ roomId, onClose, onSaved }: RoomEdito
                 </select>
               </div>
 
-              <label className="flex cursor-pointer items-center gap-3 rounded-sm border border-[#d7dde5] bg-[#f8fafc] px-3 py-2.5 text-sm font-medium text-[#111827]">
-                <input type="checkbox" checked={form.isFitForDisabled} onChange={(event) => updateField('isFitForDisabled', event.target.checked)} className="h-4 w-4 rounded border-[#aeb8c4] text-[#3b7fb3]" />
-                Аудитория доступна для маломобильных посетителей
-              </label>
-
               <div>
                 <label htmlFor="room-editor-comment" className={labelClassName}>Комментарий</label>
                 <textarea id="room-editor-comment" value={form.comment} maxLength={255} onChange={(event) => updateField('comment', event.target.value)} className="min-h-24 w-full resize-y rounded-sm border border-[#aeb8c4] bg-white px-3 py-2 text-sm text-[#111827] outline-none focus:border-[#d8a600] focus:ring-1 focus:ring-[#f3d36b]" />
@@ -225,7 +202,6 @@ export default function RoomEditorDialog({ roomId, onClose, onSaved }: RoomEdito
           <button type="button" onClick={onClose} disabled={isPending} className="h-9 rounded-sm border border-[#aeb8c4] bg-white px-5 text-sm font-semibold text-[#111827] hover:bg-[#f8fafc] disabled:cursor-not-allowed disabled:opacity-50">Отмена</button>
           <button type="button" onClick={handleSubmit} disabled={!form || isLoading || isPending} className="h-9 rounded-sm border border-[#b58a00] bg-[#f0c419] px-5 text-sm font-semibold text-[#2b2410] hover:bg-[#e5b914] disabled:cursor-not-allowed disabled:opacity-50">{isPending ? 'Сохранение…' : 'Сохранить'}</button>
         </div>
-        <ResizeHandles onMouseDown={handleResizeMouseDown} />
       </div>
     </div>
   )

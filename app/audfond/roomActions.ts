@@ -26,11 +26,8 @@ export type SaveRoomInput = {
   version: string;
   roomNumber: string;
   roomName: string;
-  floorMin: number | null;
-  floorMax: number | null;
   area: number | null;
   facultyId: number | null;
-  isFitForDisabled: boolean;
   comment: string;
   primaryCapacityPivotId: number | null;
   capacity: number | null;
@@ -140,9 +137,9 @@ export async function getRoomEditorData(roomIdValue: number): Promise<RoomEditor
     const roomId = Number(roomIdValue);
     if (!Number.isSafeInteger(roomId) || roomId <= 0) return { success: false, message: 'Некорректный идентификатор аудитории.' };
     const room = await loadRoomEditorData(roomId);
-    return room
-      ? { success: true, room }
-      : { success: false, message: 'Аудитория не найдена.' };
+    if (!room) return { success: false, message: 'Аудитория не найдена.' };
+    await authorize({ permission: 'room.manage', resource: { type: 'room_pool', id: room.building_id } });
+    return { success: true, room };
   } catch (error) {
     console.error('getRoomEditorData error:', error);
     return { success: false, message: 'Не удалось загрузить аудиторию.' };
@@ -151,10 +148,11 @@ export async function getRoomEditorData(roomIdValue: number): Promise<RoomEditor
 
 export async function saveRoomEditorData(input: SaveRoomInput): Promise<RoomEditorActionResult> {
   try {
-    await authorize({ permission: 'rules.manage' });
-
     const roomId = Number(input.roomId);
     if (!Number.isSafeInteger(roomId) || roomId <= 0) return { success: false, message: 'Некорректный идентификатор аудитории.' };
+    const existingRoom = await loadRoomEditorData(roomId);
+    if (!existingRoom) return { success: false, message: 'Аудитория не найдена.' };
+    await authorize({ permission: 'room.manage', resource: { type: 'room_pool', id: existingRoom.building_id } });
     const version = String(input.version ?? '').trim();
     if (!/^\d+$/.test(version)) return { success: false, message: 'Некорректная версия данных. Обновите аудиторию.' };
 
@@ -162,11 +160,6 @@ export async function saveRoomEditorData(input: SaveRoomInput): Promise<RoomEdit
     const roomName = nullableText(input.roomName, 100);
     if (!roomNumber && !roomName) return { success: false, message: 'Укажите номер или название аудитории.' };
 
-    const floorMin = nullableNumber(input.floorMin, 'Нижний этаж', { integer: true, min: -32768, max: 32767 });
-    const floorMax = nullableNumber(input.floorMax, 'Верхний этаж', { integer: true, min: -32768, max: 32767 });
-    if (floorMin != null && floorMax != null && floorMax < floorMin) {
-      return { success: false, message: 'Верхний этаж не может быть ниже нижнего.' };
-    }
     const area = nullableNumber(input.area, 'Площадь', { min: 0, max: 9999999.99 });
     const facultyId = nullableNumber(input.facultyId, 'Факультет', { integer: true, min: 1, max: 2147483647 });
     const comment = nullableText(input.comment, 255);
@@ -190,17 +183,14 @@ export async function saveRoomEditorData(input: SaveRoomInput): Promise<RoomEdit
           UPDATE room
           SET room_number = ?,
               name = ?,
-              floor_min = ?,
-              floor_max = ?,
               area = ?,
               msu_faculty_id = ?,
-              is_fit_for_disabled = ?,
               comment = ?,
               updated_at = UNIX_TIMESTAMP(),
               version = version + 1
           WHERE room_id = ? AND is_deleted = 0 AND version = ?
         `,
-        [roomNumber, roomName, floorMin, floorMax, area, facultyId, input.isFitForDisabled ? 1 : 0, comment, roomId, version]
+        [roomNumber, roomName, area, facultyId, comment, roomId, version]
       );
 
       if (Number((updateResult as any).affectedRows) !== 1) {
