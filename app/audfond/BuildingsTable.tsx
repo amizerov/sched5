@@ -4,7 +4,13 @@ import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import FacultyPicker from '@/components/modals/FacultyPicker'
 import { ErrorCloud } from '@/components/InfoCloud'
-import { loadFacultyFromSession, saveFacultyToSession, type SelectedFaculty } from '@/lib/facultySession'
+import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
+import {
+  loadAudfondFacultyPreference,
+  resolveAudfondFaculty,
+  saveAudfondAllFacultiesPreference,
+  saveAudfondFacultyPreference
+} from '@/lib/audfond-faculty-preference'
 import { 
   useReactTable, 
   getCoreRowModel, 
@@ -19,7 +25,8 @@ import {
   PaginationState,
   ColumnOrderState
 } from '@tanstack/react-table'
-import { getBuildings, Building } from './actions'
+import { getBuildings, searchRooms, Building, type RoomSearchResponse } from './actions'
+import RoomSearchResults from './RoomSearchResults'
 import type { Faculty } from '@/app/groups/actions'
 
 const TABLE_SETTINGS_KEY = 'buildingsTableSettings'
@@ -53,6 +60,12 @@ export default function BuildingsTable() {
   const [isFacultyModalOpen, setIsFacultyModalOpen] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string>('')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('')
+  const [searchResults, setSearchResults] = useState<RoomSearchResponse>({ rooms: [], totalRooms: 0, totalBuildings: 0 })
+  const [isSearchLoading, setIsSearchLoading] = useState(false)
+  const [searchPageIndex, setSearchPageIndex] = useState(0)
+  const [searchPageSize, setSearchPageSize] = useState(20)
   
   // Состояния таблицы
   const [sorting, setSorting] = useState<SortingState>(() => savedSettings.sorting ?? [])
@@ -173,8 +186,26 @@ export default function BuildingsTable() {
   })
 
   useEffect(() => {
-    setSelectedFaculty(loadFacultyFromSession())
+    setSelectedFaculty(resolveAudfondFaculty(loadFacultyFromSession()))
+
+    const handleScheduleFacultyChanged = () => {
+      if (loadAudfondFacultyPreference()) return
+      setSelectedFaculty(loadFacultyFromSession())
+      setPagination((current) => ({ ...current, pageIndex: 0 }))
+      setSearchPageIndex(0)
+    }
+
+    window.addEventListener(FACULTY_CHANGED_EVENT, handleScheduleFacultyChanged)
+    return () => window.removeEventListener(FACULTY_CHANGED_EVENT, handleScheduleFacultyChanged)
   }, [])
+
+  useEffect(() => {
+    const timeoutId = window.setTimeout(() => {
+      setDebouncedSearchQuery(searchQuery.trim())
+    }, 300)
+
+    return () => window.clearTimeout(timeoutId)
+  }, [searchQuery])
 
   // Загрузка данных
   useEffect(() => {
@@ -195,16 +226,69 @@ export default function BuildingsTable() {
     loadBuildings()
   }, [selectedFaculty?.id])
 
+  useEffect(() => {
+    if (!debouncedSearchQuery) {
+      setSearchResults({ rooms: [], totalRooms: 0, totalBuildings: 0 })
+      setIsSearchLoading(false)
+      return
+    }
+
+    let isCurrentRequest = true
+
+    const loadSearchResults = async () => {
+      try {
+        setIsSearchLoading(true)
+        setError('')
+        const result = await searchRooms(
+          debouncedSearchQuery,
+          selectedFaculty?.id ?? null,
+          searchPageIndex,
+          searchPageSize
+        )
+        if (isCurrentRequest) setSearchResults(result)
+      } catch (err) {
+        if (isCurrentRequest) {
+          setError('Ошибка поиска по аудиторному фонду')
+          setSearchResults({ rooms: [], totalRooms: 0, totalBuildings: 0 })
+        }
+        console.error('Error searching rooms:', err)
+      } finally {
+        if (isCurrentRequest) setIsSearchLoading(false)
+      }
+    }
+
+    loadSearchResults()
+    return () => {
+      isCurrentRequest = false
+    }
+  }, [debouncedSearchQuery, searchPageIndex, searchPageSize, selectedFaculty?.id])
+
   const handleFacultySelect = (faculty: Faculty) => {
-    saveFacultyToSession(faculty)
-    setSelectedFaculty({ id: faculty.Nfirm, name: faculty.Firm_Name })
+    const nextFaculty = { id: faculty.Nfirm, name: faculty.Firm_Name }
+    saveAudfondFacultyPreference(nextFaculty)
+    setSelectedFaculty(nextFaculty)
     setPagination((current) => ({ ...current, pageIndex: 0 }))
+    setSearchPageIndex(0)
     setIsFacultyModalOpen(false)
   }
 
   const handleShowAllBuildings = () => {
+    saveAudfondAllFacultiesPreference()
     setSelectedFaculty(null)
     setPagination((current) => ({ ...current, pageIndex: 0 }))
+    setSearchPageIndex(0)
+  }
+
+  const handleSearchChange = (value: string) => {
+    setSearchQuery(value)
+    setSearchPageIndex(0)
+  }
+
+  const handleBackToBuildings = () => {
+    setSearchQuery('')
+    setDebouncedSearchQuery('')
+    setSearchPageIndex(0)
+    setSearchResults({ rooms: [], totalRooms: 0, totalBuildings: 0 })
   }
 
   // Инициализация порядка колонок
@@ -315,6 +399,8 @@ export default function BuildingsTable() {
     router.push(`/audfond/${buildingId}`)
   }
 
+  const isSearchMode = Boolean(searchQuery.trim())
+
   if (isLoading) {
     return (
       <div className="py-12 text-center">
@@ -335,7 +421,18 @@ export default function BuildingsTable() {
       {/* Панель управления */}
       <div className="rounded-lg border border-[#e2e8f0] bg-white px-4 py-4 shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <h1 className="text-lg font-bold leading-7 text-black">Учебные здания</h1>
+          <div className="flex items-center gap-4">
+            <h1 className="text-lg font-bold leading-7 text-black">Учебные здания</h1>
+            {isSearchMode ? (
+              <button
+                type="button"
+                onClick={handleBackToBuildings}
+                className="app-focus-ring inline-flex items-center rounded-md px-0 py-1 text-sm font-medium text-[#475569] transition-colors hover:text-[#020817]"
+              >
+                Назад
+              </button>
+            ) : null}
+          </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <button
               type="button"
@@ -355,13 +452,36 @@ export default function BuildingsTable() {
             </button>
           </div>
           <input
-            placeholder="Глобальный поиск..."
+            type="search"
+            value={searchQuery}
+            placeholder="Поиск по зданиям и аудиториям..."
             className="ml-auto h-10 w-full max-w-[320px] rounded-md border border-[#cbd5e1] bg-white px-3 text-sm text-[#020817] shadow-sm outline-none transition-colors placeholder:text-[#94a3b8] focus:border-[#3b82b6] focus:ring-2 focus:ring-[#3b82b6]/25 sm:w-[320px]"
-            onChange={(e) => table.setGlobalFilter(e.target.value)}
+            onChange={(e) => handleSearchChange(e.target.value)}
           />
         </div>
       </div>
 
+      {isSearchMode ? (
+        isSearchLoading || searchQuery.trim() !== debouncedSearchQuery ? (
+          <div className="rounded-lg border border-[#e2e8f0] bg-white px-5 py-10 text-center text-sm text-[#64748b] shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
+            Поиск аудиторий…
+          </div>
+        ) : (
+          <RoomSearchResults
+            rooms={searchResults.rooms}
+            totalRooms={searchResults.totalRooms}
+            totalBuildings={searchResults.totalBuildings}
+            pageIndex={searchPageIndex}
+            pageSize={searchPageSize}
+            onPageChange={setSearchPageIndex}
+            onPageSizeChange={(value) => {
+              setSearchPageSize(value)
+              setSearchPageIndex(0)
+            }}
+          />
+        )
+      ) : (
+      <>
       {/* Таблица */}
       <div className="overflow-hidden rounded-lg border border-[#e2e8f0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
         <div className="overflow-x-auto">
@@ -475,7 +595,7 @@ export default function BuildingsTable() {
               onChange={(e) => table.setPageSize(Number(e.target.value))}
               className="h-9 rounded-md border border-[#cbd5e1] bg-white px-2 text-sm text-[#020817] shadow-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
             >
-              {[10, 20, 30, 40, 50].map(pageSize => (
+              {[5, 6, 7, 8, 9, 10, 20, 30, 40, 50].map(pageSize => (
                 <option key={pageSize} value={pageSize}>
                   {pageSize}
                 </option>
@@ -485,9 +605,11 @@ export default function BuildingsTable() {
           </div>
         </div>
       </div>
+      </>
+      )}
 
       {/* Контекстное меню выбора колонок */}
-      {contextMenu.show && (
+      {!isSearchMode && contextMenu.show && (
         <div
           className="fixed z-50 min-w-64 rounded-lg border border-[#dbe3ee] bg-white py-2 shadow-[0_16px_40px_rgba(15,23,42,0.18)]"
           style={{

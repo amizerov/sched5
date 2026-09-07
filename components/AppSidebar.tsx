@@ -37,6 +37,7 @@ const navigation: NavigationItem[] = [
 function isActivePath(pathname: string, href: string): boolean {
   if (href === '/') return pathname === '/'
   if (href === '/schedule/timetable') return pathname.startsWith('/schedule') && !pathname.startsWith('/schedule/board')
+  if (pathname === '/reports/room-occupancy') return href === '/audfond'
   return pathname === href || pathname.startsWith(`${href}/`)
 }
 

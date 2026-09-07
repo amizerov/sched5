@@ -41,6 +41,20 @@ export interface BuildingDetails extends Building {
   rooms: BuildingRoom[]
 }
 
+export interface RoomSearchResult extends BuildingRoom {
+  building_id: number
+  building_name: string
+  building_name_short: string
+  building_address: string
+  campus_name: string
+}
+
+export interface RoomSearchResponse {
+  rooms: RoomSearchResult[]
+  totalRooms: number
+  totalBuildings: number
+}
+
 export async function getBuildings(facultyId?: number | null): Promise<Building[]> {
   try {
     const normalizedFacultyId = Number(facultyId)
@@ -195,5 +209,135 @@ export async function getBuildingDetails(buildingId: number): Promise<BuildingDe
   } catch (error) {
     console.error('Ошибка получения деталей здания:', error)
     return null
+  }
+}
+
+export async function searchRooms(
+  query: string,
+  facultyId?: number | null,
+  page = 0,
+  pageSize = 20
+): Promise<RoomSearchResponse> {
+  const normalizedQuery = query.trim().replace(/\s+/g, ' ')
+  if (!normalizedQuery) {
+    return { rooms: [], totalRooms: 0, totalBuildings: 0 }
+  }
+
+  const normalizedFacultyId = Number(facultyId)
+  const hasFacultyFilter = Number.isFinite(normalizedFacultyId) && normalizedFacultyId > 0
+  const normalizedPage = Math.max(0, Math.trunc(page))
+  const normalizedPageSize = Math.min(50, Math.max(5, Math.trunc(pageSize)))
+  const offset = normalizedPage * normalizedPageSize
+  const searchPattern = `%${normalizedQuery}%`
+  const searchClause = `(
+    r.room_number LIKE ? OR
+    r.name LIKE ? OR
+    b.name LIKE ? OR
+    b.name_short LIKE ? OR
+    b.address LIKE ? OR
+    c.name LIKE ? OR
+    mf.name LIKE ? OR
+    mf.abbreviation LIKE ?
+  )`
+  const searchParams = Array(8).fill(searchPattern)
+  const facultyClause = hasFacultyFilter ? ' AND r.msu_faculty_id = ?' : ''
+  const baseParams = hasFacultyFilter
+    ? [...searchParams, normalizedFacultyId]
+    : searchParams
+
+  const [countRows] = await mysql.execute(
+    `
+      SELECT
+        COUNT(DISTINCT r.room_id) AS total_rooms,
+        COUNT(DISTINCT b.building_id) AS total_buildings
+      FROM room r
+      INNER JOIN building b ON b.building_id = r.building_id AND b.is_deleted = 0
+      LEFT JOIN campus c ON c.campus_id = b.campus_id
+      LEFT JOIN msu_faculty mf ON mf.msu_faculty_id = r.msu_faculty_id AND mf.is_deleted = 0
+      WHERE r.is_deleted = 0
+        AND ${searchClause}${facultyClause}
+    `,
+    baseParams
+  )
+
+  const totals = (countRows as any[])[0]
+  const totalRooms = Number(totals?.total_rooms) || 0
+  const totalBuildings = Number(totals?.total_buildings) || 0
+
+  if (totalRooms === 0) {
+    return { rooms: [], totalRooms, totalBuildings }
+  }
+
+  const [roomRows] = await mysql.execute(
+    `
+      SELECT
+        r.room_id,
+        r.room_number,
+        r.name AS room_name,
+        r.floor_min,
+        r.floor_max,
+        r.area,
+        r.is_fit_for_disabled,
+        mf.name AS faculty_name,
+        MAX(CASE WHEN rctp.is_primary = 1 THEN rctp.seats_number END) AS capacity,
+        GROUP_CONCAT(DISTINCT ct.name_short ORDER BY ct.name_short SEPARATOR ', ') AS capacity_types,
+        b.building_id,
+        b.name AS building_name,
+        b.name_short AS building_name_short,
+        b.address AS building_address,
+        c.name AS campus_name
+      FROM room r
+      INNER JOIN building b ON b.building_id = r.building_id AND b.is_deleted = 0
+      LEFT JOIN campus c ON c.campus_id = b.campus_id
+      LEFT JOIN msu_faculty mf ON mf.msu_faculty_id = r.msu_faculty_id AND mf.is_deleted = 0
+      LEFT JOIN room_capacity_type_pivot rctp
+        ON rctp.room_id = r.room_id
+       AND rctp.is_deleted = 0
+      LEFT JOIN capacity_type ct ON ct.capacity_type_id = rctp.capacity_type_id
+      WHERE r.is_deleted = 0
+        AND ${searchClause}${facultyClause}
+      GROUP BY
+        r.room_id,
+        r.room_number,
+        r.name,
+        r.floor_min,
+        r.floor_max,
+        r.area,
+        r.is_fit_for_disabled,
+        mf.name,
+        b.building_id,
+        b.name,
+        b.name_short,
+        b.address,
+        c.name
+      ORDER BY
+        COALESCE(c.name, ''),
+        COALESCE(b.name, b.name_short, ''),
+        COALESCE(r.room_number, r.name, '')
+      LIMIT ? OFFSET ?
+    `,
+    [...baseParams, normalizedPageSize, offset]
+  )
+
+  return {
+    totalRooms,
+    totalBuildings,
+    rooms: (roomRows as any[]).map((row) => ({
+      room_id: Number(row.room_id),
+      room_number: row.room_number || '',
+      room_name: row.room_name || '',
+      floor_min: row.floor_min == null ? null : Number(row.floor_min),
+      floor_max: row.floor_max == null ? null : Number(row.floor_max),
+      area: row.area == null ? null : Number(row.area),
+      is_fit_for_disabled: Boolean(row.is_fit_for_disabled),
+      faculty_name: row.faculty_name || '',
+      capacity: row.capacity == null ? null : Number(row.capacity),
+      capacity_types: row.capacity_types || '',
+      building_id: Number(row.building_id),
+      building_name: row.building_name || '',
+      building_name_short: row.building_name_short || '',
+      building_address: row.building_address || '',
+      campus_name: row.campus_name || ''
+    }))
   }
 }

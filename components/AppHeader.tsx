@@ -110,24 +110,26 @@ function ScheduleHeaderSteps({
   selectedFaculty: SelectedFaculty | null
   onOpenFacultyPicker: () => void
 }) {
-  if (pathname === '/reports' || pathname.startsWith('/reports/')) {
-    const reports = [
-      { href: '/reports', label: 'Печатная форма расписания' },
+  if (pathname === '/audfond' || pathname.startsWith('/audfond/') || pathname === '/reports/room-occupancy') {
+    const auditoriumFundSections = [
+      { href: '/audfond', label: 'Аудиторный фонд' },
       { href: '/reports/room-occupancy', label: 'Загруженность аудиторий' }
     ]
 
     return (
-      <nav aria-label="Разделы отчётов" className="flex h-full min-w-0 items-center gap-8 overflow-x-auto sm:gap-12">
-        {reports.map((report) => {
-          const active = pathname === report.href
+      <nav aria-label="Разделы аудиторного фонда" className="flex h-full min-w-0 items-center gap-8 overflow-x-auto sm:gap-12">
+        {auditoriumFundSections.map((section) => {
+          const active = section.href === '/audfond'
+            ? pathname === '/audfond' || pathname.startsWith('/audfond/')
+            : pathname === section.href
           return (
             <Link
-              key={report.href}
-              href={report.href}
+              key={section.href}
+              href={section.href}
               className={`inline-flex shrink-0 items-center text-lg font-bold transition-colors sm:text-xl ${active ? 'text-slate-950' : 'text-[#0b2b50] hover:text-[#2f6f9f]'}`}
               aria-current={active ? 'page' : undefined}
             >
-              {report.label}
+              {section.label}
             </Link>
           )
         })}

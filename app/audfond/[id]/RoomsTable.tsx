@@ -1,7 +1,9 @@
 'use client'
 
-import { ReactNode, useMemo, useState } from 'react'
+import { ReactNode, useEffect, useMemo, useState } from 'react'
 import type { BuildingRoom } from '../actions'
+import RoomEditorDialog from '../RoomEditorDialog'
+import type { RoomEditorData } from '../roomActions'
 
 type SortKey = 'room' | 'floor' | 'capacity' | 'type' | 'area' | 'faculty' | 'accessibility'
 type SortDirection = 'asc' | 'desc'
@@ -31,17 +33,21 @@ function compareValues(a: string | number, b: string | number, direction: SortDi
 }
 
 export default function RoomsTable({ rooms }: { rooms: BuildingRoom[] }) {
+  const [roomRows, setRoomRows] = useState(rooms)
   const [pageIndex, setPageIndex] = useState(0)
   const [pageSize, setPageSize] = useState(10)
   const [searchQuery, setSearchQuery] = useState('')
   const [sortKey, setSortKey] = useState<SortKey>('room')
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc')
+  const [selectedRoomId, setSelectedRoomId] = useState<number | null>(null)
+
+  useEffect(() => setRoomRows(rooms), [rooms])
 
   const filteredRows = useMemo(() => {
     const query = normalizeSearch(searchQuery)
-    if (!query) return rooms
+    if (!query) return roomRows
 
-    return rooms.filter((room) => {
+    return roomRows.filter((room) => {
       const values = [
         getRoomLabel(room),
         room.room_name,
@@ -55,7 +61,11 @@ export default function RoomsTable({ rooms }: { rooms: BuildingRoom[] }) {
 
       return normalizeSearch(values.join(' ')).includes(query)
     })
-  }, [rooms, searchQuery])
+  }, [roomRows, searchQuery])
+
+  const handleRoomSaved = (savedRoom: RoomEditorData) => {
+    setRoomRows((current) => current.map((room) => room.room_id === savedRoom.room_id ? savedRoom : room))
+  }
 
   const sortedRows = useMemo(() => {
     const rows = [...filteredRows]
@@ -165,7 +175,20 @@ export default function RoomsTable({ rooms }: { rooms: BuildingRoom[] }) {
               const roomLabel = getRoomLabel(room)
 
               return (
-                <tr key={room.room_id} className={index % 2 === 0 ? 'bg-white' : 'bg-[#fbfdff]'}>
+                <tr
+                  key={room.room_id}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Редактировать аудиторию ${roomLabel}`}
+                  onClick={() => setSelectedRoomId(room.room_id)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault()
+                      setSelectedRoomId(room.room_id)
+                    }
+                  }}
+                  className={`${index % 2 === 0 ? 'bg-white' : 'bg-[#fbfdff]'} cursor-pointer transition-colors hover:bg-[#eaf3fb] focus:bg-[#eaf3fb] focus:outline-none`}
+                >
                   <td className="px-4 py-2.5 text-sm text-[#020817]">
                     <div className="font-semibold">{roomLabel}</div>
                     {room.room_name && room.room_name !== room.room_number ? (
@@ -242,7 +265,7 @@ export default function RoomsTable({ rooms }: { rooms: BuildingRoom[] }) {
             onChange={(event) => changePageSize(Number(event.target.value))}
             className="h-9 rounded-md border border-[#cbd5e1] bg-white px-2 text-sm text-[#020817] shadow-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
           >
-            {[10, 20, 30, 40, 50].map((value) => (
+            {[5, 6, 7, 8, 9, 10, 20, 30, 40, 50].map((value) => (
               <option key={value} value={value}>
                 {value}
               </option>
@@ -251,6 +274,11 @@ export default function RoomsTable({ rooms }: { rooms: BuildingRoom[] }) {
           <span className="text-sm text-[#020817]">записей</span>
         </div>
       </div>
+      <RoomEditorDialog
+        roomId={selectedRoomId}
+        onClose={() => setSelectedRoomId(null)}
+        onSaved={handleRoomSaved}
+      />
     </>
   )
 }
