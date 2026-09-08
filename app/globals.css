@@ -86,6 +86,14 @@ button:disabled,
   display: flex;
 }
 
+.room-occupancy-report:fullscreen {
+  height: 100vh;
+  height: 100dvh;
+  max-width: none;
+  padding: 12px;
+  background: #f8f7f2;
+}
+
 /*
  * Resizable and movable dialogs are rendered from page components inside
  * .app-main. Raise that stacking context while a full-screen modal overlay is

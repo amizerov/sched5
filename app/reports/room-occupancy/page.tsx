@@ -1,7 +1,7 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Download, RefreshCw, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Download, Maximize2, Minimize2, RefreshCw, X } from 'lucide-react'
 
 import AppShell from '@/components/AppShell'
 import { OperationMessageCloud } from '@/components/InfoCloud'
@@ -105,6 +105,7 @@ function poolLabel(pool: RoomOccupancyPool): string {
 }
 
 export default function RoomOccupancyPage() {
+  const reportRef = useRef<HTMLElement>(null)
   const [data, setData] = useState<Extract<RoomOccupancyDataResult, { success: true }> | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [bellSchemaId, setBellSchemaId] = useState(0)
@@ -114,6 +115,7 @@ export default function RoomOccupancyPage() {
   const [selectedLesson, setSelectedLesson] = useState<RoomOccupancyLesson | null>(null)
   const [message, setMessage] = useState('')
   const [helpOpen, setHelpOpen] = useState(false)
+  const [isFullscreen, setIsFullscreen] = useState(false)
 
   const refresh = useCallback(async (loadPoolId?: number | null) => {
     setIsLoading(true)
@@ -134,6 +136,23 @@ export default function RoomOccupancyPage() {
     const openHelp = () => setHelpOpen(true)
     window.addEventListener(OPEN_PAGE_HELP_EVENT, openHelp)
     return () => window.removeEventListener(OPEN_PAGE_HELP_EVENT, openHelp)
+  }, [])
+
+  useEffect(() => {
+    const updateFullscreenState = () => setIsFullscreen(document.fullscreenElement === reportRef.current)
+    document.addEventListener('fullscreenchange', updateFullscreenState)
+    return () => document.removeEventListener('fullscreenchange', updateFullscreenState)
+  }, [])
+
+  const toggleFullscreen = useCallback(async () => {
+    const report = reportRef.current
+    if (!report) return
+    try {
+      if (document.fullscreenElement === report) await document.exitFullscreen()
+      else await report.requestFullscreen()
+    } catch {
+      setMessage('Браузер не разрешил открыть отчёт на весь экран.')
+    }
   }, [])
 
   const activeBellSchema = useMemo(() => data?.bellSchemas.find((schema) => schema.id === bellSchemaId) ?? null, [bellSchemaId, data?.bellSchemas])
@@ -192,9 +211,9 @@ export default function RoomOccupancyPage() {
 
   return (
     <AppShell width="full" showFooter={false} pageClassName="room-occupancy-page" mainClassName="flex min-h-0 flex-col overflow-hidden px-3 pb-4 pt-4">
-      <section className="mx-auto flex min-h-0 w-full max-w-[1900px] flex-1 flex-col gap-3">
+      <section ref={reportRef} className="room-occupancy-report mx-auto flex min-h-0 w-full max-w-[1900px] flex-1 flex-col gap-3">
         <div className="rounded-lg border border-slate-200 bg-white px-3 py-3 shadow-sm">
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-[210px_170px_250px_150px_190px_minmax(215px,1fr)]">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 min-[1700px]:grid-cols-[210px_170px_250px_150px_190px_minmax(370px,1fr)]">
             <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Пул загрузки
               <select disabled={isLoading || !data} className="h-10 min-w-0 w-full rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={activePool?.id ?? ''} onChange={(event) => { setSelectedBuilding('all'); setSelectedRoom('all'); void refresh(Number(event.target.value)) }}>
                 {(data?.pools ?? []).map((pool) => <option key={pool.id} value={pool.id}>{poolLabel(pool)}</option>)}
@@ -227,6 +246,7 @@ export default function RoomOccupancyPage() {
               </select>
             </label>
             <div className="flex min-w-0 items-end justify-end gap-2">
+              <button type="button" className="inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50" onClick={() => void toggleFullscreen()}>{isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}{isFullscreen ? 'Свернуть' : 'На весь экран'}</button>
               <button type="button" className="inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50" onClick={() => setMessage('Экспорт будет добавлен отдельным этапом.')}><Download size={16} />Экспорт</button>
               <button type="button" disabled={isLoading} className="inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-blue-700 bg-blue-700 px-4 text-sm font-semibold text-white shadow-sm hover:bg-blue-800 disabled:opacity-50" onClick={() => void refresh(activePool?.id)}><RefreshCw size={16} className={isLoading ? 'animate-spin' : ''} />Обновить</button>
             </div>
@@ -241,7 +261,7 @@ export default function RoomOccupancyPage() {
                 <thead>
                   <tr>
                     <th className="sticky left-0 top-0 z-40 h-[72px] w-[56px] min-w-[56px] border-b border-r border-slate-300 bg-[#eef5fb] px-2 text-center text-xs font-bold uppercase tracking-wide text-slate-600">День</th>
-                    <th className="sticky left-[56px] top-0 z-40 h-[72px] w-[130px] min-w-[130px] border-b border-r border-slate-300 bg-[#eef5fb] px-3 text-left text-xs font-bold uppercase tracking-wide text-slate-600">Время</th>
+                    <th className="sticky left-[56px] top-0 z-40 h-[72px] w-[100px] min-w-[100px] border-b border-r border-slate-300 bg-[#eef5fb] px-2 text-left text-xs font-bold uppercase tracking-wide text-slate-600">Время</th>
                     {visibleRooms.map((column) => (
                       <th key={column.key} className="sticky top-0 z-30 h-[72px] w-[230px] min-w-[230px] border-b border-r border-slate-300 bg-[#f8fbfe] px-3 py-2 text-left align-middle">
                         <button type="button" className="block w-full text-left" onClick={() => setSelectedRoom(column.key)} title="Показать только эту аудиторию">
@@ -259,13 +279,14 @@ export default function RoomOccupancyPage() {
                       <th className="sticky left-0 z-20 w-[56px] min-w-[56px] border-b border-r border-slate-300 bg-[#f6f9fc] px-1 py-3 text-center align-middle font-bold text-[#123b67]">
                         <span className="mx-auto block whitespace-nowrap [writing-mode:vertical-rl] rotate-180">{DAY_NAMES[dayOfWeek - 1]}</span>
                       </th>
-                      <th className="sticky left-[56px] z-20 w-[130px] min-w-[130px] border-b border-r border-slate-300 bg-white p-0 text-left align-top">
+                      <th className="sticky left-[56px] z-20 w-[100px] min-w-[100px] border-b border-r border-slate-300 bg-white p-0 text-left align-top">
                         <div className="relative" style={{ height: dayHeight }}>
                           {bellSlots.map((slot) => {
                             const geometry = scheduleBoardTimeGeometry(slot, timeline)
-                            return geometry ? <div key={slot.paraNumId} className="absolute left-0 right-0 border-t border-dashed border-blue-300 px-2 pt-1" style={{ top: `${geometry.topPercent}%`, height: `${geometry.heightPercent}%` }}>
-                              <span className="block text-xs font-bold text-[#123b67]">{slot.pairNo} пара</span>
-                              <span className="block text-[11px] font-normal tabular-nums text-slate-500">{slot.startTime}–{slot.endTime}</span>
+                            return geometry ? <div key={slot.paraNumId} className="absolute left-0 right-0 border-y border-dashed border-blue-300 px-2" style={{ top: `${geometry.topPercent}%`, height: `${geometry.heightPercent}%` }}>
+                              <span className="absolute left-2 top-1 block text-[10px] font-normal tabular-nums text-slate-500">{slot.startTime}</span>
+                              <span className="flex h-full items-center justify-center text-xs font-bold text-[#123b67]">{slot.pairNo} пара</span>
+                              <span className="absolute bottom-1 left-2 block text-[10px] font-normal tabular-nums text-slate-500">{slot.endTime}</span>
                             </div> : null
                           })}
                         </div>
