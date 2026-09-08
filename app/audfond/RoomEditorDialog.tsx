@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, useTransition } from 'react'
 
 import {
+  getNewRoomEditorData,
   getRoomEditorData,
   saveRoomEditorData,
   type RoomEditorData,
@@ -13,11 +14,13 @@ import {
   oneCHeaderClassName,
   oneCPanelClassName,
   oneCWindowClassName,
+  ResizeHandles,
   useWindowChrome
 } from '@/components/modals/windowChrome'
 
 type RoomEditorDialogProps = {
   roomId: number | null
+  newBuilding?: { id: number; name: string } | null
   onClose: () => void
   onSaved: (room: RoomEditorData) => void
 }
@@ -28,6 +31,7 @@ type RoomEditorForm = {
   area: string
   facultyId: string
   comment: string
+  capacityTypeId: string
   capacity: string
 }
 
@@ -41,6 +45,7 @@ function toForm(room: RoomEditorData): RoomEditorForm {
     area: room.area == null ? '' : String(room.area),
     facultyId: room.msu_faculty_id == null ? '' : String(room.msu_faculty_id),
     comment: room.comment || '',
+    capacityTypeId: room.capacity_type_id == null ? '' : String(room.capacity_type_id),
     capacity: room.capacity == null ? '' : String(room.capacity)
   }
 }
@@ -50,13 +55,13 @@ function optionalNumber(value: string): number | null {
   return normalized ? Number(normalized.replace(',', '.')) : null
 }
 
-export default function RoomEditorDialog({ roomId, onClose, onSaved }: RoomEditorDialogProps) {
+export default function RoomEditorDialog({ roomId, newBuilding = null, onClose, onSaved }: RoomEditorDialogProps) {
   const initialWindowState = useMemo(() => ({ x: 410, y: 110, width: 600, height: 544 }), [])
-  const { windowStyle, handleHeaderMouseDown } = useWindowChrome({
+  const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
     defaultState: initialWindowState,
     minWidth: 600,
     minHeight: 544,
-    storageKey: 'audfond.roomEditorDialog.fixed.v1'
+    storageKey: 'audfond.roomEditorDialog.v2'
   })
   const [room, setRoom] = useState<RoomEditorData | null>(null)
   const [form, setForm] = useState<RoomEditorForm | null>(null)
@@ -65,14 +70,18 @@ export default function RoomEditorDialog({ roomId, onClose, onSaved }: RoomEdito
   const [isPending, startTransition] = useTransition()
 
   useEffect(() => {
-    if (roomId == null) return
+    if (roomId == null && newBuilding == null) return
     let cancelled = false
     setIsLoading(true)
     setRoom(null)
     setForm(null)
     setMessage('')
 
-    getRoomEditorData(roomId)
+    const loadAction = roomId != null
+      ? getRoomEditorData(roomId)
+      : getNewRoomEditorData(newBuilding!.id)
+
+    loadAction
       .then((result) => {
         if (cancelled) return
         if (!result.success) {
@@ -90,18 +99,18 @@ export default function RoomEditorDialog({ roomId, onClose, onSaved }: RoomEdito
       })
 
     return () => { cancelled = true }
-  }, [roomId])
+  }, [newBuilding?.id, roomId])
 
   useEffect(() => {
-    if (roomId == null) return
+    if (roomId == null && newBuilding == null) return
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !isPending) onClose()
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [isPending, onClose, roomId])
+  }, [isPending, newBuilding?.id, onClose, roomId])
 
-  if (roomId == null) return null
+  if (roomId == null && newBuilding == null) return null
 
   const updateField = <K extends keyof RoomEditorForm>(field: K, value: RoomEditorForm[K]) => {
     setForm((current) => current ? { ...current, [field]: value } : current)
@@ -112,7 +121,8 @@ export default function RoomEditorDialog({ roomId, onClose, onSaved }: RoomEdito
     if (!room || !form || isPending) return
 
     const input: SaveRoomInput = {
-      roomId: room.room_id,
+      roomId: room.room_id > 0 ? room.room_id : null,
+      buildingId: room.building_id,
       version: room.version,
       roomNumber: form.roomNumber,
       roomName: form.roomName,
@@ -120,6 +130,7 @@ export default function RoomEditorDialog({ roomId, onClose, onSaved }: RoomEdito
       facultyId: optionalNumber(form.facultyId),
       comment: form.comment,
       primaryCapacityPivotId: room.primary_capacity_pivot_id,
+      capacityTypeId: optionalNumber(form.capacityTypeId),
       capacity: optionalNumber(form.capacity)
     }
 
@@ -137,12 +148,12 @@ export default function RoomEditorDialog({ roomId, onClose, onSaved }: RoomEdito
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center" role="dialog" aria-modal="true" aria-labelledby="room-editor-title">
       <div className="absolute inset-0 bg-slate-900/20" onClick={() => { if (!isPending) onClose() }} />
-      <div className={`${oneCWindowClassName} relative z-10 flex flex-col overflow-hidden select-none`} style={{ ...windowStyle, width: 600, height: 544 }}>
+      <div className={`${oneCWindowClassName} relative z-10 flex flex-col overflow-hidden select-none`} style={windowStyle}>
         <div className={`${oneCHeaderClassName} flex items-center justify-between gap-4`} onMouseDown={handleHeaderMouseDown}>
           <div className="min-w-0">
-            <h2 id="room-editor-title" className="truncate text-lg font-semibold text-[#111827]">Редактор аудитории</h2>
+            <h2 id="room-editor-title" className="truncate text-lg font-semibold text-[#111827]">{roomId == null ? 'Добавление аудитории' : 'Редактор аудитории'}</h2>
             <p className="mt-0.5 truncate text-xs text-[#64748b]">
-              {room ? `${room.building_name} • ID ${room.room_id}` : `Аудитория ID ${roomId}`}
+              {room ? `${room.building_name}${room.room_id > 0 ? ` • ID ${room.room_id}` : ''}` : newBuilding?.name || `Аудитория ID ${roomId}`}
             </p>
           </div>
           <button type="button" onClick={onClose} disabled={isPending} className="flex h-7 w-7 cursor-pointer items-center justify-center text-xl font-bold text-[#475569] hover:bg-[#ece7cf] hover:text-[#111827] disabled:cursor-not-allowed disabled:opacity-50" title="Закрыть">×</button>
@@ -173,9 +184,18 @@ export default function RoomEditorDialog({ roomId, onClose, onSaved }: RoomEdito
                 </div>
                 <div>
                   <label htmlFor="room-editor-capacity" className={labelClassName}>Основная вместимость</label>
-                  <input id="room-editor-capacity" type="number" min="0" step="1" value={form.capacity} onChange={(event) => updateField('capacity', event.target.value)} className={inputClassName} disabled={room.primary_capacity_pivot_id == null} />
-                  {room.primary_capacity_pivot_id == null ? <p className="mt-1 text-xs text-[#64748b]">Основной тип мест не задан в каталоге.</p> : null}
+                  <input id="room-editor-capacity" type="number" min="0" step="1" value={form.capacity} onChange={(event) => updateField('capacity', event.target.value)} className={inputClassName} />
                 </div>
+              </div>
+
+              <div>
+                <label htmlFor="room-editor-capacity-type" className={labelClassName}>Тип мест</label>
+                <select id="room-editor-capacity-type" value={form.capacityTypeId} onChange={(event) => updateField('capacityTypeId', event.target.value)} className={inputClassName}>
+                  <option value="">Выберите тип мест</option>
+                  {room.capacityTypeOptions.map((type) => (
+                    <option key={type.id} value={type.id}>{type.name}{type.nameShort ? ` (${type.nameShort})` : ''}</option>
+                  ))}
+                </select>
               </div>
 
               <div>
@@ -200,8 +220,9 @@ export default function RoomEditorDialog({ roomId, onClose, onSaved }: RoomEdito
 
         <div className={`${oneCFooterClassName} flex items-center justify-end gap-2 px-4 py-3`}>
           <button type="button" onClick={onClose} disabled={isPending} className="h-9 rounded-sm border border-[#aeb8c4] bg-white px-5 text-sm font-semibold text-[#111827] hover:bg-[#f8fafc] disabled:cursor-not-allowed disabled:opacity-50">Отмена</button>
-          <button type="button" onClick={handleSubmit} disabled={!form || isLoading || isPending} className="h-9 rounded-sm border border-[#b58a00] bg-[#f0c419] px-5 text-sm font-semibold text-[#2b2410] hover:bg-[#e5b914] disabled:cursor-not-allowed disabled:opacity-50">{isPending ? 'Сохранение…' : 'Сохранить'}</button>
+          <button type="button" onClick={handleSubmit} disabled={!form || isLoading || isPending} className="h-9 rounded-sm border border-[#b58a00] bg-[#f0c419] px-5 text-sm font-semibold text-[#2b2410] hover:bg-[#e5b914] disabled:cursor-not-allowed disabled:opacity-50">{isPending ? 'Сохранение…' : roomId == null ? 'Добавить' : 'Сохранить'}</button>
         </div>
+        <ResizeHandles onResizeMouseDown={handleResizeMouseDown} />
       </div>
     </div>
   )

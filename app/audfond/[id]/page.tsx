@@ -65,9 +65,6 @@ async function BuildingDetailsContent({ params }: { params: Promise<{ id: string
               <span className="rounded-md bg-[#f8fafc] px-3 py-1">
                 Аудиторий: <span className="font-semibold">{building.room_count ?? 0}</span>
               </span>
-              <span className="rounded-md bg-[#f8fafc] px-3 py-1">
-                Доступных: <span className="font-semibold">{building.accessible_room_count}</span>
-              </span>
             </div>
 
           </div>
@@ -93,18 +90,11 @@ async function BuildingDetailsContent({ params }: { params: Promise<{ id: string
         </section>
 
         <section className={`${cardClassName} overflow-hidden`}>
-          {building.rooms.length === 0 ? (
-            <>
-              <div className="border-b border-[#e2e8f0] px-5 py-3">
-                <h2 className="text-lg font-bold leading-6 text-black">Аудитории здания</h2>
-              </div>
-              <div className="px-5 py-8 text-center text-sm text-[#64748b]">
-                Для этого здания аудитории не найдены.
-              </div>
-            </>
-          ) : (
-            <RoomsTable rooms={building.rooms} />
-          )}
+          <RoomsTable
+            rooms={building.rooms}
+            buildingId={building.building_id}
+            buildingName={title}
+          />
         </section>
     </AppShell>
   )

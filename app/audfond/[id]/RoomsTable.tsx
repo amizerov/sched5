@@ -1,11 +1,12 @@
 'use client'
 
 import { ReactNode, useEffect, useMemo, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import type { BuildingRoom } from '../actions'
 import RoomEditorDialog from '../RoomEditorDialog'
 import type { RoomEditorData } from '../roomActions'
 
-type SortKey = 'room' | 'floor' | 'capacity' | 'type' | 'area' | 'faculty' | 'accessibility'
+type SortKey = 'room' | 'floor' | 'capacity' | 'type' | 'area' | 'faculty'
 type SortDirection = 'asc' | 'desc'
 
 function formatRoomFloor(minFloor?: number | null, maxFloor?: number | null): string {
@@ -32,7 +33,8 @@ function compareValues(a: string | number, b: string | number, direction: SortDi
   return direction === 'asc' ? result : -result
 }
 
-export default function RoomsTable({ rooms }: { rooms: BuildingRoom[] }) {
+export default function RoomsTable({ rooms, buildingId, buildingName }: { rooms: BuildingRoom[]; buildingId: number; buildingName: string }) {
+  const router = useRouter()
   const [roomRows, setRoomRows] = useState(rooms)
   const [pageIndex, setPageIndex] = useState(0)
   const [pageSize, setPageSize] = useState(10)
@@ -40,6 +42,7 @@ export default function RoomsTable({ rooms }: { rooms: BuildingRoom[] }) {
   const [sortKey, setSortKey] = useState<SortKey>('room')
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc')
   const [selectedRoomId, setSelectedRoomId] = useState<number | null>(null)
+  const [isAddingRoom, setIsAddingRoom] = useState(false)
 
   useEffect(() => setRoomRows(rooms), [rooms])
 
@@ -55,8 +58,7 @@ export default function RoomsTable({ rooms }: { rooms: BuildingRoom[] }) {
         room.capacity,
         room.capacity_types,
         room.area,
-        room.faculty_name,
-        room.is_fit_for_disabled ? 'доступная' : 'обычная'
+        room.faculty_name
       ]
 
       return normalizeSearch(values.join(' ')).includes(query)
@@ -84,8 +86,6 @@ export default function RoomsTable({ rooms }: { rooms: BuildingRoom[] }) {
           return compareValues(a.area ?? -1, b.area ?? -1, sortDirection)
         case 'faculty':
           return compareValues(a.faculty_name || '', b.faculty_name || '', sortDirection)
-        case 'accessibility':
-          return compareValues(a.is_fit_for_disabled ? 1 : 0, b.is_fit_for_disabled ? 1 : 0, sortDirection)
         default:
           return 0
       }
@@ -144,16 +144,23 @@ export default function RoomsTable({ rooms }: { rooms: BuildingRoom[] }) {
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e2e8f0] bg-white px-5 py-3">
-        <h2 className="text-lg font-bold leading-6 text-black">Аудитории здания</h2>
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+      <div className="flex flex-wrap items-center gap-3 border-b border-[#e2e8f0] bg-white px-5 py-3 sm:flex-nowrap">
+        <h2 className="shrink-0 text-lg font-bold leading-6 text-black">Аудитории здания</h2>
+        <div className="ml-auto flex min-w-0 items-center justify-end gap-2">
           <input
             type="search"
             value={searchQuery}
             onChange={(event) => changeSearchQuery(event.target.value)}
             placeholder="Поиск по аудиториям..."
-            className="h-9 w-full min-w-[260px] max-w-[320px] rounded-md border border-[#cbd5e1] bg-white px-3 text-sm text-[#020817] shadow-sm placeholder:text-[#94a3b8] focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
+            className="h-9 min-w-0 w-[320px] max-w-full rounded-md border border-[#cbd5e1] bg-white px-3 text-sm text-[#020817] shadow-sm placeholder:text-[#94a3b8] focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
           />
+          <button
+            type="button"
+            onClick={() => setIsAddingRoom(true)}
+            className="app-focus-ring inline-flex h-9 shrink-0 items-center justify-center rounded-md border border-[#b58a00] bg-[#f0c419] px-4 text-sm font-semibold text-[#2b2410] shadow-sm transition-colors hover:bg-[#e5b914]"
+          >
+            Добавить аудиторию
+          </button>
         </div>
       </div>
 
@@ -167,7 +174,6 @@ export default function RoomsTable({ rooms }: { rooms: BuildingRoom[] }) {
               <SortHeader sort="type">Тип мест</SortHeader>
               <SortHeader sort="area">Площадь</SortHeader>
               <SortHeader sort="faculty">Факультет</SortHeader>
-              <SortHeader sort="accessibility">Доступность</SortHeader>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#e2e8f0]">
@@ -200,17 +206,12 @@ export default function RoomsTable({ rooms }: { rooms: BuildingRoom[] }) {
                   <td className="px-4 py-2.5 text-sm text-[#475569]">{room.capacity_types || '-'}</td>
                   <td className="px-4 py-2.5 text-sm text-[#475569]">{room.area != null ? `${room.area.toFixed(2)} м²` : '-'}</td>
                   <td className="px-4 py-2.5 text-sm text-[#475569]">{room.faculty_name || '-'}</td>
-                  <td className="px-4 py-2.5 text-sm">
-                    <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${room.is_fit_for_disabled ? 'bg-emerald-100 text-emerald-700' : 'bg-[#f1f5f9] text-[#475569]'}`}>
-                      {room.is_fit_for_disabled ? 'Доступная' : 'Обычная'}
-                    </span>
-                  </td>
                 </tr>
               )
             })}
             {currentRows.length === 0 ? (
               <tr>
-                <td colSpan={7} className="px-4 py-8 text-center text-sm text-[#64748b]">
+                <td colSpan={6} className="px-4 py-8 text-center text-sm text-[#64748b]">
                   По вашему запросу аудитории не найдены.
                 </td>
               </tr>
@@ -278,6 +279,16 @@ export default function RoomsTable({ rooms }: { rooms: BuildingRoom[] }) {
         roomId={selectedRoomId}
         onClose={() => setSelectedRoomId(null)}
         onSaved={handleRoomSaved}
+      />
+      <RoomEditorDialog
+        roomId={null}
+        newBuilding={isAddingRoom ? { id: buildingId, name: buildingName } : null}
+        onClose={() => setIsAddingRoom(false)}
+        onSaved={(room) => {
+          setRoomRows((current) => [...current, room])
+          setIsAddingRoom(false)
+          router.refresh()
+        }}
       />
     </>
   )

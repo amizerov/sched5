@@ -11,6 +11,12 @@ export type RoomFacultyOption = {
   abbreviation: string;
 };
 
+export type RoomCapacityTypeOption = {
+  id: number;
+  name: string;
+  nameShort: string;
+};
+
 export type RoomEditorData = BuildingRoom & {
   building_id: number;
   building_name: string;
@@ -18,11 +24,14 @@ export type RoomEditorData = BuildingRoom & {
   comment: string;
   version: string;
   primary_capacity_pivot_id: number | null;
+  capacity_type_id: number | null;
   faculties: RoomFacultyOption[];
+  capacityTypeOptions: RoomCapacityTypeOption[];
 };
 
 export type SaveRoomInput = {
-  roomId: number;
+  roomId: number | null;
+  buildingId: number;
   version: string;
   roomNumber: string;
   roomName: string;
@@ -30,6 +39,7 @@ export type SaveRoomInput = {
   facultyId: number | null;
   comment: string;
   primaryCapacityPivotId: number | null;
+  capacityTypeId: number | null;
   capacity: number | null;
 };
 
@@ -74,6 +84,7 @@ async function loadRoomEditorData(roomId: number): Promise<RoomEditorData | null
         r.comment,
         CAST(r.version AS CHAR) AS version,
         primary_capacity.room_capacity_type_pivot_id AS primary_capacity_pivot_id,
+        primary_capacity.capacity_type_id,
         primary_capacity.seats_number AS capacity,
         GROUP_CONCAT(DISTINCT ct.name_short ORDER BY ct.name_short SEPARATOR ', ') AS capacity_types
       FROM room r
@@ -92,7 +103,7 @@ async function loadRoomEditorData(roomId: number): Promise<RoomEditorData | null
         r.room_id, r.building_id, b.name, b.name_short, b.building_id,
         r.room_number, r.name, r.floor_min, r.floor_max, r.area,
         r.is_fit_for_disabled, r.msu_faculty_id, mf.name, r.comment, r.version,
-        primary_capacity.room_capacity_type_pivot_id, primary_capacity.seats_number
+        primary_capacity.room_capacity_type_pivot_id, primary_capacity.capacity_type_id, primary_capacity.seats_number
     `,
     [roomId]
   );
@@ -105,6 +116,11 @@ async function loadRoomEditorData(roomId: number): Promise<RoomEditorData | null
     FROM msu_faculty
     WHERE is_deleted = 0
     ORDER BY name
+  `);
+  const [capacityTypeRows] = await mysql.execute(`
+    SELECT capacity_type_id, name, name_short
+    FROM capacity_type
+    ORDER BY capacity_type_id
   `);
 
   return {
@@ -122,12 +138,18 @@ async function loadRoomEditorData(roomId: number): Promise<RoomEditorData | null
     comment: room.comment || '',
     version: String(room.version),
     primary_capacity_pivot_id: room.primary_capacity_pivot_id == null ? null : Number(room.primary_capacity_pivot_id),
+    capacity_type_id: room.capacity_type_id == null ? null : Number(room.capacity_type_id),
     capacity: room.capacity == null ? null : Number(room.capacity),
     capacity_types: room.capacity_types || '',
     faculties: (facultyRows as any[]).map((faculty) => ({
       id: Number(faculty.msu_faculty_id),
       name: faculty.name || '',
       abbreviation: faculty.abbreviation || ''
+    })),
+    capacityTypeOptions: (capacityTypeRows as any[]).map((type) => ({
+      id: Number(type.capacity_type_id),
+      name: type.name || '',
+      nameShort: type.name_short || ''
     }))
   };
 }
@@ -146,13 +168,72 @@ export async function getRoomEditorData(roomIdValue: number): Promise<RoomEditor
   }
 }
 
+export async function getNewRoomEditorData(buildingIdValue: number): Promise<RoomEditorActionResult> {
+  try {
+    const buildingId = Number(buildingIdValue);
+    if (!Number.isSafeInteger(buildingId) || buildingId <= 0) return { success: false, message: 'Некорректный идентификатор здания.' };
+    const [buildingRows] = await mysql.execute(
+      `SELECT building_id, COALESCE(name, name_short, CONCAT('Здание ', building_id)) AS building_name
+       FROM building WHERE building_id = ? AND is_deleted = 0`,
+      [buildingId]
+    );
+    const building = (buildingRows as any[])[0];
+    if (!building) return { success: false, message: 'Здание не найдено.' };
+    await authorize({ permission: 'room.manage', resource: { type: 'room_pool', id: buildingId } });
+
+    const [facultyRows] = await mysql.execute(`SELECT msu_faculty_id, name, abbreviation FROM msu_faculty WHERE is_deleted = 0 ORDER BY name`);
+    const [capacityTypeRows] = await mysql.execute(`SELECT capacity_type_id, name, name_short FROM capacity_type ORDER BY capacity_type_id`);
+    return {
+      success: true,
+      room: {
+        room_id: 0,
+        building_id: buildingId,
+        building_name: building.building_name || '',
+        room_number: '',
+        room_name: '',
+        floor_min: null,
+        floor_max: null,
+        area: null,
+        is_fit_for_disabled: false,
+        msu_faculty_id: null,
+        faculty_name: '',
+        comment: '',
+        version: '0',
+        primary_capacity_pivot_id: null,
+        capacity_type_id: null,
+        capacity: null,
+        capacity_types: '',
+        faculties: (facultyRows as any[]).map((faculty) => ({
+          id: Number(faculty.msu_faculty_id),
+          name: faculty.name || '',
+          abbreviation: faculty.abbreviation || ''
+        })),
+        capacityTypeOptions: (capacityTypeRows as any[]).map((type) => ({
+          id: Number(type.capacity_type_id),
+          name: type.name || '',
+          nameShort: type.name_short || ''
+        }))
+      }
+    };
+  } catch (error) {
+    console.error('getNewRoomEditorData error:', error);
+    return { success: false, message: error instanceof Error ? error.message : 'Не удалось подготовить новую аудиторию.' };
+  }
+}
+
 export async function saveRoomEditorData(input: SaveRoomInput): Promise<RoomEditorActionResult> {
   try {
-    const roomId = Number(input.roomId);
-    if (!Number.isSafeInteger(roomId) || roomId <= 0) return { success: false, message: 'Некорректный идентификатор аудитории.' };
-    const existingRoom = await loadRoomEditorData(roomId);
-    if (!existingRoom) return { success: false, message: 'Аудитория не найдена.' };
-    await authorize({ permission: 'room.manage', resource: { type: 'room_pool', id: existingRoom.building_id } });
+    const isCreate = input.roomId == null;
+    const roomId = isCreate ? null : Number(input.roomId);
+    const buildingId = Number(input.buildingId);
+    if (!isCreate && (!Number.isSafeInteger(roomId) || Number(roomId) <= 0)) return { success: false, message: 'Некорректный идентификатор аудитории.' };
+    if (!Number.isSafeInteger(buildingId) || buildingId <= 0) return { success: false, message: 'Некорректный идентификатор здания.' };
+
+    const existingRoom = roomId == null ? null : await loadRoomEditorData(roomId);
+    if (!isCreate && !existingRoom) return { success: false, message: 'Аудитория не найдена.' };
+    if (existingRoom && existingRoom.building_id !== buildingId) return { success: false, message: 'Здание аудитории изменилось. Откройте редактор заново.' };
+    await authorize({ permission: 'room.manage', resource: { type: 'room_pool', id: buildingId } });
+
     const version = String(input.version ?? '').trim();
     if (!/^\d+$/.test(version)) return { success: false, message: 'Некорректная версия данных. Обновите аудиторию.' };
 
@@ -164,11 +245,18 @@ export async function saveRoomEditorData(input: SaveRoomInput): Promise<RoomEdit
     const facultyId = nullableNumber(input.facultyId, 'Факультет', { integer: true, min: 1, max: 2147483647 });
     const comment = nullableText(input.comment, 255);
     const primaryCapacityPivotId = nullableNumber(input.primaryCapacityPivotId, 'Тип вместимости', { integer: true, min: 1, max: 2147483647 });
+    const capacityTypeId = nullableNumber(input.capacityTypeId, 'Тип мест', { integer: true, min: 1, max: 2147483647 });
     const capacity = nullableNumber(input.capacity, 'Вместимость', { integer: true, min: 0, max: 2147483647 });
+    if (capacityTypeId == null) return { success: false, message: 'Выберите тип мест.' };
+    if (capacity == null) return { success: false, message: 'Укажите основную вместимость.' };
 
     const connection = await mysql.getConnection();
+    let savedRoomId = roomId;
     try {
       await connection.beginTransaction();
+
+      const [buildingRows] = await connection.execute('SELECT building_id FROM building WHERE building_id = ? AND is_deleted = 0', [buildingId]);
+      if ((buildingRows as any[]).length === 0) throw new Error('Выбранное здание не найдено.');
 
       if (facultyId != null) {
         const [facultyRows] = await connection.execute(
@@ -178,41 +266,65 @@ export async function saveRoomEditorData(input: SaveRoomInput): Promise<RoomEdit
         if ((facultyRows as any[]).length === 0) throw new Error('Выбранный факультет не найден.');
       }
 
-      const [updateResult] = await connection.execute(
-        `
-          UPDATE room
-          SET room_number = ?,
-              name = ?,
-              area = ?,
-              msu_faculty_id = ?,
-              comment = ?,
-              updated_at = UNIX_TIMESTAMP(),
-              version = version + 1
-          WHERE room_id = ? AND is_deleted = 0 AND version = ?
-        `,
-        [roomNumber, roomName, area, facultyId, comment, roomId, version]
-      );
+      const [capacityTypeRows] = await connection.execute('SELECT capacity_type_id FROM capacity_type WHERE capacity_type_id = ?', [capacityTypeId]);
+      if ((capacityTypeRows as any[]).length === 0) throw new Error('Выбранный тип мест не найден.');
 
-      if (Number((updateResult as any).affectedRows) !== 1) {
-        await connection.rollback();
-        return { success: false, conflict: true, message: 'Аудитория уже изменена другим пользователем. Закройте редактор и откройте её снова.' };
+      if (roomNumber) {
+        const [duplicateRows] = await connection.execute(
+          `SELECT room_id FROM room
+           WHERE building_id = ? AND TRIM(room_number) = ? AND is_deleted = 0
+             ${roomId == null ? '' : 'AND room_id <> ?'}
+           LIMIT 1`,
+          roomId == null ? [buildingId, roomNumber] : [buildingId, roomNumber, roomId]
+        );
+        if ((duplicateRows as any[]).length > 0) throw new Error('В этом здании уже есть аудитория с таким номером.');
       }
 
-      if (primaryCapacityPivotId != null) {
+      if (roomId == null) {
+        const [insertResult] = await connection.execute(
+          `INSERT INTO room
+             (building_id, room_number, name, room_status_id, comment, is_unassigned,
+              is_fit_for_disabled, is_deleted, created_at, updated_at, version, area, msu_faculty_id, room_type_id)
+           VALUES (?, ?, ?, 1, ?, ?, 0, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP(), 0, ?, ?, 1)`,
+          [buildingId, roomNumber, roomName, comment, facultyId == null ? 1 : 0, area, facultyId]
+        );
+        savedRoomId = Number((insertResult as any).insertId);
+        if (!Number.isSafeInteger(savedRoomId) || Number(savedRoomId) <= 0) throw new Error('База не вернула идентификатор новой аудитории.');
+      } else {
+        const [updateResult] = await connection.execute(
+          `UPDATE room
+           SET room_number = ?, name = ?, area = ?, msu_faculty_id = ?, is_unassigned = ?,
+               comment = ?, updated_at = UNIX_TIMESTAMP(), version = version + 1
+           WHERE room_id = ? AND is_deleted = 0 AND version = ?`,
+          [roomNumber, roomName, area, facultyId, facultyId == null ? 1 : 0, comment, roomId, version]
+        );
+        if (Number((updateResult as any).affectedRows) !== 1) {
+          await connection.rollback();
+          return { success: false, conflict: true, message: 'Аудитория уже изменена другим пользователем. Закройте редактор и откройте её снова.' };
+        }
+      }
+
+      if (primaryCapacityPivotId != null && roomId != null) {
         const [capacityResult] = await connection.execute(
           `
             UPDATE room_capacity_type_pivot
-            SET seats_number = ?
+            SET capacity_type_id = ?, seats_number = ?
             WHERE room_capacity_type_pivot_id = ?
               AND room_id = ?
               AND is_primary = 1
               AND is_deleted = 0
           `,
-          [capacity, primaryCapacityPivotId, roomId]
+          [capacityTypeId, capacity, primaryCapacityPivotId, roomId]
         );
         if (Number((capacityResult as any).affectedRows) !== 1) {
           throw new Error('Основной тип вместимости изменился. Откройте аудиторию заново.');
         }
+      } else {
+        await connection.execute(
+          `INSERT INTO room_capacity_type_pivot (capacity_type_id, room_id, seats_number, is_deleted, is_primary)
+           VALUES (?, ?, ?, 0, 1)`,
+          [capacityTypeId, savedRoomId, capacity]
+        );
       }
 
       await connection.commit();
@@ -223,9 +335,10 @@ export async function saveRoomEditorData(input: SaveRoomInput): Promise<RoomEdit
       connection.release();
     }
 
-    const room = await loadRoomEditorData(roomId);
+    if (savedRoomId == null) throw new Error('Не удалось определить созданную аудиторию.');
+    const room = await loadRoomEditorData(savedRoomId);
     if (!room) throw new Error('Сохранённая аудитория не найдена.');
-    return { success: true, room, message: 'Аудитория сохранена.' };
+    return { success: true, room, message: isCreate ? 'Аудитория добавлена.' : 'Аудитория сохранена.' };
   } catch (error) {
     console.error('saveRoomEditorData error:', error);
     return { success: false, message: error instanceof Error ? error.message : 'Не удалось сохранить аудиторию.' };

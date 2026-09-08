@@ -120,7 +120,7 @@ export default function RoomSearchResults({
               <table className="min-w-full">
                 <thead className="bg-[#f8fafc]">
                   <tr>
-                    {['Аудитория', 'Этаж', 'Мест', 'Факультет', 'Доступность'].map((header) => (
+                    {['Аудитория', 'Этаж', 'Мест', 'Факультет'].map((header) => (
                       <th key={header} className="border-b border-[#e2e8f0] px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wider text-[#475569]">
                         {header}
                       </th>
@@ -151,11 +151,6 @@ export default function RoomSearchResults({
                       <td className="px-4 py-2.5 text-sm text-[#475569]">{formatFloor(room.floor_min, room.floor_max)}</td>
                       <td className="px-4 py-2.5 text-sm text-[#475569]">{room.capacity ?? '-'}</td>
                       <td className="px-4 py-2.5 text-sm text-[#475569]">{room.faculty_name || '-'}</td>
-                      <td className="px-4 py-2.5 text-sm">
-                        <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${room.is_fit_for_disabled ? 'bg-emerald-100 text-emerald-700' : 'bg-[#f1f5f9] text-[#475569]'}`}>
-                          {room.is_fit_for_disabled ? 'Доступная' : 'Обычная'}
-                        </span>
-                      </td>
                     </tr>
                   ))}
                 </tbody>
