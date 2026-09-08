@@ -68,6 +68,24 @@ button:disabled,
   z-index: 1;
 }
 
+.room-occupancy-page {
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.room-occupancy-page .app-layout-body,
+.room-occupancy-page .app-main-shell,
+.room-occupancy-page .app-main {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.room-occupancy-page .app-main-shell {
+  display: flex;
+}
+
 /*
  * Resizable and movable dialogs are rendered from page components inside
  * .app-main. Raise that stacking context while a full-screen modal overlay is

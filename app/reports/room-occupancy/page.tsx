@@ -7,7 +7,7 @@ import AppShell from '@/components/AppShell'
 import { OperationMessageCloud } from '@/components/InfoCloud'
 import HelpDocumentDialog from '@/components/modals/HelpDocumentDialog'
 import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
-import { sortRoomColumnsByCapacity } from '@/lib/room-occupancy-grid'
+import { groupLessonsForParityDisplay, sortRoomColumnsByCapacity } from '@/lib/room-occupancy-grid'
 import {
   buildScheduleBoardLaneLayout,
   buildScheduleBoardTimeline,
@@ -81,6 +81,16 @@ function roomColumns(lessons: RoomOccupancyLesson[]): RoomColumn[] {
 function lessonTone(lesson: RoomOccupancyLesson): string {
   const seed = lesson.classTypeId ?? Array.from(lesson.classTypeText || lesson.subjectText).reduce((sum, character) => sum + character.charCodeAt(0), 0)
   return LESSON_TONES[Math.abs(seed) % LESSON_TONES.length]
+}
+
+function lessonCourseType(lesson: RoomOccupancyLesson): string {
+  return `${lesson.course == null ? 'Курс не указан' : `${lesson.course} курс`} · ${lesson.classTypeText || 'Тип не указан'}`
+}
+
+function weekParityLabel(weekParity: number): string {
+  if (weekParity === 1) return 'Верхняя неделя'
+  if (weekParity === 2) return 'Нижняя неделя'
+  return 'Каждую неделю'
 }
 
 function periodName(period: number): string {
@@ -181,8 +191,8 @@ export default function RoomOccupancyPage() {
   const activePool = data?.selectedPool ?? null
 
   return (
-    <AppShell width="full" showFooter={false} mainClassName="px-3 pb-4 pt-4">
-      <section className="mx-auto flex w-full max-w-[1900px] flex-col gap-3">
+    <AppShell width="full" showFooter={false} pageClassName="room-occupancy-page" mainClassName="flex min-h-0 flex-col overflow-hidden px-3 pb-4 pt-4">
+      <section className="mx-auto flex min-h-0 w-full max-w-[1900px] flex-1 flex-col gap-3">
         <div className="rounded-lg border border-slate-200 bg-white px-3 py-3 shadow-sm">
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-[210px_170px_250px_150px_190px_minmax(215px,1fr)]">
             <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Пул загрузки
@@ -223,9 +233,9 @@ export default function RoomOccupancyPage() {
           </div>
         </div>
 
-        <div className="overflow-hidden rounded-lg border border-slate-300 bg-white shadow-sm">
-          <div className="max-h-[calc(100vh-175px)] min-h-[520px] overflow-auto">
-            {isLoading ? <div className="flex min-h-[520px] items-center justify-center text-sm text-slate-500">Загрузка расписания аудиторий…</div> : null}
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-300 bg-white shadow-sm">
+          <div className="min-h-0 flex-1 overflow-auto">
+            {isLoading ? <div className="flex min-h-full items-center justify-center text-sm text-slate-500">Загрузка расписания аудиторий…</div> : null}
             {!isLoading && data ? (
               <table className="w-max min-w-full border-separate border-spacing-0 text-sm">
                 <thead>
@@ -262,25 +272,46 @@ export default function RoomOccupancyPage() {
                       </th>
                       {visibleRooms.map((column) => {
                         const lessons = lessonsByDayRoom.get(dayRoomKey(dayOfWeek, column.key)) ?? []
-                        const lanes = buildScheduleBoardLaneLayout(lessons.map((lesson) => ({ scheduleId: lesson.id, startTime: lesson.startTime, endTime: lesson.endTime })))
+                        const blocks = groupLessonsForParityDisplay(lessons)
+                        const lanes = buildScheduleBoardLaneLayout(blocks.map((block) => ({ scheduleId: block.layoutId, startTime: block.startTime, endTime: block.endTime })))
                         return <td key={column.key} className="w-[230px] min-w-[230px] border-b border-r border-slate-200 bg-white p-0 align-top">
                           <div className="relative" style={{ height: dayHeight }}>
                             {bellSlots.map((slot) => {
                               const geometry = scheduleBoardTimeGeometry(slot, timeline)
                               return geometry ? <div key={slot.paraNumId} aria-hidden="true" className="pointer-events-none absolute left-0 right-0 border-y border-dashed border-blue-200 bg-blue-50/20" style={{ top: `${geometry.topPercent}%`, height: `${geometry.heightPercent}%` }} /> : null
                             })}
-                            {lessons.map((lesson) => {
-                              const geometry = scheduleBoardTimeGeometry(lesson, timeline)
+                            {blocks.map((block) => {
+                              const geometry = scheduleBoardTimeGeometry(block, timeline)
                               if (!geometry) return null
-                              const lane = lanes.get(lesson.id) ?? { lane: 0, laneCount: 1 }
+                              const lane = lanes.get(block.layoutId) ?? { lane: 0, laneCount: 1 }
                               const width = 100 / lane.laneCount
-                              return <button key={lesson.id} type="button" className={`absolute z-10 overflow-hidden rounded-md border px-2 py-1.5 text-left shadow-sm ${lessonTone(lesson)}`} style={{ top: `${geometry.topPercent}%`, height: `${geometry.heightPercent}%`, left: `calc(${lane.lane * width}% + 3px)`, width: `calc(${width}% - 6px)` }} onClick={() => setSelectedLesson(lesson)} title={`${lesson.startTime}–${lesson.endTime}\n${lesson.subjectText}\n${lesson.teacherText}\n${lesson.groupsText}`}>
-                                <span className="block truncate text-[10px] font-semibold tabular-nums opacity-75">{lesson.startTime}–{lesson.endTime}</span>
-                                <span className="line-clamp-2 block text-xs font-bold leading-4">{lesson.subjectText}</span>
-                                <span className="block truncate text-[11px]">{lesson.course == null ? 'Курс не указан' : `${lesson.course} курс`} · {lesson.classTypeText || 'Тип не указан'}</span>
-                                <span className="block truncate text-[11px] opacity-80">{lesson.groupsText || 'Группы не указаны'}</span>
-                                <span className="block truncate text-[11px] opacity-70">{lesson.teacherText || 'Преподаватель не указан'}</span>
+                              const regularLesson = block.lessons.length === 1 && block.lessons[0].weekParity !== 1 && block.lessons[0].weekParity !== 2 ? block.lessons[0] : null
+                              const position = { top: `${geometry.topPercent}%`, height: `${geometry.heightPercent}%`, left: `calc(${lane.lane * width}% + 3px)`, width: `calc(${width}% - 6px)` }
+                              if (regularLesson) return <button key={block.key} type="button" className={`absolute z-10 overflow-hidden rounded-md border px-2 py-1.5 text-left shadow-sm ${lessonTone(regularLesson)}`} style={position} onClick={() => setSelectedLesson(regularLesson)} title={`${regularLesson.startTime}–${regularLesson.endTime}\n${regularLesson.subjectText}\n${regularLesson.teacherText}\n${regularLesson.groupsText}`}>
+                                <span className="block truncate text-[10px] font-semibold tabular-nums opacity-75">{regularLesson.startTime}–{regularLesson.endTime}</span>
+                                <span className="line-clamp-2 block text-xs font-bold leading-4">{regularLesson.subjectText}</span>
+                                <span className="block truncate text-[11px]">{lessonCourseType(regularLesson)}</span>
+                                <span className="block truncate text-[11px] opacity-80">{regularLesson.groupsText || 'Группы не указаны'}</span>
+                                <span className="block truncate text-[11px] opacity-70">{regularLesson.teacherText || 'Преподаватель не указан'}</span>
                               </button>
+
+                              const upperLesson = block.lessons.find((lesson) => lesson.weekParity === 1)
+                              const lowerLesson = block.lessons.find((lesson) => lesson.weekParity === 2)
+                              return <div key={block.key} className="absolute z-10 overflow-hidden rounded-md border border-slate-300 bg-white shadow-sm" style={position}>
+                                {upperLesson ? <button type="button" className={`absolute inset-0 overflow-hidden text-left ${lessonTone(upperLesson)}`} style={{ clipPath: 'polygon(0 0, 100% 0, 0 100%)' }} onClick={() => setSelectedLesson(upperLesson)} title={`Верхняя неделя\n${upperLesson.startTime}–${upperLesson.endTime}\n${upperLesson.subjectText}`}>
+                                  <span className="absolute left-2 top-1.5 block w-[68%]">
+                                    <span className="line-clamp-2 block text-[11px] font-bold leading-3.5">{upperLesson.subjectText}</span>
+                                    <span className="block truncate text-[9px]">{lessonCourseType(upperLesson)}</span>
+                                  </span>
+                                </button> : null}
+                                {lowerLesson ? <button type="button" className={`absolute inset-0 overflow-hidden text-right ${lessonTone(lowerLesson)}`} style={{ clipPath: 'polygon(100% 0, 100% 100%, 0 100%)' }} onClick={() => setSelectedLesson(lowerLesson)} title={`Нижняя неделя\n${lowerLesson.startTime}–${lowerLesson.endTime}\n${lowerLesson.subjectText}`}>
+                                  <span className="absolute bottom-1.5 right-2 block w-[68%]">
+                                    <span className="line-clamp-2 block text-[11px] font-bold leading-3.5">{lowerLesson.subjectText}</span>
+                                    <span className="block truncate text-[9px]">{lessonCourseType(lowerLesson)}</span>
+                                  </span>
+                                </button> : null}
+                                <span aria-hidden="true" className="pointer-events-none absolute inset-0 z-20" style={{ background: 'linear-gradient(to bottom right, transparent calc(50% - 0.75px), rgb(100 116 139) 50%, transparent calc(50% + 0.75px))' }} />
+                              </div>
                             })}
                           </div>
                         </td>
@@ -304,7 +335,7 @@ export default function RoomOccupancyPage() {
             <div><div className="text-xs font-semibold uppercase tracking-wide text-blue-700">Занятие из sched_tmp</div><h2 id="room-lesson-title" className="mt-1 text-xl font-bold text-slate-950">{selectedLesson.subjectText}</h2><p className="mt-1 text-sm text-slate-500">Ауд. {selectedLesson.roomText} · {selectedLesson.startTime}–{selectedLesson.endTime}</p></div>
             <button type="button" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label="Закрыть" onClick={() => setSelectedLesson(null)}><X size={22} /></button>
           </div>
-          <dl className="grid grid-cols-[150px_1fr] gap-x-4 gap-y-3 p-5 text-sm"><dt className="text-slate-500">Курс</dt><dd>{selectedLesson.course ?? '—'}</dd><dt className="text-slate-500">Тип занятия</dt><dd>{selectedLesson.classTypeText || '—'}</dd><dt className="text-slate-500">Преподаватель</dt><dd>{selectedLesson.teacherText || '—'}</dd><dt className="text-slate-500">Группы</dt><dd>{selectedLesson.groupsText || '—'}</dd><dt className="text-slate-500">Студентов</dt><dd>{selectedLesson.studentsCount ?? '—'}</dd><dt className="text-slate-500">Схема звонков</dt><dd>{selectedLesson.bellSchemaId == null ? 'Не указана' : data?.bellSchemas.find((schema) => schema.id === selectedLesson.bellSchemaId)?.name ?? `Схема #${selectedLesson.bellSchemaId}`}</dd><dt className="text-slate-500">Недели</dt><dd>{selectedLesson.startWeek == null && selectedLesson.endWeek == null ? 'Не ограничены' : `${selectedLesson.startWeek ?? '…'}–${selectedLesson.endWeek ?? '…'}`}</dd></dl>
+          <dl className="grid grid-cols-[150px_1fr] gap-x-4 gap-y-3 p-5 text-sm"><dt className="text-slate-500">Курс</dt><dd>{selectedLesson.course ?? '—'}</dd><dt className="text-slate-500">Тип занятия</dt><dd>{selectedLesson.classTypeText || '—'}</dd><dt className="text-slate-500">Преподаватель</dt><dd>{selectedLesson.teacherText || '—'}</dd><dt className="text-slate-500">Группы</dt><dd>{selectedLesson.groupsText || '—'}</dd><dt className="text-slate-500">Студентов</dt><dd>{selectedLesson.studentsCount ?? '—'}</dd><dt className="text-slate-500">Повторяемость</dt><dd>{weekParityLabel(selectedLesson.weekParity)}</dd><dt className="text-slate-500">Схема звонков</dt><dd>{selectedLesson.bellSchemaId == null ? 'Не указана' : data?.bellSchemas.find((schema) => schema.id === selectedLesson.bellSchemaId)?.name ?? `Схема #${selectedLesson.bellSchemaId}`}</dd><dt className="text-slate-500">Недели</dt><dd>{selectedLesson.startWeek == null && selectedLesson.endWeek == null ? 'Не ограничены' : `${selectedLesson.startWeek ?? '…'}–${selectedLesson.endWeek ?? '…'}`}</dd></dl>
         </aside>
       </div> : null}
 
