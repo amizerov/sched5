@@ -24,6 +24,7 @@ export type RoomOccupancyLesson = {
   id: number
   loadId: number
   facultyId: number
+  course: number | null
   bellSchemaId: number | null
   dayOfWeek: number
   startTime: string
@@ -185,6 +186,7 @@ export async function loadRoomOccupancyData(loadPoolIdValue?: number | null): Pr
         id,
         loadId,
         facultyId,
+        course: positiveInteger(row.course),
         bellSchemaId: positiveInteger(row.bell_schema_id),
         dayOfWeek,
         startTime: String(row.start_time ?? '').trim(),

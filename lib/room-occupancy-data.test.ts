@@ -14,6 +14,7 @@ test('bell schemes only provide grid guides and do not filter pool lessons', asy
   assert.match(query, /LEFT JOIN msu_sched\.dbo\.ParaNum AS para/)
   assert.match(query, /schema_item\.\[Name\] AS \[name\]/)
   assert.match(query, /para\.\[Number\] AS para_number/)
+  assert.match(query, /load_item\.kurs AS course/)
   assert.match(page, /schema\.name} · #\{schema\.id}/)
   assert.match(page, /scheduleBoardTimeGeometry\(lesson, timeline\)/)
   assert.match(page, /const poolLessons = useMemo/)
@@ -29,4 +30,5 @@ test('bell schemes only provide grid guides and do not filter pool lessons', asy
   assert.match(page, /h-10 min-w-0 w-full rounded-md/)
   assert.match(page, /\[writing-mode:vertical-rl\] rotate-180/)
   assert.doesNotMatch(page, /left-\[120px\]/)
+  assert.match(page, /\$\{lesson\.course\} курс/)
 })

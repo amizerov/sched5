@@ -54,6 +54,7 @@ SELECT
     lesson.id,
     lesson.load_id,
     load_item.faculty_id,
+    load_item.kurs AS course,
     load_item.bell_schema_id,
     lesson.day_of_week,
     CONVERT(CHAR(5), lesson.start_time, 108) AS start_time,
