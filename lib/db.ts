@@ -16,6 +16,7 @@ const config: sql.config = {
 
 let pool: sql.ConnectionPool | null = null;
 let msuSchedPool: sql.ConnectionPool | null = null;
+let schedTmpPool: sql.ConnectionPool | null = null;
 
 export async function getDbPool() {
   if (!pool) {
@@ -32,6 +33,16 @@ export async function getMsuSchedDbPool() {
     }).connect();
   }
   return msuSchedPool;
+}
+
+export async function getSchedTmpDbPool() {
+  if (!schedTmpPool) {
+    schedTmpPool = await new sql.ConnectionPool({
+      ...config,
+      database: process.env.SCHED_TMP_DB_NAME || 'sched_tmp',
+    }).connect();
+  }
+  return schedTmpPool;
 }
 
 export { sql };
