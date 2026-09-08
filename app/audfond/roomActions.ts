@@ -36,6 +36,7 @@ export type SaveRoomInput = {
   roomNumber: string;
   roomName: string;
   area: number | null;
+  floor: number | null;
   facultyId: number | null;
   comment: string;
   primaryCapacityPivotId: number | null;
@@ -242,13 +243,14 @@ export async function saveRoomEditorData(input: SaveRoomInput): Promise<RoomEdit
     if (!roomNumber && !roomName) return { success: false, message: 'Укажите номер или название аудитории.' };
 
     const area = nullableNumber(input.area, 'Площадь', { min: 0, max: 9999999.99 });
+    const floor = nullableNumber(input.floor, 'Этаж', { integer: true, min: -32768, max: 32767 });
     const facultyId = nullableNumber(input.facultyId, 'Факультет', { integer: true, min: 1, max: 2147483647 });
     const comment = nullableText(input.comment, 255);
     const primaryCapacityPivotId = nullableNumber(input.primaryCapacityPivotId, 'Тип вместимости', { integer: true, min: 1, max: 2147483647 });
     const capacityTypeId = nullableNumber(input.capacityTypeId, 'Тип мест', { integer: true, min: 1, max: 2147483647 });
     const capacity = nullableNumber(input.capacity, 'Вместимость', { integer: true, min: 0, max: 2147483647 });
     if (capacityTypeId == null) return { success: false, message: 'Выберите тип мест.' };
-    if (capacity == null) return { success: false, message: 'Укажите основную вместимость.' };
+    if (capacity == null) return { success: false, message: 'Укажите вместимость.' };
 
     const connection = await mysql.getConnection();
     let savedRoomId = roomId;
@@ -283,20 +285,20 @@ export async function saveRoomEditorData(input: SaveRoomInput): Promise<RoomEdit
       if (roomId == null) {
         const [insertResult] = await connection.execute(
           `INSERT INTO room
-             (building_id, room_number, name, room_status_id, comment, is_unassigned,
+             (building_id, room_number, name, floor_min, floor_max, room_status_id, comment, is_unassigned,
               is_fit_for_disabled, is_deleted, created_at, updated_at, version, area, msu_faculty_id, room_type_id)
-           VALUES (?, ?, ?, 1, ?, ?, 0, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP(), 0, ?, ?, 1)`,
-          [buildingId, roomNumber, roomName, comment, facultyId == null ? 1 : 0, area, facultyId]
+           VALUES (?, ?, ?, ?, ?, 1, ?, ?, 0, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP(), 0, ?, ?, 1)`,
+          [buildingId, roomNumber, roomName, floor, floor, comment, facultyId == null ? 1 : 0, area, facultyId]
         );
         savedRoomId = Number((insertResult as any).insertId);
         if (!Number.isSafeInteger(savedRoomId) || Number(savedRoomId) <= 0) throw new Error('База не вернула идентификатор новой аудитории.');
       } else {
         const [updateResult] = await connection.execute(
           `UPDATE room
-           SET room_number = ?, name = ?, area = ?, msu_faculty_id = ?, is_unassigned = ?,
+           SET room_number = ?, name = ?, floor_min = ?, floor_max = ?, area = ?, msu_faculty_id = ?, is_unassigned = ?,
                comment = ?, updated_at = UNIX_TIMESTAMP(), version = version + 1
            WHERE room_id = ? AND is_deleted = 0 AND version = ?`,
-          [roomNumber, roomName, area, facultyId, facultyId == null ? 1 : 0, comment, roomId, version]
+          [roomNumber, roomName, floor, floor, area, facultyId, facultyId == null ? 1 : 0, comment, roomId, version]
         );
         if (Number((updateResult as any).affectedRows) !== 1) {
           await connection.rollback();

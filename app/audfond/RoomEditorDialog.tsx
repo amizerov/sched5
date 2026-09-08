@@ -29,6 +29,7 @@ type RoomEditorForm = {
   roomNumber: string
   roomName: string
   area: string
+  floor: string
   facultyId: string
   comment: string
   capacityTypeId: string
@@ -43,6 +44,7 @@ function toForm(room: RoomEditorData): RoomEditorForm {
     roomNumber: room.room_number || '',
     roomName: room.room_name || '',
     area: room.area == null ? '' : String(room.area),
+    floor: room.floor_min == null ? (room.floor_max == null ? '' : String(room.floor_max)) : String(room.floor_min),
     facultyId: room.msu_faculty_id == null ? '' : String(room.msu_faculty_id),
     comment: room.comment || '',
     capacityTypeId: room.capacity_type_id == null ? '' : String(room.capacity_type_id),
@@ -127,6 +129,7 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, onClose, 
       roomNumber: form.roomNumber,
       roomName: form.roomName,
       area: optionalNumber(form.area),
+      floor: optionalNumber(form.floor),
       facultyId: optionalNumber(form.facultyId),
       comment: form.comment,
       primaryCapacityPivotId: room.primary_capacity_pivot_id,
@@ -177,13 +180,17 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, onClose, 
                 </div>
               </div>
 
-              <div className="grid gap-4 md:grid-cols-2">
+              <div className="grid gap-4 md:grid-cols-3">
                 <div>
                   <label htmlFor="room-editor-area" className={labelClassName}>Площадь, м²</label>
                   <input id="room-editor-area" type="number" min="0" step="0.01" value={form.area} onChange={(event) => updateField('area', event.target.value)} className={inputClassName} />
                 </div>
                 <div>
-                  <label htmlFor="room-editor-capacity" className={labelClassName}>Основная вместимость</label>
+                  <label htmlFor="room-editor-floor" className={labelClassName}>Этаж</label>
+                  <input id="room-editor-floor" type="number" step="1" value={form.floor} onChange={(event) => updateField('floor', event.target.value)} className={inputClassName} />
+                </div>
+                <div>
+                  <label htmlFor="room-editor-capacity" className={labelClassName}>Вместимость</label>
                   <input id="room-editor-capacity" type="number" min="0" step="1" value={form.capacity} onChange={(event) => updateField('capacity', event.target.value)} className={inputClassName} />
                 </div>
               </div>

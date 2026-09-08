@@ -37,10 +37,10 @@
 
 - выбранное здание показывается в подзаголовке диалога; отдельного поля здания в форме нет;
 - номер и название аудитории;
-- площадь;
+- площадь, этаж и вместимость расположены в одной строке;
 - факультет;
 - комментарий;
-- тип мест и основная вместимость.
+- тип мест и вместимость.
 
 Диалог при первом открытии имеет размер `600 × 544 px`. Его можно перемещать за заголовок и изменять размер за края или углы; выбранные размер и положение сохраняются локально в браузере и восстанавливаются при следующем открытии редактора или формы создания аудитории. Минимальный размер — `600 × 544 px`.
 
@@ -193,6 +193,7 @@ SET @room_id := 1;
 SET @expected_version := 0;
 SET @room_number := '101';
 SET @room_name := NULL;
+SET @floor := 1;
 SET @area := 42.50;
 SET @faculty_id := NULL;
 SET @comment := NULL;
@@ -205,6 +206,8 @@ START TRANSACTION;
 UPDATE room
 SET room_number = @room_number,
     name = @room_name,
+    floor_min = @floor,
+    floor_max = @floor,
     area = @area,
     msu_faculty_id = @faculty_id,
     is_unassigned = CASE WHEN @faculty_id IS NULL THEN 1 ELSE 0 END,
@@ -234,6 +237,7 @@ COMMIT;
 SET @building_id := 1;
 SET @room_number := '01';
 SET @room_name := NULL;
+SET @floor := 1;
 SET @area := 20.00;
 SET @faculty_id := NULL;
 SET @comment := NULL;
@@ -243,11 +247,11 @@ SET @capacity := 20;
 START TRANSACTION;
 
 INSERT INTO room
-    (building_id, room_number, name, room_status_id, comment, is_unassigned,
+    (building_id, room_number, name, floor_min, floor_max, room_status_id, comment, is_unassigned,
      is_fit_for_disabled, is_deleted, created_at, updated_at, version,
      area, msu_faculty_id, room_type_id)
 VALUES
-    (@building_id, @room_number, @room_name, 1, @comment,
+    (@building_id, @room_number, @room_name, @floor, @floor, 1, @comment,
      CASE WHEN @faculty_id IS NULL THEN 1 ELSE 0 END,
      0, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP(), 0,
      @area, @faculty_id, 1);
