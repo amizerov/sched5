@@ -120,7 +120,7 @@ export type SaveRoomOccupancyLessonInput = {
 }
 
 export type RoomOccupancyLessonActionResult =
-  | { success: true; id: number; message: string }
+  | { success: true; id: number; message: string; lesson: RoomOccupancyLesson | null }
   | { success: false; message: string; conflict?: boolean }
 
 export type RoomOccupancyLessonGroupsResult =
@@ -172,6 +172,41 @@ function mapPool(row: Record<string, unknown>): RoomOccupancyPool {
     status: Number(row.status),
     note: String(row.note ?? '').trim() || null,
     loadsCount: row.loads_count == null ? undefined : Number(row.loads_count)
+  }
+}
+
+function mapLesson(row: Record<string, unknown>): RoomOccupancyLesson | null {
+  const id = positiveInteger(row.id)
+  const loadId = positiveInteger(row.load_id)
+  const facultyId = positiveInteger(row.faculty_id)
+  const dayOfWeek = Number(row.day_of_week)
+  const roomText = String(row.room_text ?? '').trim()
+  if (!id || !loadId || !facultyId || !Number.isInteger(dayOfWeek) || dayOfWeek < 1 || dayOfWeek > 7 || !roomText) return null
+  return {
+    id,
+    loadId,
+    facultyId,
+    course: positiveInteger(row.course),
+    bellSchemaId: positiveInteger(row.bell_schema_id),
+    dayOfWeek,
+    startTime: String(row.start_time ?? '').trim(),
+    endTime: String(row.end_time ?? '').trim(),
+    pairNo: positiveInteger(row.pair_no),
+    roomId: positiveInteger(row.room_id),
+    roomText,
+    roomCapacity: row.room_capacity == null ? null : Number(row.room_capacity),
+    buildingId: positiveInteger(row.building_id),
+    subjectId: positiveInteger(row.subject_id),
+    subjectText: String(row.subject_text ?? '').trim() || 'Занятие',
+    classTypeId: positiveInteger(row.class_type_id),
+    classTypeText: String(row.class_type_text ?? '').trim(),
+    teacherId: positiveInteger(row.teacher_id),
+    teacherText: String(row.teacher_text ?? '').trim(),
+    groupsText: String(row.groups_text ?? '').trim(),
+    studentsCount: row.students_count == null ? null : Number(row.students_count),
+    weekParity: Number(row.week_parity) || 0,
+    startWeek: positiveInteger(row.start_week),
+    endWeek: positiveInteger(row.end_week)
   }
 }
 
@@ -270,38 +305,8 @@ export async function loadRoomOccupancyData(loadPoolIdValue?: number | null): Pr
       return [{ id, buildingId, name, capacity: row.capacity == null ? null : Number(row.capacity) }]
     })
     const lessons = (sets[3] ?? []).flatMap((row): RoomOccupancyLesson[] => {
-      const id = positiveInteger(row.id)
-      const loadId = positiveInteger(row.load_id)
-      const facultyId = positiveInteger(row.faculty_id)
-      const dayOfWeek = Number(row.day_of_week)
-      const roomText = String(row.room_text ?? '').trim()
-      if (!id || !loadId || !facultyId || !Number.isInteger(dayOfWeek) || dayOfWeek < 1 || dayOfWeek > 7 || !roomText) return []
-      return [{
-        id,
-        loadId,
-        facultyId,
-        course: positiveInteger(row.course),
-        bellSchemaId: positiveInteger(row.bell_schema_id),
-        dayOfWeek,
-        startTime: String(row.start_time ?? '').trim(),
-        endTime: String(row.end_time ?? '').trim(),
-        pairNo: positiveInteger(row.pair_no),
-        roomId: positiveInteger(row.room_id),
-        roomText,
-        roomCapacity: row.room_capacity == null ? null : Number(row.room_capacity),
-        buildingId: positiveInteger(row.building_id),
-        subjectId: positiveInteger(row.subject_id),
-        subjectText: String(row.subject_text ?? '').trim() || 'Занятие',
-        classTypeId: positiveInteger(row.class_type_id),
-        classTypeText: String(row.class_type_text ?? '').trim(),
-        teacherId: positiveInteger(row.teacher_id),
-        teacherText: String(row.teacher_text ?? '').trim(),
-        groupsText: String(row.groups_text ?? '').trim(),
-        studentsCount: row.students_count == null ? null : Number(row.students_count),
-        weekParity: Number(row.week_parity) || 0,
-        startWeek: positiveInteger(row.start_week),
-        endWeek: positiveInteger(row.end_week)
-      }]
+      const lesson = mapLesson(row)
+      return lesson ? [lesson] : []
     })
 
     const loads = (sets[4] ?? []).flatMap((row): RoomOccupancyLoad[] => {
@@ -568,8 +573,46 @@ export async function saveRoomOccupancyLesson(input: SaveRoomOccupancyLessonInpu
           .input('students_count', sql.Int, group.studentsCount)
           .query('INSERT INTO dbo.LessonGroups (lesson_id, group_id, group_name, students_count) VALUES (@lesson_id, @group_id, @group_name, @students_count)')
       }
+      const lessonResult = await new sql.Request(transaction)
+        .input('lesson_id', sql.BigInt, savedId)
+        .query(`
+          SELECT
+            lesson.id,
+            lesson.load_id,
+            load_item.faculty_id,
+            load_item.kurs AS course,
+            load_item.bell_schema_id,
+            lesson.day_of_week,
+            CONVERT(CHAR(5), lesson.start_time, 108) AS start_time,
+            CONVERT(CHAR(5), lesson.end_time, 108) AS end_time,
+            lesson.pair_no,
+            lesson.room_id,
+            NULLIF(LTRIM(RTRIM(lesson.room_text)), N'') AS room_text,
+            lesson.room_capacity,
+            lesson.building_id,
+            lesson.subject_id,
+            NULLIF(LTRIM(RTRIM(lesson.subject_text)), N'') AS subject_text,
+            lesson.class_type_id,
+            NULLIF(LTRIM(RTRIM(lesson.class_type_text)), N'') AS class_type_text,
+            lesson.teacher_id,
+            NULLIF(LTRIM(RTRIM(lesson.teacher_text)), N'') AS teacher_text,
+            NULLIF(LTRIM(RTRIM(lesson.groups_text)), N'') AS groups_text,
+            lesson.week_parity,
+            lesson.start_week,
+            lesson.end_week,
+            (
+              SELECT SUM(group_item.students_count)
+              FROM dbo.LessonGroups AS group_item
+              WHERE group_item.lesson_id = lesson.id
+            ) AS students_count
+          FROM dbo.Lessons AS lesson
+          INNER JOIN dbo.Loads AS load_item ON load_item.id = lesson.load_id
+          WHERE lesson.id = @lesson_id
+        `)
+      const savedLesson = lessonResult.recordset[0] ? mapLesson(lessonResult.recordset[0]) : null
+      if (!savedLesson) throw new Error('Не удалось получить сохранённое занятие.')
       await transaction.commit()
-      return { success: true, id: savedId, message: id == null ? 'Занятие создано.' : 'Занятие сохранено.' }
+      return { success: true, id: savedId, lesson: savedLesson, message: id == null ? 'Занятие создано.' : 'Занятие сохранено.' }
     } catch (error) {
       await transaction.rollback()
       throw error
@@ -598,7 +641,7 @@ export async function deleteRoomOccupancyLesson(lessonIdValue: number, loadPoolI
         WHERE lesson.id = @lesson_id AND load_item.load_pool_id = @load_pool_id
       `)
     if (!result.recordset.length) return { success: false, message: 'Занятие не найдено.' }
-    return { success: true, id: lessonId, message: 'Занятие удалено.' }
+    return { success: true, id: lessonId, lesson: null, message: 'Занятие удалено.' }
   } catch (error) {
     console.error('deleteRoomOccupancyLesson error:', error)
     return { success: false, message: error instanceof Error ? error.message : 'Не удалось удалить занятие.' }

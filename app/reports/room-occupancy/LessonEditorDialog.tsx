@@ -17,6 +17,7 @@ import {
   saveRoomOccupancyLesson,
   type RoomOccupancyBellSlot,
   type RoomOccupancyLesson,
+  type RoomOccupancyLessonActionResult,
   type RoomOccupancyLessonGroup,
   type RoomOccupancyLoad
 } from './actions'
@@ -50,7 +51,7 @@ type Props = {
   rooms: LessonEditorRoom[]
   bellSlots: RoomOccupancyBellSlot[]
   onClose: () => void
-  onSaved: (message: string) => void
+  onSaved: (result: Extract<RoomOccupancyLessonActionResult, { success: true }>) => void
   onError: (message: string) => void
 }
 
@@ -267,7 +268,7 @@ export default function LessonEditorDialog({ target, loadPoolId, loads, rooms, b
       confirmConflict
     })
     setIsSaving(false)
-    if (result.success) return onSaved(result.message)
+    if (result.success) return onSaved(result)
     if (result.conflict && !confirmConflict) {
       setConfirmation({ kind: 'conflict', message: result.message })
       return
@@ -282,7 +283,7 @@ export default function LessonEditorDialog({ target, loadPoolId, loads, rooms, b
     const result = await deleteRoomOccupancyLesson(lesson.id, loadPoolId)
     setIsSaving(false)
     setConfirmation(null)
-    if (result.success) onSaved(result.message)
+    if (result.success) onSaved(result)
     else onError(result.message)
   }
 

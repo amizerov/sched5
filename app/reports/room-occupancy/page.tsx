@@ -19,6 +19,7 @@ import {
   type RoomOccupancyBuilding,
   type RoomOccupancyDataResult,
   type RoomOccupancyLesson,
+  type RoomOccupancyLessonActionResult,
   type RoomOccupancyPool
 } from './actions'
 import LessonEditorDialog, { type LessonEditorTarget } from './LessonEditorDialog'
@@ -230,11 +231,24 @@ export default function RoomOccupancyPage() {
 
   const activePool = data?.selectedPool ?? null
   const showError = useCallback((nextMessage: string) => setMessage(nextMessage), [])
-  const handleSaved = useCallback((nextMessage: string) => {
+  const handleSaved = useCallback((result: Extract<RoomOccupancyLessonActionResult, { success: true }>) => {
     setEditorTarget(null)
-    setMessage(nextMessage)
-    void refresh(activePool?.id)
-  }, [activePool?.id, refresh])
+    setMessage(result.message)
+    setData((current) => {
+      if (!current) return current
+      if (!result.lesson) {
+        return { ...current, lessons: current.lessons.filter((lesson) => lesson.id !== result.id) }
+      }
+      const savedLesson = result.lesson
+      const lessonExists = current.lessons.some((lesson) => lesson.id === savedLesson.id)
+      return {
+        ...current,
+        lessons: lessonExists
+          ? current.lessons.map((lesson) => lesson.id === savedLesson.id ? savedLesson : lesson)
+          : [...current.lessons, savedLesson]
+      }
+    })
+  }, [])
 
   return (
     <AppShell width="full" showFooter={false} pageClassName="room-occupancy-page" mainClassName="flex min-h-0 flex-col overflow-hidden px-3 pb-4 pt-4">
