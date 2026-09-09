@@ -6,6 +6,7 @@ const sidebar = readFileSync('components/AppSidebar.tsx', 'utf8')
 const selector = readFileSync('components/BellScheme.tsx', 'utf8')
 const editor = readFileSync('app/schedule/series/components/seriesEditor.tsx', 'utf8')
 const actions = readFileSync('app/settings/bell-schemes/actions.ts', 'utf8')
+const settingsClient = readFileSync('app/settings/bell-schemes/BellSchemesClient.tsx', 'utf8')
 const fetchSql = readFileSync('sql/fetch_bell_schemes.sql', 'utf8')
 const saveSql = readFileSync('sql/save_bell_scheme.sql', 'utf8')
 const deleteSql = readFileSync('sql/delete_bell_scheme.sql', 'utf8')
@@ -22,6 +23,8 @@ test('bell scheme mutations require rule management permission and protect used 
   assert.match(deleteSql, /@bell_schema_id = 1/)
   assert.match(deleteSql, /dbo\.SeriesSlot/)
   assert.match(deleteSql, /dbo\.Series/)
+  assert.match(settingsClient, /title="Удалить схему звонков\?"/)
+  assert.doesNotMatch(settingsClient, /window\.confirm/)
 })
 
 test('bell scheme SQL stays compatible with the database compatibility level', () => {

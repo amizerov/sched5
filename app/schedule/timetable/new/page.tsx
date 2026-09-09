@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import AppShell from '@/components/AppShell'
+import Alert from '@/components/Alert'
 import {
 	ResizeHandles,
 	oneCFooterClassName,
@@ -118,6 +119,7 @@ export default function NewTimetablePage() {
 	})
 	const [nameTouched, setNameTouched] = useState(false)
 	const [datesTouched, setDatesTouched] = useState(false)
+	const [createError, setCreateError] = useState('')
 	const newTimetableWindow = useWindowChrome({
 		defaultState: {
 			x: 70,
@@ -203,7 +205,7 @@ export default function NewTimetablePage() {
 			})
 
 			if (!res.success || !res.id) {
-				alert('Ошибка: ' + res.message)
+				setCreateError(res.message)
 				return
 			}
 
@@ -311,6 +313,16 @@ export default function NewTimetablePage() {
 					<ResizeHandles onResizeMouseDown={newTimetableWindow.handleResizeMouseDown} />
 				</div>
 			</div>
+			<Alert
+				isOpen={Boolean(createError)}
+				title="Не удалось создать расписание"
+				message={createError}
+				type="danger"
+				confirmText="Закрыть"
+				showCancel={false}
+				onConfirm={() => setCreateError('')}
+				onCancel={() => setCreateError('')}
+			/>
 		</AppShell>
 	)
 }

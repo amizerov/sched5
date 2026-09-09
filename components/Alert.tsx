@@ -8,6 +8,7 @@ interface AlertProps {
   message: string;
   confirmText?: string;
   cancelText?: string;
+  showCancel?: boolean;
   type?: 'warning' | 'danger' | 'info';
   isPending?: boolean;
   onConfirm: () => void;
@@ -20,6 +21,7 @@ export default function Alert({
   message,
   confirmText = 'Подтвердить',
   cancelText = 'Отмена',
+  showCancel = true,
   type = 'warning',
   isPending = false,
   onConfirm,
@@ -97,14 +99,16 @@ export default function Alert({
         </div>
 
         <div className="flex justify-end gap-2 border-t border-[#e2e8f0] bg-[#f8fafc] px-6 py-4">
-          <button
-            type="button"
-            className="inline-flex h-10 min-w-[104px] cursor-pointer items-center justify-center rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#020817] shadow-sm transition-colors hover:bg-[#f1f5f9] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
-            disabled={isPending}
-            onClick={onCancel}
-          >
-            {cancelText}
-          </button>
+          {showCancel ? (
+            <button
+              type="button"
+              className="inline-flex h-10 min-w-[104px] cursor-pointer items-center justify-center rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#020817] shadow-sm transition-colors hover:bg-[#f1f5f9] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+              disabled={isPending}
+              onClick={onCancel}
+            >
+              {cancelText}
+            </button>
+          ) : null}
           <button
             type="button"
             className={`inline-flex h-10 min-w-[128px] cursor-pointer items-center justify-center rounded-md px-4 text-sm font-semibold shadow-sm transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 disabled:cursor-not-allowed ${styles.confirm}`}

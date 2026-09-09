@@ -2,6 +2,7 @@
 
 import { useMemo, useState, useTransition } from 'react'
 import { Clock3, Plus, Trash2 } from 'lucide-react'
+import Alert from '@/components/Alert'
 import type { BellSchemeRecord, BellSchemeSlot } from '@/lib/bell-schemes'
 import { deleteBellSchemeAction, saveBellSchemeAction } from './actions'
 
@@ -37,6 +38,7 @@ export default function BellSchemesClient({ initialSchemes, paraNumbers }: Props
     ? draftFromScheme(initialSchemes[0])
     : createDraft(paraNumbers))
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
+  const [isDeleteAlertOpen, setIsDeleteAlertOpen] = useState(false)
   const [isPending, startTransition] = useTransition()
   const selectedScheme = useMemo(() => schemes.find((scheme) => scheme.id === draft.id) ?? null, [draft.id, schemes])
   const inUse = Boolean(selectedScheme && (selectedScheme.seriesCount > 0 || selectedScheme.slotCount > 0))
@@ -79,11 +81,12 @@ export default function BellSchemesClient({ initialSchemes, paraNumbers }: Props
   }
 
   function remove() {
-    if (draft.id == null || !window.confirm(`Удалить схему «${draft.name}»?`)) return
+    if (draft.id == null) return
     startTransition(async () => {
       const result = await deleteBellSchemeAction(draft.id!)
       setMessage({ ok: result.success, text: result.message })
       if (!result.success) return
+      setIsDeleteAlertOpen(false)
       setSchemes(result.schemes)
       setDraft(result.schemes[0] ? draftFromScheme(result.schemes[0]) : createDraft(paraNumbers))
     })
@@ -144,12 +147,22 @@ export default function BellSchemesClient({ initialSchemes, paraNumbers }: Props
           <div className="mt-5 flex items-center justify-between gap-3 border-t border-[#e2e8f0] pt-4">
             <div className="text-xs text-[#64748b]">{inUse ? 'Схема используется: изменение времени повлияет на новые размещения, но не перепишет существующие занятия.' : ''}</div>
             <div className="flex shrink-0 gap-2">
-              {draft.id != null && draft.id !== 1 ? <button type="button" disabled={isPending || inUse} onClick={remove} title={inUse ? 'Схема используется в сериях' : undefined} className="inline-flex h-10 items-center gap-2 rounded-md border border-red-200 bg-white px-4 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"><Trash2 size={16} aria-hidden="true" />Удалить</button> : null}
+              {draft.id != null && draft.id !== 1 ? <button type="button" disabled={isPending || inUse} onClick={() => setIsDeleteAlertOpen(true)} title={inUse ? 'Схема используется в сериях' : undefined} className="inline-flex h-10 items-center gap-2 rounded-md border border-red-200 bg-white px-4 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"><Trash2 size={16} aria-hidden="true" />Удалить</button> : null}
               <button type="button" disabled={isPending} onClick={save} className="h-10 rounded-md bg-[#3b7fb3] px-6 text-sm font-semibold text-white shadow-sm hover:bg-[#326f9d] disabled:cursor-wait disabled:opacity-60">{isPending ? 'Сохранение…' : 'Сохранить'}</button>
             </div>
           </div>
         </div>
       </div>
+      <Alert
+        isOpen={isDeleteAlertOpen}
+        title="Удалить схему звонков?"
+        message={`Схема «${draft.name}» будет удалена без возможности восстановления.`}
+        type="danger"
+        confirmText="Удалить"
+        isPending={isPending}
+        onConfirm={remove}
+        onCancel={() => setIsDeleteAlertOpen(false)}
+      />
     </section>
   )
 }

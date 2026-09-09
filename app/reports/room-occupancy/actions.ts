@@ -70,6 +70,63 @@ export type RoomOccupancyBuilding = {
   campusName: string
 }
 
+export type RoomOccupancyRoom = {
+  id: number
+  buildingId: number
+  name: string
+  capacity: number | null
+}
+
+export type RoomOccupancyLoad = {
+  id: number
+  facultyId: number
+  facultyName: string
+  yearStart: number
+  semester: number
+  course: number | null
+  level: number | null
+  form: number | null
+  bellSchemaId: number
+  loadKind: string
+}
+
+export type RoomOccupancyLessonGroup = {
+  id: number | null
+  groupId: number | null
+  name: string
+  studentsCount: number | null
+}
+
+export type SaveRoomOccupancyLessonInput = {
+  id: number | null
+  loadPoolId: number
+  loadId: number
+  dayOfWeek: number
+  startTime: string
+  endTime: string
+  pairNo: number | null
+  roomId: number | null
+  roomText: string
+  roomCapacity: number | null
+  buildingId: number | null
+  subjectText: string
+  classTypeText: string
+  teacherText: string
+  groups: RoomOccupancyLessonGroup[]
+  weekParity: number
+  startWeek: number | null
+  endWeek: number | null
+  confirmConflict?: boolean
+}
+
+export type RoomOccupancyLessonActionResult =
+  | { success: true; id: number; message: string }
+  | { success: false; message: string; conflict?: boolean }
+
+export type RoomOccupancyLessonGroupsResult =
+  | { success: true; groups: RoomOccupancyLessonGroup[] }
+  | { success: false; message: string }
+
 export type RoomOccupancyDataResult =
   | {
       success: true
@@ -77,6 +134,8 @@ export type RoomOccupancyDataResult =
       selectedPool: RoomOccupancyPool | null
       bellSchemas: RoomOccupancyBellSchema[]
       buildings: RoomOccupancyBuilding[]
+      rooms: RoomOccupancyRoom[]
+      loads: RoomOccupancyLoad[]
       lessons: RoomOccupancyLesson[]
     }
   | { success: false; message: string }
@@ -123,7 +182,7 @@ export async function loadRoomOccupancyData(loadPoolIdValue?: number | null): Pr
     if (loadPoolIdValue != null && loadPoolId == null) return { success: false, message: 'Некорректный пул загрузки.' }
 
     const pool = await getSchedTmpDbPool()
-    const [result, buildingResult] = await Promise.all([
+    const [result, buildingResult, facultyResult, roomResult] = await Promise.all([
       pool.request()
         .input('load_pool_id', sql.BigInt, loadPoolId)
         .query(await getQueryText()),
@@ -138,6 +197,28 @@ export async function loadRoomOccupancyData(loadPoolIdValue?: number | null): Pr
         LEFT JOIN campus AS c ON c.campus_id = b.campus_id
         WHERE b.is_deleted = 0
         ORDER BY c.name, b.name, b.building_id
+      `),
+      mysql.execute(`
+        SELECT msu_faculty_id, name, abbreviation
+        FROM msu_faculty
+        WHERE is_deleted = 0
+      `),
+      mysql.execute(`
+        SELECT
+          r.room_id,
+          r.building_id,
+          COALESCE(NULLIF(TRIM(r.room_number), ''), NULLIF(TRIM(r.name), ''), CONCAT('#', r.room_id)) AS room_name,
+          primary_capacity.seats_number AS capacity
+        FROM room AS r
+        INNER JOIN building AS b ON b.building_id = r.building_id AND b.is_deleted = 0
+        LEFT JOIN (
+          SELECT room_id, MAX(seats_number) AS seats_number
+          FROM room_capacity_type_pivot
+          WHERE is_primary = 1 AND is_deleted = 0
+          GROUP BY room_id
+        ) AS primary_capacity ON primary_capacity.room_id = r.room_id
+        WHERE r.is_deleted = 0
+        ORDER BY r.building_id, room_name, r.room_id
       `)
     ])
     const sets = result.recordsets as Array<Array<Record<string, unknown>>>
@@ -175,6 +256,19 @@ export async function loadRoomOccupancyData(loadPoolIdValue?: number | null): Pr
         campusName: String(row.campus_name ?? '').trim()
       }]
     })
+    const facultyNames = new Map<number, string>()
+    for (const row of facultyResult[0] as Array<Record<string, unknown>>) {
+      const id = positiveInteger(row.msu_faculty_id)
+      if (id == null) continue
+      facultyNames.set(id, String(row.abbreviation ?? '').trim() || String(row.name ?? '').trim())
+    }
+    const rooms = (roomResult[0] as Array<Record<string, unknown>>).flatMap((row): RoomOccupancyRoom[] => {
+      const id = positiveInteger(row.room_id)
+      const buildingId = positiveInteger(row.building_id)
+      const name = String(row.room_name ?? '').trim()
+      if (id == null || buildingId == null || !name) return []
+      return [{ id, buildingId, name, capacity: row.capacity == null ? null : Number(row.capacity) }]
+    })
     const lessons = (sets[3] ?? []).flatMap((row): RoomOccupancyLesson[] => {
       const id = positiveInteger(row.id)
       const loadId = positiveInteger(row.load_id)
@@ -210,9 +304,303 @@ export async function loadRoomOccupancyData(loadPoolIdValue?: number | null): Pr
       }]
     })
 
-    return { success: true, pools, selectedPool, bellSchemas, buildings, lessons }
+    const loads = (sets[4] ?? []).flatMap((row): RoomOccupancyLoad[] => {
+      const id = positiveInteger(row.id)
+      const facultyId = positiveInteger(row.faculty_id)
+      const yearStart = positiveInteger(row.year_start)
+      const semester = positiveInteger(row.semester)
+      const bellSchemaId = positiveInteger(row.bell_schema_id)
+      if (id == null || facultyId == null || yearStart == null || semester == null || bellSchemaId == null) return []
+      return [{
+        id,
+        facultyId,
+        facultyName: facultyNames.get(facultyId) || `Факультет #${facultyId}`,
+        yearStart,
+        semester,
+        course: positiveInteger(row.course),
+        level: positiveInteger(row.level),
+        form: positiveInteger(row.form),
+        bellSchemaId,
+        loadKind: String(row.load_kind ?? '').trim()
+      }]
+    })
+
+    return { success: true, pools, selectedPool, bellSchemas, buildings, rooms, loads, lessons }
   } catch (error) {
     console.error('loadRoomOccupancyData error:', error)
     return { success: false, message: error instanceof Error ? error.message : 'Не удалось загрузить расписание аудиторий.' }
+  }
+}
+
+function boundedInteger(value: unknown, label: string, minimum: number, maximum: number, nullable = false): number | null {
+  if (nullable && (value == null || value === '')) return null
+  const number = Number(value)
+  if (!Number.isSafeInteger(number) || number < minimum || number > maximum) throw new Error(`${label}: укажите число от ${minimum} до ${maximum}.`)
+  return number
+}
+
+function boundedText(value: unknown, label: string, maximum: number, required = false): string {
+  const text = String(value ?? '').trim()
+  if (required && !text) throw new Error(`${label}: поле обязательно.`)
+  if (text.length > maximum) throw new Error(`${label}: не более ${maximum} символов.`)
+  return text
+}
+
+function normalizedTime(value: unknown, label: string): string {
+  const text = String(value ?? '').trim()
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(text)) throw new Error(`${label}: укажите время в формате ЧЧ:ММ.`)
+  return text
+}
+
+function uniqueGroups(groups: RoomOccupancyLessonGroup[]): RoomOccupancyLessonGroup[] {
+  const result: RoomOccupancyLessonGroup[] = []
+  const names = new Set<string>()
+  for (const rawGroup of Array.isArray(groups) ? groups : []) {
+    const name = boundedText(rawGroup?.name, 'Группа', 150)
+    if (!name) continue
+    const key = name.toLocaleLowerCase('ru-RU')
+    if (names.has(key)) continue
+    names.add(key)
+    result.push({
+      id: positiveInteger(rawGroup.id),
+      groupId: positiveInteger(rawGroup.groupId),
+      name,
+      studentsCount: boundedInteger(rawGroup.studentsCount, `Численность группы «${name}»`, 0, 2147483647, true)
+    })
+  }
+  return result
+}
+
+export async function loadRoomOccupancyLessonGroups(lessonIdValue: number): Promise<RoomOccupancyLessonGroupsResult> {
+  try {
+    await authorize({ permission: 'schedule.view', resource: { type: 'university' } })
+    const lessonId = positiveInteger(lessonIdValue)
+    if (lessonId == null) return { success: false, message: 'Некорректное занятие.' }
+    const pool = await getSchedTmpDbPool()
+    const result = await pool.request().input('lesson_id', sql.BigInt, lessonId).query(`
+      SELECT id, group_id, group_name, students_count
+      FROM dbo.LessonGroups
+      WHERE lesson_id = @lesson_id
+      ORDER BY id
+    `)
+    return {
+      success: true,
+      groups: result.recordset.map((row: Record<string, unknown>) => ({
+        id: positiveInteger(row.id),
+        groupId: positiveInteger(row.group_id),
+        name: String(row.group_name ?? '').trim(),
+        studentsCount: row.students_count == null ? null : Number(row.students_count)
+      })).filter((group: RoomOccupancyLessonGroup) => Boolean(group.name))
+    }
+  } catch (error) {
+    console.error('loadRoomOccupancyLessonGroups error:', error)
+    return { success: false, message: error instanceof Error ? error.message : 'Не удалось загрузить группы занятия.' }
+  }
+}
+
+export async function saveRoomOccupancyLesson(input: SaveRoomOccupancyLessonInput): Promise<RoomOccupancyLessonActionResult> {
+  try {
+    await authorize({ permission: 'schedule.edit', resource: { type: 'university' } })
+    const id = input.id == null ? null : positiveInteger(input.id)
+    if (input.id != null && id == null) return { success: false, message: 'Некорректное занятие.' }
+    const loadPoolId = boundedInteger(input.loadPoolId, 'Пул загрузки', 1, Number.MAX_SAFE_INTEGER)!
+    const loadId = boundedInteger(input.loadId, 'Загрузка', 1, Number.MAX_SAFE_INTEGER)!
+    const dayOfWeek = boundedInteger(input.dayOfWeek, 'День недели', 1, 7)!
+    const startTime = normalizedTime(input.startTime, 'Начало')
+    const endTime = normalizedTime(input.endTime, 'Окончание')
+    if (startTime >= endTime) return { success: false, message: 'Окончание должно быть позже начала.' }
+    const pairNo = boundedInteger(input.pairNo, 'Номер пары', 1, 30, true)
+    const roomId = boundedInteger(input.roomId, 'Аудитория', 1, 2147483647, true)
+    let roomText = boundedText(input.roomText, 'Аудитория', 150, true)
+    let roomCapacity = boundedInteger(input.roomCapacity, 'Вместимость аудитории', 0, 2147483647, true)
+    let buildingId = boundedInteger(input.buildingId, 'Здание', 1, 2147483647, true)
+    if (roomId != null) {
+      const [roomRows] = await mysql.execute(`
+        SELECT
+          r.building_id,
+          COALESCE(NULLIF(TRIM(r.room_number), ''), NULLIF(TRIM(r.name), ''), CONCAT('#', r.room_id)) AS room_name,
+          primary_capacity.seats_number AS capacity
+        FROM room AS r
+        INNER JOIN building AS b ON b.building_id = r.building_id AND b.is_deleted = 0
+        LEFT JOIN (
+          SELECT room_id, MAX(seats_number) AS seats_number
+          FROM room_capacity_type_pivot
+          WHERE is_primary = 1 AND is_deleted = 0
+          GROUP BY room_id
+        ) AS primary_capacity ON primary_capacity.room_id = r.room_id
+        WHERE r.room_id = ? AND r.is_deleted = 0
+      `, [roomId])
+      const catalogRoom = (roomRows as Array<Record<string, unknown>>)[0]
+      if (!catalogRoom) return { success: false, message: 'Выбранная аудитория не найдена в аудиторном фонде.' }
+      roomText = boundedText(catalogRoom.room_name, 'Аудитория', 150, true)
+      roomCapacity = boundedInteger(catalogRoom.capacity, 'Вместимость аудитории', 0, 2147483647, true)
+      buildingId = boundedInteger(catalogRoom.building_id, 'Здание', 1, 2147483647, true)
+    }
+    const subjectText = boundedText(input.subjectText, 'Дисциплина', 500, true)
+    const classTypeText = boundedText(input.classTypeText, 'Тип занятия', 200)
+    const teacherText = boundedText(input.teacherText, 'Преподаватель', 500)
+    const weekParity = boundedInteger(input.weekParity, 'Периодичность', 0, 2)!
+    const startWeek = boundedInteger(input.startWeek, 'Начальная неделя', 1, 255, true)
+    const endWeek = boundedInteger(input.endWeek, 'Конечная неделя', 1, 255, true)
+    if (startWeek != null && endWeek != null && startWeek > endWeek) return { success: false, message: 'Конечная неделя должна быть не раньше начальной.' }
+    const groups = uniqueGroups(input.groups)
+    const groupsText = groups.map((group) => group.name).join(', ')
+
+    const pool = await getSchedTmpDbPool()
+    const loadResult = await pool.request()
+      .input('load_id', sql.BigInt, loadId)
+      .input('load_pool_id', sql.BigInt, loadPoolId)
+      .query('SELECT id FROM dbo.Loads WHERE id = @load_id AND load_pool_id = @load_pool_id')
+    if (!loadResult.recordset.length) return { success: false, message: 'Выбранная загрузка не относится к текущему пулу.' }
+
+    if (id != null) {
+      const lessonResult = await pool.request()
+        .input('lesson_id', sql.BigInt, id)
+        .input('load_pool_id', sql.BigInt, loadPoolId)
+        .query(`SELECT lesson.id FROM dbo.Lessons AS lesson INNER JOIN dbo.Loads AS load_item ON load_item.id = lesson.load_id WHERE lesson.id = @lesson_id AND load_item.load_pool_id = @load_pool_id`)
+      if (!lessonResult.recordset.length) return { success: false, message: 'Занятие не найдено в выбранном пуле.' }
+    }
+
+    const conflictResult = await pool.request()
+      .input('lesson_id', sql.BigInt, id)
+      .input('load_pool_id', sql.BigInt, loadPoolId)
+      .input('day_of_week', sql.TinyInt, dayOfWeek)
+      .input('start_time', sql.NVarChar(5), startTime)
+      .input('end_time', sql.NVarChar(5), endTime)
+      .input('room_id', sql.Int, roomId)
+      .input('room_text', sql.NVarChar(150), roomText)
+      .input('week_parity', sql.TinyInt, weekParity)
+      .input('start_week', sql.TinyInt, startWeek)
+      .input('end_week', sql.TinyInt, endWeek)
+      .query(`
+        SELECT COUNT(*) AS conflict_count
+        FROM dbo.Lessons AS other_lesson
+        INNER JOIN dbo.Loads AS other_load ON other_load.id = other_lesson.load_id
+        WHERE other_load.load_pool_id = @load_pool_id
+          AND (@lesson_id IS NULL OR other_lesson.id <> @lesson_id)
+          AND other_lesson.day_of_week = @day_of_week
+          AND other_lesson.start_time < CONVERT(time(0), @end_time)
+          AND other_lesson.end_time > CONVERT(time(0), @start_time)
+          AND (
+            (@room_id IS NOT NULL AND other_lesson.room_id = @room_id)
+            OR (@room_id IS NULL AND other_lesson.room_id IS NULL AND LOWER(LTRIM(RTRIM(other_lesson.room_text))) = LOWER(@room_text))
+          )
+          AND (other_lesson.week_parity = 0 OR @week_parity = 0 OR other_lesson.week_parity = @week_parity)
+          AND ISNULL(other_lesson.start_week, 1) <= ISNULL(@end_week, 255)
+          AND ISNULL(other_lesson.end_week, 255) >= ISNULL(@start_week, 1)
+      `)
+    const conflictCount = Number(conflictResult.recordset[0]?.conflict_count ?? 0)
+    if (conflictCount > 0 && !input.confirmConflict) {
+      return { success: false, conflict: true, message: `В этой аудитории найдено пересечений: ${conflictCount}. Всё равно сохранить?` }
+    }
+
+    const transaction = new sql.Transaction(pool)
+    await transaction.begin()
+    try {
+      const request = new sql.Request(transaction)
+        .input('lesson_id', sql.BigInt, id)
+        .input('load_id', sql.BigInt, loadId)
+        .input('day_of_week', sql.TinyInt, dayOfWeek)
+        .input('start_time', sql.NVarChar(5), startTime)
+        .input('end_time', sql.NVarChar(5), endTime)
+        .input('pair_no', sql.TinyInt, pairNo)
+        .input('room_id', sql.Int, roomId)
+        .input('room_text', sql.NVarChar(150), roomText)
+        .input('room_capacity', sql.Int, roomCapacity)
+        .input('building_id', sql.Int, buildingId)
+        .input('subject_text', sql.NVarChar(500), subjectText)
+        .input('class_type_text', sql.NVarChar(200), classTypeText || null)
+        .input('teacher_text', sql.NVarChar(500), teacherText || null)
+        .input('groups_text', sql.NVarChar(1000), groupsText || null)
+        .input('week_parity', sql.TinyInt, weekParity)
+        .input('start_week', sql.TinyInt, startWeek)
+        .input('end_week', sql.TinyInt, endWeek)
+      const savedResult = id == null
+        ? await request.query(`
+            INSERT INTO dbo.Lessons (
+              load_id, day_of_week, start_time, end_time, pair_no,
+              room_id, room_text, room_capacity, building_id,
+              subject_id, subject_text, class_type_id, class_type_text,
+              teacher_id, teacher_text, groups_text, week_parity, start_week, end_week
+            )
+            OUTPUT INSERTED.id
+            VALUES (
+              @load_id, @day_of_week, CONVERT(time(0), @start_time), CONVERT(time(0), @end_time), @pair_no,
+              @room_id, @room_text, @room_capacity, @building_id,
+              NULL, @subject_text, NULL, @class_type_text,
+              NULL, @teacher_text, @groups_text, @week_parity, @start_week, @end_week
+            )
+          `)
+        : await request.query(`
+            UPDATE dbo.Lessons
+            SET load_id = @load_id,
+                day_of_week = @day_of_week,
+                start_time = CONVERT(time(0), @start_time),
+                end_time = CONVERT(time(0), @end_time),
+                pair_no = @pair_no,
+                room_id = @room_id,
+                room_text = @room_text,
+                room_capacity = @room_capacity,
+                building_id = @building_id,
+                subject_id = CASE WHEN subject_text = @subject_text THEN subject_id ELSE NULL END,
+                subject_text = @subject_text,
+                class_type_id = CASE WHEN ISNULL(class_type_text, N'') = ISNULL(@class_type_text, N'') THEN class_type_id ELSE NULL END,
+                class_type_text = @class_type_text,
+                teacher_id = CASE WHEN ISNULL(teacher_text, N'') = ISNULL(@teacher_text, N'') THEN teacher_id ELSE NULL END,
+                teacher_text = @teacher_text,
+                groups_text = @groups_text,
+                week_parity = @week_parity,
+                start_week = @start_week,
+                end_week = @end_week
+            OUTPUT INSERTED.id
+            WHERE id = @lesson_id
+          `)
+      const savedId = Number(savedResult.recordset[0]?.id)
+      if (!Number.isSafeInteger(savedId) || savedId <= 0) throw new Error('Не удалось сохранить занятие.')
+
+      const groupRequest = new sql.Request(transaction).input('lesson_id', sql.BigInt, savedId)
+      await groupRequest.query('DELETE FROM dbo.LessonGroups WHERE lesson_id = @lesson_id')
+      for (const group of groups) {
+        await new sql.Request(transaction)
+          .input('lesson_id', sql.BigInt, savedId)
+          .input('group_id', sql.Int, group.groupId)
+          .input('group_name', sql.NVarChar(150), group.name)
+          .input('students_count', sql.Int, group.studentsCount)
+          .query('INSERT INTO dbo.LessonGroups (lesson_id, group_id, group_name, students_count) VALUES (@lesson_id, @group_id, @group_name, @students_count)')
+      }
+      await transaction.commit()
+      return { success: true, id: savedId, message: id == null ? 'Занятие создано.' : 'Занятие сохранено.' }
+    } catch (error) {
+      await transaction.rollback()
+      throw error
+    }
+  } catch (error) {
+    console.error('saveRoomOccupancyLesson error:', error)
+    return { success: false, message: error instanceof Error ? error.message : 'Не удалось сохранить занятие.' }
+  }
+}
+
+export async function deleteRoomOccupancyLesson(lessonIdValue: number, loadPoolIdValue: number): Promise<RoomOccupancyLessonActionResult> {
+  try {
+    await authorize({ permission: 'schedule.edit', resource: { type: 'university' } })
+    const lessonId = positiveInteger(lessonIdValue)
+    const loadPoolId = positiveInteger(loadPoolIdValue)
+    if (lessonId == null || loadPoolId == null) return { success: false, message: 'Некорректное занятие.' }
+    const pool = await getSchedTmpDbPool()
+    const result = await pool.request()
+      .input('lesson_id', sql.BigInt, lessonId)
+      .input('load_pool_id', sql.BigInt, loadPoolId)
+      .query(`
+        DELETE lesson
+        OUTPUT DELETED.id
+        FROM dbo.Lessons AS lesson
+        INNER JOIN dbo.Loads AS load_item ON load_item.id = lesson.load_id
+        WHERE lesson.id = @lesson_id AND load_item.load_pool_id = @load_pool_id
+      `)
+    if (!result.recordset.length) return { success: false, message: 'Занятие не найдено.' }
+    return { success: true, id: lessonId, message: 'Занятие удалено.' }
+  } catch (error) {
+    console.error('deleteRoomOccupancyLesson error:', error)
+    return { success: false, message: error instanceof Error ? error.message : 'Не удалось удалить занятие.' }
   }
 }

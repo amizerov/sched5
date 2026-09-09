@@ -1,6 +1,6 @@
 # Загруженность аудиторий
 
-**Статус:** рабочий экран чтения загрузок из `sched_tmp`, схем звонков из `msu_sched` и зданий из MySQL `lk`. Актуализировано 8 сентября 2026 года.
+**Статус:** рабочий экран просмотра и ручного редактирования загрузок в `sched_tmp`, схем звонков из `msu_sched` и зданий из MySQL `lk`. Актуализировано 9 сентября 2026 года.
 
 ## Назначение
 
@@ -30,6 +30,20 @@
 
 `Lessons.week_parity` определяет вид карточки: `0` — обычное занятие каждую неделю, `1` — занятие верхней недели в верхнем треугольнике, `2` — занятие нижней недели в нижнем треугольнике. Занятия верхней и нижней недели с одинаковым временем в одной аудитории объединяются в одну карточку и разделяются диагональю из левого нижнего угла в правый верхний. Слова «Верхняя» и «Нижняя» внутри карточки не выводятся: чётность читается по расположению занятия. Такие занятия не считаются одновременным визуальным конфликтом. Если заполнена только одна чётность, вторая половина карточки остаётся пустой. Каждая половина открывает детализацию своего занятия.
 
+## Создание и редактирование занятия
+
+Полосы пар в свободной части сетки кликабельны. Нажатие открывает диалог «Новое занятие» и автоматически подставляет из клетки кампус, корпус, аудиторию, день недели, начало, окончание и номер пары. Нажатие на существующую карточку открывает тот же диалог в режиме «Редактор занятия». Автоматически подставленные место и время остаются доступными для изменения: занятие можно перенести в другой кампус, корпус, аудиторию, день или произвольный временной интервал. В верхней части редактора кампус, корпус и аудитория образуют одну строку зависимых списков, а день недели, начало и окончание располагаются рядом во второй строке; отдельный заголовок этого блока не выводится.
+
+В редакторе учебная загрузка выбранного пула представлена тремя зависимыми полями в одной строке: «Факультет», «Курс» и «Семестр». Их сочетание определяет внутренний `Loads.id`, который пользователю не показывается. Для существующего занятия исходный `load_id` сохраняется, пока пользователь не меняет одно из этих полей. Также доступны дисциплина, тип занятия, преподаватель, периодичность и диапазон недель. Аудиторию можно выбрать не только среди колонок текущего пула, но и из полного справочника активных помещений MySQL `lk`. Выбранные группы показываются тегами в одном общем поле; крестик на теге удаляет группу. Компактная кнопка `+` находится в той же строке и открывает небольшой диалог, в котором вводится только название новой группы. Численность студентов в редакторе не показывается и не запрашивается; ранее сохранённое значение технически сохраняется при редактировании существующей группы, а для новой группы записывается `NULL`. При сохранении список `LessonGroups` считается основным составом групп, а `Lessons.groups_text` пересобирается из их названий. Если пользователь изменил импортированное текстовое название дисциплины, типа или преподавателя, связанный ID очищается, чтобы не хранить противоречащие друг другу ID и текст.
+
+Схема звонков используется только для определения кликабельных полос и начального времени. После ручного изменения времени номер пары сохраняется только тогда, когда новый интервал точно совпал с одной из пар текущей сетки. Выбор схемы не меняет набор занятий.
+
+Перед сохранением сервер проверяет пересечения в той же аудитории, в тот же день и по совместимой чётности недели. Верхняя и нижняя недели не конфликтуют друг с другом; занятие каждую неделю конфликтует с обеими чётностями. При найденном пересечении пользователь должен отдельно подтвердить сохранение.
+
+Кнопка «Удалить» доступна только для существующего занятия и открывает стандартное предупреждение проекта с названием занятия, кнопками «Удалить» и «Отмена». Такое же стандартное предупреждение используется при обнаруженном пересечении: пользователь может отменить действие или явно выбрать «Всё равно сохранить». Нативные окна браузера `confirm` не используются. Связанные строки `LessonGroups` удаляются каскадным внешним ключом. Создание, изменение и удаление требуют разрешения `schedule.edit` на уровне университета; просмотр и открытие редактора требуют `schedule.view`.
+
+Диалог использует общий оконный механизм приложения: его можно перетаскивать мышью за шапку с обычным курсором и менять размер за любую из четырёх границ и четыре угла. Положение, ширина и высота сохраняются в браузере отдельно от редактора аудитории и восстанавливаются при следующем открытии.
+
 ## Ограничения данных
 
 Экран не обращается к прежнему демонстрационному CSV и не рассчитывает случайные показатели. Занятия и свойства аудиторий берутся из `sched_tmp`, схемы звонков — из `msu_sched`, справочник зданий и кампусов — из MySQL `lk`.
@@ -52,9 +66,14 @@
   → клиентские фильтры
   → сортировка аудиторий по вместимости
   → недельная сетка
+  → клик по полосе пары или карточке
+  → loadRoomOccupancyLessonGroups(lessonId) при редактировании
+  → saveRoomOccupancyLesson(...) / deleteRoomOccupancyLesson(...)
+  → проверка schedule.edit и пересечений
+  → транзакция Lessons + LessonGroups
 ```
 
-Отдельное подключение `getSchedTmpDbPool()` использует ту же учётную запись SQL Server, но базу `SCHED_TMP_DB_NAME` или `sched_tmp` по умолчанию. Подключение `lib/mysql.ts` использует `MYSQL_HOST`, `MYSQL_PORT` (по умолчанию `3306`), `MYSQL_DATABASE`, `MYSQL_USER` и `MYSQL_PASSWORD`. Оба запроса страницы выполняют только `SELECT`.
+Отдельное подключение `getSchedTmpDbPool()` использует ту же учётную запись SQL Server, но базу `SCHED_TMP_DB_NAME` или `sched_tmp` по умолчанию. Подключение `lib/mysql.ts` использует `MYSQL_HOST`, `MYSQL_PORT` (по умолчанию `3306`), `MYSQL_DATABASE`, `MYSQL_USER` и `MYSQL_PASSWORD`. Первичная загрузка страницы и чтение справочников выполняют только `SELECT`; запись в `sched_tmp` происходит только после явного сохранения или подтверждённого удаления в редакторе.
 
 ## Схема данных
 
@@ -68,9 +87,13 @@
 | `msu_sched.dbo.x_BellSchema_ParaNum` | `bellSchema_id`, `paraNum_id`, `startTime`, `endTime` |
 | `msu_sched.dbo.ParaNum` | `id`, `Number` |
 | `lk.building` | `building_id`, `campus_id`, `name`, `name_short`, `address`, `is_deleted` |
+| `lk.room` | `room_id`, `building_id`, `room_number`, `name`, `is_deleted` |
+| `lk.room_capacity_type_pivot` | `room_id`, `seats_number`, `is_primary`, `is_deleted` |
 | `lk.campus` | `campus_id`, `name` |
 
 Связи: `LoadPools.id → Loads.load_pool_id → Lessons.load_id`; `Lessons.id → LessonGroups.lesson_id`; `sched_tmp.dbo.Loads.bell_schema_id → msu_sched.dbo.BellSchema.id → x_BellSchema_ParaNum.bellSchema_id`; `x_BellSchema_ParaNum.paraNum_id → ParaNum.id`; прикладное сопоставление `sched_tmp.dbo.Lessons.building_id → lk.building.building_id`; `lk.building.campus_id → lk.campus.campus_id`.
+
+Структура таблиц не менялась. Редактор использует существующую связь «одно занятие — много групп». Одно занятие по-прежнему может иметь только один `load_id`; объединение занятий, пришедших из разных строк `Loads`, требует отдельной миграции и в эту реализацию не входит.
 
 ## Проверка в SSMS
 
@@ -154,6 +177,66 @@ WHERE load_item.load_pool_id = @load_pool_id
 ORDER BY lesson.day_of_week, lesson.start_time, lesson.room_capacity DESC, lesson.room_text;
 ```
 
+Данные одного занятия для редактора:
+
+```sql
+USE sched_tmp;
+GO
+
+DECLARE @lesson_id BIGINT = 4426;
+
+SELECT
+    lesson.*,
+    load_item.load_pool_id,
+    load_item.faculty_id,
+    load_item.kurs
+FROM dbo.Lessons AS lesson
+INNER JOIN dbo.Loads AS load_item ON load_item.id = lesson.load_id
+WHERE lesson.id = @lesson_id;
+
+SELECT
+    group_item.id,
+    group_item.group_id,
+    group_item.group_name,
+    group_item.students_count
+FROM dbo.LessonGroups AS group_item
+WHERE group_item.lesson_id = @lesson_id
+ORDER BY group_item.id;
+```
+
+Проверка пересечений перед сохранением выполняется по тому же пулу, аудитории, дню, времени и чётности:
+
+```sql
+USE sched_tmp;
+GO
+
+DECLARE @load_pool_id BIGINT = 1;
+DECLARE @lesson_id BIGINT = NULL;
+DECLARE @day_of_week TINYINT = 1;
+DECLARE @start_time CHAR(5) = '10:45';
+DECLARE @end_time CHAR(5) = '12:20';
+DECLARE @room_id INT = 155;
+DECLARE @room_text NVARCHAR(150) = N'1610';
+DECLARE @week_parity TINYINT = 0;
+DECLARE @start_week TINYINT = NULL;
+DECLARE @end_week TINYINT = NULL;
+
+SELECT other_lesson.id, other_lesson.subject_text, other_lesson.start_time, other_lesson.end_time
+FROM dbo.Lessons AS other_lesson
+INNER JOIN dbo.Loads AS other_load ON other_load.id = other_lesson.load_id
+WHERE other_load.load_pool_id = @load_pool_id
+  AND (@lesson_id IS NULL OR other_lesson.id <> @lesson_id)
+  AND other_lesson.day_of_week = @day_of_week
+  AND other_lesson.start_time < CONVERT(time(0), @end_time)
+  AND other_lesson.end_time > CONVERT(time(0), @start_time)
+  AND ((@room_id IS NOT NULL AND other_lesson.room_id = @room_id)
+       OR (@room_id IS NULL AND other_lesson.room_id IS NULL
+           AND LOWER(LTRIM(RTRIM(other_lesson.room_text))) = LOWER(@room_text)))
+  AND (other_lesson.week_parity = 0 OR @week_parity = 0 OR other_lesson.week_parity = @week_parity)
+  AND ISNULL(other_lesson.start_week, 1) <= ISNULL(@end_week, 255)
+  AND ISNULL(other_lesson.end_week, 255) >= ISNULL(@start_week, 1);
+```
+
 Справочник зданий в MySQL `lk`:
 
 ```sql
@@ -167,6 +250,26 @@ FROM building AS b
 LEFT JOIN campus AS c ON c.campus_id = b.campus_id
 WHERE b.is_deleted = 0
 ORDER BY c.name, b.name, b.building_id;
+```
+
+Полный список аудиторий редактора в MySQL `lk`:
+
+```sql
+SELECT
+    r.room_id,
+    r.building_id,
+    COALESCE(NULLIF(TRIM(r.room_number), ''), NULLIF(TRIM(r.name), ''), CONCAT('#', r.room_id)) AS room_name,
+    primary_capacity.seats_number AS capacity
+FROM room AS r
+INNER JOIN building AS b ON b.building_id = r.building_id AND b.is_deleted = 0
+LEFT JOIN (
+    SELECT room_id, MAX(seats_number) AS seats_number
+    FROM room_capacity_type_pivot
+    WHERE is_primary = 1 AND is_deleted = 0
+    GROUP BY room_id
+) AS primary_capacity ON primary_capacity.room_id = r.room_id
+WHERE r.is_deleted = 0
+ORDER BY r.building_id, room_name, r.room_id;
 ```
 
 ## Связанные документы

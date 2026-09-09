@@ -85,3 +85,17 @@ INNER JOIN dbo.Loads AS load_item
 WHERE load_item.load_pool_id = @effective_load_pool_id
   AND NULLIF(LTRIM(RTRIM(lesson.room_text)), N'') IS NOT NULL
 ORDER BY lesson.day_of_week, lesson.start_time, lesson.room_capacity DESC, lesson.room_text, lesson.id;
+
+SELECT
+    load_item.id,
+    load_item.faculty_id,
+    load_item.year_start,
+    load_item.semester,
+    load_item.kurs AS course,
+    load_item.[level],
+    load_item.form,
+    load_item.bell_schema_id,
+    load_item.load_kind
+FROM dbo.Loads AS load_item
+WHERE load_item.load_pool_id = @effective_load_pool_id
+ORDER BY load_item.faculty_id, load_item.kurs, load_item.id;
