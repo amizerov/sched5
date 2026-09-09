@@ -213,31 +213,31 @@ export default function RoomOccupancyPage() {
     <AppShell width="full" showFooter={false} pageClassName="room-occupancy-page" mainClassName="flex min-h-0 flex-col overflow-hidden px-3 pb-4 pt-4">
       <section ref={reportRef} className="room-occupancy-report mx-auto flex min-h-0 w-full max-w-[1900px] flex-1 flex-col gap-3">
         <div className="rounded-lg border border-slate-200 bg-white px-3 py-3 shadow-sm">
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 min-[1700px]:grid-cols-[210px_170px_250px_150px_190px_minmax(370px,1fr)]">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[max-content_max-content_max-content_max-content_max-content_minmax(136px,1fr)]">
             <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Пул загрузки
-              <select disabled={isLoading || !data} className="h-10 min-w-0 w-full rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={activePool?.id ?? ''} onChange={(event) => { setSelectedBuilding('all'); setSelectedRoom('all'); void refresh(Number(event.target.value)) }}>
+              <select disabled={isLoading || !data} className="h-10 min-w-[170px] max-w-[210px] [field-sizing:content] rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={activePool?.id ?? ''} onChange={(event) => { setSelectedBuilding('all'); setSelectedRoom('all'); void refresh(Number(event.target.value)) }}>
                 {(data?.pools ?? []).map((pool) => <option key={pool.id} value={pool.id}>{poolLabel(pool)}</option>)}
               </select>
             </label>
             <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Схема звонков
-              <select disabled={isLoading || !data} className="h-10 min-w-0 w-full rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={bellSchemaId} onChange={(event) => setBellSchemaId(Number(event.target.value))}>
-                {(data?.bellSchemas ?? []).map((schema) => <option key={schema.id} value={schema.id}>{schema.name} · #{schema.id}</option>)}
+              <select disabled={isLoading || !data} className="h-10 min-w-[120px] max-w-[170px] [field-sizing:content] rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={bellSchemaId} onChange={(event) => setBellSchemaId(Number(event.target.value))}>
+                {(data?.bellSchemas ?? []).map((schema) => <option key={schema.id} value={schema.id}>{schema.name}</option>)}
               </select>
             </label>
             <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Здание
-              <select disabled={isLoading || !data} className="h-10 min-w-0 w-full rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={selectedBuilding} onChange={(event) => { setSelectedBuilding(event.target.value); setSelectedRoom('all') }}>
+              <select disabled={isLoading || !data} className="h-10 min-w-[120px] max-w-[210px] [field-sizing:content] rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={selectedBuilding} onChange={(event) => { setSelectedBuilding(event.target.value); setSelectedRoom('all') }}>
                 <option value="all">Все здания</option>
                 {buildings.map((key) => <option key={key} value={key}>{buildingLabel(buildingsById.get(Number(key)), key)}</option>)}
               </select>
             </label>
             <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Аудитория
-              <select disabled={isLoading || !data} className="h-10 min-w-0 w-full rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={selectedRoom} onChange={(event) => setSelectedRoom(event.target.value)}>
+              <select disabled={isLoading || !data} className="h-10 min-w-[125px] max-w-[170px] [field-sizing:content] rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={selectedRoom} onChange={(event) => setSelectedRoom(event.target.value)}>
                 <option value="all">Все аудитории</option>
                 {availableRooms.map((column) => <option key={column.key} value={column.key}>{column.name} · {column.capacity ?? 'вместимость неизвестна'}</option>)}
               </select>
             </label>
-            <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Минимальная вместимость
-              <select disabled={isLoading || !data} className="h-10 min-w-0 w-full rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={minimumCapacity} onChange={(event) => setMinimumCapacity(Number(event.target.value))}>
+            <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Мин. вместимость
+              <select disabled={isLoading || !data} className="h-10 min-w-[145px] max-w-[170px] [field-sizing:content] rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={minimumCapacity} onChange={(event) => setMinimumCapacity(Number(event.target.value))}>
                 <option value={0}>Без ограничения</option>
                 <option value={30}>От 30 мест</option>
                 <option value={50}>От 50 мест</option>
@@ -246,7 +246,7 @@ export default function RoomOccupancyPage() {
               </select>
             </label>
             <div className="flex min-w-0 items-end justify-end gap-2">
-              <button type="button" className="inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50" onClick={() => void toggleFullscreen()}>{isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}{isFullscreen ? 'Свернуть' : 'На весь экран'}</button>
+              <button type="button" className="inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50" onClick={() => void toggleFullscreen()} title={isFullscreen ? 'Свернуть' : 'На весь экран'} aria-label={isFullscreen ? 'Свернуть' : 'На весь экран'}>{isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}<span className="hidden 2xl:inline">{isFullscreen ? 'Свернуть' : 'На весь экран'}</span></button>
               <button type="button" className="inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50" onClick={() => setMessage('Экспорт будет добавлен отдельным этапом.')}><Download size={16} />Экспорт</button>
               <button type="button" disabled={isLoading} className="inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-blue-700 bg-blue-700 px-4 text-sm font-semibold text-white shadow-sm hover:bg-blue-800 disabled:opacity-50" onClick={() => void refresh(activePool?.id)}><RefreshCw size={16} className={isLoading ? 'animate-spin' : ''} />Обновить</button>
             </div>
