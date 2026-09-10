@@ -8,6 +8,7 @@ import AppShell from '@/components/AppShell'
 import { OperationMessageCloud } from '@/components/InfoCloud'
 import HelpDocumentDialog from '@/components/modals/HelpDocumentDialog'
 import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
+import { selectMaximumCapacity, selectMinimumCapacity } from '@/lib/room-occupancy-capacity-range'
 import { groupLessonsForParityDisplay, sortRoomColumnsByCapacity } from '@/lib/room-occupancy-grid'
 import {
   buildScheduleBoardLaneLayout,
@@ -124,6 +125,18 @@ export default function RoomOccupancyPage() {
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [isGridDragging, setIsGridDragging] = useState(false)
   const [dialogPortalTarget, setDialogPortalTarget] = useState<HTMLElement | null>(null)
+
+  const handleMinimumCapacityChange = (nextMinimum: number) => {
+    const nextRange = selectMinimumCapacity(nextMinimum, maximumCapacity)
+    setMinimumCapacity(nextRange.minimumCapacity)
+    setMaximumCapacity(nextRange.maximumCapacity)
+  }
+
+  const handleMaximumCapacityChange = (nextMaximum: number) => {
+    const nextRange = selectMaximumCapacity(minimumCapacity, nextMaximum)
+    setMinimumCapacity(nextRange.minimumCapacity)
+    setMaximumCapacity(nextRange.maximumCapacity)
+  }
 
   const refresh = useCallback(async () => {
     setIsLoading(true)
@@ -374,7 +387,7 @@ export default function RoomOccupancyPage() {
               </select>
             </label>
             <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Мин. мест
-              <select disabled={isLoading || !data} className="h-10 w-[84px] rounded-md border border-slate-300 bg-white px-2 text-sm font-normal text-slate-900" value={minimumCapacity} onChange={(event) => setMinimumCapacity(Number(event.target.value))}>
+              <select disabled={isLoading || !data} className="h-10 w-[84px] rounded-md border border-slate-300 bg-white px-2 text-sm font-normal text-slate-900" value={minimumCapacity} onChange={(event) => handleMinimumCapacityChange(Number(event.target.value))}>
                 <option value={0}>Нет</option>
                 <option value={30}>От 30</option>
                 <option value={50}>От 50</option>
@@ -383,7 +396,7 @@ export default function RoomOccupancyPage() {
               </select>
             </label>
             <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Макс. мест
-              <select disabled={isLoading || !data} className="h-10 w-[84px] rounded-md border border-slate-300 bg-white px-2 text-sm font-normal text-slate-900" value={maximumCapacity} onChange={(event) => setMaximumCapacity(Number(event.target.value))}>
+              <select disabled={isLoading || !data} className="h-10 w-[84px] rounded-md border border-slate-300 bg-white px-2 text-sm font-normal text-slate-900" value={maximumCapacity} onChange={(event) => handleMaximumCapacityChange(Number(event.target.value))}>
                 <option value={0}>Нет</option>
                 <option value={30}>До 30</option>
                 <option value={50}>До 50</option>

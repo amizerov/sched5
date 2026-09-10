@@ -2,6 +2,30 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 
+import { selectMaximumCapacity, selectMinimumCapacity } from './room-occupancy-capacity-range.ts'
+
+test('capacity limits reset the opposite limit when the selected range conflicts', () => {
+  assert.deepEqual(selectMaximumCapacity(100, 30), {
+    minimumCapacity: 0,
+    maximumCapacity: 30
+  })
+  assert.deepEqual(selectMinimumCapacity(100, 30), {
+    minimumCapacity: 100,
+    maximumCapacity: 0
+  })
+})
+
+test('capacity limits preserve compatible and equal boundaries', () => {
+  assert.deepEqual(selectMaximumCapacity(30, 30), {
+    minimumCapacity: 30,
+    maximumCapacity: 30
+  })
+  assert.deepEqual(selectMinimumCapacity(50, 100), {
+    minimumCapacity: 50,
+    maximumCapacity: 100
+  })
+})
+
 test('bell schemes only provide grid guides and do not filter pool lessons', async () => {
   const [query, page, actions, globals] = await Promise.all([
     readFile(new URL('../sql/fetch_room_occupancy.sql', import.meta.url), 'utf8'),

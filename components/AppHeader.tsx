@@ -130,17 +130,17 @@ function ScheduleHeaderSteps({
               key={section.href}
               href={section.href}
               className={`app-auditorium-tab relative inline-flex min-h-10 shrink-0 items-center rounded-md border px-3.5 py-2 text-lg font-semibold tracking-[-0.01em] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9b8a46]/30 focus-visible:ring-offset-2 sm:text-xl ${active
-                ? 'app-auditorium-tab-active border-transparent bg-gradient-to-b from-[#fbfbf9] via-[#f8f6ed] to-[#f1ebcf] text-[#27384a]'
-                : 'border-transparent text-[#3c5268] hover:border-[#d9dde1] hover:bg-[#f3f4f5] hover:text-[#243d56]'
+                ? 'app-auditorium-tab-active border-transparent bg-gradient-to-b from-[#fdfdfb] via-[#fffdf7] to-[var(--app-bg)] text-[#33495e]'
+                : 'border-transparent text-[#4b6074] hover:border-[#e5e7e9] hover:bg-[#f6f7f7] hover:text-[#334b62]'
               }`}
               aria-current={active ? 'page' : undefined}
             >
               {section.label}
               {active ? (
                 <span aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-md">
-                  <span className="absolute bottom-0 left-0 top-0 w-px bg-gradient-to-b from-transparent via-[#ece9df]/45 to-[#d8d2ba]/55" />
-                  <span className="absolute bottom-0 right-0 top-0 w-px bg-gradient-to-b from-transparent via-[#ece9df]/45 to-[#d8d2ba]/55" />
-                  <span className="absolute inset-x-0 bottom-0 h-px bg-[#d8d2ba]/50" />
+                  <span className="absolute bottom-0 left-0 top-0 w-px bg-gradient-to-b from-transparent via-[#ece9df]/20 to-[#d8d2ba]/30" />
+                  <span className="absolute bottom-0 right-0 top-0 w-px bg-gradient-to-b from-transparent via-[#ece9df]/20 to-[#d8d2ba]/30" />
+                  <span className="absolute inset-x-0 bottom-0 h-px bg-[#d8d2ba]/25" />
                 </span>
               ) : null}
             </Link>
