@@ -68,11 +68,13 @@ test('bell schemes only provide grid guides and do not filter pool lessons', asy
 })
 
 test('room occupancy grid provides lesson create and edit actions', async () => {
-  const [page, actions, editor, query] = await Promise.all([
+  const [page, actions, editor, bindingEditor, query, bindingMigration] = await Promise.all([
     readFile(new URL('../app/reports/room-occupancy/page.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../app/reports/room-occupancy/actions.ts', import.meta.url), 'utf8'),
     readFile(new URL('../app/reports/room-occupancy/LessonEditorDialog.tsx', import.meta.url), 'utf8'),
-    readFile(new URL('../sql/fetch_room_occupancy.sql', import.meta.url), 'utf8')
+    readFile(new URL('../app/reports/room-occupancy/RoomBindingDialog.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../sql/fetch_room_occupancy.sql', import.meta.url), 'utf8'),
+    readFile(new URL('../sql/update_room_occupancy_room_bindings.sql', import.meta.url), 'utf8')
   ])
 
   assert.match(page, /Создать занятие:/)
@@ -87,6 +89,17 @@ test('room occupancy grid provides lesson create and edit actions', async () => 
   assert.match(page, /text-\[11px\] font-extrabold leading-3\.5">\{lowerFaculty\}/)
   assert.doesNotMatch(page, /regularLesson\.groupsText/)
   assert.match(page, /<LessonEditorDialog/)
+  assert.match(page, /column\.roomId == null && column\.sourceRoomText/)
+  assert.match(page, /setBindingTarget\(column\)/)
+  assert.match(page, /<RoomBindingDialog/)
+  assert.match(page, /setMaximumCapacity\(0\)/)
+  assert.match(bindingEditor, /Сопоставление аудитории/)
+  assert.match(bindingEditor, /Исходное обозначение:/)
+  assert.match(bindingEditor, /Кампус/)
+  assert.match(bindingEditor, /Здание/)
+  assert.match(bindingEditor, /Аудитория/)
+  assert.match(bindingEditor, /saveRoomOccupancyRoomBinding/)
+  assert.match(bindingEditor, /Всё равно связать/)
   assert.doesNotMatch(editor, /Место и время/)
   assert.match(editor, />Аудитория/)
   assert.match(editor, />Кампус/)
@@ -122,6 +135,10 @@ test('room occupancy grid provides lesson create and edit actions', async () => 
   assert.match(editor, /<ResizeHandles onResizeMouseDown=\{handleResizeMouseDown\}/)
   assert.doesNotMatch(editor, /cursor-move/)
   assert.match(actions, /permission: 'schedule\.edit'/)
+  assert.match(actions, /export async function saveRoomOccupancyRoomBinding/)
+  assert.match(actions, /UPDATE lesson[\s\S]*?room_id = @room_id[\s\S]*?room_capacity = @room_capacity[\s\S]*?building_id = @building_id/)
+  assert.match(actions, /INSERT INTO dbo\.RoomOccupancyRoomBinding/)
+  assert.match(actions, /После сопоставления найдено пересечений/)
   assert.match(actions, /INSERT INTO dbo\.Lessons/)
   assert.match(actions, /UPDATE dbo\.Lessons/)
   assert.match(actions, /lesson: savedLesson/)
@@ -130,6 +147,10 @@ test('room occupancy grid provides lesson create and edit actions', async () => 
   assert.match(actions, /DELETE FROM dbo\.LessonGroups/)
   assert.match(actions, /conflict_count/)
   assert.match(query, /FROM dbo\.Loads AS load_item[\s\S]*WHERE load_item\.load_pool_id = @effective_load_pool_id/)
+  assert.match(query, /OBJECT_ID\(N'dbo\.RoomOccupancyRoomBinding'/)
+  assert.match(query, /binding\.source_room_key/)
+  assert.match(bindingMigration, /CREATE TABLE dbo\.RoomOccupancyRoomBinding/)
+  assert.match(bindingMigration, /CREATE UNIQUE INDEX UX_RoomOccupancyRoomBinding_source_room_key/)
   assert.match(page, /setData\(\(current\) =>/)
   assert.match(page, /current\.lessons\.map/)
   assert.match(page, /current\.lessons\.filter/)

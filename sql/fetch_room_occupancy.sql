@@ -99,3 +99,24 @@ SELECT
 FROM dbo.Loads AS load_item
 WHERE load_item.load_pool_id = @effective_load_pool_id
 ORDER BY load_item.faculty_id, load_item.kurs, load_item.id;
+
+IF OBJECT_ID(N'dbo.RoomOccupancyRoomBinding', N'U') IS NOT NULL
+BEGIN
+    SELECT
+        binding.id,
+        binding.source_room_text,
+        binding.source_room_key,
+        binding.room_id
+    FROM dbo.RoomOccupancyRoomBinding AS binding
+    WHERE binding.is_active = 1
+    ORDER BY binding.source_room_text, binding.id;
+END
+ELSE
+BEGIN
+    SELECT
+        CAST(NULL AS BIGINT) AS id,
+        CAST(NULL AS NVARCHAR(150)) AS source_room_text,
+        CAST(NULL AS NVARCHAR(150)) AS source_room_key,
+        CAST(NULL AS INT) AS room_id
+    WHERE 1 = 0;
+END;

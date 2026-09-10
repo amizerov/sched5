@@ -32,6 +32,8 @@ export type RoomOccupancyLesson = {
   pairNo: number | null
   roomId: number | null
   roomText: string
+  sourceRoomText: string
+  roomBindingId: number | null
   roomCapacity: number | null
   buildingId: number | null
   subjectId: number | null
@@ -119,6 +121,13 @@ export type SaveRoomOccupancyLessonInput = {
   confirmConflict?: boolean
 }
 
+export type SaveRoomOccupancyRoomBindingInput = {
+  loadPoolId: number
+  sourceRoomText: string
+  roomId: number
+  confirmConflict?: boolean
+}
+
 export type RoomOccupancyLessonActionResult =
   | { success: true; id: number; message: string; lesson: RoomOccupancyLesson | null }
   | { success: false; message: string; conflict?: boolean }
@@ -126,6 +135,10 @@ export type RoomOccupancyLessonActionResult =
 export type RoomOccupancyLessonGroupsResult =
   | { success: true; groups: RoomOccupancyLessonGroup[] }
   | { success: false; message: string }
+
+export type RoomOccupancyRoomBindingActionResult =
+  | { success: true; affectedCount: number; message: string }
+  | { success: false; message: string; conflict?: boolean; conflictCount?: number }
 
 export type RoomOccupancyDataResult =
   | {
@@ -194,6 +207,8 @@ function mapLesson(row: Record<string, unknown>): RoomOccupancyLesson | null {
     pairNo: positiveInteger(row.pair_no),
     roomId: positiveInteger(row.room_id),
     roomText,
+    sourceRoomText: roomText,
+    roomBindingId: null,
     roomCapacity: row.room_capacity == null ? null : Number(row.room_capacity),
     buildingId: positiveInteger(row.building_id),
     subjectId: positiveInteger(row.subject_id),
@@ -304,9 +319,33 @@ export async function loadRoomOccupancyData(loadPoolIdValue?: number | null): Pr
       if (id == null || buildingId == null || !name) return []
       return [{ id, buildingId, name, capacity: row.capacity == null ? null : Number(row.capacity) }]
     })
-    const lessons = (sets[3] ?? []).flatMap((row): RoomOccupancyLesson[] => {
+    const rawLessons = (sets[3] ?? []).flatMap((row): RoomOccupancyLesson[] => {
       const lesson = mapLesson(row)
       return lesson ? [lesson] : []
+    })
+
+    const bindingsByKey = new Map<string, { id: number; roomId: number }>()
+    for (const row of sets[5] ?? []) {
+      const id = positiveInteger(row.id)
+      const roomId = positiveInteger(row.room_id)
+      const key = String(row.source_room_key ?? '').trim()
+      if (id == null || roomId == null || !key) continue
+      bindingsByKey.set(key, { id, roomId })
+    }
+    const roomsById = new Map(rooms.map((room) => [room.id, room]))
+    const lessons = rawLessons.map((lesson) => {
+      if (lesson.roomId != null) return lesson
+      const binding = bindingsByKey.get(lesson.sourceRoomText.toLocaleLowerCase('ru-RU'))
+      const room = binding ? roomsById.get(binding.roomId) : null
+      if (!binding || !room) return lesson
+      return {
+        ...lesson,
+        roomId: room.id,
+        roomText: room.name,
+        roomCapacity: room.capacity,
+        buildingId: room.buildingId,
+        roomBindingId: binding.id
+      }
     })
 
     const loads = (sets[4] ?? []).flatMap((row): RoomOccupancyLoad[] => {
@@ -355,6 +394,147 @@ function normalizedTime(value: unknown, label: string): string {
   const text = String(value ?? '').trim()
   if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(text)) throw new Error(`${label}: укажите время в формате ЧЧ:ММ.`)
   return text
+}
+
+export async function saveRoomOccupancyRoomBinding(input: SaveRoomOccupancyRoomBindingInput): Promise<RoomOccupancyRoomBindingActionResult> {
+  try {
+    const actor = await authorize({ permission: 'schedule.edit', resource: { type: 'university' } })
+    const loadPoolId = boundedInteger(input.loadPoolId, 'Пул загрузки', 1, Number.MAX_SAFE_INTEGER)!
+    const sourceRoomText = boundedText(input.sourceRoomText, 'Исходное обозначение аудитории', 150, true)
+    const sourceRoomKey = sourceRoomText.toLocaleLowerCase('ru-RU')
+    const roomId = boundedInteger(input.roomId, 'Аудитория', 1, 2147483647)!
+
+    const [roomRows] = await mysql.execute(`
+      SELECT
+        r.building_id,
+        COALESCE(NULLIF(TRIM(r.room_number), ''), NULLIF(TRIM(r.name), ''), CONCAT('#', r.room_id)) AS room_name,
+        primary_capacity.seats_number AS capacity
+      FROM room AS r
+      INNER JOIN building AS b ON b.building_id = r.building_id AND b.is_deleted = 0
+      LEFT JOIN (
+        SELECT room_id, MAX(seats_number) AS seats_number
+        FROM room_capacity_type_pivot
+        WHERE is_primary = 1 AND is_deleted = 0
+        GROUP BY room_id
+      ) AS primary_capacity ON primary_capacity.room_id = r.room_id
+      WHERE r.room_id = ? AND r.is_deleted = 0
+    `, [roomId])
+    const catalogRoom = (roomRows as Array<Record<string, unknown>>)[0]
+    if (!catalogRoom) return { success: false, message: 'Выбранная аудитория не найдена в аудиторном фонде.' }
+    const roomText = boundedText(catalogRoom.room_name, 'Аудитория', 150, true)
+    const roomCapacity = boundedInteger(catalogRoom.capacity, 'Вместимость аудитории', 0, 2147483647, true)
+    const buildingId = boundedInteger(catalogRoom.building_id, 'Здание', 1, 2147483647)!
+
+    const pool = await getSchedTmpDbPool()
+    const schemaResult = await pool.request().query("SELECT CASE WHEN OBJECT_ID(N'dbo.RoomOccupancyRoomBinding', N'U') IS NULL THEN 0 ELSE 1 END AS is_installed")
+    if (!Number(schemaResult.recordset[0]?.is_installed)) {
+      return { success: false, message: 'Сопоставления аудиторий ещё не установлены. Выполните sql/update_room_occupancy_room_bindings.sql в базе sched_tmp.' }
+    }
+
+    const poolResult = await pool.request()
+      .input('load_pool_id', sql.BigInt, loadPoolId)
+      .query('SELECT id FROM dbo.LoadPools WHERE id = @load_pool_id')
+    if (!poolResult.recordset.length) return { success: false, message: 'Выбранный пул загрузки не найден.' }
+
+    const previewResult = await pool.request()
+      .input('load_pool_id', sql.BigInt, loadPoolId)
+      .input('source_room_key', sql.NVarChar(150), sourceRoomKey)
+      .input('room_id', sql.Int, roomId)
+      .query(`
+        SELECT
+          (SELECT COUNT(*)
+           FROM dbo.Lessons AS affected_lesson
+           INNER JOIN dbo.Loads AS affected_load ON affected_load.id = affected_lesson.load_id
+           WHERE affected_load.load_pool_id = @load_pool_id
+             AND affected_lesson.room_id IS NULL
+             AND LOWER(LTRIM(RTRIM(affected_lesson.room_text))) = @source_room_key) AS affected_count,
+          (SELECT COUNT(*)
+           FROM dbo.Lessons AS left_lesson
+           INNER JOIN dbo.Loads AS left_load ON left_load.id = left_lesson.load_id
+           INNER JOIN dbo.Lessons AS right_lesson ON right_lesson.id > left_lesson.id
+           INNER JOIN dbo.Loads AS right_load ON right_load.id = right_lesson.load_id
+           WHERE left_load.load_pool_id = @load_pool_id
+             AND right_load.load_pool_id = @load_pool_id
+             AND (left_lesson.room_id = @room_id OR (left_lesson.room_id IS NULL AND LOWER(LTRIM(RTRIM(left_lesson.room_text))) = @source_room_key))
+             AND (right_lesson.room_id = @room_id OR (right_lesson.room_id IS NULL AND LOWER(LTRIM(RTRIM(right_lesson.room_text))) = @source_room_key))
+             AND (left_lesson.room_id IS NULL OR right_lesson.room_id IS NULL)
+             AND left_lesson.day_of_week = right_lesson.day_of_week
+             AND left_lesson.start_time < right_lesson.end_time
+             AND left_lesson.end_time > right_lesson.start_time
+             AND (left_lesson.week_parity = 0 OR right_lesson.week_parity = 0 OR left_lesson.week_parity = right_lesson.week_parity)
+             AND ISNULL(left_lesson.start_week, 1) <= ISNULL(right_lesson.end_week, 255)
+             AND ISNULL(left_lesson.end_week, 255) >= ISNULL(right_lesson.start_week, 1)) AS conflict_count;
+      `)
+    const affectedCount = Number(previewResult.recordset[0]?.affected_count ?? 0)
+    const conflictCount = Number(previewResult.recordset[0]?.conflict_count ?? 0)
+    if (conflictCount > 0 && !input.confirmConflict) {
+      return { success: false, conflict: true, conflictCount, message: `После сопоставления найдено пересечений: ${conflictCount}. Всё равно связать аудиторию?` }
+    }
+
+    const transaction = new sql.Transaction(pool)
+    await transaction.begin()
+    try {
+      await new sql.Request(transaction)
+        .input('source_room_text', sql.NVarChar(150), sourceRoomText)
+        .input('source_room_key', sql.NVarChar(150), sourceRoomKey)
+        .input('room_id', sql.Int, roomId)
+        .input('actor_app_user_id', sql.Int, actor.appUserId)
+        .query(`
+          IF EXISTS (SELECT 1 FROM dbo.RoomOccupancyRoomBinding WHERE source_room_key = @source_room_key)
+          BEGIN
+              UPDATE dbo.RoomOccupancyRoomBinding
+              SET source_room_text = @source_room_text,
+                  room_id = @room_id,
+                  is_active = 1,
+                  updated_at = SYSDATETIME(),
+                  updated_by_app_user_id = @actor_app_user_id
+              WHERE source_room_key = @source_room_key;
+          END
+          ELSE
+          BEGIN
+              INSERT INTO dbo.RoomOccupancyRoomBinding (
+                  source_room_text, source_room_key, room_id,
+                  created_by_app_user_id, updated_by_app_user_id
+              )
+              VALUES (
+                  @source_room_text, @source_room_key, @room_id,
+                  @actor_app_user_id, @actor_app_user_id
+              );
+          END;
+        `)
+
+      const updateResult = await new sql.Request(transaction)
+        .input('load_pool_id', sql.BigInt, loadPoolId)
+        .input('source_room_key', sql.NVarChar(150), sourceRoomKey)
+        .input('room_id', sql.Int, roomId)
+        .input('room_text', sql.NVarChar(150), roomText)
+        .input('room_capacity', sql.Int, roomCapacity)
+        .input('building_id', sql.Int, buildingId)
+        .query(`
+          UPDATE lesson
+          SET room_id = @room_id,
+              room_text = @room_text,
+              room_capacity = @room_capacity,
+              building_id = @building_id
+          FROM dbo.Lessons AS lesson
+          INNER JOIN dbo.Loads AS load_item ON load_item.id = lesson.load_id
+          WHERE load_item.load_pool_id = @load_pool_id
+            AND lesson.room_id IS NULL
+            AND LOWER(LTRIM(RTRIM(lesson.room_text))) = @source_room_key;
+
+          SELECT @@ROWCOUNT AS affected_count;
+        `)
+      await transaction.commit()
+      const updatedCount = Number(updateResult.recordset[0]?.affected_count ?? affectedCount)
+      return { success: true, affectedCount: updatedCount, message: `Аудитория связана. Обновлено занятий: ${updatedCount}.` }
+    } catch (error) {
+      await transaction.rollback()
+      throw error
+    }
+  } catch (error) {
+    console.error('saveRoomOccupancyRoomBinding error:', error)
+    return { success: false, message: error instanceof Error ? error.message : 'Не удалось связать аудиторию.' }
+  }
 }
 
 function uniqueGroups(groups: RoomOccupancyLessonGroup[]): RoomOccupancyLessonGroup[] {
@@ -466,6 +646,13 @@ export async function saveRoomOccupancyLesson(input: SaveRoomOccupancyLessonInpu
       if (!lessonResult.recordset.length) return { success: false, message: 'Занятие не найдено в выбранном пуле.' }
     }
 
+    const bindingSchemaResult = await pool.request().query("SELECT CASE WHEN OBJECT_ID(N'dbo.RoomOccupancyRoomBinding', N'U') IS NULL THEN 0 ELSE 1 END AS is_installed")
+    const bindingInstalled = Boolean(Number(bindingSchemaResult.recordset[0]?.is_installed))
+    const bindingJoin = bindingInstalled
+      ? 'LEFT JOIN dbo.RoomOccupancyRoomBinding AS other_binding ON other_binding.is_active = 1 AND other_lesson.room_id IS NULL AND other_binding.source_room_key = LOWER(LTRIM(RTRIM(other_lesson.room_text)))'
+      : ''
+    const effectiveOtherRoomId = bindingInstalled ? 'COALESCE(other_lesson.room_id, other_binding.room_id)' : 'other_lesson.room_id'
+
     const conflictResult = await pool.request()
       .input('lesson_id', sql.BigInt, id)
       .input('load_pool_id', sql.BigInt, loadPoolId)
@@ -481,13 +668,14 @@ export async function saveRoomOccupancyLesson(input: SaveRoomOccupancyLessonInpu
         SELECT COUNT(*) AS conflict_count
         FROM dbo.Lessons AS other_lesson
         INNER JOIN dbo.Loads AS other_load ON other_load.id = other_lesson.load_id
+        ${bindingJoin}
         WHERE other_load.load_pool_id = @load_pool_id
           AND (@lesson_id IS NULL OR other_lesson.id <> @lesson_id)
           AND other_lesson.day_of_week = @day_of_week
           AND other_lesson.start_time < CONVERT(time(0), @end_time)
           AND other_lesson.end_time > CONVERT(time(0), @start_time)
           AND (
-            (@room_id IS NOT NULL AND other_lesson.room_id = @room_id)
+            (@room_id IS NOT NULL AND ${effectiveOtherRoomId} = @room_id)
             OR (@room_id IS NULL AND other_lesson.room_id IS NULL AND LOWER(LTRIM(RTRIM(other_lesson.room_text))) = LOWER(@room_text))
           )
           AND (other_lesson.week_parity = 0 OR @week_parity = 0 OR other_lesson.week_parity = @week_parity)

@@ -41,6 +41,14 @@
 
 Перед сохранением сервер проверяет пересечения в той же аудитории, в тот же день и по совместимой чётности недели. Верхняя и нижняя недели не конфликтуют друг с другом; занятие каждую неделю конфликтует с обеими чётностями. При найденном пересечении пользователь должен отдельно подтвердить сохранение.
 
+## Сопоставление неопределённой аудитории
+
+Если импортированная колонка содержит только текстовое обозначение, например «01 ГЗ», и не имеет `room_id`, `building_id` и `room_capacity`, в её заголовке показывается кнопка со значком связи. Она открывает отдельное окно «Сопоставление аудитории», не изменяющее сам справочник `lk`. В окне показаны исходное обозначение и количество занятий текущего пула, после чего пользователь последовательно выбирает кампус, здание и реальную аудиторию. Когда номер из начала исходного обозначения и сокращение здания дают единственный результат, окно предлагает его автоматически; сохранить связь всё равно нужно явно.
+
+Кнопка «Связать» проверяет выбранный `lk.room_id`, создаёт или обновляет постоянное правило `RoomOccupancyRoomBinding`, а затем одной транзакцией заполняет у всех ещё не связанных занятий текущего пула с точным нормализованным `room_text` канонические `room_id`, `room_text`, `room_capacity` и `building_id`. Перед записью сервер проверяет временные пересечения с занятиями уже выбранной аудитории. При наличии пересечений показывается отдельное предупреждение «Всё равно связать».
+
+Правило сопоставления применяется и при последующем чтении новых импортов: если новая строка снова пришла как «01 ГЗ» без `room_id`, страница разрешает её через сохранённый внешний `lk.room_id`. При этом справочник MySQL остаётся источником актуальных названия, здания и вместимости. После сохранения страница сбрасывает фильтры кампуса, здания, аудитории и максимальной вместимости, чтобы связанная крупная аудитория не исчезла из-за прежней верхней границы.
+
 После создания или изменения сервер возвращает клиенту только одну актуальную строку занятия, прочитанную внутри той же транзакции после обновления `Lessons` и `LessonGroups`. Сетка заменяет эту запись в локальном состоянии по `Lessons.id`; при переносе карточка исчезает из прежней клетки и появляется в новой. После удаления из локального состояния исключается только удалённый `Lessons.id`. Повторная загрузка всего пула при этих действиях не выполняется; полный запрос остаётся для кнопки «Обновить» и смены пула загрузки.
 
 Кнопка «Удалить» доступна только для существующего занятия и открывает стандартное предупреждение проекта с названием занятия, кнопками «Удалить» и «Отмена». Такое же стандартное предупреждение используется при обнаруженном пересечении: пользователь может отменить действие или явно выбрать «Всё равно сохранить». Нативные окна браузера `confirm` не используются. Связанные строки `LessonGroups` удаляются каскадным внешним ключом. Создание, изменение и удаление требуют разрешения `schedule.edit` на уровне университета; просмотр и открытие редактора требуют `schedule.view`.
@@ -53,7 +61,7 @@
 
 Экран не обращается к прежнему демонстрационному CSV и не рассчитывает случайные показатели. Занятия и свойства аудиторий берутся из `sched_tmp`, схемы звонков — из `msu_sched`, справочник зданий и кампусов — из MySQL `lk`.
 
-Текущий импорт может оставлять `room_id`, `building_id` и `room_capacity` пустыми. В таком случае экран использует `room_text`, показывает неизвестные здание и вместимость и не пытается домыслить значения. Названия зданий в `sched_tmp` не дублируются: приложение сопоставляет их со справочником `lk.building` по ID.
+Текущий импорт может оставлять `room_id`, `building_id` и `room_capacity` пустыми. Без сохранённого правила экран использует `room_text`, показывает неизвестные здание и вместимость и не пытается домыслить значения. Автоматическое сопоставление только по номеру запрещено, поскольку одинаковые номера встречаются в разных зданиях. Названия зданий в `sched_tmp` не дублируются: приложение сопоставляет их со справочником `lk.building` по ID.
 
 Численность — сумма непустых `LessonGroups.students_count`. Если импорт не заполнил численность, показывается «—».
 
@@ -68,16 +76,25 @@
   → sched_tmp: LoadPools + Loads + Lessons + LessonGroups
   → msu_sched: BellSchema + x_BellSchema_ParaNum + ParaNum
   → MySQL lk: building + campus
+  → применение RoomOccupancyRoomBinding к новым несвязанным строкам
   → клиентские фильтры
   → сортировка аудиторий по вместимости
   → недельная сетка
-  → клик по полосе пары или карточке
+  → двойной щелчок по полосе пары или карточке
   → loadRoomOccupancyLessonGroups(lessonId) при редактировании
   → saveRoomOccupancyLesson(...) / deleteRoomOccupancyLesson(...)
   → проверка schedule.edit и пересечений
   → транзакция Lessons + LessonGroups
   → SELECT одной сохранённой строки Lessons
   → локальная замена или удаление карточки по Lessons.id
+
+неопределённая колонка
+  → кнопка связи в заголовке
+  → RoomBindingDialog: кампус → здание → аудитория
+  → saveRoomOccupancyRoomBinding(...)
+  → проверка schedule.edit, аудитории lk и пересечений
+  → транзакция RoomOccupancyRoomBinding + Lessons текущего пула
+  → полное обновление сетки со сбросом верхней границы вместимости
 ```
 
 Отдельное подключение `getSchedTmpDbPool()` использует ту же учётную запись SQL Server, но базу `SCHED_TMP_DB_NAME` или `sched_tmp` по умолчанию. Подключение `lib/mysql.ts` использует `MYSQL_HOST`, `MYSQL_PORT` (по умолчанию `3306`), `MYSQL_DATABASE`, `MYSQL_USER` и `MYSQL_PASSWORD`. Первичная загрузка страницы и чтение справочников выполняют только `SELECT`; запись в `sched_tmp` происходит только после явного сохранения или подтверждённого удаления в редакторе.
@@ -90,6 +107,7 @@
 | `Loads` | `id`, `load_pool_id`, `faculty_id`, `kurs`, `bell_schema_id` |
 | `Lessons` | день, время, номер пары, аудитория, вместимость, здание, дисциплина, тип занятия, преподаватель, группы, недели |
 | `LessonGroups` | `lesson_id`, `group_name`, `students_count` |
+| `RoomOccupancyRoomBinding` | `source_room_text`, нормализованный уникальный `source_room_key`, внешний `room_id`, активность, даты и авторы изменения |
 | `msu_sched.dbo.BellSchema` | `id`, `Name`, `Description`, `building_id` |
 | `msu_sched.dbo.x_BellSchema_ParaNum` | `bellSchema_id`, `paraNum_id`, `startTime`, `endTime` |
 | `msu_sched.dbo.ParaNum` | `id`, `Number` |
@@ -98,11 +116,50 @@
 | `lk.room_capacity_type_pivot` | `room_id`, `seats_number`, `is_primary`, `is_deleted` |
 | `lk.campus` | `campus_id`, `name` |
 
-Связи: `LoadPools.id → Loads.load_pool_id → Lessons.load_id`; `Lessons.id → LessonGroups.lesson_id`; `sched_tmp.dbo.Loads.bell_schema_id → msu_sched.dbo.BellSchema.id → x_BellSchema_ParaNum.bellSchema_id`; `x_BellSchema_ParaNum.paraNum_id → ParaNum.id`; прикладное сопоставление `sched_tmp.dbo.Lessons.building_id → lk.building.building_id`; `lk.building.campus_id → lk.campus.campus_id`.
+Связи: `LoadPools.id → Loads.load_pool_id → Lessons.load_id`; `Lessons.id → LessonGroups.lesson_id`; `RoomOccupancyRoomBinding.room_id → lk.room.room_id` является внешней прикладной связью без межсерверного внешнего ключа; `sched_tmp.dbo.Loads.bell_schema_id → msu_sched.dbo.BellSchema.id → x_BellSchema_ParaNum.bellSchema_id`; `x_BellSchema_ParaNum.paraNum_id → ParaNum.id`; прикладное сопоставление `sched_tmp.dbo.Lessons.building_id → lk.building.building_id`; `lk.building.campus_id → lk.campus.campus_id`.
 
-Структура таблиц не менялась. Редактор использует существующую связь «одно занятие — много групп». Одно занятие по-прежнему может иметь только один `load_id`; объединение занятий, пришедших из разных строк `Loads`, требует отдельной миграции и в эту реализацию не входит.
+Миграция `sql/update_room_occupancy_room_bindings.sql` создаёт только таблицу правил сопоставления и уникальный индекс исходного ключа. Редактор занятия использует существующую связь «одно занятие — много групп». Одно занятие по-прежнему может иметь только один `load_id`; объединение занятий, пришедших из разных строк `Loads`, требует отдельной миграции и в эту реализацию не входит.
 
 ## Проверка в SSMS
+
+Проверка сопоставления «01 ГЗ» и затронутых занятий:
+
+```sql
+USE sched_tmp;
+GO
+
+DECLARE @load_pool_id BIGINT = 1;
+DECLARE @source_room_text NVARCHAR(150) = N'01 ГЗ';
+DECLARE @source_room_key NVARCHAR(150) = LOWER(LTRIM(RTRIM(@source_room_text)));
+
+SELECT
+    binding.id,
+    binding.source_room_text,
+    binding.source_room_key,
+    binding.room_id,
+    binding.is_active,
+    binding.updated_at,
+    binding.updated_by_app_user_id
+FROM dbo.RoomOccupancyRoomBinding AS binding
+WHERE binding.source_room_key = @source_room_key;
+
+SELECT
+    lesson.id,
+    lesson.room_id,
+    lesson.room_text,
+    lesson.room_capacity,
+    lesson.building_id
+FROM dbo.Lessons AS lesson
+INNER JOIN dbo.Loads AS load_item ON load_item.id = lesson.load_id
+WHERE load_item.load_pool_id = @load_pool_id
+  AND (lesson.room_id = (
+      SELECT TOP (1) binding.room_id
+      FROM dbo.RoomOccupancyRoomBinding AS binding
+      WHERE binding.source_room_key = @source_room_key
+        AND binding.is_active = 1
+  ) OR LOWER(LTRIM(RTRIM(lesson.room_text))) = @source_room_key)
+ORDER BY lesson.day_of_week, lesson.start_time, lesson.id;
+```
 
 Выбор пулов:
 

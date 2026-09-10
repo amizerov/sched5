@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Download, Maximize2, Minimize2, RefreshCw } from 'lucide-react'
+import { Download, Link2, Maximize2, Minimize2, RefreshCw } from 'lucide-react'
 
 import AppShell from '@/components/AppShell'
 import { OperationMessageCloud } from '@/components/InfoCloud'
@@ -21,9 +21,11 @@ import {
   type RoomOccupancyDataResult,
   type RoomOccupancyLesson,
   type RoomOccupancyLessonActionResult,
-  type RoomOccupancyPool
+  type RoomOccupancyPool,
+  type RoomOccupancyRoomBindingActionResult
 } from './actions'
 import LessonEditorDialog, { type LessonEditorTarget } from './LessonEditorDialog'
+import RoomBindingDialog from './RoomBindingDialog'
 
 const DAY_NAMES = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье']
 const LESSON_TONES = [
@@ -40,6 +42,8 @@ type RoomColumn = {
   name: string
   capacity: number | null
   buildingId: number | null
+  sourceRoomText: string | null
+  unresolvedLessonCount: number
 }
 
 function roomKey(lesson: Pick<RoomOccupancyLesson, 'roomId' | 'roomText'>): string {
@@ -84,7 +88,9 @@ function roomColumns(lessons: RoomOccupancyLesson[]): RoomColumn[] {
       roomId: lesson.roomId ?? current?.roomId ?? null,
       name: lesson.roomText || current?.name || 'Без названия',
       capacity: nextCapacity,
-      buildingId: lesson.buildingId ?? current?.buildingId ?? null
+      buildingId: lesson.buildingId ?? current?.buildingId ?? null,
+      sourceRoomText: lesson.roomId == null ? lesson.sourceRoomText : current?.sourceRoomText ?? null,
+      unresolvedLessonCount: (current?.unresolvedLessonCount ?? 0) + (lesson.roomId == null ? 1 : 0)
     })
   }
   return sortRoomColumnsByCapacity([...columns.values()])
@@ -124,6 +130,7 @@ export default function RoomOccupancyPage() {
   const [minimumCapacity, setMinimumCapacity] = useState(100)
   const [maximumCapacity, setMaximumCapacity] = useState(0)
   const [editorTarget, setEditorTarget] = useState<LessonEditorTarget | null>(null)
+  const [bindingTarget, setBindingTarget] = useState<RoomColumn | null>(null)
   const [message, setMessage] = useState('')
   const [helpOpen, setHelpOpen] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
@@ -224,7 +231,7 @@ export default function RoomOccupancyPage() {
     selectedRoom === 'all' || column.key === selectedRoom
   )), [availableRooms, selectedRoom])
   const editorRooms = useMemo(() => {
-    const result = new Map<string, RoomColumn & { label?: string; campusName?: string; buildingName?: string }>()
+    const result = new Map<string, Omit<RoomColumn, 'sourceRoomText' | 'unresolvedLessonCount'> & { label?: string; campusName?: string; buildingName?: string }>()
     for (const room of data?.rooms ?? []) {
       const building = buildingsById.get(room.buildingId)
       result.set(`id:${room.id}`, {
@@ -289,6 +296,16 @@ export default function RoomOccupancyPage() {
       }
     })
   }, [])
+
+  const handleBindingSaved = useCallback((result: Extract<RoomOccupancyRoomBindingActionResult, { success: true }>) => {
+    setBindingTarget(null)
+    setSelectedCampus('all')
+    setSelectedBuilding('all')
+    setSelectedRoom('all')
+    setMaximumCapacity(0)
+    setMessage(`${result.message} Фильтр максимальной вместимости сброшен.`)
+    void refresh(data?.selectedPool?.id)
+  }, [data?.selectedPool?.id, refresh])
 
   const handleGridPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType !== 'mouse' || event.button !== 0) return
@@ -420,11 +437,14 @@ export default function RoomOccupancyPage() {
                     <th className="sticky left-[56px] top-0 z-40 h-[72px] w-[100px] min-w-[100px] border-b border-r border-slate-300 bg-[#eef5fb] px-2 text-left text-xs font-bold uppercase tracking-wide text-slate-600">Время</th>
                     {visibleRooms.map((column) => (
                       <th key={column.key} className="sticky top-0 z-30 h-[72px] w-[230px] min-w-[230px] border-b border-r border-slate-300 bg-[#f8fbfe] px-3 py-2 text-left align-middle">
-                        <button type="button" className="block w-full text-left" onClick={() => setSelectedRoom(column.key)} title="Показать только эту аудиторию">
-                          <span className="block truncate font-bold text-[#123b67]">Ауд. {column.name}</span>
-                          <span className="mt-0.5 block truncate text-xs font-normal text-slate-500">{column.buildingId == null ? 'Здание не определено' : buildingLabel(buildingsById.get(column.buildingId), String(column.buildingId))}</span>
-                          <span className={`block text-xs font-semibold ${column.capacity == null ? 'text-amber-700' : 'text-blue-700'}`}>{column.capacity == null ? 'вместимость неизвестна' : `${column.capacity} мест`}</span>
-                        </button>
+                        <div className="flex items-start gap-2">
+                          <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setSelectedRoom(column.key)} title="Показать только эту аудиторию">
+                            <span className="block truncate font-bold text-[#123b67]">Ауд. {column.name}</span>
+                            <span className="mt-0.5 block truncate text-xs font-normal text-slate-500">{column.buildingId == null ? 'Здание не определено' : buildingLabel(buildingsById.get(column.buildingId), String(column.buildingId))}</span>
+                            <span className={`block text-xs font-semibold ${column.capacity == null ? 'text-amber-700' : 'text-blue-700'}`}>{column.capacity == null ? 'вместимость неизвестна' : `${column.capacity} мест`}</span>
+                          </button>
+                          {column.roomId == null && column.sourceRoomText ? <button type="button" className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100" onClick={(event) => { event.stopPropagation(); setBindingTarget(column) }} title={`Связать «${column.sourceRoomText}» с аудиторным фондом`} aria-label={`Связать аудиторию ${column.sourceRoomText}`}><Link2 size={15} /></button> : null}
+                        </div>
                       </th>
                     ))}
                   </tr>
@@ -513,6 +533,11 @@ export default function RoomOccupancyPage() {
 
       {dialogPortalTarget && editorTarget && activePool && data ? createPortal(
         <LessonEditorDialog target={editorTarget} loadPoolId={activePool.id} loads={data.loads} rooms={editorRooms} bellSlots={bellSlots} onClose={() => setEditorTarget(null)} onSaved={handleSaved} onError={showError} />,
+        dialogPortalTarget
+      ) : null}
+
+      {dialogPortalTarget && bindingTarget?.sourceRoomText && activePool && data ? createPortal(
+        <RoomBindingDialog loadPoolId={activePool.id} sourceRoomText={bindingTarget.sourceRoomText} affectedCount={bindingTarget.unresolvedLessonCount} buildings={data.buildings} rooms={data.rooms} onClose={() => setBindingTarget(null)} onSaved={handleBindingSaved} onError={showError} />,
         dialogPortalTarget
       ) : null}
 
