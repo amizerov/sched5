@@ -3,6 +3,20 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 
 import { selectMaximumCapacity, selectMinimumCapacity } from './room-occupancy-capacity-range.ts'
+import { roomOccupancyLessonTone, roomOccupancyLessonToneKey } from './room-occupancy-lesson-tone.ts'
+
+test('lesson colors have stable meanings based on the lesson type text', () => {
+  assert.equal(roomOccupancyLessonToneKey('Лекция'), 'lecture')
+  assert.equal(roomOccupancyLessonToneKey('Семинар'), 'seminar')
+  assert.equal(roomOccupancyLessonToneKey('Практическое занятие'), 'practice')
+  assert.equal(roomOccupancyLessonToneKey('Лабораторная работа'), 'laboratory')
+  assert.equal(roomOccupancyLessonToneKey('Тип не указан'), 'unknown')
+  assert.match(roomOccupancyLessonTone('Лекция'), /bg-amber-50/)
+  assert.match(roomOccupancyLessonTone('Семинар'), /bg-blue-50/)
+  assert.match(roomOccupancyLessonTone('Практика'), /bg-emerald-50/)
+  assert.match(roomOccupancyLessonTone('Лаб.'), /bg-violet-50/)
+  assert.match(roomOccupancyLessonTone(''), /bg-slate-50/)
+})
 
 test('capacity limits reset the opposite limit when the selected range conflicts', () => {
   assert.deepEqual(selectMaximumCapacity(100, 30), {
@@ -52,7 +66,12 @@ test('bell schemes only provide grid guides and do not filter pool lessons', asy
   assert.match(page, /buildingLabel\(buildingsById\.get/)
   assert.doesNotMatch(page, /<h2[^>]*>Загруженность аудиторий/)
   assert.doesNotMatch(page, /загрузок: \$\{activePool\.loadsCount/)
-  assert.match(page, /xl:grid-cols-\[max-content_max-content_max-content_max-content_max-content_max-content_minmax\(136px,1fr\)\]/)
+  assert.match(page, /xl:grid-cols-\[max-content_max-content_max-content_max-content_max-content_max-content_max-content_minmax\(136px,1fr\)\]/)
+  assert.match(page, />Факультет/)
+  assert.match(page, />Все факультеты/)
+  assert.match(page, /const facultyLessons = useMemo/)
+  assert.match(page, /String\(lesson\.facultyId\) === selectedFaculty/)
+  assert.match(page, /setSelectedFaculty\(event\.target\.value\); setSelectedCampus\('all'\); setSelectedBuilding\('all'\); setSelectedRoom\('all'\)/)
   assert.doesNotMatch(page, />Пул загрузки/)
   assert.doesNotMatch(page, /poolLabel\(/)
   assert.match(query, /WHERE pool\.status = 1/)
@@ -64,6 +83,10 @@ test('bell schemes only provide grid guides and do not filter pool lessons', asy
   assert.match(page, />Мин\. мест/)
   assert.match(page, />Макс\. мест/)
   assert.match(page, /column\.capacity >= minimumCapacity && \(maximumCapacity === 0 \|\| column\.capacity <= maximumCapacity\)/)
+  assert.match(page, /roomOccupancyLessonTone\(regularLesson\.classTypeText\)/)
+  assert.match(page, /lane\.laneCount > 1 \? 'ring-2 ring-red-500'/)
+  assert.match(page, /aria-label="Цвета типов занятий"/)
+  assert.match(page, />Пересечение<\/span>/)
   assert.doesNotMatch(page, /От 30 мест|До 30 мест/)
   assert.match(page, /\[writing-mode:vertical-rl\] rotate-180/)
   assert.doesNotMatch(page, /left-\[120px\]/)
