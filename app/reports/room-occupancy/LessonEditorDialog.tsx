@@ -75,6 +75,10 @@ function loadCourseKey(load: Pick<RoomOccupancyLoad, 'course'>): string {
   return load.course == null ? 'none' : String(load.course)
 }
 
+function loadKindKey(load: Pick<RoomOccupancyLoad, 'loadKind'>): string {
+  return load.loadKind.trim() || 'none'
+}
+
 function roomCampus(room: LessonEditorRoom): string {
   return room.campusName?.trim() || 'Не определён'
 }
@@ -214,9 +218,14 @@ export default function LessonEditorDialog({ target, loadPoolId, loads, rooms, b
     }
     return [...result].map(([key, course]) => ({ key, course })).sort((left, right) => (left.course ?? 0) - (right.course ?? 0))
   }, [loads, selectedLoad])
-  const semesters = useMemo(() => {
+  const educationLevels = useMemo(() => {
     if (!selectedLoad) return []
-    return [...new Set(loads.filter((load) => load.facultyId === selectedLoad.facultyId && loadCourseKey(load) === loadCourseKey(selectedLoad)).map((load) => load.semester))].sort((left, right) => left - right)
+    const result = new Map<string, string>()
+    for (const load of loads) {
+      if (load.facultyId !== selectedLoad.facultyId || loadCourseKey(load) !== loadCourseKey(selectedLoad)) continue
+      result.set(loadKindKey(load), load.loadKind.trim() || 'Не указан')
+    }
+    return [...result].map(([key, name]) => ({ key, name })).sort((left, right) => left.name.localeCompare(right.name, 'ru'))
   }, [loads, selectedLoad])
   const selectedCampus = roomCampus(selectedRoom)
   const selectedBuilding = roomBuildingKey(selectedRoom)
@@ -329,13 +338,13 @@ export default function LessonEditorDialog({ target, loadPoolId, loads, rooms, b
           <section className="grid gap-3 md:grid-cols-2">
             <div className="grid grid-cols-[minmax(0,1.5fr)_minmax(110px,0.7fr)_minmax(120px,0.8fr)] gap-3 md:col-span-2">
               <label className={labelClass}>Факультет
-                <select required className={inputClass} value={selectedLoad?.facultyId ?? ''} onChange={(event) => { const facultyId = Number(event.target.value); const nextLoad = loads.find((load) => load.facultyId === facultyId && loadCourseKey(load) === loadCourseKey(selectedLoad ?? { course: null }) && load.semester === selectedLoad?.semester) ?? loads.find((load) => load.facultyId === facultyId); if (nextLoad) setLoadId(nextLoad.id) }}>{faculties.map((faculty) => <option key={faculty.id} value={faculty.id}>{faculty.name}</option>)}</select>
+                <select required className={inputClass} value={selectedLoad?.facultyId ?? ''} onChange={(event) => { const facultyId = Number(event.target.value); const nextLoad = loads.find((load) => load.facultyId === facultyId && loadCourseKey(load) === loadCourseKey(selectedLoad ?? { course: null }) && loadKindKey(load) === loadKindKey(selectedLoad ?? { loadKind: '' }) && load.semester === selectedLoad?.semester) ?? loads.find((load) => load.facultyId === facultyId && loadCourseKey(load) === loadCourseKey(selectedLoad ?? { course: null }) && loadKindKey(load) === loadKindKey(selectedLoad ?? { loadKind: '' })) ?? loads.find((load) => load.facultyId === facultyId); if (nextLoad) setLoadId(nextLoad.id) }}>{faculties.map((faculty) => <option key={faculty.id} value={faculty.id}>{faculty.name}</option>)}</select>
               </label>
               <label className={labelClass}>Курс
-                <select required className={inputClass} value={selectedLoad ? loadCourseKey(selectedLoad) : ''} onChange={(event) => { if (!selectedLoad) return; const nextLoad = loads.find((load) => load.facultyId === selectedLoad.facultyId && loadCourseKey(load) === event.target.value && load.semester === selectedLoad.semester) ?? loads.find((load) => load.facultyId === selectedLoad.facultyId && loadCourseKey(load) === event.target.value); if (nextLoad) setLoadId(nextLoad.id) }}>{courses.map((course) => <option key={course.key} value={course.key}>{course.course == null ? 'Не указан' : course.course}</option>)}</select>
+                <select required className={inputClass} value={selectedLoad ? loadCourseKey(selectedLoad) : ''} onChange={(event) => { if (!selectedLoad) return; const nextLoad = loads.find((load) => load.facultyId === selectedLoad.facultyId && loadCourseKey(load) === event.target.value && loadKindKey(load) === loadKindKey(selectedLoad) && load.semester === selectedLoad.semester) ?? loads.find((load) => load.facultyId === selectedLoad.facultyId && loadCourseKey(load) === event.target.value && loadKindKey(load) === loadKindKey(selectedLoad)) ?? loads.find((load) => load.facultyId === selectedLoad.facultyId && loadCourseKey(load) === event.target.value); if (nextLoad) setLoadId(nextLoad.id) }}>{courses.map((course) => <option key={course.key} value={course.key}>{course.course == null ? 'Не указан' : course.course}</option>)}</select>
               </label>
-              <label className={labelClass}>Семестр
-                <select required className={inputClass} value={selectedLoad?.semester ?? ''} onChange={(event) => { if (!selectedLoad) return; const semester = Number(event.target.value); const nextLoad = loads.find((load) => load.facultyId === selectedLoad.facultyId && loadCourseKey(load) === loadCourseKey(selectedLoad) && load.semester === semester); if (nextLoad) setLoadId(nextLoad.id) }}>{semesters.map((semester) => <option key={semester} value={semester}>{semester}</option>)}</select>
+              <label className={labelClass}>Уровень
+                <select required className={inputClass} value={selectedLoad ? loadKindKey(selectedLoad) : ''} onChange={(event) => { if (!selectedLoad) return; const nextLoad = loads.find((load) => load.facultyId === selectedLoad.facultyId && loadCourseKey(load) === loadCourseKey(selectedLoad) && loadKindKey(load) === event.target.value && load.semester === selectedLoad.semester) ?? loads.find((load) => load.facultyId === selectedLoad.facultyId && loadCourseKey(load) === loadCourseKey(selectedLoad) && loadKindKey(load) === event.target.value); if (nextLoad) setLoadId(nextLoad.id) }}>{educationLevels.map((level) => <option key={level.key} value={level.key}>{level.name}</option>)}</select>
               </label>
             </div>
             <label className={`${labelClass} md:col-span-2`}>Дисциплина<input required className={inputClass} maxLength={500} value={subjectText} onChange={(event) => setSubjectText(event.target.value)} /></label>
