@@ -1,13 +1,11 @@
 SET NOCOUNT ON;
 
-DECLARE @effective_load_pool_id BIGINT = @load_pool_id;
+DECLARE @effective_load_pool_id BIGINT;
 
-IF @effective_load_pool_id IS NULL
-BEGIN
-    SELECT TOP (1) @effective_load_pool_id = pool.id
-    FROM dbo.LoadPools AS pool
-    ORDER BY pool.academic_year DESC, pool.period DESC, pool.id DESC;
-END;
+SELECT TOP (1) @effective_load_pool_id = pool.id
+FROM dbo.LoadPools AS pool
+WHERE pool.status = 1
+ORDER BY pool.academic_year DESC, pool.period DESC, pool.id DESC;
 
 SELECT
     pool.id,
@@ -19,6 +17,7 @@ SELECT
     pool.status,
     pool.note
 FROM dbo.LoadPools AS pool
+WHERE pool.status = 1
 ORDER BY pool.academic_year DESC, pool.period DESC, pool.id DESC;
 
 SELECT

@@ -117,7 +117,10 @@ function ScheduleHeaderSteps({
     ]
 
     return (
-      <nav aria-label="Разделы аудиторного фонда" className="flex h-full min-w-0 items-center gap-8 overflow-x-auto sm:gap-12">
+      <nav
+        aria-label="Разделы аудиторного фонда"
+        className="app-auditorium-tabs flex h-full min-w-0 items-center gap-1.5 overflow-x-auto py-1 sm:gap-2"
+      >
         {auditoriumFundSections.map((section) => {
           const active = section.href === '/audfond'
             ? pathname === '/audfond' || pathname.startsWith('/audfond/')
@@ -126,10 +129,20 @@ function ScheduleHeaderSteps({
             <Link
               key={section.href}
               href={section.href}
-              className={`inline-flex shrink-0 items-center text-lg font-bold transition-colors sm:text-xl ${active ? 'text-slate-950' : 'text-[#0b2b50] hover:text-[#2f6f9f]'}`}
+              className={`app-auditorium-tab relative inline-flex min-h-10 shrink-0 items-center rounded-md border px-3.5 py-2 text-lg font-semibold tracking-[-0.01em] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9b8a46]/30 focus-visible:ring-offset-2 sm:text-xl ${active
+                ? 'app-auditorium-tab-active border-transparent bg-gradient-to-b from-[#fbfbf9] via-[#f8f6ed] to-[#f1ebcf] text-[#27384a]'
+                : 'border-transparent text-[#3c5268] hover:border-[#d9dde1] hover:bg-[#f3f4f5] hover:text-[#243d56]'
+              }`}
               aria-current={active ? 'page' : undefined}
             >
               {section.label}
+              {active ? (
+                <span aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-md">
+                  <span className="absolute bottom-0 left-0 top-0 w-px bg-gradient-to-b from-transparent via-[#ece9df]/45 to-[#d8d2ba]/55" />
+                  <span className="absolute bottom-0 right-0 top-0 w-px bg-gradient-to-b from-transparent via-[#ece9df]/45 to-[#d8d2ba]/55" />
+                  <span className="absolute inset-x-0 bottom-0 h-px bg-[#d8d2ba]/50" />
+                </span>
+              ) : null}
             </Link>
           )
         })}

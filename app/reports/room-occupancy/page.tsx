@@ -21,7 +21,6 @@ import {
   type RoomOccupancyDataResult,
   type RoomOccupancyLesson,
   type RoomOccupancyLessonActionResult,
-  type RoomOccupancyPool,
   type RoomOccupancyRoomBindingActionResult
 } from './actions'
 import LessonEditorDialog, { type LessonEditorTarget } from './LessonEditorDialog'
@@ -105,17 +104,6 @@ function lessonCourseType(lesson: RoomOccupancyLesson): string {
   return `${lesson.course == null ? 'Курс не указан' : `${lesson.course} курс`} · ${lesson.classTypeText || 'Тип не указан'}`
 }
 
-function periodName(period: number): string {
-  if (period === 1) return 'Осень'
-  if (period === 2) return 'Весна'
-  return `Период ${period}`
-}
-
-function poolLabel(pool: RoomOccupancyPool): string {
-  const year = Number.isFinite(pool.academicYear) ? `${pool.academicYear}/${pool.academicYear + 1}` : 'год не указан'
-  return `${pool.name} · ${periodName(pool.period)} ${year}`
-}
-
 export default function RoomOccupancyPage() {
   const reportRef = useRef<HTMLElement>(null)
   const gridScrollRef = useRef<HTMLDivElement>(null)
@@ -137,9 +125,9 @@ export default function RoomOccupancyPage() {
   const [isGridDragging, setIsGridDragging] = useState(false)
   const [dialogPortalTarget, setDialogPortalTarget] = useState<HTMLElement | null>(null)
 
-  const refresh = useCallback(async (loadPoolId?: number | null) => {
+  const refresh = useCallback(async () => {
     setIsLoading(true)
-    const result = await loadRoomOccupancyData(loadPoolId)
+    const result = await loadRoomOccupancyData()
     if (!result.success) {
       setData(null)
       setMessage(result.message)
@@ -150,7 +138,7 @@ export default function RoomOccupancyPage() {
     setIsLoading(false)
   }, [])
 
-  useEffect(() => { void refresh(null) }, [refresh])
+  useEffect(() => { void refresh() }, [refresh])
 
   useEffect(() => {
     const openHelp = () => setHelpOpen(true)
@@ -304,8 +292,8 @@ export default function RoomOccupancyPage() {
     setSelectedRoom('all')
     setMaximumCapacity(0)
     setMessage(`${result.message} Фильтр максимальной вместимости сброшен.`)
-    void refresh(data?.selectedPool?.id)
-  }, [data?.selectedPool?.id, refresh])
+    void refresh()
+  }, [refresh])
 
   const handleGridPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType !== 'mouse' || event.button !== 0) return
@@ -361,12 +349,7 @@ export default function RoomOccupancyPage() {
     <AppShell width="full" showFooter={false} pageClassName="room-occupancy-page" mainClassName="flex min-h-0 flex-col overflow-hidden px-3 pb-4 pt-4">
       <section ref={reportRef} className="room-occupancy-report mx-auto flex min-h-0 w-full max-w-[1900px] flex-1 flex-col gap-3">
         <div className="rounded-lg border border-slate-200 bg-white px-3 py-3 shadow-sm">
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[max-content_max-content_max-content_max-content_max-content_max-content_max-content_minmax(136px,1fr)]">
-            <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Пул загрузки
-              <select disabled={isLoading || !data} className="h-10 min-w-[170px] max-w-[210px] [field-sizing:content] rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={activePool?.id ?? ''} onChange={(event) => { setSelectedCampus('all'); setSelectedBuilding('all'); setSelectedRoom('all'); void refresh(Number(event.target.value)) }}>
-                {(data?.pools ?? []).map((pool) => <option key={pool.id} value={pool.id}>{poolLabel(pool)}</option>)}
-              </select>
-            </label>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[max-content_max-content_max-content_max-content_max-content_max-content_minmax(136px,1fr)]">
             <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Схема звонков
               <select disabled={isLoading || !data} className="h-10 min-w-[120px] max-w-[170px] [field-sizing:content] rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={bellSchemaId} onChange={(event) => setBellSchemaId(Number(event.target.value))}>
                 {(data?.bellSchemas ?? []).map((schema) => <option key={schema.id} value={schema.id}>{schema.name}</option>)}
@@ -411,7 +394,7 @@ export default function RoomOccupancyPage() {
             <div className="flex min-w-0 items-end justify-end gap-2">
               <button type="button" className="inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50" onClick={() => void toggleFullscreen()} title={isFullscreen ? 'Свернуть' : 'На весь экран'} aria-label={isFullscreen ? 'Свернуть' : 'На весь экран'}>{isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}<span className="hidden 2xl:inline">{isFullscreen ? 'Свернуть' : 'На весь экран'}</span></button>
               <button type="button" className="inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50" onClick={() => setMessage('Экспорт будет добавлен отдельным этапом.')}><Download size={16} />Экспорт</button>
-              <button type="button" disabled={isLoading} className="inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-blue-700 bg-blue-700 px-4 text-sm font-semibold text-white shadow-sm hover:bg-blue-800 disabled:opacity-50" onClick={() => void refresh(activePool?.id)}><RefreshCw size={16} className={isLoading ? 'animate-spin' : ''} />Обновить</button>
+              <button type="button" disabled={isLoading} className="inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-blue-700 bg-blue-700 px-4 text-sm font-semibold text-white shadow-sm hover:bg-blue-800 disabled:opacity-50" onClick={() => void refresh()}><RefreshCw size={16} className={isLoading ? 'animate-spin' : ''} />Обновить</button>
             </div>
           </div>
         </div>

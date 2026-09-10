@@ -225,16 +225,13 @@ function mapLesson(row: Record<string, unknown>): RoomOccupancyLesson | null {
   }
 }
 
-export async function loadRoomOccupancyData(loadPoolIdValue?: number | null): Promise<RoomOccupancyDataResult> {
+export async function loadRoomOccupancyData(): Promise<RoomOccupancyDataResult> {
   try {
     await authorize({ permission: 'schedule.view', resource: { type: 'university' } })
-    const loadPoolId = loadPoolIdValue == null ? null : positiveInteger(loadPoolIdValue)
-    if (loadPoolIdValue != null && loadPoolId == null) return { success: false, message: 'Некорректный пул загрузки.' }
 
     const pool = await getSchedTmpDbPool()
     const [result, buildingResult, facultyResult, roomResult] = await Promise.all([
       pool.request()
-        .input('load_pool_id', sql.BigInt, loadPoolId)
         .query(await getQueryText()),
       mysql.execute(`
         SELECT
@@ -274,6 +271,7 @@ export async function loadRoomOccupancyData(loadPoolIdValue?: number | null): Pr
     const sets = result.recordsets as Array<Array<Record<string, unknown>>>
     const pools = (sets[0] ?? []).map(mapPool)
     const selectedPool = sets[1]?.[0] ? mapPool(sets[1][0]) : null
+    if (!selectedPool) return { success: false, message: 'Активный пул загрузки со status = 1 не найден.' }
     const bellSchemasById = new Map<number, RoomOccupancyBellSchema>()
     for (const row of sets[2] ?? []) {
       const id = positiveInteger(row.id)
