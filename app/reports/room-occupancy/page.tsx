@@ -1,6 +1,7 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { Download, Maximize2, Minimize2, RefreshCw } from 'lucide-react'
 
 import AppShell from '@/components/AppShell'
@@ -57,6 +58,15 @@ function buildingLabel(building: RoomOccupancyBuilding | undefined, id: string):
   return `${building.campusName ? `${building.campusName} · ` : ''}${building.name}${shortName}`
 }
 
+function campusKey(building: RoomOccupancyBuilding | undefined): string {
+  const name = building?.campusName.trim()
+  return name ? `name:${name}` : 'unknown'
+}
+
+function campusLabel(key: string): string {
+  return key === 'unknown' ? 'Не определён' : key.slice('name:'.length)
+}
+
 function dayRoomKey(dayOfWeek: number, columnKey: string): string {
   return `${dayOfWeek}\u001f${columnKey}`
 }
@@ -102,16 +112,23 @@ function poolLabel(pool: RoomOccupancyPool): string {
 
 export default function RoomOccupancyPage() {
   const reportRef = useRef<HTMLElement>(null)
+  const gridScrollRef = useRef<HTMLDivElement>(null)
+  const gridDragRef = useRef<{ pointerId: number; startX: number; startY: number; scrollLeft: number; scrollTop: number; moved: boolean } | null>(null)
+  const suppressGridClickUntilRef = useRef(0)
   const [data, setData] = useState<Extract<RoomOccupancyDataResult, { success: true }> | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [bellSchemaId, setBellSchemaId] = useState(0)
+  const [selectedCampus, setSelectedCampus] = useState('all')
   const [selectedBuilding, setSelectedBuilding] = useState('all')
   const [selectedRoom, setSelectedRoom] = useState('all')
   const [minimumCapacity, setMinimumCapacity] = useState(100)
+  const [maximumCapacity, setMaximumCapacity] = useState(0)
   const [editorTarget, setEditorTarget] = useState<LessonEditorTarget | null>(null)
   const [message, setMessage] = useState('')
   const [helpOpen, setHelpOpen] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
+  const [isGridDragging, setIsGridDragging] = useState(false)
+  const [dialogPortalTarget, setDialogPortalTarget] = useState<HTMLElement | null>(null)
 
   const refresh = useCallback(async (loadPoolId?: number | null) => {
     setIsLoading(true)
@@ -135,7 +152,12 @@ export default function RoomOccupancyPage() {
   }, [])
 
   useEffect(() => {
-    const updateFullscreenState = () => setIsFullscreen(document.fullscreenElement === reportRef.current)
+    const updateFullscreenState = () => {
+      const reportIsFullscreen = document.fullscreenElement === reportRef.current
+      setIsFullscreen(reportIsFullscreen)
+      setDialogPortalTarget(reportIsFullscreen && reportRef.current ? reportRef.current : document.body)
+    }
+    updateFullscreenState()
     document.addEventListener('fullscreenchange', updateFullscreenState)
     return () => document.removeEventListener('fullscreenchange', updateFullscreenState)
   }, [])
@@ -153,24 +175,42 @@ export default function RoomOccupancyPage() {
 
   const activeBellSchema = useMemo(() => data?.bellSchemas.find((schema) => schema.id === bellSchemaId) ?? null, [bellSchemaId, data?.bellSchemas])
   const poolLessons = useMemo(() => data?.lessons ?? [], [data?.lessons])
+  const loadsById = useMemo(() => new Map((data?.loads ?? []).map((load) => [load.id, load])), [data?.loads])
   const buildingsById = useMemo(() => new Map((data?.buildings ?? []).map((building) => [building.id, building])), [data?.buildings])
 
+  const campuses = useMemo(() => {
+    const values = new Set(poolLessons.map((lesson) => campusKey(lesson.buildingId == null ? undefined : buildingsById.get(lesson.buildingId))))
+    return [...values].sort((left, right) => {
+      if (left === 'unknown') return 1
+      if (right === 'unknown') return -1
+      return campusLabel(left).localeCompare(campusLabel(right), 'ru', { numeric: true })
+    })
+  }, [buildingsById, poolLessons])
+
+  const campusLessons = useMemo(() => poolLessons.filter((lesson) => (
+    selectedCampus === 'all' || campusKey(lesson.buildingId == null ? undefined : buildingsById.get(lesson.buildingId)) === selectedCampus
+  )), [buildingsById, poolLessons, selectedCampus])
+
   const buildings = useMemo(() => {
-    const values = new Set(poolLessons.map((lesson) => buildingKey(lesson.buildingId)))
+    const values = new Set(campusLessons.map((lesson) => buildingKey(lesson.buildingId)))
     return [...values].sort((left, right) => {
       if (left === 'unknown') return 1
       if (right === 'unknown') return -1
       return buildingLabel(buildingsById.get(Number(left)), left).localeCompare(buildingLabel(buildingsById.get(Number(right)), right), 'ru', { numeric: true })
     })
-  }, [buildingsById, poolLessons])
+  }, [buildingsById, campusLessons])
 
-  const buildingLessons = useMemo(() => poolLessons.filter((lesson) => (
+  const buildingLessons = useMemo(() => campusLessons.filter((lesson) => (
     selectedBuilding === 'all' || buildingKey(lesson.buildingId) === selectedBuilding
-  )), [poolLessons, selectedBuilding])
+  )), [campusLessons, selectedBuilding])
 
   const availableRooms = useMemo(() => roomColumns(buildingLessons).filter((column) => (
-    column.capacity == null || column.capacity >= minimumCapacity
-  )), [buildingLessons, minimumCapacity])
+    column.capacity == null || (column.capacity >= minimumCapacity && (maximumCapacity === 0 || column.capacity <= maximumCapacity))
+  )), [buildingLessons, maximumCapacity, minimumCapacity])
+
+  useEffect(() => {
+    if (selectedCampus !== 'all' && !campuses.includes(selectedCampus)) setSelectedCampus('all')
+  }, [campuses, selectedCampus])
 
   useEffect(() => {
     if (selectedBuilding !== 'all' && !buildings.includes(selectedBuilding)) setSelectedBuilding('all')
@@ -250,13 +290,63 @@ export default function RoomOccupancyPage() {
     })
   }, [])
 
+  const handleGridPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType !== 'mouse' || event.button !== 0) return
+    gridDragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      scrollLeft: event.currentTarget.scrollLeft,
+      scrollTop: event.currentTarget.scrollTop,
+      moved: false
+    }
+  }, [])
+
+  const handleGridPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = gridDragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    const deltaX = event.clientX - drag.startX
+    const deltaY = event.clientY - drag.startY
+    if (!drag.moved && Math.hypot(deltaX, deltaY) < 6) return
+    if (!drag.moved) {
+      drag.moved = true
+      event.currentTarget.setPointerCapture(event.pointerId)
+      setIsGridDragging(true)
+    }
+    event.preventDefault()
+    event.currentTarget.scrollLeft = drag.scrollLeft - deltaX
+    event.currentTarget.scrollTop = drag.scrollTop - deltaY
+  }, [])
+
+  const finishGridDrag = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = gridDragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    if (drag.moved) {
+      suppressGridClickUntilRef.current = Date.now() + 250
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+    gridDragRef.current = null
+    setIsGridDragging(false)
+  }, [])
+
+  const cancelPendingGridDrag = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = gridDragRef.current
+    if (drag?.pointerId === event.pointerId && !drag.moved) gridDragRef.current = null
+  }, [])
+
+  const suppressClickAfterGridDrag = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
+    if (Date.now() >= suppressGridClickUntilRef.current) return
+    event.preventDefault()
+    event.stopPropagation()
+  }, [])
+
   return (
     <AppShell width="full" showFooter={false} pageClassName="room-occupancy-page" mainClassName="flex min-h-0 flex-col overflow-hidden px-3 pb-4 pt-4">
       <section ref={reportRef} className="room-occupancy-report mx-auto flex min-h-0 w-full max-w-[1900px] flex-1 flex-col gap-3">
         <div className="rounded-lg border border-slate-200 bg-white px-3 py-3 shadow-sm">
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[max-content_max-content_max-content_max-content_max-content_minmax(136px,1fr)]">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[max-content_max-content_max-content_max-content_max-content_max-content_max-content_minmax(136px,1fr)]">
             <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Пул загрузки
-              <select disabled={isLoading || !data} className="h-10 min-w-[170px] max-w-[210px] [field-sizing:content] rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={activePool?.id ?? ''} onChange={(event) => { setSelectedBuilding('all'); setSelectedRoom('all'); void refresh(Number(event.target.value)) }}>
+              <select disabled={isLoading || !data} className="h-10 min-w-[170px] max-w-[210px] [field-sizing:content] rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={activePool?.id ?? ''} onChange={(event) => { setSelectedCampus('all'); setSelectedBuilding('all'); setSelectedRoom('all'); void refresh(Number(event.target.value)) }}>
                 {(data?.pools ?? []).map((pool) => <option key={pool.id} value={pool.id}>{poolLabel(pool)}</option>)}
               </select>
             </label>
@@ -265,10 +355,16 @@ export default function RoomOccupancyPage() {
                 {(data?.bellSchemas ?? []).map((schema) => <option key={schema.id} value={schema.id}>{schema.name}</option>)}
               </select>
             </label>
+            <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Кампус
+              <select disabled={isLoading || !data} className="h-10 min-w-[110px] max-w-[180px] [field-sizing:content] rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={selectedCampus} onChange={(event) => { setSelectedCampus(event.target.value); setSelectedBuilding('all'); setSelectedRoom('all') }}>
+                <option value="all">Все кампусы</option>
+                {campuses.map((key) => <option key={key} value={key}>{campusLabel(key)}</option>)}
+              </select>
+            </label>
             <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Здание
               <select disabled={isLoading || !data} className="h-10 min-w-[120px] max-w-[210px] [field-sizing:content] rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={selectedBuilding} onChange={(event) => { setSelectedBuilding(event.target.value); setSelectedRoom('all') }}>
                 <option value="all">Все здания</option>
-                {buildings.map((key) => <option key={key} value={key}>{buildingLabel(buildingsById.get(Number(key)), key)}</option>)}
+                {buildings.map((key) => <option key={key} value={key}>{key === 'unknown' ? 'Не определено' : buildingsById.get(Number(key))?.name || `Не найдено в lk · #${key}`}</option>)}
               </select>
             </label>
             <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Аудитория
@@ -277,13 +373,22 @@ export default function RoomOccupancyPage() {
                 {availableRooms.map((column) => <option key={column.key} value={column.key}>{column.name} · {column.capacity ?? 'вместимость неизвестна'}</option>)}
               </select>
             </label>
-            <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Мин. вместимость
-              <select disabled={isLoading || !data} className="h-10 min-w-[145px] max-w-[170px] [field-sizing:content] rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={minimumCapacity} onChange={(event) => setMinimumCapacity(Number(event.target.value))}>
-                <option value={0}>Без ограничения</option>
-                <option value={30}>От 30 мест</option>
-                <option value={50}>От 50 мест</option>
-                <option value={100}>От 100 мест</option>
-                <option value={200}>От 200 мест</option>
+            <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Мин. мест
+              <select disabled={isLoading || !data} className="h-10 w-[84px] rounded-md border border-slate-300 bg-white px-2 text-sm font-normal text-slate-900" value={minimumCapacity} onChange={(event) => setMinimumCapacity(Number(event.target.value))}>
+                <option value={0}>Нет</option>
+                <option value={30}>От 30</option>
+                <option value={50}>От 50</option>
+                <option value={100}>От 100</option>
+                <option value={200}>От 200</option>
+              </select>
+            </label>
+            <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Макс. мест
+              <select disabled={isLoading || !data} className="h-10 w-[84px] rounded-md border border-slate-300 bg-white px-2 text-sm font-normal text-slate-900" value={maximumCapacity} onChange={(event) => setMaximumCapacity(Number(event.target.value))}>
+                <option value={0}>Нет</option>
+                <option value={30}>До 30</option>
+                <option value={50}>До 50</option>
+                <option value={100}>До 100</option>
+                <option value={200}>До 200</option>
               </select>
             </label>
             <div className="flex min-w-0 items-end justify-end gap-2">
@@ -295,7 +400,17 @@ export default function RoomOccupancyPage() {
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-300 bg-white shadow-sm">
-          <div className="min-h-0 flex-1 overflow-auto">
+          <div
+            ref={gridScrollRef}
+            className={`min-h-0 flex-1 overflow-auto ${isGridDragging ? 'cursor-grabbing select-none' : 'cursor-grab'}`}
+            onPointerDown={handleGridPointerDown}
+            onPointerMove={handleGridPointerMove}
+            onPointerUp={finishGridDrag}
+            onPointerCancel={finishGridDrag}
+            onPointerLeave={cancelPendingGridDrag}
+            onClickCapture={suppressClickAfterGridDrag}
+            onDoubleClickCapture={suppressClickAfterGridDrag}
+          >
             {isLoading ? <div className="flex min-h-full items-center justify-center text-sm text-slate-500">Загрузка расписания аудиторий…</div> : null}
             {!isLoading && data ? (
               <table className="w-max min-w-full border-separate border-spacing-0 text-sm">
@@ -340,7 +455,7 @@ export default function RoomOccupancyPage() {
                           <div className="relative" style={{ height: dayHeight }}>
                             {bellSlots.map((slot) => {
                               const geometry = scheduleBoardTimeGeometry(slot, timeline)
-                              return geometry ? <button key={slot.paraNumId} type="button" className="absolute left-0 right-0 z-0 border-y border-dashed border-blue-200 bg-blue-50/20 text-transparent hover:bg-blue-50/60 focus-visible:z-20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500" style={{ top: `${geometry.topPercent}%`, height: `${geometry.heightPercent}%` }} title={`Создать занятие: ${DAY_NAMES[dayOfWeek - 1]}, ауд. ${column.name}, ${slot.startTime}–${slot.endTime}`} aria-label={`Создать занятие: ${DAY_NAMES[dayOfWeek - 1]}, аудитория ${column.name}, ${slot.startTime}–${slot.endTime}`} onClick={() => setEditorTarget({ lesson: null, room: column, dayOfWeek, startTime: slot.startTime, endTime: slot.endTime, pairNo: slot.pairNo })}>Создать занятие</button> : null
+                              return geometry ? <button key={slot.paraNumId} type="button" className="absolute left-0 right-0 z-0 border-y border-dashed border-blue-200 bg-blue-50/20 text-transparent hover:bg-blue-50/60 focus-visible:z-20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500" style={{ top: `${geometry.topPercent}%`, height: `${geometry.heightPercent}%` }} title={`Двойной щелчок. Создать занятие: ${DAY_NAMES[dayOfWeek - 1]}, ауд. ${column.name}, ${slot.startTime}–${slot.endTime}`} aria-label={`Создать занятие двойным щелчком: ${DAY_NAMES[dayOfWeek - 1]}, аудитория ${column.name}, ${slot.startTime}–${slot.endTime}`} onDoubleClick={() => setEditorTarget({ lesson: null, room: column, dayOfWeek, startTime: slot.startTime, endTime: slot.endTime, pairNo: slot.pairNo })}>Создать занятие</button> : null
                             })}
                             {blocks.map((block) => {
                               const geometry = scheduleBoardTimeGeometry(block, timeline)
@@ -349,26 +464,31 @@ export default function RoomOccupancyPage() {
                               const width = 100 / lane.laneCount
                               const regularLesson = block.lessons.length === 1 && block.lessons[0].weekParity !== 1 && block.lessons[0].weekParity !== 2 ? block.lessons[0] : null
                               const position = { top: `${geometry.topPercent}%`, height: `${geometry.heightPercent}%`, left: `calc(${lane.lane * width}% + 3px)`, width: `calc(${width}% - 6px)` }
-                              if (regularLesson) return <button key={block.key} type="button" className={`absolute z-10 overflow-hidden rounded-md border px-2 py-1.5 text-left shadow-sm ${lessonTone(regularLesson)}`} style={position} onClick={() => setEditorTarget({ lesson: regularLesson, room: column, dayOfWeek: regularLesson.dayOfWeek, startTime: regularLesson.startTime, endTime: regularLesson.endTime, pairNo: regularLesson.pairNo })} title={`${regularLesson.startTime}–${regularLesson.endTime}\n${regularLesson.subjectText}\n${regularLesson.teacherText}\n${regularLesson.groupsText}`}>
-                                <span className="block truncate text-[10px] font-semibold tabular-nums opacity-75">{regularLesson.startTime}–{regularLesson.endTime}</span>
-                                <span className="line-clamp-2 block text-xs font-bold leading-4">{regularLesson.subjectText}</span>
-                                <span className="block truncate text-[11px]">{lessonCourseType(regularLesson)}</span>
-                                <span className="block truncate text-[11px] opacity-80">{regularLesson.groupsText || 'Группы не указаны'}</span>
-                                <span className="block truncate text-[11px] opacity-70">{regularLesson.teacherText || 'Преподаватель не указан'}</span>
+                              const regularFaculty = regularLesson ? loadsById.get(regularLesson.loadId)?.facultyName || `Факультет #${regularLesson.facultyId}` : ''
+                              if (regularLesson) return <button key={block.key} type="button" className={`absolute z-10 overflow-hidden rounded-md border px-2 py-1.5 text-left shadow-sm ${lessonTone(regularLesson)}`} style={position} onDoubleClick={() => setEditorTarget({ lesson: regularLesson, room: column, dayOfWeek: regularLesson.dayOfWeek, startTime: regularLesson.startTime, endTime: regularLesson.endTime, pairNo: regularLesson.pairNo })} title={`Двойной щелчок — открыть редактор\n${regularFaculty}\n${regularLesson.subjectText}\n${lessonCourseType(regularLesson)}\n${regularLesson.teacherText}\n${regularLesson.startTime}–${regularLesson.endTime}`}>
+                                <span className="line-clamp-2 block text-sm font-extrabold leading-4">{regularFaculty}</span>
+                                <span className="line-clamp-2 block text-xs font-semibold leading-4">{regularLesson.subjectText}</span>
+                                <span className="block truncate text-[10px]">{lessonCourseType(regularLesson)}</span>
+                                <span className="block truncate text-[10px] opacity-70">{regularLesson.teacherText || 'Преподаватель не указан'}</span>
+                                <span className="block truncate text-[9px] font-medium tabular-nums opacity-65">{regularLesson.startTime}–{regularLesson.endTime}</span>
                               </button>
 
                               const upperLesson = block.lessons.find((lesson) => lesson.weekParity === 1)
                               const lowerLesson = block.lessons.find((lesson) => lesson.weekParity === 2)
+                              const upperFaculty = upperLesson ? loadsById.get(upperLesson.loadId)?.facultyName || `Факультет #${upperLesson.facultyId}` : ''
+                              const lowerFaculty = lowerLesson ? loadsById.get(lowerLesson.loadId)?.facultyName || `Факультет #${lowerLesson.facultyId}` : ''
                               return <div key={block.key} className="absolute z-10 overflow-hidden rounded-md border border-slate-300 bg-white shadow-sm" style={position}>
-                                {upperLesson ? <button type="button" className={`absolute inset-0 overflow-hidden text-left ${lessonTone(upperLesson)}`} style={{ clipPath: 'polygon(0 0, 100% 0, 0 100%)' }} onClick={() => setEditorTarget({ lesson: upperLesson, room: column, dayOfWeek: upperLesson.dayOfWeek, startTime: upperLesson.startTime, endTime: upperLesson.endTime, pairNo: upperLesson.pairNo })} title={`Верхняя неделя\n${upperLesson.startTime}–${upperLesson.endTime}\n${upperLesson.subjectText}`}>
+                                {upperLesson ? <button type="button" className={`absolute inset-0 overflow-hidden text-left ${lessonTone(upperLesson)}`} style={{ clipPath: 'polygon(0 0, 100% 0, 0 100%)' }} onDoubleClick={() => setEditorTarget({ lesson: upperLesson, room: column, dayOfWeek: upperLesson.dayOfWeek, startTime: upperLesson.startTime, endTime: upperLesson.endTime, pairNo: upperLesson.pairNo })} title={`Двойной щелчок — открыть редактор верхней недели\n${upperFaculty}\n${upperLesson.subjectText}\n${lessonCourseType(upperLesson)}\n${upperLesson.startTime}–${upperLesson.endTime}`}>
                                   <span className="absolute left-2 top-1.5 block w-[68%]">
-                                    <span className="line-clamp-2 block text-[11px] font-bold leading-3.5">{upperLesson.subjectText}</span>
+                                    <span className="block truncate text-[11px] font-extrabold leading-3.5">{upperFaculty}</span>
+                                    <span className="line-clamp-2 block text-[10px] font-semibold leading-3">{upperLesson.subjectText}</span>
                                     <span className="block truncate text-[9px]">{lessonCourseType(upperLesson)}</span>
                                   </span>
                                 </button> : null}
-                                {lowerLesson ? <button type="button" className={`absolute inset-0 overflow-hidden text-right ${lessonTone(lowerLesson)}`} style={{ clipPath: 'polygon(100% 0, 100% 100%, 0 100%)' }} onClick={() => setEditorTarget({ lesson: lowerLesson, room: column, dayOfWeek: lowerLesson.dayOfWeek, startTime: lowerLesson.startTime, endTime: lowerLesson.endTime, pairNo: lowerLesson.pairNo })} title={`Нижняя неделя\n${lowerLesson.startTime}–${lowerLesson.endTime}\n${lowerLesson.subjectText}`}>
+                                {lowerLesson ? <button type="button" className={`absolute inset-0 overflow-hidden text-right ${lessonTone(lowerLesson)}`} style={{ clipPath: 'polygon(100% 0, 100% 100%, 0 100%)' }} onDoubleClick={() => setEditorTarget({ lesson: lowerLesson, room: column, dayOfWeek: lowerLesson.dayOfWeek, startTime: lowerLesson.startTime, endTime: lowerLesson.endTime, pairNo: lowerLesson.pairNo })} title={`Двойной щелчок — открыть редактор нижней недели\n${lowerFaculty}\n${lowerLesson.subjectText}\n${lessonCourseType(lowerLesson)}\n${lowerLesson.startTime}–${lowerLesson.endTime}`}>
                                   <span className="absolute bottom-1.5 right-2 block w-[68%]">
-                                    <span className="line-clamp-2 block text-[11px] font-bold leading-3.5">{lowerLesson.subjectText}</span>
+                                    <span className="block truncate text-[11px] font-extrabold leading-3.5">{lowerFaculty}</span>
+                                    <span className="line-clamp-2 block text-[10px] font-semibold leading-3">{lowerLesson.subjectText}</span>
                                     <span className="block truncate text-[9px]">{lessonCourseType(lowerLesson)}</span>
                                   </span>
                                 </button> : null}
@@ -386,12 +506,15 @@ export default function RoomOccupancyPage() {
           </div>
           {!isLoading && data && !visibleRooms.length ? <div className="border-t border-slate-200 px-4 py-8 text-center text-sm text-slate-500">Для выбранных фильтров аудитории не найдены.</div> : null}
           <div className="flex flex-wrap items-center gap-4 border-t border-slate-200 bg-white px-3 py-2 text-xs text-slate-500">
-            <span>Горизонтальная прокрутка — аудитории</span><span>Вертикальная прокрутка — дни недели</span><span className="ml-auto">Слева направо: вместимость по убыванию, неизвестная — в конце</span>
+            <span>Колесо или перетаскивание мышью — прокрутка таблицы</span><span>Горизонтально — аудитории</span><span>Вертикально — дни недели</span><span className="ml-auto">Слева направо: вместимость по убыванию, неизвестная — в конце</span>
           </div>
         </div>
       </section>
 
-      {editorTarget && activePool && data ? <LessonEditorDialog target={editorTarget} loadPoolId={activePool.id} loads={data.loads} rooms={editorRooms} bellSlots={bellSlots} onClose={() => setEditorTarget(null)} onSaved={handleSaved} onError={showError} /> : null}
+      {dialogPortalTarget && editorTarget && activePool && data ? createPortal(
+        <LessonEditorDialog target={editorTarget} loadPoolId={activePool.id} loads={data.loads} rooms={editorRooms} bellSlots={bellSlots} onClose={() => setEditorTarget(null)} onSaved={handleSaved} onError={showError} />,
+        dialogPortalTarget
+      ) : null}
 
       <OperationMessageCloud isVisible={Boolean(message)} message={message} onClose={() => setMessage('')} />
       <HelpDocumentDialog open={helpOpen} onClose={() => setHelpOpen(false)} title="Справка: загруженность аудиторий" summary="Пулы загрузки, схемы звонков и недельная шахматка аудиторий" slug="room-occupancy-report" frameTitle="Справка по загруженности аудиторий" />
