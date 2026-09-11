@@ -75,7 +75,14 @@ export default function RoomBindingDialog({ loadPoolId, sourceRoomText, affected
       id: room.room_id,
       buildingId: room.building_id,
       name: String(room.room_number ?? '').trim() || String(room.room_name ?? '').trim() || `#${room.room_id}`,
-      capacity: room.capacity ?? null
+      capacity: room.capacity ?? null,
+      capacityTypes: room.capacity_type_id == null ? [] : [{
+        typeId: room.capacity_type_id,
+        typeName: room.capacityTypeOptions.find((type) => type.id === room.capacity_type_id)?.name || `Тип #${room.capacity_type_id}`,
+        typeShortName: room.capacityTypeOptions.find((type) => type.id === room.capacity_type_id)?.nameShort || '',
+        seats: room.capacity ?? null,
+        isPrimary: true
+      }]
     }
     const building = buildingsById.get(createdRoom.buildingId)
     if (building) setCampusName(building.campusName.trim() || 'Не определён')

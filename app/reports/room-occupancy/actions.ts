@@ -77,6 +77,15 @@ export type RoomOccupancyRoom = {
   buildingId: number
   name: string
   capacity: number | null
+  capacityTypes: RoomOccupancyRoomCapacity[]
+}
+
+export type RoomOccupancyRoomCapacity = {
+  typeId: number
+  typeName: string
+  typeShortName: string
+  seats: number | null
+  isPrimary: boolean
 }
 
 export type RoomOccupancyLoad = {
@@ -255,17 +264,20 @@ export async function loadRoomOccupancyData(): Promise<RoomOccupancyDataResult> 
           r.room_id,
           r.building_id,
           COALESCE(NULLIF(TRIM(r.room_number), ''), NULLIF(TRIM(r.name), ''), CONCAT('#', r.room_id)) AS room_name,
-          primary_capacity.seats_number AS capacity
+          room_capacity.capacity_type_id,
+          capacity_type.name AS capacity_type_name,
+          capacity_type.name_short AS capacity_type_short_name,
+          room_capacity.seats_number AS capacity,
+          room_capacity.is_primary
         FROM room AS r
         INNER JOIN building AS b ON b.building_id = r.building_id AND b.is_deleted = 0
-        LEFT JOIN (
-          SELECT room_id, MAX(seats_number) AS seats_number
-          FROM room_capacity_type_pivot
-          WHERE is_primary = 1 AND is_deleted = 0
-          GROUP BY room_id
-        ) AS primary_capacity ON primary_capacity.room_id = r.room_id
+        LEFT JOIN room_capacity_type_pivot AS room_capacity
+          ON room_capacity.room_id = r.room_id
+         AND room_capacity.is_deleted = 0
+        LEFT JOIN capacity_type
+          ON capacity_type.capacity_type_id = room_capacity.capacity_type_id
         WHERE r.is_deleted = 0
-        ORDER BY r.building_id, room_name, r.room_id
+        ORDER BY r.building_id, room_name, r.room_id, room_capacity.is_primary DESC, room_capacity.capacity_type_id
       `)
     ])
     const sets = result.recordsets as Array<Array<Record<string, unknown>>>
@@ -310,13 +322,28 @@ export async function loadRoomOccupancyData(): Promise<RoomOccupancyDataResult> 
       if (id == null) continue
       facultyNames.set(id, String(row.abbreviation ?? '').trim() || String(row.name ?? '').trim())
     }
-    const rooms = (roomResult[0] as Array<Record<string, unknown>>).flatMap((row): RoomOccupancyRoom[] => {
+    const roomsById = new Map<number, RoomOccupancyRoom>()
+    for (const row of roomResult[0] as Array<Record<string, unknown>>) {
       const id = positiveInteger(row.room_id)
       const buildingId = positiveInteger(row.building_id)
       const name = String(row.room_name ?? '').trim()
-      if (id == null || buildingId == null || !name) return []
-      return [{ id, buildingId, name, capacity: row.capacity == null ? null : Number(row.capacity) }]
-    })
+      if (id == null || buildingId == null || !name) continue
+      const room = roomsById.get(id) ?? { id, buildingId, name, capacity: null, capacityTypes: [] }
+      const typeId = positiveInteger(row.capacity_type_id)
+      if (typeId != null) {
+        const capacity = {
+          typeId,
+          typeName: String(row.capacity_type_name ?? '').trim() || `Тип #${typeId}`,
+          typeShortName: String(row.capacity_type_short_name ?? '').trim(),
+          seats: row.capacity == null ? null : Number(row.capacity),
+          isPrimary: Boolean(Number(row.is_primary))
+        }
+        room.capacityTypes.push(capacity)
+        if (capacity.isPrimary || room.capacity == null) room.capacity = capacity.seats
+      }
+      roomsById.set(id, room)
+    }
+    const rooms = [...roomsById.values()]
     const rawLessons = (sets[3] ?? []).flatMap((row): RoomOccupancyLesson[] => {
       const lesson = mapLesson(row)
       return lesson ? [lesson] : []
@@ -330,11 +357,11 @@ export async function loadRoomOccupancyData(): Promise<RoomOccupancyDataResult> 
       if (id == null || roomId == null || !key) continue
       bindingsByKey.set(key, { id, roomId })
     }
-    const roomsById = new Map(rooms.map((room) => [room.id, room]))
+    const catalogRoomsById = new Map(rooms.map((room) => [room.id, room]))
     const lessons = rawLessons.map((lesson) => {
       if (lesson.roomId != null) return lesson
       const binding = bindingsByKey.get(lesson.sourceRoomText.toLocaleLowerCase('ru-RU'))
-      const room = binding ? roomsById.get(binding.roomId) : null
+      const room = binding ? catalogRoomsById.get(binding.roomId) : null
       if (!binding || !room) return lesson
       return {
         ...lesson,

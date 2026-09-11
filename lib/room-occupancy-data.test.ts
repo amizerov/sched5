@@ -4,6 +4,7 @@ import test from 'node:test'
 
 import { selectMaximumCapacity, selectMinimumCapacity } from './room-occupancy-capacity-range.ts'
 import { roomOccupancyLessonTone, roomOccupancyLessonToneKey } from './room-occupancy-lesson-tone.ts'
+import { isValidFreeRoomSearchWindow, lessonConflictsWithSearchWindow, roomOccupancyAcademicWeek, roomOccupancyDateDayOfWeek } from './room-occupancy-free-room-search.ts'
 
 test('lesson colors have stable meanings based on the lesson type text', () => {
   assert.equal(roomOccupancyLessonToneKey('Лекция'), 'lecture')
@@ -38,6 +39,24 @@ test('capacity limits preserve compatible and equal boundaries', () => {
     minimumCapacity: 50,
     maximumCapacity: 100
   })
+})
+
+test('free room search uses the same time, parity and week overlap rules as lesson saving', () => {
+  const lesson = { dayOfWeek: 2, startTime: '10:00', endTime: '11:30', weekParity: 1, startWeek: 3, endWeek: 12 }
+  assert.equal(isValidFreeRoomSearchWindow({ dayOfWeek: 2, startTime: '10:30', endTime: '12:00', weekParity: 1, startWeek: 5, endWeek: 5 }), true)
+  assert.equal(lessonConflictsWithSearchWindow(lesson, { dayOfWeek: 2, startTime: '10:30', endTime: '12:00', weekParity: 1, startWeek: 5, endWeek: 5 }), true)
+  assert.equal(lessonConflictsWithSearchWindow(lesson, { dayOfWeek: 2, startTime: '10:30', endTime: '12:00', weekParity: 2, startWeek: 5, endWeek: 5 }), false)
+  assert.equal(lessonConflictsWithSearchWindow(lesson, { dayOfWeek: 2, startTime: '11:30', endTime: '12:30', weekParity: 1, startWeek: 5, endWeek: 5 }), false)
+  assert.equal(lessonConflictsWithSearchWindow(lesson, { dayOfWeek: 2, startTime: '10:30', endTime: '12:00', weekParity: 1, startWeek: 13, endWeek: 13 }), false)
+})
+
+test('one-time room search converts an exact pool date into its weekday and academic week', () => {
+  assert.equal(roomOccupancyDateDayOfWeek('2026-09-07'), 1)
+  assert.equal(roomOccupancyDateDayOfWeek('2026-09-13'), 7)
+  assert.equal(roomOccupancyDateDayOfWeek('2026-02-30'), null)
+  assert.equal(roomOccupancyAcademicWeek('2026-09-01', '2026-09-01'), 1)
+  assert.equal(roomOccupancyAcademicWeek('2026-09-07', '2026-09-01'), 2)
+  assert.equal(roomOccupancyAcademicWeek('2026-08-30', '2026-09-01'), null)
 })
 
 test('bell schemes only provide grid guides and do not filter pool lessons', async () => {
@@ -110,6 +129,13 @@ test('bell schemes only provide grid guides and do not filter pool lessons', asy
   assert.match(page, /onDoubleClickCapture=\{suppressClickAfterGridDrag\}/)
   assert.doesNotMatch(page, /max-h-\[calc\(100vh-/)
   assert.match(globals, /\.room-occupancy-page \{[\s\S]*?height: 100dvh;[\s\S]*?overflow: hidden;/)
+  assert.match(globals, /--app-primary:\s*#3b7fb3;/)
+  assert.match(globals, /\.app-button-primary \{[\s\S]*?background-color:\s*var\(--app-primary\);/)
+  assert.match(page, /className="app-button-primary [^"]*" onClick=\{\(\) => void refresh\(\)\}/)
+  assert.match(page, /bg-\[var\(--app-primary,#3b7fb3\)\]/)
+  assert.match(page, /hover:bg-\[var\(--app-primary-hover,#326f9d\)\]/)
+  assert.match(page, /backgroundColor: isLoading \? 'var\(--app-primary-disabled, #7fb0d4\)' : 'var\(--app-primary, #3b7fb3\)'/)
+  assert.doesNotMatch(page, /border-blue-700 bg-blue-700/)
   assert.match(page, /left-\[56px\][^\n]*w-\[100px\] min-w-\[100px\]/)
   assert.match(page, /absolute left-2 top-1[^>]*>\{slot\.startTime\}/)
   assert.match(page, /flex h-full items-center justify-center[^>]*>\{slot\.pairNo\} пара/)
@@ -124,11 +150,12 @@ test('bell schemes only provide grid guides and do not filter pool lessons', asy
 })
 
 test('room occupancy grid provides lesson create and edit actions', async () => {
-  const [page, actions, editor, bindingEditor, query, bindingMigration] = await Promise.all([
+  const [page, actions, editor, bindingEditor, freeRoomSearch, query, bindingMigration] = await Promise.all([
     readFile(new URL('../app/reports/room-occupancy/page.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../app/reports/room-occupancy/actions.ts', import.meta.url), 'utf8'),
     readFile(new URL('../app/reports/room-occupancy/LessonEditorDialog.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../app/reports/room-occupancy/RoomBindingDialog.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/reports/room-occupancy/FreeRoomSearchDialog.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../sql/fetch_room_occupancy.sql', import.meta.url), 'utf8'),
     readFile(new URL('../sql/update_room_occupancy_room_bindings.sql', import.meta.url), 'utf8')
   ])
@@ -155,6 +182,52 @@ test('room occupancy grid provides lesson create and edit actions', async () => 
   assert.match(page, /column\.roomId == null && column\.sourceRoomText/)
   assert.match(page, /setBindingTarget\(column\)/)
   assert.match(page, /<RoomBindingDialog/)
+  assert.match(page, />Поиск<\/button>/)
+  assert.match(page, /<FreeRoomSearchDialog/)
+  assert.match(page, /onChoose=\{handleFreeRoomChoose\}/)
+  assert.match(freeRoomSearch, /Поиск свободной аудитории/)
+  assert.match(freeRoomSearch, />Тип аудитории/)
+  assert.match(freeRoomSearch, />Вместимость/)
+  assert.match(freeRoomSearch, /aria-label="Мест от"/)
+  assert.match(freeRoomSearch, /aria-label="Мест до"/)
+  assert.match(freeRoomSearch, /aria-label="Мест от" className=\{compactInputClass\}/)
+  assert.match(freeRoomSearch, /aria-label="Мест до" className=\{compactInputClass\}/)
+  assert.match(freeRoomSearch, /<option value=\{0\}>От —<\/option>/)
+  assert.match(freeRoomSearch, /<option value=\{0\}>До —<\/option>/)
+  assert.match(freeRoomSearch, /selectMinimumCapacity\(nextMinimum, maximumCapacity\)/)
+  assert.match(freeRoomSearch, /selectMaximumCapacity\(minimumCapacity, nextMaximum\)/)
+  assert.match(freeRoomSearch, /seats > maximumCapacity/)
+  assert.match(freeRoomSearch, /aria-label="Время начала"/)
+  assert.match(freeRoomSearch, /aria-label="Время окончания"/)
+  assert.match(freeRoomSearch, />Недели/)
+  assert.match(freeRoomSearch, /aria-label="Неделя с"/)
+  assert.match(freeRoomSearch, /aria-label="Неделя по"/)
+  assert.match(freeRoomSearch, /placeholder="с —"/)
+  assert.match(freeRoomSearch, /placeholder="по —"/)
+  assert.match(freeRoomSearch, /aria-label="Неделя с" className=\{compactInputClass\}/)
+  assert.match(freeRoomSearch, /aria-label="Неделя по" className=\{compactInputClass\}/)
+  assert.doesNotMatch(freeRoomSearch, /weekInputClass/)
+  assert.match(freeRoomSearch, /const rowGridClass = 'grid gap-3 md:grid-cols-\[260px_minmax\(0,1fr\)\]'/)
+  assert.match(freeRoomSearch, /grid-cols-\[112px_minmax\(0,1fr\)\][\s\S]*?>Режим[\s\S]*?>Периодичность/)
+  assert.match(freeRoomSearch, />Верхняя нед\.<\/option>/)
+  assert.match(freeRoomSearch, />Нижняя нед\.<\/option>/)
+  assert.doesNotMatch(freeRoomSearch, />Верхняя неделя<\/option>|>Нижняя неделя<\/option>/)
+  assert.doesNotMatch(freeRoomSearch, /md:grid-cols-\[minmax\(0,2fr\)_minmax\(0,1fr\)\]/)
+  assert.doesNotMatch(freeRoomSearch, /md:grid-cols-4/)
+  assert.match(freeRoomSearch, />Точная дата/)
+  assert.match(freeRoomSearch, /calendarDates\(calendarMonth\)/)
+  assert.match(freeRoomSearch, /roomOccupancyDateDayOfWeek\(date\.iso\) === dayOfWeek/)
+  assert.match(freeRoomSearch, /roomOccupancyAcademicWeek\(singleDate, poolDateFrom\)/)
+  assert.match(freeRoomSearch, /mode === 'regular' \? <div/)
+  assert.match(page, /poolDateFrom=\{data\.selectedPool\?\.dateFrom \?\? null\}/)
+  assert.match(page, /poolDateTo=\{data\.selectedPool\?\.dateTo \?\? null\}/)
+  assert.match(freeRoomSearch, />Разовое/)
+  assert.match(freeRoomSearch, />Регулярное/)
+  assert.match(freeRoomSearch, /lessonConflictsWithSearchWindow/)
+  assert.match(freeRoomSearch, /onChoose\(result\.room, result\.seats, searchWindow, pairNo\)/)
+  assert.match(editor, /target\.weekParity/)
+  assert.match(editor, /target\.startWeek/)
+  assert.match(editor, /target\.endWeek/)
   assert.match(page, /setMaximumCapacity\(0\)/)
   assert.match(bindingEditor, /Сопоставление аудитории/)
   assert.match(bindingEditor, /Исходное обозначение:/)
@@ -211,6 +284,8 @@ test('room occupancy grid provides lesson create and edit actions', async () => 
   assert.match(editor, /<ResizeHandles onResizeMouseDown=\{handleResizeMouseDown\}/)
   assert.doesNotMatch(editor, /cursor-move/)
   assert.match(actions, /permission: 'schedule\.edit'/)
+  assert.match(actions, /LEFT JOIN room_capacity_type_pivot AS room_capacity/)
+  assert.match(actions, /room\.capacityTypes\.push\(capacity\)/)
   assert.match(actions, /export async function saveRoomOccupancyRoomBinding/)
   assert.match(actions, /UPDATE lesson[\s\S]*?room_id = @room_id[\s\S]*?room_capacity = @room_capacity[\s\S]*?building_id = @building_id/)
   assert.match(actions, /INSERT INTO dbo\.RoomOccupancyRoomBinding/)

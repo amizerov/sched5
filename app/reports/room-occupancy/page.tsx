@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Download, Link2, Maximize2, Minimize2, RefreshCw } from 'lucide-react'
+import { Download, Link2, Maximize2, Minimize2, RefreshCw, Search } from 'lucide-react'
 
 import AppShell from '@/components/AppShell'
 import { OperationMessageCloud } from '@/components/InfoCloud'
@@ -27,6 +27,7 @@ import {
   type RoomOccupancyRoomBindingActionResult
 } from './actions'
 import LessonEditorDialog, { type LessonEditorTarget } from './LessonEditorDialog'
+import FreeRoomSearchDialog from './FreeRoomSearchDialog'
 import RoomBindingDialog from './RoomBindingDialog'
 
 const DAY_NAMES = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье']
@@ -129,6 +130,7 @@ export default function RoomOccupancyPage() {
   const [selectedLessonId, setSelectedLessonId] = useState<number | null>(null)
   const [editorTarget, setEditorTarget] = useState<LessonEditorTarget | null>(null)
   const [bindingTarget, setBindingTarget] = useState<RoomColumn | null>(null)
+  const [freeRoomSearchOpen, setFreeRoomSearchOpen] = useState(false)
   const [message, setMessage] = useState('')
   const [helpOpen, setHelpOpen] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
@@ -354,6 +356,26 @@ export default function RoomOccupancyPage() {
     })
   }, [])
 
+  const handleFreeRoomChoose = useCallback((room: RoomOccupancyRoom, capacity: number | null, searchWindow: { dayOfWeek: number; startTime: string; endTime: string; weekParity: number; startWeek: number | null; endWeek: number | null }, pairNo: number | null) => {
+    const editorRoom = editorRooms.find((candidate) => candidate.roomId === room.id)
+    if (!editorRoom) {
+      setMessage('Не удалось открыть выбранную аудиторию в редакторе.')
+      return
+    }
+    setFreeRoomSearchOpen(false)
+    setEditorTarget({
+      lesson: null,
+      room: { ...editorRoom, capacity },
+      dayOfWeek: searchWindow.dayOfWeek,
+      startTime: searchWindow.startTime,
+      endTime: searchWindow.endTime,
+      pairNo,
+      weekParity: searchWindow.weekParity,
+      startWeek: searchWindow.startWeek,
+      endWeek: searchWindow.endWeek
+    })
+  }, [editorRooms])
+
   const handleGridPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType !== 'mouse' || event.button !== 0) return
     gridDragRef.current = {
@@ -457,9 +479,10 @@ export default function RoomOccupancyPage() {
               </select>
             </label>
             <div className="flex min-w-0 items-end justify-end gap-2">
+              <button type="button" disabled={isLoading || !data} className="inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50" onClick={() => setFreeRoomSearchOpen(true)}><Search size={16} />Поиск</button>
               <button type="button" className="inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50" onClick={() => void toggleFullscreen()} title={isFullscreen ? 'Свернуть' : 'На весь экран'} aria-label={isFullscreen ? 'Свернуть' : 'На весь экран'}>{isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}<span className="hidden 2xl:inline">{isFullscreen ? 'Свернуть' : 'На весь экран'}</span></button>
               <button type="button" className="inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50" onClick={() => setMessage('Экспорт будет добавлен отдельным этапом.')}><Download size={16} />Экспорт</button>
-              <button type="button" disabled={isLoading} className="inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-blue-700 bg-blue-700 px-4 text-sm font-semibold text-white shadow-sm hover:bg-blue-800 disabled:opacity-50" onClick={() => void refresh()}><RefreshCw size={16} className={isLoading ? 'animate-spin' : ''} />Обновить</button>
+              <button type="button" disabled={isLoading} style={{ backgroundColor: isLoading ? 'var(--app-primary-disabled, #7fb0d4)' : 'var(--app-primary, #3b7fb3)', borderColor: isLoading ? 'var(--app-primary-disabled, #7fb0d4)' : 'var(--app-primary, #3b7fb3)', color: '#ffffff' }} className="app-button-primary inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-[var(--app-primary,#3b7fb3)] bg-[var(--app-primary,#3b7fb3)] px-4 text-sm font-semibold text-white shadow-sm hover:border-[var(--app-primary-hover,#326f9d)] hover:bg-[var(--app-primary-hover,#326f9d)] active:border-[var(--app-primary-active,#2c628a)] active:bg-[var(--app-primary-active,#2c628a)] disabled:border-[var(--app-primary-disabled,#7fb0d4)] disabled:bg-[var(--app-primary-disabled,#7fb0d4)] disabled:opacity-70" onClick={() => void refresh()}><RefreshCw size={16} className={isLoading ? 'animate-spin' : ''} />Обновить</button>
             </div>
           </div>
         </div>
@@ -591,6 +614,22 @@ export default function RoomOccupancyPage() {
 
       {dialogPortalTarget && bindingTarget?.sourceRoomText && activePool && data ? createPortal(
         <RoomBindingDialog loadPoolId={activePool.id} sourceRoomText={bindingTarget.sourceRoomText} affectedCount={bindingTarget.unresolvedLessonCount} buildings={data.buildings} rooms={data.rooms} onClose={() => setBindingTarget(null)} onRoomCreated={handleRoomCreated} onSaved={handleBindingSaved} onError={showError} />,
+        dialogPortalTarget
+      ) : null}
+
+      {dialogPortalTarget && freeRoomSearchOpen && data ? createPortal(
+        <FreeRoomSearchDialog
+          buildings={data.buildings}
+          rooms={data.rooms}
+          lessons={data.lessons}
+          bellSlots={bellSlots}
+          initialCampusName={selectedCampus === 'all' ? '' : campusLabel(selectedCampus)}
+          initialBuildingId={selectedBuilding === 'all' || selectedBuilding === 'unknown' ? null : Number(selectedBuilding)}
+          poolDateFrom={data.selectedPool?.dateFrom ?? null}
+          poolDateTo={data.selectedPool?.dateTo ?? null}
+          onClose={() => setFreeRoomSearchOpen(false)}
+          onChoose={handleFreeRoomChoose}
+        />,
         dialogPortalTarget
       ) : null}
 

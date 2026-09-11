@@ -42,6 +42,9 @@ export type LessonEditorTarget = {
   startTime: string
   endTime: string
   pairNo: number | null
+  weekParity?: number
+  startWeek?: number | null
+  endWeek?: number | null
 }
 
 type Props = {
@@ -173,9 +176,11 @@ export default function LessonEditorDialog({ target, loadPoolId, loads, rooms, b
   const [subjectText, setSubjectText] = useState(lesson?.subjectText ?? '')
   const [classTypeText, setClassTypeText] = useState(lesson?.classTypeText ?? '')
   const [teacherText, setTeacherText] = useState(lesson?.teacherText ?? '')
-  const [weekParity, setWeekParity] = useState(lesson?.weekParity ?? 0)
-  const [startWeek, setStartWeek] = useState(lesson?.startWeek == null ? '' : String(lesson.startWeek))
-  const [endWeek, setEndWeek] = useState(lesson?.endWeek == null ? '' : String(lesson.endWeek))
+  const [weekParity, setWeekParity] = useState(lesson?.weekParity ?? target.weekParity ?? 0)
+  const initialStartWeek = lesson?.startWeek ?? target.startWeek ?? null
+  const initialEndWeek = lesson?.endWeek ?? target.endWeek ?? null
+  const [startWeek, setStartWeek] = useState(initialStartWeek == null ? '' : String(initialStartWeek))
+  const [endWeek, setEndWeek] = useState(initialEndWeek == null ? '' : String(initialEndWeek))
   const [groups, setGroups] = useState<GroupDraft[]>(lesson ? fallbackGroups(lesson.groupsText) : [])
   const [isAddGroupOpen, setIsAddGroupOpen] = useState(false)
   const [isLoadingGroups, setIsLoadingGroups] = useState(Boolean(lesson))

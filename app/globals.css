@@ -14,6 +14,10 @@
   --app-accent-selected: #ffefad;
   --app-focus: #d59b00;
   --app-link: #2f6f9f;
+  --app-primary: #3b7fb3;
+  --app-primary-hover: #326f9d;
+  --app-primary-active: #2c628a;
+  --app-primary-disabled: #7fb0d4;
   --app-text: #020817;
   --app-muted: #64748b;
   --app-navy: #0b2b50;
@@ -49,6 +53,34 @@ button:not(:disabled),
 button:disabled,
 [aria-disabled="true"] {
   cursor: not-allowed;
+}
+
+.app-button-primary {
+  border-color: var(--app-primary);
+  background-color: var(--app-primary);
+  color: #ffffff;
+  transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.app-button-primary:hover:not(:disabled) {
+  border-color: var(--app-primary-hover) !important;
+  background-color: var(--app-primary-hover) !important;
+}
+
+.app-button-primary:active:not(:disabled) {
+  border-color: var(--app-primary-active) !important;
+  background-color: var(--app-primary-active) !important;
+}
+
+.app-button-primary:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--app-primary) 45%, transparent);
+  outline-offset: 2px;
+}
+
+.app-button-primary:disabled {
+  border-color: var(--app-primary-disabled) !important;
+  background-color: var(--app-primary-disabled) !important;
+  opacity: 0.72;
 }
 
 .app-page {
