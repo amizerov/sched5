@@ -66,7 +66,10 @@ export default function RoomsTable({ rooms, buildingId, buildingName }: { rooms:
   }, [roomRows, searchQuery])
 
   const handleRoomSaved = (savedRoom: RoomEditorData) => {
-    setRoomRows((current) => current.map((room) => room.room_id === savedRoom.room_id ? savedRoom : room))
+    setRoomRows((current) => savedRoom.building_id === buildingId
+      ? current.map((room) => room.room_id === savedRoom.room_id ? savedRoom : room)
+      : current.filter((room) => room.room_id !== savedRoom.room_id))
+    router.refresh()
   }
 
   const sortedRows = useMemo(() => {

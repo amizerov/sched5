@@ -23,6 +23,7 @@ import {
   type RoomOccupancyDataResult,
   type RoomOccupancyLesson,
   type RoomOccupancyLessonActionResult,
+  type RoomOccupancyRoom,
   type RoomOccupancyRoomBindingActionResult
 } from './actions'
 import LessonEditorDialog, { type LessonEditorTarget } from './LessonEditorDialog'
@@ -315,6 +316,19 @@ export default function RoomOccupancyPage() {
     void refresh()
   }, [refresh])
 
+  const handleRoomCreated = useCallback((room: RoomOccupancyRoom) => {
+    setData((current) => {
+      if (!current) return current
+      const roomExists = current.rooms.some((candidate) => candidate.id === room.id)
+      return {
+        ...current,
+        rooms: roomExists
+          ? current.rooms.map((candidate) => candidate.id === room.id ? room : candidate)
+          : [...current.rooms, room]
+      }
+    })
+  }, [])
+
   const handleGridPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType !== 'mouse' || event.button !== 0) return
     gridDragRef.current = {
@@ -551,7 +565,7 @@ export default function RoomOccupancyPage() {
       ) : null}
 
       {dialogPortalTarget && bindingTarget?.sourceRoomText && activePool && data ? createPortal(
-        <RoomBindingDialog loadPoolId={activePool.id} sourceRoomText={bindingTarget.sourceRoomText} affectedCount={bindingTarget.unresolvedLessonCount} buildings={data.buildings} rooms={data.rooms} onClose={() => setBindingTarget(null)} onSaved={handleBindingSaved} onError={showError} />,
+        <RoomBindingDialog loadPoolId={activePool.id} sourceRoomText={bindingTarget.sourceRoomText} affectedCount={bindingTarget.unresolvedLessonCount} buildings={data.buildings} rooms={data.rooms} onClose={() => setBindingTarget(null)} onRoomCreated={handleRoomCreated} onSaved={handleBindingSaved} onError={showError} />,
         dialogPortalTarget
       ) : null}
 

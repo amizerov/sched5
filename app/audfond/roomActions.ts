@@ -1,6 +1,7 @@
 'use server';
 
 import { authorize } from '@/lib/auth/authorization';
+import { getDbPool, sql } from '@/lib/db';
 import mysql from '@/lib/mysql';
 import { getAllRoomOptions, type RoomOption } from '@/lib/rooms';
 import type { BuildingRoom } from './actions';
@@ -9,6 +10,13 @@ export type RoomFacultyOption = {
   id: number;
   name: string;
   abbreviation: string;
+};
+
+export type RoomBuildingOption = {
+  id: number;
+  name: string;
+  shortName: string;
+  campusName: string;
 };
 
 export type RoomCapacityTypeOption = {
@@ -26,6 +34,7 @@ export type RoomEditorData = BuildingRoom & {
   primary_capacity_pivot_id: number | null;
   capacity_type_id: number | null;
   faculties: RoomFacultyOption[];
+  buildings: RoomBuildingOption[];
   capacityTypeOptions: RoomCapacityTypeOption[];
 };
 
@@ -65,6 +74,65 @@ function nullableNumber(value: unknown, label: string, options: { integer?: bool
     throw new Error(`${label}: допустимое значение от ${options.min} до ${options.max}.`);
   }
   return normalized;
+}
+
+function mapRoomFacultyOption(row: Record<string, unknown>): RoomFacultyOption {
+  return {
+    id: Number(row.NFirm),
+    name: String(row.Firm_Name ?? '').trim(),
+    abbreviation: String(row.Short_Name ?? '').trim()
+  };
+}
+
+async function loadRoomFacultyOptions(): Promise<RoomFacultyOption[]> {
+  const pool = await getDbPool();
+  const result = await pool.request().query(`
+    SELECT
+      f.NFirm,
+      LTRIM(RTRIM(f.Firm_Name)) AS Firm_Name,
+      LEFT(LTRIM(RTRIM(ISNULL(f.Short_Name, N''))), 20) AS Short_Name
+    FROM NewStud.dbo.Firm AS f
+    WHERE f.FK_Type_Firm = 3
+    ORDER BY f.NFirm
+  `);
+  return (result.recordset as Array<Record<string, unknown>>).map(mapRoomFacultyOption);
+}
+
+async function loadRoomFacultyOption(facultyId: number): Promise<RoomFacultyOption | null> {
+  const pool = await getDbPool();
+  const result = await pool.request()
+    .input('faculty_id', sql.Int, facultyId)
+    .query(`
+      SELECT TOP (1)
+        f.NFirm,
+        LTRIM(RTRIM(f.Firm_Name)) AS Firm_Name,
+        LEFT(LTRIM(RTRIM(ISNULL(f.Short_Name, N''))), 20) AS Short_Name
+      FROM NewStud.dbo.Firm AS f
+      WHERE f.NFirm = @faculty_id
+        AND f.FK_Type_Firm = 3
+    `);
+  const row = result.recordset[0] as Record<string, unknown> | undefined;
+  return row ? mapRoomFacultyOption(row) : null;
+}
+
+async function loadRoomBuildingOptions(): Promise<RoomBuildingOption[]> {
+  const [rows] = await mysql.execute(`
+    SELECT
+      b.building_id,
+      COALESCE(NULLIF(TRIM(b.name), ''), NULLIF(TRIM(b.name_short), ''), CONCAT('Здание ', b.building_id)) AS building_name,
+      COALESCE(NULLIF(TRIM(b.name_short), ''), '') AS building_short_name,
+      COALESCE(NULLIF(TRIM(c.name), ''), 'Не определён') AS campus_name
+    FROM building AS b
+    LEFT JOIN campus AS c ON c.campus_id = b.campus_id
+    WHERE b.is_deleted = 0
+    ORDER BY campus_name, building_name, b.building_id
+  `);
+  return (rows as Array<Record<string, unknown>>).map((building) => ({
+    id: Number(building.building_id),
+    name: String(building.building_name ?? '').trim(),
+    shortName: String(building.building_short_name ?? '').trim(),
+    campusName: String(building.campus_name ?? '').trim() || 'Не определён'
+  }));
 }
 
 async function loadRoomEditorData(roomId: number): Promise<RoomEditorData | null> {
@@ -112,12 +180,8 @@ async function loadRoomEditorData(roomId: number): Promise<RoomEditorData | null
   const room = (roomRows as any[])[0];
   if (!room) return null;
 
-  const [facultyRows] = await mysql.execute(`
-    SELECT msu_faculty_id, name, abbreviation
-    FROM msu_faculty
-    WHERE is_deleted = 0
-    ORDER BY name
-  `);
+  const faculties = await loadRoomFacultyOptions();
+  const buildings = await loadRoomBuildingOptions();
   const [capacityTypeRows] = await mysql.execute(`
     SELECT capacity_type_id, name, name_short
     FROM capacity_type
@@ -142,11 +206,8 @@ async function loadRoomEditorData(roomId: number): Promise<RoomEditorData | null
     capacity_type_id: room.capacity_type_id == null ? null : Number(room.capacity_type_id),
     capacity: room.capacity == null ? null : Number(room.capacity),
     capacity_types: room.capacity_types || '',
-    faculties: (facultyRows as any[]).map((faculty) => ({
-      id: Number(faculty.msu_faculty_id),
-      name: faculty.name || '',
-      abbreviation: faculty.abbreviation || ''
-    })),
+    faculties,
+    buildings,
     capacityTypeOptions: (capacityTypeRows as any[]).map((type) => ({
       id: Number(type.capacity_type_id),
       name: type.name || '',
@@ -182,7 +243,8 @@ export async function getNewRoomEditorData(buildingIdValue: number): Promise<Roo
     if (!building) return { success: false, message: 'Здание не найдено.' };
     await authorize({ permission: 'room.manage', resource: { type: 'room_pool', id: buildingId } });
 
-    const [facultyRows] = await mysql.execute(`SELECT msu_faculty_id, name, abbreviation FROM msu_faculty WHERE is_deleted = 0 ORDER BY name`);
+    const faculties = await loadRoomFacultyOptions();
+    const buildings = await loadRoomBuildingOptions();
     const [capacityTypeRows] = await mysql.execute(`SELECT capacity_type_id, name, name_short FROM capacity_type ORDER BY capacity_type_id`);
     return {
       success: true,
@@ -204,11 +266,8 @@ export async function getNewRoomEditorData(buildingIdValue: number): Promise<Roo
         capacity_type_id: null,
         capacity: null,
         capacity_types: '',
-        faculties: (facultyRows as any[]).map((faculty) => ({
-          id: Number(faculty.msu_faculty_id),
-          name: faculty.name || '',
-          abbreviation: faculty.abbreviation || ''
-        })),
+        faculties,
+        buildings,
         capacityTypeOptions: (capacityTypeRows as any[]).map((type) => ({
           id: Number(type.capacity_type_id),
           name: type.name || '',
@@ -232,8 +291,10 @@ export async function saveRoomEditorData(input: SaveRoomInput): Promise<RoomEdit
 
     const existingRoom = roomId == null ? null : await loadRoomEditorData(roomId);
     if (!isCreate && !existingRoom) return { success: false, message: 'Аудитория не найдена.' };
-    if (existingRoom && existingRoom.building_id !== buildingId) return { success: false, message: 'Здание аудитории изменилось. Откройте редактор заново.' };
     await authorize({ permission: 'room.manage', resource: { type: 'room_pool', id: buildingId } });
+    if (existingRoom && existingRoom.building_id !== buildingId) {
+      await authorize({ permission: 'room.manage', resource: { type: 'room_pool', id: existingRoom.building_id } });
+    }
 
     const version = String(input.version ?? '').trim();
     if (!/^\d+$/.test(version)) return { success: false, message: 'Некорректная версия данных. Обновите аудиторию.' };
@@ -251,6 +312,8 @@ export async function saveRoomEditorData(input: SaveRoomInput): Promise<RoomEdit
     const capacity = nullableNumber(input.capacity, 'Вместимость', { integer: true, min: 0, max: 2147483647 });
     if (capacityTypeId == null) return { success: false, message: 'Выберите тип мест.' };
     if (capacity == null) return { success: false, message: 'Укажите вместимость.' };
+    const sourceFaculty = facultyId == null ? null : await loadRoomFacultyOption(facultyId);
+    if (facultyId != null && !sourceFaculty) return { success: false, message: 'Выбранный факультет не найден в NewStud.' };
 
     const connection = await mysql.getConnection();
     let savedRoomId = roomId;
@@ -260,12 +323,22 @@ export async function saveRoomEditorData(input: SaveRoomInput): Promise<RoomEdit
       const [buildingRows] = await connection.execute('SELECT building_id FROM building WHERE building_id = ? AND is_deleted = 0', [buildingId]);
       if ((buildingRows as any[]).length === 0) throw new Error('Выбранное здание не найдено.');
 
-      if (facultyId != null) {
-        const [facultyRows] = await connection.execute(
-          'SELECT msu_faculty_id FROM msu_faculty WHERE msu_faculty_id = ? AND is_deleted = 0',
-          [facultyId]
+      if (sourceFaculty) {
+        await connection.execute(
+          `INSERT INTO msu_faculty (msu_faculty_id, name, abbreviation, is_deleted)
+           VALUES (?, ?, ?, 0)
+           ON DUPLICATE KEY UPDATE
+             name = ?,
+             abbreviation = ?,
+             is_deleted = 0`,
+          [
+            sourceFaculty.id,
+            sourceFaculty.name,
+            sourceFaculty.abbreviation || null,
+            sourceFaculty.name,
+            sourceFaculty.abbreviation || null
+          ]
         );
-        if ((facultyRows as any[]).length === 0) throw new Error('Выбранный факультет не найден.');
       }
 
       const [capacityTypeRows] = await connection.execute('SELECT capacity_type_id FROM capacity_type WHERE capacity_type_id = ?', [capacityTypeId]);
@@ -295,10 +368,10 @@ export async function saveRoomEditorData(input: SaveRoomInput): Promise<RoomEdit
       } else {
         const [updateResult] = await connection.execute(
           `UPDATE room
-           SET room_number = ?, name = ?, floor_min = ?, floor_max = ?, area = ?, msu_faculty_id = ?, is_unassigned = ?,
+           SET building_id = ?, room_number = ?, name = ?, floor_min = ?, floor_max = ?, area = ?, msu_faculty_id = ?, is_unassigned = ?,
                comment = ?, updated_at = UNIX_TIMESTAMP(), version = version + 1
            WHERE room_id = ? AND is_deleted = 0 AND version = ?`,
-          [roomNumber, roomName, floor, floor, area, facultyId, facultyId == null ? 1 : 0, comment, roomId, version]
+          [buildingId, roomNumber, roomName, floor, floor, area, facultyId, facultyId == null ? 1 : 0, comment, roomId, version]
         );
         if (Number((updateResult as any).affectedRows) !== 1) {
           await connection.rollback();

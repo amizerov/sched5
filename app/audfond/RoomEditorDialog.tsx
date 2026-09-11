@@ -21,11 +21,14 @@ import {
 type RoomEditorDialogProps = {
   roomId: number | null
   newBuilding?: { id: number; name: string } | null
+  layerClassName?: string
   onClose: () => void
   onSaved: (room: RoomEditorData) => void
 }
 
 type RoomEditorForm = {
+  campusName: string
+  buildingId: string
   roomNumber: string
   roomName: string
   area: string
@@ -40,7 +43,10 @@ const inputClassName = 'h-10 w-full rounded-sm border border-[#aeb8c4] bg-white 
 const labelClassName = 'mb-1 block text-xs font-semibold uppercase tracking-wide text-[#475569]'
 
 function toForm(room: RoomEditorData): RoomEditorForm {
+  const currentBuilding = room.buildings?.find((building) => building.id === room.building_id)
   return {
+    campusName: currentBuilding?.campusName.trim() || 'Не определён',
+    buildingId: String(room.building_id),
     roomNumber: room.room_number || '',
     roomName: room.room_name || '',
     area: room.area == null ? '' : String(room.area),
@@ -57,7 +63,7 @@ function optionalNumber(value: string): number | null {
   return normalized ? Number(normalized.replace(',', '.')) : null
 }
 
-export default function RoomEditorDialog({ roomId, newBuilding = null, onClose, onSaved }: RoomEditorDialogProps) {
+export default function RoomEditorDialog({ roomId, newBuilding = null, layerClassName = 'z-50', onClose, onSaved }: RoomEditorDialogProps) {
   const initialWindowState = useMemo(() => ({ x: 410, y: 110, width: 600, height: 544 }), [])
   const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
     defaultState: initialWindowState,
@@ -114,8 +120,35 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, onClose, 
 
   if (roomId == null && newBuilding == null) return null
 
+  const buildingOptions = room
+    ? room.buildings?.length
+      ? room.buildings
+      : [{ id: room.building_id, name: room.building_name, shortName: '', campusName: '' }]
+    : []
+  const campusOptions = [...new Set(buildingOptions.map((building) => building.campusName.trim() || 'Не определён'))]
+    .sort((left, right) => left.localeCompare(right, 'ru'))
+  const selectedCampusName = form?.campusName || campusOptions[0] || 'Не определён'
+  const visibleBuildingOptions = buildingOptions.filter(
+    (building) => (building.campusName.trim() || 'Не определён') === selectedCampusName
+  )
+  const selectedBuilding = form
+    ? buildingOptions.find((building) => String(building.id) === form.buildingId) ?? null
+    : null
+
   const updateField = <K extends keyof RoomEditorForm>(field: K, value: RoomEditorForm[K]) => {
     setForm((current) => current ? { ...current, [field]: value } : current)
+    setMessage('')
+  }
+
+  const updateCampus = (campusName: string) => {
+    const firstBuilding = buildingOptions.find(
+      (building) => (building.campusName.trim() || 'Не определён') === campusName
+    )
+    setForm((current) => current ? {
+      ...current,
+      campusName,
+      buildingId: firstBuilding ? String(firstBuilding.id) : ''
+    } : current)
     setMessage('')
   }
 
@@ -124,7 +157,7 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, onClose, 
 
     const input: SaveRoomInput = {
       roomId: room.room_id > 0 ? room.room_id : null,
-      buildingId: room.building_id,
+      buildingId: Number(form.buildingId),
       version: room.version,
       roomNumber: form.roomNumber,
       roomName: form.roomName,
@@ -149,14 +182,14 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, onClose, 
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center" role="dialog" aria-modal="true" aria-labelledby="room-editor-title">
+    <div className={`fixed inset-0 ${layerClassName} flex items-start justify-center`} role="dialog" aria-modal="true" aria-labelledby="room-editor-title">
       <div className="absolute inset-0 bg-slate-900/20" onClick={() => { if (!isPending) onClose() }} />
       <div className={`${oneCWindowClassName} relative z-10 flex flex-col overflow-hidden select-none`} style={windowStyle}>
         <div className={`${oneCHeaderClassName} flex items-center justify-between gap-4`} onMouseDown={handleHeaderMouseDown}>
           <div className="min-w-0">
             <h2 id="room-editor-title" className="truncate text-lg font-semibold text-[#111827]">{roomId == null ? 'Добавление аудитории' : 'Редактор аудитории'}</h2>
             <p className="mt-0.5 truncate text-xs text-[#64748b]">
-              {room ? `${room.building_name}${room.room_id > 0 ? ` • ID ${room.room_id}` : ''}` : newBuilding?.name || `Аудитория ID ${roomId}`}
+              {room ? `${selectedBuilding?.name || room.building_name}${room.room_id > 0 ? ` • ID ${room.room_id}` : ''}` : newBuilding?.name || `Аудитория ID ${roomId}`}
             </p>
           </div>
           <button type="button" onClick={onClose} disabled={isPending} className="flex h-7 w-7 cursor-pointer items-center justify-center text-xl font-bold text-[#475569] hover:bg-[#ece7cf] hover:text-[#111827] disabled:cursor-not-allowed disabled:opacity-50" title="Закрыть">×</button>
@@ -168,6 +201,22 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, onClose, 
           {!isLoading && form && room ? (
             <div className="space-y-4">
               <div className={`${oneCPanelClassName} rounded-sm p-3`}>
+                <div className="mb-4 grid gap-4 md:grid-cols-2">
+                  <div>
+                    <label htmlFor="room-editor-campus" className={labelClassName}>Кампус</label>
+                    <select id="room-editor-campus" value={selectedCampusName} onChange={(event) => updateCampus(event.target.value)} className={inputClassName}>
+                      {campusOptions.map((campusName) => <option key={campusName} value={campusName}>{campusName}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="room-editor-building" className={labelClassName}>Здание</label>
+                    <select id="room-editor-building" value={form.buildingId} onChange={(event) => updateField('buildingId', event.target.value)} className={inputClassName}>
+                      {visibleBuildingOptions.map((building) => (
+                        <option key={building.id} value={building.id}>{building.name}{building.shortName && building.shortName !== building.name ? ` (${building.shortName})` : ''}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
                 <div className="grid gap-4 md:grid-cols-2">
                   <div>
                     <label htmlFor="room-editor-number" className={labelClassName}>Номер аудитории</label>

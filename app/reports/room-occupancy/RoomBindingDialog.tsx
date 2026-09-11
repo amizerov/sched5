@@ -1,8 +1,10 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { Link2, X } from 'lucide-react'
+import { Link2, Plus, X } from 'lucide-react'
 
+import RoomEditorDialog from '@/app/audfond/RoomEditorDialog'
+import type { RoomEditorData } from '@/app/audfond/roomActions'
 import Alert from '@/components/Alert'
 import {
   oneCFooterClassName,
@@ -25,6 +27,7 @@ type Props = {
   buildings: RoomOccupancyBuilding[]
   rooms: RoomOccupancyRoom[]
   onClose: () => void
+  onRoomCreated: (room: RoomOccupancyRoom) => void
   onSaved: (result: Extract<RoomOccupancyRoomBindingActionResult, { success: true }>) => void
   onError: (message: string) => void
 }
@@ -33,7 +36,7 @@ function normalized(value: string): string {
   return value.trim().toLocaleLowerCase('ru-RU')
 }
 
-export default function RoomBindingDialog({ loadPoolId, sourceRoomText, affectedCount, buildings, rooms, onClose, onSaved, onError }: Props) {
+export default function RoomBindingDialog({ loadPoolId, sourceRoomText, affectedCount, buildings, rooms, onClose, onRoomCreated, onSaved, onError }: Props) {
   const initialWindowState = useMemo(() => ({ x: 430, y: 130, width: 620, height: 470 }), [])
   const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
     defaultState: initialWindowState,
@@ -55,6 +58,7 @@ export default function RoomBindingDialog({ loadPoolId, sourceRoomText, affected
   const [campusName, setCampusName] = useState(suggestedBuilding?.campusName ?? '')
   const [buildingId, setBuildingId] = useState(suggestedBuilding?.id ?? 0)
   const [roomId, setRoomId] = useState(suggestedRoom?.id ?? 0)
+  const [isCreatingRoom, setIsCreatingRoom] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [conflictMessage, setConflictMessage] = useState('')
 
@@ -62,6 +66,22 @@ export default function RoomBindingDialog({ loadPoolId, sourceRoomText, affected
   const availableBuildings = useMemo(() => buildings.filter((building) => (building.campusName.trim() || 'Не определён') === campusName), [buildings, campusName])
   const availableRooms = useMemo(() => rooms.filter((room) => room.buildingId === buildingId).sort((left, right) => left.name.localeCompare(right.name, 'ru', { numeric: true })), [buildingId, rooms])
   const selectedRoom = rooms.find((room) => room.id === roomId) ?? null
+  const selectedBuilding = buildingsById.get(buildingId) ?? null
+
+  const handleRoomCreated = (room: RoomEditorData) => {
+    const createdRoom: RoomOccupancyRoom = {
+      id: room.room_id,
+      buildingId: room.building_id,
+      name: String(room.room_number ?? '').trim() || String(room.room_name ?? '').trim() || `#${room.room_id}`,
+      capacity: room.capacity ?? null
+    }
+    const building = buildingsById.get(createdRoom.buildingId)
+    if (building) setCampusName(building.campusName.trim() || 'Не определён')
+    setBuildingId(createdRoom.buildingId)
+    setRoomId(createdRoom.id)
+    onRoomCreated(createdRoom)
+    setIsCreatingRoom(false)
+  }
 
   const submit = async (confirmConflict = false) => {
     if (!roomId) {
@@ -123,9 +143,12 @@ export default function RoomBindingDialog({ loadPoolId, sourceRoomText, affected
         {selectedRoom ? <p className="mt-4 text-sm text-slate-600">Будут записаны ID <strong>{selectedRoom.id}</strong>, здание и {selectedRoom.capacity == null ? 'неизвестная вместимость' : `вместимость ${selectedRoom.capacity}`}.</p> : null}
       </div>
 
-      <footer className={`${oneCFooterClassName} flex shrink-0 justify-end gap-2`}>
-        <button type="button" className="h-10 rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50" disabled={isSaving} onClick={onClose}>Отмена</button>
-        <button type="button" className="h-10 rounded-md border border-blue-700 bg-blue-700 px-5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50" disabled={isSaving || !roomId} onClick={() => void submit()}>{isSaving ? 'Сохранение…' : 'Связать'}</button>
+      <footer className={`${oneCFooterClassName} flex shrink-0 items-center justify-between gap-3`}>
+        <button type="button" className="inline-flex h-10 items-center gap-2 rounded-md border border-[#b58a00] bg-[#fff8dd] px-4 text-sm font-semibold text-[#5f4a00] hover:bg-[#fff2bf] disabled:cursor-not-allowed disabled:opacity-50" disabled={isSaving || !selectedBuilding} onClick={() => setIsCreatingRoom(true)} title={selectedBuilding ? `Создать аудиторию в здании «${selectedBuilding.name}»` : 'Сначала выберите здание'}><Plus size={16} />Создать аудиторию</button>
+        <div className="flex items-center gap-2">
+          <button type="button" className="h-10 rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50" disabled={isSaving} onClick={onClose}>Отмена</button>
+          <button type="button" className="h-10 rounded-md border border-blue-700 bg-blue-700 px-5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50" disabled={isSaving || !roomId} onClick={() => void submit()}>{isSaving ? 'Сохранение…' : 'Связать'}</button>
+        </div>
       </footer>
       <ResizeHandles onResizeMouseDown={handleResizeMouseDown} />
     </div>
@@ -137,6 +160,13 @@ export default function RoomBindingDialog({ loadPoolId, sourceRoomText, affected
       isPending={isSaving}
       onConfirm={() => void submit(true)}
       onCancel={() => setConflictMessage('')}
+    />
+    <RoomEditorDialog
+      roomId={null}
+      newBuilding={isCreatingRoom && selectedBuilding ? { id: selectedBuilding.id, name: selectedBuilding.name } : null}
+      layerClassName="z-[80]"
+      onClose={() => setIsCreatingRoom(false)}
+      onSaved={handleRoomCreated}
     />
   </div>
 }

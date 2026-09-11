@@ -181,7 +181,10 @@ export default function RoomSearchResults({
       <RoomEditorDialog
         roomId={selectedRoomId}
         onClose={() => setSelectedRoomId(null)}
-        onSaved={(room) => setSavedRooms((current) => ({ ...current, [room.room_id]: room }))}
+        onSaved={(room) => {
+          setSavedRooms((current) => ({ ...current, [room.room_id]: room }))
+          router.refresh()
+        }}
       />
     </div>
   )
