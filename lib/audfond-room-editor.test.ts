@@ -49,6 +49,8 @@ test('auditorium rows open the shared room editor dialog', () => {
   assert.match(dialog, /layerClassName = 'z-50'/)
   assert.match(dialog, /className=\{`fixed inset-0 \$\{layerClassName\}/)
   assert.match(dialog, /<ResizeHandles onResizeMouseDown=\{handleResizeMouseDown\}/)
+  assert.match(dialog, /oneCPrimaryButtonClassName/)
+  assert.match(dialog, /oneCSecondaryButtonClassName/)
   assert.match(dialog, /style=\{windowStyle\}/)
   assert.match(dialog, /room-editor-floor/)
   assert.match(dialog, /room-editor-building/)

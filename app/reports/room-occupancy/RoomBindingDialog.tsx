@@ -9,6 +9,8 @@ import Alert from '@/components/Alert'
 import {
   oneCFooterClassName,
   oneCHeaderClassName,
+  oneCPrimaryButtonClassName,
+  oneCSecondaryButtonClassName,
   oneCWindowClassName,
   ResizeHandles,
   useWindowChrome
@@ -143,11 +145,11 @@ export default function RoomBindingDialog({ loadPoolId, sourceRoomText, affected
         {selectedRoom ? <p className="mt-4 text-sm text-slate-600">Будут записаны ID <strong>{selectedRoom.id}</strong>, здание и {selectedRoom.capacity == null ? 'неизвестная вместимость' : `вместимость ${selectedRoom.capacity}`}.</p> : null}
       </div>
 
-      <footer className={`${oneCFooterClassName} flex shrink-0 items-center justify-between gap-3`}>
-        <button type="button" className="inline-flex h-10 items-center gap-2 rounded-md border border-[#b58a00] bg-[#fff8dd] px-4 text-sm font-semibold text-[#5f4a00] hover:bg-[#fff2bf] disabled:cursor-not-allowed disabled:opacity-50" disabled={isSaving || !selectedBuilding} onClick={() => setIsCreatingRoom(true)} title={selectedBuilding ? `Создать аудиторию в здании «${selectedBuilding.name}»` : 'Сначала выберите здание'}><Plus size={16} />Создать аудиторию</button>
+      <footer className={`${oneCFooterClassName} flex shrink-0 items-center justify-between gap-3 px-5 py-3`}>
+        <button type="button" className={oneCSecondaryButtonClassName} disabled={isSaving || !selectedBuilding} onClick={() => setIsCreatingRoom(true)} title={selectedBuilding ? `Создать аудиторию в здании «${selectedBuilding.name}»` : 'Сначала выберите здание'}><Plus size={16} />Создать аудиторию</button>
         <div className="flex items-center gap-2">
-          <button type="button" className="h-10 rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50" disabled={isSaving} onClick={onClose}>Отмена</button>
-          <button type="button" className="h-10 rounded-md border border-blue-700 bg-blue-700 px-5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50" disabled={isSaving || !roomId} onClick={() => void submit()}>{isSaving ? 'Сохранение…' : 'Связать'}</button>
+          <button type="button" className={oneCSecondaryButtonClassName} disabled={isSaving} onClick={onClose}>Отмена</button>
+          <button type="button" className={oneCPrimaryButtonClassName} disabled={isSaving || !roomId} onClick={() => void submit()}>{isSaving ? 'Сохранение…' : 'Связать'}</button>
         </div>
       </footer>
       <ResizeHandles onResizeMouseDown={handleResizeMouseDown} />

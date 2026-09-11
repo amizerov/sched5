@@ -286,3 +286,9 @@ export const oneCPanelClassName =
 
 export const oneCSelectedRowClassName =
   'bg-[#fff3bd]'
+
+export const oneCPrimaryButtonClassName =
+  'inline-flex h-10 cursor-pointer items-center justify-center gap-2 rounded-md border border-[#b58a00] bg-[#f0c419] px-5 text-sm font-semibold text-[#2b2410] shadow-sm transition-colors hover:bg-[#e5b914] focus:outline-none focus:ring-2 focus:ring-[#d8a600]/35 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50'
+
+export const oneCSecondaryButtonClassName =
+  'inline-flex h-10 cursor-pointer items-center justify-center gap-2 rounded-md border border-[#aeb8c4] bg-white px-4 text-sm font-semibold text-[#334155] shadow-sm transition-colors hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#94a3b8]/30 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50'

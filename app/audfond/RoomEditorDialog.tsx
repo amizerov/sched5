@@ -13,6 +13,8 @@ import {
   oneCFooterClassName,
   oneCHeaderClassName,
   oneCPanelClassName,
+  oneCPrimaryButtonClassName,
+  oneCSecondaryButtonClassName,
   oneCWindowClassName,
   ResizeHandles,
   useWindowChrome
@@ -275,8 +277,8 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, layerClas
         </div>
 
         <div className={`${oneCFooterClassName} flex items-center justify-end gap-2 px-4 py-3`}>
-          <button type="button" onClick={onClose} disabled={isPending} className="h-9 rounded-sm border border-[#aeb8c4] bg-white px-5 text-sm font-semibold text-[#111827] hover:bg-[#f8fafc] disabled:cursor-not-allowed disabled:opacity-50">Отмена</button>
-          <button type="button" onClick={handleSubmit} disabled={!form || isLoading || isPending} className="h-9 rounded-sm border border-[#b58a00] bg-[#f0c419] px-5 text-sm font-semibold text-[#2b2410] hover:bg-[#e5b914] disabled:cursor-not-allowed disabled:opacity-50">{isPending ? 'Сохранение…' : roomId == null ? 'Добавить' : 'Сохранить'}</button>
+          <button type="button" onClick={onClose} disabled={isPending} className={oneCSecondaryButtonClassName}>Отмена</button>
+          <button type="button" onClick={handleSubmit} disabled={!form || isLoading || isPending} className={oneCPrimaryButtonClassName}>{isPending ? 'Сохранение…' : roomId == null ? 'Добавить' : 'Сохранить'}</button>
         </div>
         <ResizeHandles onResizeMouseDown={handleResizeMouseDown} />
       </div>
