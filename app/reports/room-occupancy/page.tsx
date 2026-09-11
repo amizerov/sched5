@@ -30,6 +30,7 @@ import LessonEditorDialog, { type LessonEditorTarget } from './LessonEditorDialo
 import RoomBindingDialog from './RoomBindingDialog'
 
 const DAY_NAMES = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье']
+const BELL_SCHEMA_STORAGE_KEY = 'sched5.room-occupancy.bell-schema-id'
 type RoomColumn = {
   key: string
   roomId: number | null
@@ -94,6 +95,23 @@ function lessonCourseType(lesson: RoomOccupancyLesson): string {
   return `${lesson.course == null ? 'Курс не указан' : `${lesson.course} курс`} · ${lesson.classTypeText || 'Тип не указан'}`
 }
 
+function readStoredBellSchemaId(): number {
+  try {
+    const value = Number(window.localStorage.getItem(BELL_SCHEMA_STORAGE_KEY))
+    return Number.isSafeInteger(value) && value > 0 ? value : 0
+  } catch {
+    return 0
+  }
+}
+
+function storeBellSchemaId(value: number) {
+  try {
+    window.localStorage.setItem(BELL_SCHEMA_STORAGE_KEY, String(value))
+  } catch {
+    // Страница продолжает работать, если браузер запретил локальное хранилище.
+  }
+}
+
 export default function RoomOccupancyPage() {
   const reportRef = useRef<HTMLElement>(null)
   const gridScrollRef = useRef<HTMLDivElement>(null)
@@ -137,7 +155,14 @@ export default function RoomOccupancyPage() {
       setMessage(result.message)
     } else {
       setData(result)
-      setBellSchemaId((current) => result.bellSchemas.some((schema) => schema.id === current) ? current : result.bellSchemas[0]?.id ?? 0)
+      setBellSchemaId((current) => {
+        const preferred = current > 0 ? current : readStoredBellSchemaId()
+        const next = result.bellSchemas.some((schema) => schema.id === preferred)
+          ? preferred
+          : result.bellSchemas[0]?.id ?? 0
+        if (next > 0) storeBellSchemaId(next)
+        return next
+      })
     }
     setIsLoading(false)
   }, [])
@@ -385,7 +410,7 @@ export default function RoomOccupancyPage() {
         <div className="rounded-lg border border-slate-200 bg-white px-3 py-3 shadow-sm">
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[max-content_max-content_max-content_max-content_max-content_max-content_max-content_minmax(136px,1fr)]">
             <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Схема звонков
-              <select disabled={isLoading || !data} className="h-10 min-w-[120px] max-w-[170px] [field-sizing:content] rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={bellSchemaId} onChange={(event) => setBellSchemaId(Number(event.target.value))}>
+              <select disabled={isLoading || !data} className="h-10 min-w-[120px] max-w-[170px] [field-sizing:content] rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={bellSchemaId} onChange={(event) => { const next = Number(event.target.value); setBellSchemaId(next); storeBellSchemaId(next) }}>
                 {(data?.bellSchemas ?? []).map((schema) => <option key={schema.id} value={schema.id}>{schema.name}</option>)}
               </select>
             </label>
