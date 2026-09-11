@@ -107,6 +107,7 @@ export default function RoomOccupancyPage() {
   const [selectedRoom, setSelectedRoom] = useState('all')
   const [minimumCapacity, setMinimumCapacity] = useState(100)
   const [maximumCapacity, setMaximumCapacity] = useState(0)
+  const [selectedLessonId, setSelectedLessonId] = useState<number | null>(null)
   const [editorTarget, setEditorTarget] = useState<LessonEditorTarget | null>(null)
   const [bindingTarget, setBindingTarget] = useState<RoomColumn | null>(null)
   const [message, setMessage] = useState('')
@@ -287,6 +288,7 @@ export default function RoomOccupancyPage() {
   const handleSaved = useCallback((result: Extract<RoomOccupancyLessonActionResult, { success: true }>) => {
     setEditorTarget(null)
     setMessage(result.message)
+    setSelectedLessonId(result.lesson?.id ?? null)
     setData((current) => {
       if (!current) return current
       if (!result.lesson) {
@@ -493,7 +495,7 @@ export default function RoomOccupancyPage() {
                               const position = { top: `${geometry.topPercent}%`, height: `${geometry.heightPercent}%`, left: `calc(${lane.lane * width}% + 3px)`, width: `calc(${width}% - 6px)` }
                               const regularFaculty = regularLesson ? loadsById.get(regularLesson.loadId)?.facultyName || `Факультет #${regularLesson.facultyId}` : ''
                               const conflictClassName = lane.laneCount > 1 ? 'ring-2 ring-red-500' : ''
-                              if (regularLesson) return <button key={block.key} type="button" className={`absolute z-10 overflow-hidden rounded-md border px-2 py-1.5 text-left shadow-sm ${roomOccupancyLessonTone(regularLesson.classTypeText)} ${conflictClassName}`} style={position} onDoubleClick={() => setEditorTarget({ lesson: regularLesson, room: column, dayOfWeek: regularLesson.dayOfWeek, startTime: regularLesson.startTime, endTime: regularLesson.endTime, pairNo: regularLesson.pairNo })} title={`Двойной щелчок — открыть редактор\n${regularFaculty}\n${regularLesson.subjectText}\n${lessonCourseType(regularLesson)}\n${regularLesson.teacherText}\n${regularLesson.startTime}–${regularLesson.endTime}`}>
+                              if (regularLesson) return <button key={block.key} type="button" aria-pressed={selectedLessonId === regularLesson.id} className={`absolute overflow-hidden rounded-md border px-2 py-1.5 text-left shadow-sm ${selectedLessonId === regularLesson.id ? 'z-30 outline outline-2 outline-offset-[-3px] outline-[#123b67]' : 'z-10'} ${roomOccupancyLessonTone(regularLesson.classTypeText)} ${conflictClassName}`} style={position} onClick={() => setSelectedLessonId(regularLesson.id)} onDoubleClick={() => setEditorTarget({ lesson: regularLesson, room: column, dayOfWeek: regularLesson.dayOfWeek, startTime: regularLesson.startTime, endTime: regularLesson.endTime, pairNo: regularLesson.pairNo })} title={`Один щелчок — выбрать, двойной — открыть редактор\n${regularFaculty}\n${regularLesson.subjectText}\n${lessonCourseType(regularLesson)}\n${regularLesson.teacherText}\n${regularLesson.startTime}–${regularLesson.endTime}`}>
                                 <span className="line-clamp-2 block text-sm font-extrabold leading-4">{regularFaculty}</span>
                                 <span className="line-clamp-2 block text-xs font-semibold leading-4">{regularLesson.subjectText}</span>
                                 <span className="block truncate text-[10px]">{lessonCourseType(regularLesson)}</span>
@@ -506,14 +508,14 @@ export default function RoomOccupancyPage() {
                               const upperFaculty = upperLesson ? loadsById.get(upperLesson.loadId)?.facultyName || `Факультет #${upperLesson.facultyId}` : ''
                               const lowerFaculty = lowerLesson ? loadsById.get(lowerLesson.loadId)?.facultyName || `Факультет #${lowerLesson.facultyId}` : ''
                               return <div key={block.key} className={`absolute z-10 overflow-hidden rounded-md border border-slate-300 bg-white shadow-sm ${conflictClassName}`} style={position}>
-                                {upperLesson ? <button type="button" className={`absolute inset-0 overflow-hidden text-left ${roomOccupancyLessonTone(upperLesson.classTypeText)}`} style={{ clipPath: 'polygon(0 0, 100% 0, 0 100%)' }} onDoubleClick={() => setEditorTarget({ lesson: upperLesson, room: column, dayOfWeek: upperLesson.dayOfWeek, startTime: upperLesson.startTime, endTime: upperLesson.endTime, pairNo: upperLesson.pairNo })} title={`Двойной щелчок — открыть редактор верхней недели\n${upperFaculty}\n${upperLesson.subjectText}\n${lessonCourseType(upperLesson)}\n${upperLesson.startTime}–${upperLesson.endTime}`}>
+                                {upperLesson ? <button type="button" aria-pressed={selectedLessonId === upperLesson.id} className={`absolute inset-0 overflow-hidden text-left ${selectedLessonId === upperLesson.id ? 'z-10 outline outline-2 outline-offset-[-3px] outline-[#123b67]' : ''} ${roomOccupancyLessonTone(upperLesson.classTypeText)}`} style={{ clipPath: 'polygon(0 0, 100% 0, 0 100%)' }} onClick={() => setSelectedLessonId(upperLesson.id)} onDoubleClick={() => setEditorTarget({ lesson: upperLesson, room: column, dayOfWeek: upperLesson.dayOfWeek, startTime: upperLesson.startTime, endTime: upperLesson.endTime, pairNo: upperLesson.pairNo })} title={`Один щелчок — выбрать, двойной — открыть редактор верхней недели\n${upperFaculty}\n${upperLesson.subjectText}\n${lessonCourseType(upperLesson)}\n${upperLesson.startTime}–${upperLesson.endTime}`}>
                                   <span className="absolute left-2 top-1.5 block w-[68%]">
                                     <span className="block truncate text-[11px] font-extrabold leading-3.5">{upperFaculty}</span>
                                     <span className="line-clamp-2 block text-[10px] font-semibold leading-3">{upperLesson.subjectText}</span>
                                     <span className="block truncate text-[9px]">{lessonCourseType(upperLesson)}</span>
                                   </span>
                                 </button> : null}
-                                {lowerLesson ? <button type="button" className={`absolute inset-0 overflow-hidden text-right ${roomOccupancyLessonTone(lowerLesson.classTypeText)}`} style={{ clipPath: 'polygon(100% 0, 100% 100%, 0 100%)' }} onDoubleClick={() => setEditorTarget({ lesson: lowerLesson, room: column, dayOfWeek: lowerLesson.dayOfWeek, startTime: lowerLesson.startTime, endTime: lowerLesson.endTime, pairNo: lowerLesson.pairNo })} title={`Двойной щелчок — открыть редактор нижней недели\n${lowerFaculty}\n${lowerLesson.subjectText}\n${lessonCourseType(lowerLesson)}\n${lowerLesson.startTime}–${lowerLesson.endTime}`}>
+                                {lowerLesson ? <button type="button" aria-pressed={selectedLessonId === lowerLesson.id} className={`absolute inset-0 overflow-hidden text-right ${selectedLessonId === lowerLesson.id ? 'z-10 outline outline-2 outline-offset-[-3px] outline-[#123b67]' : ''} ${roomOccupancyLessonTone(lowerLesson.classTypeText)}`} style={{ clipPath: 'polygon(100% 0, 100% 100%, 0 100%)' }} onClick={() => setSelectedLessonId(lowerLesson.id)} onDoubleClick={() => setEditorTarget({ lesson: lowerLesson, room: column, dayOfWeek: lowerLesson.dayOfWeek, startTime: lowerLesson.startTime, endTime: lowerLesson.endTime, pairNo: lowerLesson.pairNo })} title={`Один щелчок — выбрать, двойной — открыть редактор нижней недели\n${lowerFaculty}\n${lowerLesson.subjectText}\n${lessonCourseType(lowerLesson)}\n${lowerLesson.startTime}–${lowerLesson.endTime}`}>
                                   <span className="absolute bottom-1.5 right-2 block w-[68%]">
                                     <span className="block truncate text-[11px] font-extrabold leading-3.5">{lowerFaculty}</span>
                                     <span className="line-clamp-2 block text-[10px] font-semibold leading-3">{lowerLesson.subjectText}</span>
