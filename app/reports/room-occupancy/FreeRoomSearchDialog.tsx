@@ -146,14 +146,22 @@ function FreeRoomDatePicker({ calendarMonth, minimumCalendarMonth, maximumCalend
   onSelect: (date: string) => void
   onClose: () => void
 }) {
+  const initialWindowState = useMemo(() => ({ x: 0, y: 0, width: 380, height: 480 }), [])
+  const { windowStyle, handleHeaderMouseDown } = useWindowChrome({
+    defaultState: initialWindowState,
+    minWidth: 380,
+    minHeight: 480,
+    storageKey: 'roomOccupancyFreeRoomDatePickerDialog'
+  })
+
   return <div className="fixed inset-0 z-[80]" role="presentation">
     <div className="absolute inset-0 bg-slate-950/15" onMouseDown={onClose} />
-    <div role="dialog" aria-modal="true" aria-labelledby="free-room-date-picker-title" className={`${oneCWindowClassName} absolute left-1/2 top-1/2 w-[380px] -translate-x-1/2 -translate-y-1/2 overflow-hidden`}>
-      <header className={`${oneCHeaderClassName} flex items-center justify-between gap-4`}>
+    <div role="dialog" aria-modal="true" aria-labelledby="free-room-date-picker-title" style={windowStyle} className={`${oneCWindowClassName} flex flex-col overflow-hidden`}>
+      <header className={`${oneCHeaderClassName} flex items-center justify-between gap-4`} onMouseDown={handleHeaderMouseDown}>
         <h2 id="free-room-date-picker-title" className="flex items-center gap-2 text-base font-bold text-slate-900"><CalendarDays size={18} />Выбор даты</h2>
         <button type="button" className="rounded-md p-1.5 text-slate-500 hover:bg-white/70" onClick={onClose} aria-label="Закрыть календарь"><X size={18} /></button>
       </header>
-      <div className="p-4">
+      <div className="min-h-0 flex-1 p-4">
         <div className="overflow-hidden rounded-md border border-slate-200 bg-white shadow-sm">
           <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-2">
             <button type="button" className="rounded p-1 text-slate-600 hover:bg-slate-200 disabled:text-slate-300" disabled={minimumCalendarMonth != null && calendarMonth <= minimumCalendarMonth} onClick={onPreviousMonth} aria-label="Предыдущий месяц"><ChevronLeft size={17} /></button>
