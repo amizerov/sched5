@@ -12,8 +12,8 @@ SELECT
     pool.[name],
     pool.academic_year,
     pool.period,
-    pool.date_from,
-    pool.date_to,
+    CONVERT(CHAR(10), pool.date_from, 23) AS date_from,
+    CONVERT(CHAR(10), pool.date_to, 23) AS date_to,
     pool.status,
     pool.note
 FROM dbo.LoadPools AS pool
@@ -25,8 +25,8 @@ SELECT
     pool.[name],
     pool.academic_year,
     pool.period,
-    pool.date_from,
-    pool.date_to,
+    CONVERT(CHAR(10), pool.date_from, 23) AS date_from,
+    CONVERT(CHAR(10), pool.date_to, 23) AS date_to,
     pool.status,
     pool.note,
     (SELECT COUNT(*) FROM dbo.Loads AS load_item WHERE load_item.load_pool_id = pool.id) AS loads_count
