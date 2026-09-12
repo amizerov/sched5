@@ -9,6 +9,7 @@
 - `/help/system-overview` — системный обзор;
 - `/help/roadmap` — дорожная карта;
 - `/help/user-guide/series-editor` — справка редактора серии;
+- `/help/user-guide/free-room-search` — поиск свободной аудитории;
 - `/help/architecture/authorization-and-roles` — модель доступа;
 - `/help/operations/testing` — тестирование и приёмка.
 
@@ -55,6 +56,8 @@
 | [`user-guide/audience-editor.md`](user-guide/audience-editor.md) | Создание и изменение состава |
 | [`user-guide/teacher-picker.md`](user-guide/teacher-picker.md) | Подбор преподавателей |
 | [`user-guide/audfond.md`](user-guide/audfond.md) | Аудиторный фонд |
+| [`user-guide/room-occupancy-report.md`](user-guide/room-occupancy-report.md) | Загруженность аудиторий активного пула |
+| [`user-guide/free-room-search.md`](user-guide/free-room-search.md) | Поиск свободной аудитории и переход к созданию занятия |
 | [`user-guide/max-student.md`](user-guide/max-student.md) | Вход и расписание студента в MAX |
 
 ## Архитектура

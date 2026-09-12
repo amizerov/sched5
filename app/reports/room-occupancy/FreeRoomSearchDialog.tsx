@@ -2,6 +2,8 @@
 
 import { useMemo, useState, type ReactNode } from 'react'
 import { CalendarDays, ChevronLeft, ChevronRight, Search, X } from 'lucide-react'
+import HelpIconButton from '@/components/HelpIconButton'
+import HelpDocumentDialog from '@/components/modals/HelpDocumentDialog'
 
 import {
   oneCFooterClassName,
@@ -202,6 +204,7 @@ export default function FreeRoomSearchDialog({ buildings, rooms, lessons, bellSl
   const [singleDate, setSingleDate] = useState('')
   const [calendarMonth, setCalendarMonth] = useState(monthStart(poolDateFrom ?? todayIso()))
   const [datePickerOpen, setDatePickerOpen] = useState(false)
+  const [helpOpen, setHelpOpen] = useState(false)
   const [startWeek, setStartWeek] = useState('')
   const [endWeek, setEndWeek] = useState('')
   const [hasSearched, setHasSearched] = useState(false)
@@ -298,7 +301,10 @@ export default function FreeRoomSearchDialog({ buildings, rooms, lessons, bellSl
           <h2 id="free-room-search-title" className="flex items-center gap-2 text-lg font-bold text-slate-900"><Search size={19} />Поиск свободной аудитории</h2>
           <p className="mt-0.5 text-xs text-slate-500">Свободные помещения активного пула загрузки</p>
         </div>
-        <button type="button" className="rounded-md p-1.5 text-slate-500 hover:bg-white/70" onClick={onClose} aria-label="Закрыть" data-no-window-drag><X size={20} /></button>
+        <div className="flex shrink-0 items-center gap-1" data-no-window-drag>
+          <HelpIconButton onClick={() => setHelpOpen(true)} title="Справка по поиску свободных аудиторий" />
+          <button type="button" className="rounded-md p-1.5 text-slate-500 hover:bg-white/70" onClick={onClose} aria-label="Закрыть" data-no-window-drag><X size={20} /></button>
+        </div>
       </header>
 
       <div className={`min-h-0 flex-1 p-5 ${hasSearched ? 'flex overflow-hidden' : 'overflow-auto'}`}>
@@ -413,5 +419,13 @@ export default function FreeRoomSearchDialog({ buildings, rooms, lessons, bellSl
       }}
       onClose={() => setDatePickerOpen(false)}
     /> : null}
+    <HelpDocumentDialog
+      open={helpOpen}
+      onClose={() => setHelpOpen(false)}
+      title="Справка: поиск свободной аудитории"
+      summary="Параметры поиска, разовый и регулярный режимы, результаты и создание занятия"
+      slug="free-room-search"
+      frameTitle="Справка по поиску свободных аудиторий"
+    />
   </div>
 }
