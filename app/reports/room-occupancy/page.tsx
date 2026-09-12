@@ -203,6 +203,13 @@ export default function RoomOccupancyPage() {
   const poolLessons = useMemo(() => data?.lessons ?? [], [data?.lessons])
   const loadsById = useMemo(() => new Map((data?.loads ?? []).map((load) => [load.id, load])), [data?.loads])
   const buildingsById = useMemo(() => new Map((data?.buildings ?? []).map((building) => [building.id, building])), [data?.buildings])
+  const handleBuildingChange = useCallback((nextBuildingKey: string) => {
+    setSelectedBuilding(nextBuildingKey)
+    setSelectedRoom('all')
+    if (nextBuildingKey === 'all' || nextBuildingKey === 'unknown') return
+    const building = buildingsById.get(Number(nextBuildingKey))
+    if (building) setSelectedCampus(campusKey(building))
+  }, [buildingsById])
 
   const faculties = useMemo(() => {
     const values = new Map<number, string>()
@@ -356,7 +363,7 @@ export default function RoomOccupancyPage() {
     })
   }, [])
 
-  const handleFreeRoomChoose = useCallback((room: RoomOccupancyRoom, capacity: number | null, searchWindow: { dayOfWeek: number; startTime: string; endTime: string; weekParity: number; startWeek: number | null; endWeek: number | null }, pairNo: number | null) => {
+  const handleFreeRoomChoose = useCallback((room: RoomOccupancyRoom, capacity: number | null, searchWindow: { dayOfWeek: number; startTime: string; endTime: string; weekParity: number; startWeek: number | null; endWeek: number | null }, pairNo: number | null, exactDate: string | null) => {
     const editorRoom = editorRooms.find((candidate) => candidate.roomId === room.id)
     if (!editorRoom) {
       setMessage('Не удалось открыть выбранную аудиторию в редакторе.')
@@ -372,7 +379,8 @@ export default function RoomOccupancyPage() {
       pairNo,
       weekParity: searchWindow.weekParity,
       startWeek: searchWindow.startWeek,
-      endWeek: searchWindow.endWeek
+      endWeek: searchWindow.endWeek,
+      exactDate
     })
   }, [editorRooms])
 
@@ -449,7 +457,7 @@ export default function RoomOccupancyPage() {
               </select>
             </label>
             <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Здание
-              <select disabled={isLoading || !data} className="h-10 min-w-[120px] max-w-[210px] [field-sizing:content] rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={selectedBuilding} onChange={(event) => { setSelectedBuilding(event.target.value); setSelectedRoom('all') }}>
+              <select disabled={isLoading || !data} className="h-10 min-w-[120px] max-w-[210px] [field-sizing:content] rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={selectedBuilding} onChange={(event) => handleBuildingChange(event.target.value)}>
                 <option value="all">Все здания</option>
                 {buildings.map((key) => <option key={key} value={key}>{key === 'unknown' ? 'Не определено' : buildingsById.get(Number(key))?.name || `Не найдено в lk · #${key}`}</option>)}
               </select>
@@ -608,7 +616,7 @@ export default function RoomOccupancyPage() {
       </section>
 
       {dialogPortalTarget && editorTarget && activePool && data ? createPortal(
-        <LessonEditorDialog target={editorTarget} loadPoolId={activePool.id} loads={data.loads} rooms={editorRooms} bellSlots={bellSlots} onClose={() => setEditorTarget(null)} onSaved={handleSaved} onError={showError} />,
+        <LessonEditorDialog target={editorTarget} loadPoolId={activePool.id} poolDateFrom={activePool.dateFrom} poolDateTo={activePool.dateTo} loads={data.loads} rooms={editorRooms} bellSlots={bellSlots} onClose={() => setEditorTarget(null)} onSaved={handleSaved} onError={showError} />,
         dialogPortalTarget
       ) : null}
 

@@ -44,6 +44,14 @@ export function roomOccupancyAcademicWeek(value: string, poolDateFrom: string | 
   return week > 0 ? week : null
 }
 
+export function roomOccupancyAcademicDate(week: number, dayOfWeek: number, poolDateFrom: string | null): string | null {
+  const firstPoolDate = poolDateFrom ? utcDateFromIso(poolDateFrom) : null
+  if (!firstPoolDate || !Number.isSafeInteger(week) || week < 1 || !Number.isSafeInteger(dayOfWeek) || dayOfWeek < 1 || dayOfWeek > 7) return null
+  const date = new Date(firstPoolDate)
+  date.setUTCDate(firstPoolDate.getUTCDate() - ((firstPoolDate.getUTCDay() + 6) % 7) + (week - 1) * 7 + dayOfWeek - 1)
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`
+}
+
 export function isValidFreeRoomSearchWindow(window: FreeRoomSearchWindow): boolean {
   const start = timeMinutes(window.startTime)
   const end = timeMinutes(window.endTime)

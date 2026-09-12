@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Plus, Trash2, X } from 'lucide-react'
 import Alert from '@/components/Alert'
+import { roomOccupancyAcademicDate, roomOccupancyAcademicWeek, roomOccupancyDateDayOfWeek } from '@/lib/room-occupancy-free-room-search'
 
 import {
   oneCFooterClassName,
@@ -45,11 +46,14 @@ export type LessonEditorTarget = {
   weekParity?: number
   startWeek?: number | null
   endWeek?: number | null
+  exactDate?: string | null
 }
 
 type Props = {
   target: LessonEditorTarget
   loadPoolId: number
+  poolDateFrom: string | null
+  poolDateTo: string | null
   loads: RoomOccupancyLoad[]
   rooms: LessonEditorRoom[]
   bellSlots: RoomOccupancyBellSlot[]
@@ -59,6 +63,7 @@ type Props = {
 }
 
 type GroupDraft = { key: string; id: number | null; groupId: number | null; name: string; studentsCount: string }
+type OccurrenceMode = 'regular' | 'single'
 
 function groupDraft(group?: Partial<RoomOccupancyLessonGroup>): GroupDraft {
   return {
@@ -149,7 +154,7 @@ function AddGroupDialog({ onClose, onAdd }: AddGroupDialogProps) {
           </label>
           {error ? <p className="mt-2 text-xs font-medium text-red-700">{error}</p> : null}
         </div>
-        <footer className={`${oneCFooterClassName} flex shrink-0 justify-end gap-2`}>
+        <footer className={`${oneCFooterClassName} flex shrink-0 justify-end gap-2 px-4 py-3`}>
           <button type="button" className="h-9 rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50" onClick={onClose}>Отмена</button>
           <button type="submit" className="h-9 rounded-md border border-amber-500 bg-amber-400 px-4 text-sm font-semibold text-slate-950 hover:bg-amber-300">Добавить</button>
         </footer>
@@ -159,7 +164,7 @@ function AddGroupDialog({ onClose, onAdd }: AddGroupDialogProps) {
   </div>
 }
 
-export default function LessonEditorDialog({ target, loadPoolId, loads, rooms, bellSlots, onClose, onSaved, onError }: Props) {
+export default function LessonEditorDialog({ target, loadPoolId, poolDateFrom, poolDateTo, loads, rooms, bellSlots, onClose, onSaved, onError }: Props) {
   const initialWindowState = useMemo(() => ({ x: 320, y: 80, width: 760, height: 680 }), [])
   const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
     defaultState: initialWindowState,
@@ -179,6 +184,11 @@ export default function LessonEditorDialog({ target, loadPoolId, loads, rooms, b
   const [weekParity, setWeekParity] = useState(lesson?.weekParity ?? target.weekParity ?? 0)
   const initialStartWeek = lesson?.startWeek ?? target.startWeek ?? null
   const initialEndWeek = lesson?.endWeek ?? target.endWeek ?? null
+  const inferredExactDate = target.exactDate ?? (initialStartWeek != null && initialStartWeek === initialEndWeek
+    ? roomOccupancyAcademicDate(initialStartWeek, lesson?.dayOfWeek ?? target.dayOfWeek, poolDateFrom)
+    : null)
+  const [occurrenceMode, setOccurrenceMode] = useState<OccurrenceMode>(inferredExactDate ? 'single' : 'regular')
+  const [exactDate, setExactDate] = useState(inferredExactDate ?? '')
   const [startWeek, setStartWeek] = useState(initialStartWeek == null ? '' : String(initialStartWeek))
   const [endWeek, setEndWeek] = useState(initialEndWeek == null ? '' : String(initialEndWeek))
   const [groups, setGroups] = useState<GroupDraft[]>(lesson ? fallbackGroups(lesson.groupsText) : [])
@@ -246,6 +256,18 @@ export default function LessonEditorDialog({ target, loadPoolId, loads, rooms, b
   const availableEditorRooms = useMemo(() => rooms.filter((room) => roomCampus(room) === selectedCampus && roomBuildingKey(room) === selectedBuilding), [rooms, selectedBuilding, selectedCampus])
   const pairNo = useMemo(() => bellSlots.find((slot) => slot.startTime === startTime && slot.endTime === endTime)?.pairNo ?? null, [bellSlots, endTime, startTime])
 
+  const selectExactDate = (date: string) => {
+    setExactDate(date)
+    const selectedDayOfWeek = roomOccupancyDateDayOfWeek(date)
+    const selectedWeek = roomOccupancyAcademicWeek(date, poolDateFrom)
+    if (selectedDayOfWeek != null) setDayOfWeek(selectedDayOfWeek)
+    if (selectedWeek != null) {
+      setWeekParity(0)
+      setStartWeek(String(selectedWeek))
+      setEndWeek(String(selectedWeek))
+    }
+  }
+
   const addGroup = (name: string): boolean => {
     const normalizedName = name.trim()
     if (!normalizedName || groups.some((group) => group.name.trim().toLocaleLowerCase('ru-RU') === normalizedName.toLocaleLowerCase('ru-RU'))) return false
@@ -254,12 +276,28 @@ export default function LessonEditorDialog({ target, loadPoolId, loads, rooms, b
   }
 
   const submit = async (confirmConflict = false) => {
+    let effectiveDayOfWeek = dayOfWeek
+    let effectiveWeekParity = weekParity
+    let effectiveStartWeek = startWeek === '' ? null : Number(startWeek)
+    let effectiveEndWeek = endWeek === '' ? null : Number(endWeek)
+    if (occurrenceMode === 'single') {
+      const selectedDayOfWeek = roomOccupancyDateDayOfWeek(exactDate)
+      const selectedWeek = roomOccupancyAcademicWeek(exactDate, poolDateFrom)
+      if (!exactDate || selectedDayOfWeek == null || selectedWeek == null || (poolDateFrom && exactDate < poolDateFrom) || (poolDateTo && exactDate > poolDateTo)) {
+        onError('Выберите разовую дату внутри периода активного пула.')
+        return
+      }
+      effectiveDayOfWeek = selectedDayOfWeek
+      effectiveWeekParity = 0
+      effectiveStartWeek = selectedWeek
+      effectiveEndWeek = selectedWeek
+    }
     setIsSaving(true)
     const result = await saveRoomOccupancyLesson({
       id: lesson?.id ?? null,
       loadPoolId,
       loadId,
-      dayOfWeek,
+      dayOfWeek: effectiveDayOfWeek,
       startTime,
       endTime,
       pairNo,
@@ -276,9 +314,9 @@ export default function LessonEditorDialog({ target, loadPoolId, loads, rooms, b
         name: group.name,
         studentsCount: group.studentsCount === '' ? null : Number(group.studentsCount)
       })),
-      weekParity,
-      startWeek: startWeek === '' ? null : Number(startWeek),
-      endWeek: endWeek === '' ? null : Number(endWeek),
+      weekParity: effectiveWeekParity,
+      startWeek: effectiveStartWeek,
+      endWeek: effectiveEndWeek,
       confirmConflict
     })
     setIsSaving(false)
@@ -332,7 +370,7 @@ export default function LessonEditorDialog({ target, loadPoolId, loads, rooms, b
               </div>
               <div className="grid grid-cols-[minmax(0,1fr)_132px_132px] gap-3">
                 <label className={labelClass}>День недели
-                  <select className={inputClass} value={dayOfWeek} onChange={(event) => setDayOfWeek(Number(event.target.value))}>{DAY_NAMES.map((name, index) => <option key={name} value={index + 1}>{name}</option>)}</select>
+                  <select disabled={occurrenceMode === 'single'} className={`${inputClass} disabled:bg-slate-100 disabled:text-slate-600`} value={dayOfWeek} onChange={(event) => setDayOfWeek(Number(event.target.value))}>{DAY_NAMES.map((name, index) => <option key={name} value={index + 1}>{name}</option>)}</select>
                 </label>
                 <label className={labelClass}>Начало<input required type="time" className={inputClass} value={startTime} onChange={(event) => setStartTime(event.target.value)} /></label>
                 <label className={labelClass}>Окончание<input required type="time" className={inputClass} value={endTime} onChange={(event) => setEndTime(event.target.value)} /></label>
@@ -370,12 +408,20 @@ export default function LessonEditorDialog({ target, loadPoolId, loads, rooms, b
             </div>
           </section>
 
-          <section className="grid gap-3 md:grid-cols-3">
-            <label className={labelClass}>Периодичность
-              <select className={inputClass} value={weekParity} onChange={(event) => setWeekParity(Number(event.target.value))}><option value={0}>Каждую неделю</option><option value={1}>Верхняя неделя</option><option value={2}>Нижняя неделя</option></select>
+          <section className={`grid gap-3 ${occurrenceMode === 'single' ? 'md:grid-cols-3' : 'md:grid-cols-4'}`}>
+            <label className={labelClass}>Режим
+              <select className={inputClass} value={occurrenceMode} onChange={(event) => setOccurrenceMode(event.target.value as OccurrenceMode)}><option value="regular">Регулярное</option><option value="single">Разовое</option></select>
             </label>
-            <label className={labelClass}>С недели<input type="number" min={1} max={255} className={inputClass} value={startWeek} onChange={(event) => setStartWeek(event.target.value)} /></label>
-            <label className={labelClass}>По неделю<input type="number" min={1} max={255} className={inputClass} value={endWeek} onChange={(event) => setEndWeek(event.target.value)} /></label>
+            {occurrenceMode === 'single' ? <>
+              <label className={labelClass}>Дата<input required type="date" min={poolDateFrom ?? undefined} max={poolDateTo ?? undefined} className={inputClass} value={exactDate} onChange={(event) => selectExactDate(event.target.value)} /></label>
+              <label className={labelClass}>Учебная неделя<input readOnly className={`${inputClass} bg-slate-100 text-slate-600`} value={startWeek} /></label>
+            </> : <>
+              <label className={labelClass}>Периодичность
+                <select className={inputClass} value={weekParity} onChange={(event) => setWeekParity(Number(event.target.value))}><option value={0}>Каждую неделю</option><option value={1}>Верхняя неделя</option><option value={2}>Нижняя неделя</option></select>
+              </label>
+              <label className={labelClass}>С недели<input type="number" min={1} max={255} className={inputClass} value={startWeek} onChange={(event) => setStartWeek(event.target.value)} /></label>
+              <label className={labelClass}>По неделю<input type="number" min={1} max={255} className={inputClass} value={endWeek} onChange={(event) => setEndWeek(event.target.value)} /></label>
+            </>}
           </section>
         </div>
 
