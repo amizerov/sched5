@@ -100,7 +100,7 @@ test('report education forms come from active academic plans instead of schedule
 })
 
 test('report page describes the complete current context', () => {
-  const source = readFileSync('app/reports/page.tsx', 'utf8')
+  const source = readFileSync('app/reports/ReportsPageClient.tsx', 'utf8')
   const headerSource = readFileSync('components/AppHeader.tsx', 'utf8')
   assert.match(headerSource, /pathname === '\/reports'\) return 'Печатная форма расписания'/)
   assert.doesNotMatch(source, /Печатная форма расписания по группам/)
@@ -116,7 +116,7 @@ test('report page describes the complete current context', () => {
 })
 
 test('report page supports all education plans as a real selection', () => {
-  const pageSource = readFileSync('app/reports/page.tsx', 'utf8')
+  const pageSource = readFileSync('app/reports/ReportsPageClient.tsx', 'utf8')
   const actionSource = readFileSync('app/reports/actions.ts', 'utf8')
   assert.match(pageSource, /<option value="">Все учебные планы<\/option>/)
   assert.doesNotMatch(pageSource, /Выберите учебный план/)

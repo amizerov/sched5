@@ -196,7 +196,13 @@ VALUES
   (N'room.reserve', N'Резервирование аудиторий', N'Назначение и резервирование помещений.'),
   (N'rules.manage', N'Управление правилами', N'Изменение ограничений и настроек планирования.'),
   (N'audit.view', N'Просмотр аудита', N'Просмотр истории значимых действий.'),
-  (N'users.manage', N'Управление доступом', N'Управление пользователями, ролями и областями ответственности.');
+  (N'users.manage', N'Управление доступом', N'Управление пользователями, ролями и областями ответственности.'),
+  (N'section.schedule.view', N'Раздел расписания', N'Вход в расписания, шахматку и редакторы серий и занятий.'),
+  (N'section.educplans.view', N'Раздел учебных планов', N'Вход в просмотр учебных планов.'),
+  (N'section.groups.view', N'Раздел составов', N'Вход в группы и составы слушателей.'),
+  (N'section.audfond.view', N'Раздел аудиторного фонда', N'Вход в аудитории, корпуса и загруженность аудиторий.'),
+  (N'section.reports.view', N'Раздел отчётов', N'Вход в печатные формы и отчёты расписания.'),
+  (N'section.settings.view', N'Раздел настроек', N'Вход в административные настройки приложения.');
 
 MERGE dbo.Permission AS target
 USING @permissions AS source
@@ -252,17 +258,28 @@ UNION ALL SELECT N'faculty_dispatcher', N'schedule.set_working'
 UNION ALL SELECT N'faculty_dispatcher', N'schedule.validate'
 UNION ALL SELECT N'faculty_dispatcher', N'room.reserve'
 UNION ALL SELECT N'faculty_dispatcher', N'audit.view'
+UNION ALL SELECT N'faculty_dispatcher', N'section.schedule.view'
+UNION ALL SELECT N'faculty_dispatcher', N'section.educplans.view'
+UNION ALL SELECT N'faculty_dispatcher', N'section.groups.view'
+UNION ALL SELECT N'faculty_dispatcher', N'section.audfond.view'
+UNION ALL SELECT N'faculty_dispatcher', N'section.reports.view'
 UNION ALL SELECT N'schedule_publisher', N'schedule.view'
 UNION ALL SELECT N'schedule_publisher', N'schedule.validate'
 UNION ALL SELECT N'schedule_publisher', N'schedule.publish'
 UNION ALL SELECT N'schedule_publisher', N'schedule.rollback'
 UNION ALL SELECT N'schedule_publisher', N'audit.view'
+UNION ALL SELECT N'schedule_publisher', N'section.schedule.view'
+UNION ALL SELECT N'schedule_publisher', N'section.reports.view'
 UNION ALL SELECT N'room_manager', N'schedule.view'
 UNION ALL SELECT N'room_manager', N'room.manage'
 UNION ALL SELECT N'room_manager', N'room.reserve'
+UNION ALL SELECT N'room_manager', N'section.audfond.view'
 UNION ALL SELECT N'auditor', N'schedule.view'
 UNION ALL SELECT N'auditor', N'audit.view'
-UNION ALL SELECT N'teacher', N'schedule.view';
+UNION ALL SELECT N'auditor', N'section.schedule.view'
+UNION ALL SELECT N'auditor', N'section.reports.view'
+UNION ALL SELECT N'teacher', N'schedule.view'
+UNION ALL SELECT N'teacher', N'section.schedule.view';
 
 INSERT INTO dbo.RolePermission(role_id, permission_id)
 SELECT role_row.id, permission_row.id

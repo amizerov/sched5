@@ -11,6 +11,18 @@ export type PermissionCode =
   | 'rules.manage'
   | 'audit.view'
   | 'users.manage'
+  | SectionPermissionCode
+
+export const SECTION_PERMISSION_CODES = [
+  'section.schedule.view',
+  'section.educplans.view',
+  'section.groups.view',
+  'section.audfond.view',
+  'section.reports.view',
+  'section.settings.view'
+] as const
+
+export type SectionPermissionCode = (typeof SECTION_PERMISSION_CODES)[number]
 
 export type AuthorizationResourceType =
   | 'university'

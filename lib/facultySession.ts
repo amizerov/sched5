@@ -73,6 +73,7 @@ export function clearFacultyFromSession(): void {
   if (typeof window !== 'undefined') {
     localStorage.removeItem(FACULTY_KEY)
     localStorage.removeItem(FACULTY_ID_KEY)
+    resetActiveScheduleContext(null)
     window.dispatchEvent(new CustomEvent(FACULTY_CHANGED_EVENT, { detail: null }))
   }
 }

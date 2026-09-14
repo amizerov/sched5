@@ -25,6 +25,28 @@ export type RoomCapacityTypeOption = {
   nameShort: string;
 };
 
+export type RoomEquipmentItem = {
+  id: number;
+  equipmentId: number;
+  equipmentStatusId: number;
+  name: string;
+  typeName: string;
+  quantity: number;
+  statusName: string;
+  comment: string;
+};
+
+export type RoomEquipmentOption = {
+  id: number;
+  name: string;
+  typeName: string;
+};
+
+export type RoomEquipmentStatusOption = {
+  id: number;
+  name: string;
+};
+
 export type RoomEditorData = BuildingRoom & {
   building_id: number;
   building_name: string;
@@ -36,7 +58,23 @@ export type RoomEditorData = BuildingRoom & {
   faculties: RoomFacultyOption[];
   buildings: RoomBuildingOption[];
   capacityTypeOptions: RoomCapacityTypeOption[];
+  equipment: RoomEquipmentItem[];
+  equipmentOptions: RoomEquipmentOption[];
+  equipmentStatusOptions: RoomEquipmentStatusOption[];
 };
+
+export type SaveRoomEquipmentInput = {
+  roomId: number;
+  pivotId: number | null;
+  equipmentId: number;
+  quantity: number;
+  equipmentStatusId: number;
+  comment: string;
+};
+
+export type RoomEquipmentActionResult =
+  | { success: true; equipment: RoomEquipmentItem[]; message: string }
+  | { success: false; message: string };
 
 export type SaveRoomInput = {
   roomId: number | null;
@@ -135,6 +173,90 @@ async function loadRoomBuildingOptions(): Promise<RoomBuildingOption[]> {
   }));
 }
 
+async function loadRoomEquipment(roomId: number): Promise<RoomEquipmentItem[]> {
+  const [rows] = await mysql.execute(
+    `
+      SELECT
+        rep.room_equipment_pivot_id,
+        rep.equipment_status_id,
+        e.equipment_id,
+        e.name AS equipment_name,
+        COALESCE(et.name, '') AS equipment_type_name,
+        rep.quantity,
+        COALESCE(es.name, '') AS equipment_status_name,
+        COALESCE(rep.comment, '') AS equipment_comment
+      FROM room_equipment_pivot AS rep
+      INNER JOIN equipment AS e
+        ON e.equipment_id = rep.equipment_id
+       AND e.is_deleted = 0
+      LEFT JOIN equipment_type AS et
+        ON et.equipment_type_id = e.equipment_type_id
+       AND et.is_deleted = 0
+      LEFT JOIN equipment_status AS es
+        ON es.equipment_status_id = rep.equipment_status_id
+      WHERE rep.room_id = ?
+        AND rep.is_deleted = 0
+      ORDER BY et.name, e.name, rep.room_equipment_pivot_id
+    `,
+    [roomId]
+  );
+
+  return (rows as any[]).map((item) => ({
+    id: Number(item.room_equipment_pivot_id),
+    equipmentId: Number(item.equipment_id),
+    equipmentStatusId: Number(item.equipment_status_id),
+    name: item.equipment_name || '',
+    typeName: item.equipment_type_name || '',
+    quantity: Number(item.quantity) || 0,
+    statusName: item.equipment_status_name || '',
+    comment: item.equipment_comment || ''
+  }));
+}
+
+async function loadRoomEquipmentOptions(): Promise<RoomEquipmentOption[]> {
+  const [rows] = await mysql.execute(`
+    SELECT
+      e.equipment_id,
+      e.name,
+      COALESCE(et.name, '') AS equipment_type_name
+    FROM equipment AS e
+    LEFT JOIN equipment_type AS et
+      ON et.equipment_type_id = e.equipment_type_id
+     AND et.is_deleted = 0
+    WHERE e.is_deleted = 0
+    ORDER BY et.name, e.name, e.equipment_id
+  `);
+  return (rows as any[]).map((item) => ({
+    id: Number(item.equipment_id),
+    name: item.name || '',
+    typeName: item.equipment_type_name || ''
+  }));
+}
+
+async function loadRoomEquipmentStatusOptions(): Promise<RoomEquipmentStatusOption[]> {
+  const [rows] = await mysql.execute(`
+    SELECT equipment_status_id, name
+    FROM equipment_status
+    ORDER BY equipment_status_id
+  `);
+  return (rows as any[]).map((item) => ({
+    id: Number(item.equipment_status_id),
+    name: item.name || ''
+  }));
+}
+
+async function authorizeRoomManagement(roomId: number): Promise<{ buildingId: number } | null> {
+  const [rows] = await mysql.execute(
+    'SELECT building_id FROM room WHERE room_id = ? AND is_deleted = 0 LIMIT 1',
+    [roomId]
+  );
+  const row = (rows as any[])[0];
+  if (!row) return null;
+  const buildingId = Number(row.building_id);
+  await authorize({ permission: 'room.manage', resource: { type: 'room_pool', id: buildingId } });
+  return { buildingId };
+}
+
 async function loadRoomEditorData(roomId: number): Promise<RoomEditorData | null> {
   const [roomRows] = await mysql.execute(
     `
@@ -187,6 +309,11 @@ async function loadRoomEditorData(roomId: number): Promise<RoomEditorData | null
     FROM capacity_type
     ORDER BY capacity_type_id
   `);
+  const [equipment, equipmentOptions, equipmentStatusOptions] = await Promise.all([
+    loadRoomEquipment(roomId),
+    loadRoomEquipmentOptions(),
+    loadRoomEquipmentStatusOptions()
+  ]);
 
   return {
     room_id: Number(room.room_id),
@@ -212,7 +339,10 @@ async function loadRoomEditorData(roomId: number): Promise<RoomEditorData | null
       id: Number(type.capacity_type_id),
       name: type.name || '',
       nameShort: type.name_short || ''
-    }))
+    })),
+    equipment,
+    equipmentOptions,
+    equipmentStatusOptions
   };
 }
 
@@ -246,6 +376,10 @@ export async function getNewRoomEditorData(buildingIdValue: number): Promise<Roo
     const faculties = await loadRoomFacultyOptions();
     const buildings = await loadRoomBuildingOptions();
     const [capacityTypeRows] = await mysql.execute(`SELECT capacity_type_id, name, name_short FROM capacity_type ORDER BY capacity_type_id`);
+    const [equipmentOptions, equipmentStatusOptions] = await Promise.all([
+      loadRoomEquipmentOptions(),
+      loadRoomEquipmentStatusOptions()
+    ]);
     return {
       success: true,
       room: {
@@ -272,12 +406,132 @@ export async function getNewRoomEditorData(buildingIdValue: number): Promise<Roo
           id: Number(type.capacity_type_id),
           name: type.name || '',
           nameShort: type.name_short || ''
-        }))
+        })),
+        equipment: [],
+        equipmentOptions,
+        equipmentStatusOptions
       }
     };
   } catch (error) {
     console.error('getNewRoomEditorData error:', error);
     return { success: false, message: error instanceof Error ? error.message : 'Не удалось подготовить новую аудиторию.' };
+  }
+}
+
+export async function saveRoomEquipmentData(input: SaveRoomEquipmentInput): Promise<RoomEquipmentActionResult> {
+  try {
+    const roomId = Number(input.roomId);
+    const pivotId = input.pivotId == null ? null : Number(input.pivotId);
+    const equipmentId = Number(input.equipmentId);
+    const equipmentStatusId = Number(input.equipmentStatusId);
+    const quantity = Number(input.quantity);
+
+    if (!Number.isSafeInteger(roomId) || roomId <= 0) return { success: false, message: 'Некорректная аудитория.' };
+    if (pivotId != null && (!Number.isSafeInteger(pivotId) || pivotId <= 0)) return { success: false, message: 'Некорректная позиция оборудования.' };
+    if (!Number.isSafeInteger(equipmentId) || equipmentId <= 0) return { success: false, message: 'Выберите оборудование.' };
+    if (!Number.isSafeInteger(equipmentStatusId) || equipmentStatusId <= 0) return { success: false, message: 'Выберите статус оборудования.' };
+    if (!Number.isSafeInteger(quantity) || quantity <= 0 || quantity > 100000) return { success: false, message: 'Количество должно быть целым числом от 1 до 100000.' };
+    const comment = nullableText(input.comment, 255);
+
+    const roomContext = await authorizeRoomManagement(roomId);
+    if (!roomContext) return { success: false, message: 'Аудитория не найдена.' };
+
+    const connection = await mysql.getConnection();
+    try {
+      await connection.beginTransaction();
+
+      const [equipmentRows] = await connection.execute(
+        'SELECT equipment_id FROM equipment WHERE equipment_id = ? AND is_deleted = 0 LIMIT 1',
+        [equipmentId]
+      );
+      if ((equipmentRows as any[]).length === 0) throw new Error('Выбранное оборудование не найдено.');
+
+      const [statusRows] = await connection.execute(
+        'SELECT equipment_status_id FROM equipment_status WHERE equipment_status_id = ? LIMIT 1',
+        [equipmentStatusId]
+      );
+      if ((statusRows as any[]).length === 0) throw new Error('Выбранный статус оборудования не найден.');
+
+      const [duplicateRows] = await connection.execute(
+        `SELECT room_equipment_pivot_id
+         FROM room_equipment_pivot
+         WHERE room_id = ? AND equipment_id = ? AND is_deleted = 0
+           ${pivotId == null ? '' : 'AND room_equipment_pivot_id <> ?'}
+         LIMIT 1`,
+        pivotId == null ? [roomId, equipmentId] : [roomId, equipmentId, pivotId]
+      );
+      if ((duplicateRows as any[]).length > 0) throw new Error('Это оборудование уже добавлено в аудиторию. Измените существующую строку.');
+
+      if (pivotId == null) {
+        await connection.execute(
+          `INSERT INTO room_equipment_pivot
+             (equipment_id, room_id, quantity, comment, equipment_status_id, is_deleted, is_2020)
+           VALUES (?, ?, ?, ?, ?, 0, 0)`,
+          [equipmentId, roomId, quantity, comment, equipmentStatusId]
+        );
+      } else {
+        const [existingRows] = await connection.execute(
+          `SELECT room_equipment_pivot_id
+           FROM room_equipment_pivot
+           WHERE room_equipment_pivot_id = ? AND room_id = ? AND is_deleted = 0
+           LIMIT 1`,
+          [pivotId, roomId]
+        );
+        if ((existingRows as any[]).length === 0) throw new Error('Позиция оборудования не найдена. Обновите список.');
+
+        await connection.execute(
+          `UPDATE room_equipment_pivot
+           SET equipment_id = ?, quantity = ?, comment = ?, equipment_status_id = ?
+           WHERE room_equipment_pivot_id = ? AND room_id = ? AND is_deleted = 0`,
+          [equipmentId, quantity, comment, equipmentStatusId, pivotId, roomId]
+        );
+      }
+
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+
+    return {
+      success: true,
+      equipment: await loadRoomEquipment(roomId),
+      message: pivotId == null ? 'Оборудование добавлено.' : 'Оборудование изменено.'
+    };
+  } catch (error) {
+    console.error('saveRoomEquipmentData error:', error);
+    return { success: false, message: error instanceof Error ? error.message : 'Не удалось сохранить оборудование.' };
+  }
+}
+
+export async function deleteRoomEquipmentData(roomIdValue: number, pivotIdValue: number): Promise<RoomEquipmentActionResult> {
+  try {
+    const roomId = Number(roomIdValue);
+    const pivotId = Number(pivotIdValue);
+    if (!Number.isSafeInteger(roomId) || roomId <= 0) return { success: false, message: 'Некорректная аудитория.' };
+    if (!Number.isSafeInteger(pivotId) || pivotId <= 0) return { success: false, message: 'Некорректная позиция оборудования.' };
+
+    const roomContext = await authorizeRoomManagement(roomId);
+    if (!roomContext) return { success: false, message: 'Аудитория не найдена.' };
+
+    const [result] = await mysql.execute(
+      `UPDATE room_equipment_pivot
+       SET is_deleted = 1
+       WHERE room_equipment_pivot_id = ? AND room_id = ? AND is_deleted = 0`,
+      [pivotId, roomId]
+    );
+    if (Number((result as any).affectedRows) !== 1) return { success: false, message: 'Позиция оборудования не найдена. Обновите список.' };
+
+    return {
+      success: true,
+      equipment: await loadRoomEquipment(roomId),
+      message: 'Оборудование удалено.'
+    };
+  } catch (error) {
+    console.error('deleteRoomEquipmentData error:', error);
+    return { success: false, message: error instanceof Error ? error.message : 'Не удалось удалить оборудование.' };
   }
 }
 

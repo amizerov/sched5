@@ -30,6 +30,7 @@ export const HELP_NAVIGATION: HelpNavigationGroup[] = [
     title: 'Руководство пользователя',
     documents: [
       { id: 'user-guide', title: 'Руководство пользователя', navTitle: 'Обзор раздела', file: 'user-guide/index.md', href: '/help/user-guide' },
+      { id: 'profile', title: 'Профиль и смена пароля', navTitle: 'Профиль и пароль', file: 'user-guide/profile.md', href: '/help/user-guide/profile' },
       { id: 'timetable-list', title: 'Список расписаний факультета', navTitle: 'Список расписаний', file: 'user-guide/timetable-list.md', href: '/help/user-guide/timetable-list', apiSlug: 'timetable-list' },
       { id: 'timetable-editor', title: 'Учебные планы и свойства расписания', navTitle: 'Учебные планы', file: 'user-guide/timetable-editor.md', href: '/help/user-guide/timetable-editor', apiSlug: 'timetable-editor' },
       { id: 'educplans', title: 'Учебные планы факультета', navTitle: 'Учебные планы', file: 'user-guide/educplans.md', href: '/help/user-guide/educplans' },
@@ -45,6 +46,7 @@ export const HELP_NAVIGATION: HelpNavigationGroup[] = [
       { id: 'audience-editor', title: 'Редактор состава слушателей', navTitle: 'Редактор состава', file: 'user-guide/audience-editor.md', href: '/help/user-guide/audience-editor', apiSlug: 'audience-editor' },
       { id: 'teacher-picker', title: 'Как подбираются преподаватели', navTitle: 'Подбор преподавателей', file: 'user-guide/teacher-picker.md', href: '/help/user-guide/teacher-picker', apiSlug: 'teacher-picker' },
       { id: 'audfond', title: 'Аудитории здания', navTitle: 'Аудиторный фонд', file: 'user-guide/audfond.md', href: '/help/user-guide/audfond', apiSlug: 'audfond' },
+      { id: 'user-administration', title: 'Создание пользователей', navTitle: 'Создание пользователей', file: 'user-guide/user-administration.md', href: '/help/user-guide/user-administration' },
       { id: 'max-student', title: 'Расписание студента в MAX', navTitle: 'Расписание в MAX', file: 'user-guide/max-student.md', href: '/help/user-guide/max-student' }
     ]
   },

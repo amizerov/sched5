@@ -34,3 +34,8 @@ export function savePersistedSeriesContext(state: unknown): void {
 export function resetPersistedSeriesContext(faculty: PersistedSeriesFaculty): void {
   savePersistedSeriesContext({ faculty })
 }
+
+export function clearPersistedSeriesContext(): void {
+  if (typeof window === 'undefined') return
+  window.sessionStorage.removeItem(SERIES_CONTEXT_STORAGE_KEY)
+}

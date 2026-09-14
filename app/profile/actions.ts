@@ -4,9 +4,15 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 
 import { getSessionFromCookies } from '@/lib/auth/session'
+import { setUserPassword, verifyCredentials } from '@/lib/auth/users'
+import { validatePasswordChange, type PasswordChangeErrors } from '@/lib/auth/password-change-core'
 import { updateUserAvatar, updateUserProfile } from '@/lib/auth/profile'
 
 const MAX_AVATAR_SIZE_BYTES = 2 * 1024 * 1024
+
+export type ChangePasswordState =
+  | { ok: true; message: string }
+  | { ok: false; message: string; errors?: PasswordChangeErrors }
 
 function cleanText(value: FormDataEntryValue | null, maxLength: number): string {
   return String(value ?? '').trim().slice(0, maxLength)
@@ -41,4 +47,38 @@ export async function saveAvatarAction(formData: FormData) {
   revalidatePath('/', 'layout')
   revalidatePath('/profile')
   redirect('/profile')
+}
+
+export async function changePasswordAction(
+  _previousState: ChangePasswordState | null,
+  formData: FormData
+): Promise<ChangePasswordState> {
+  const session = await getSessionFromCookies()
+  if (!session) {
+    return { ok: false, message: 'Сессия завершена. Войдите в систему повторно.' }
+  }
+
+  const input = {
+    currentPassword: String(formData.get('currentPassword') ?? ''),
+    newPassword: String(formData.get('newPassword') ?? ''),
+    confirmPassword: String(formData.get('confirmPassword') ?? '')
+  }
+  const errors = validatePasswordChange(input)
+  if (Object.keys(errors).length > 0) {
+    return { ok: false, message: 'Проверьте поля формы.', errors }
+  }
+
+  const verified = await verifyCredentials(session.login, input.currentPassword)
+  if (!verified || verified.userId !== session.userId) {
+    return {
+      ok: false,
+      message: 'Текущий пароль указан неверно.',
+      errors: { currentPassword: ['Текущий пароль указан неверно'] }
+    }
+  }
+
+  const updated = await setUserPassword(session.login, input.newPassword)
+  if (!updated) return { ok: false, message: 'Не удалось изменить пароль.' }
+
+  return { ok: true, message: 'Пароль успешно изменён.' }
 }

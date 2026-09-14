@@ -1,5 +1,7 @@
 # Аудиторный фонд
 
+Аудиторный фонд требует разрешение раздела `section.audfond.view`.
+
 **Статус:** просмотр и административное редактирование внешнего каталога. Актуализировано 7 сентября 2026 года.
 
 ## Назначение страницы
@@ -37,10 +39,19 @@
 
 - кампус и здание выбираются двумя зависимыми списками; после смены кампуса список зданий ограничивается этим кампусом и автоматически выбирает первое доступное здание;
 - номер и название аудитории;
-- площадь, этаж и вместимость расположены в одной строке;
+- площадь, этаж и вместимость расположены в одной строке; площадь показывается на сером фоне только для чтения и в редакторе не изменяется;
 - факультет;
 - комментарий;
-- тип мест и вместимость.
+- тип мест и вместимость;
+- кнопка «Оборудование» справа от типа мест.
+
+Кнопка «Оборудование» открывает редактор оснащения выбранной аудитории из внешнего фонда. Наличие видно до открытия: зелёная метка «Есть · N» показывает количество позиций, серая метка «Нет» — отсутствие оборудования. Для каждой позиции показываются название (например, проектор или лингафонное оборудование, если оно заведено в справочнике), тип, количество, состояние и комментарий. В редакторе можно:
+
+- добавить позицию, выбрав оборудование, количество, статус и комментарий;
+- изменить все поля существующей позиции;
+- удалить позицию после отдельного подтверждения.
+
+Одинаковое оборудование нельзя добавить в аудиторию дважды: его количество и состояние нужно изменить в существующей строке. Для новой, ещё не сохранённой аудитории кнопка недоступна. Если оснащение не заведено, показывается пустое состояние.
 
 Список факультетов в редакторе читается из основного справочника подразделений `NewStud.dbo.Firm`. Показываются строки типа «факультет» (`FK_Type_Firm = 3`), включая новые записи, например факультет искусственного интеллекта с `NFirm = 41`; список отсортирован по `NFirm`:
 
@@ -129,7 +140,7 @@ ON DUPLICATE KEY UPDATE
 2. `lib/audfond-faculty-preference.ts` читает отдельную настройку `sched5.audfond.faculty.v1` из `localStorage`; при её отсутствии используется общий факультет расписания.
 3. `app/audfond/BuildingsTable.tsx` задерживает отправку поискового запроса на 300 мс и переключает экран между списком зданий и результатами поиска.
 4. `app/audfond/RoomSearchResults.tsx` группирует полученную страницу аудиторий по зданиям, управляет серверной пагинацией и открывает редактор выбранной строки.
-5. `app/audfond/RoomEditorDialog.tsx` загружает актуальную карточку и передаёт изменения в `app/audfond/roomActions.ts`; этот же компонент открывается для создания из `RoomBindingDialog` отчёта загруженности.
+5. `app/audfond/RoomEditorDialog.tsx` загружает актуальную карточку вместе со списком и справочниками оборудования, а операции добавления, изменения и удаления передаёт в `app/audfond/roomActions.ts`; этот же компонент открывается для создания из `RoomBindingDialog` отчёта загруженности.
 6. `saveRoomEditorData()` проверяет `room.manage` для целевого и, при переносе, исходного корпуса, подтверждает выбранный факультет в `NewStud` и одной MySQL-транзакцией синхронизирует `lk.msu_faculty`, добавляет или обновляет `room.building_id` и остальные поля помещения, а также основную вместимость. Обновление существующего `room` выполняется только при совпадении `version`.
 7. `lib/rooms.ts` выполняет `sql/fetch_room_options.sql` на одном соединении после установки параметра `@pfid`.
 8. Редакторы серии и шахматка получают `RoomOption` с внешним ID, подписью и вместимостью.
@@ -169,6 +180,66 @@ ORDER BY COALESCE(r.floor_min, 999), COALESCE(r.room_number, r.name, '');
 ```
 
 Пример предназначен только для чтения. Фактический справочник выбора находится в `sql/fetch_room_options.sql`.
+
+### Оборудование аудитории
+
+Запрос воспроизводит список в диалоге «Оборудование»:
+
+```sql
+SET @room_id := 1012;
+
+SELECT
+    e.name AS equipment_name,
+    et.name AS equipment_type_name,
+    rep.quantity,
+    es.name AS equipment_status_name,
+    rep.comment
+FROM room_equipment_pivot AS rep
+INNER JOIN equipment AS e
+  ON e.equipment_id = rep.equipment_id
+ AND e.is_deleted = 0
+LEFT JOIN equipment_type AS et
+  ON et.equipment_type_id = e.equipment_type_id
+ AND et.is_deleted = 0
+LEFT JOIN equipment_status AS es
+  ON es.equipment_status_id = rep.equipment_status_id
+WHERE rep.room_id = @room_id
+  AND rep.is_deleted = 0
+ORDER BY et.name, e.name, rep.room_equipment_pivot_id;
+```
+
+Добавление, изменение и мягкое удаление выполняются параметризованными запросами приложения после проверки `room.manage` для корпуса аудитории. Эквивалентная схема запросов:
+
+```sql
+SET @room_id := 1012;
+SET @pivot_id := NULL;
+SET @equipment_id := 1;
+SET @quantity := 1;
+SET @comment := '';
+SET @equipment_status_id := 1;
+
+INSERT INTO room_equipment_pivot
+    (equipment_id, room_id, quantity, comment, equipment_status_id, is_deleted, is_2020)
+VALUES
+    (@equipment_id, @room_id, @quantity, @comment, @equipment_status_id, 0, 0);
+
+UPDATE room_equipment_pivot
+SET equipment_id = @equipment_id,
+    quantity = @quantity,
+    comment = @comment,
+    equipment_status_id = @equipment_status_id
+WHERE room_equipment_pivot_id = @pivot_id
+  AND room_id = @room_id
+  AND is_deleted = 0;
+
+UPDATE room_equipment_pivot
+SET is_deleted = 1
+WHERE room_equipment_pivot_id = @pivot_id
+  AND room_id = @room_id
+  AND is_deleted = 0;
+```
+
+Эти запросы изменяют данные и приведены для проверки потока. Вручную их следует выполнять только для тестовой аудитории и при наличии полномочий.
 
 ## SQL для проверки общего поиска в MySQL
 

@@ -4,15 +4,18 @@ import { getMsuSchedDbPool, sql } from '@/lib/db'
 import { getSessionFromCookies } from '@/lib/auth/session'
 import {
   findEffectiveGrant,
+  SECTION_PERMISSION_CODES,
   type AuthorizationGrant,
   type AuthorizationResource,
   type AuthorizationResourceContext,
-  type PermissionCode
+  type PermissionCode,
+  type SectionPermissionCode
 } from '@/lib/auth/authorization-core'
 
 const APP_QUERY_MARKER = '-- APP_QUERY_START'
 let authorizationSql: string | null = null
 let actorRolesSql: string | null = null
+let actorSectionPermissionsSql: string | null = null
 
 type AuthorizationRow = {
   app_user_id: number
@@ -70,6 +73,21 @@ async function loadActorRolesSql(): Promise<string> {
   return actorRolesSql
 }
 
+async function loadActorSectionPermissionsSql(): Promise<string> {
+  const load = async () => {
+    const source = await readFile(path.join(process.cwd(), 'sql', 'get_current_actor_section_permissions.sql'), 'utf8')
+    const markerIndex = source.indexOf(APP_QUERY_MARKER)
+    if (markerIndex < 0) {
+      throw new Error(`В sql/get_current_actor_section_permissions.sql отсутствует маркер ${APP_QUERY_MARKER}`)
+    }
+    return source.slice(markerIndex + APP_QUERY_MARKER.length)
+  }
+
+  if (process.env.NODE_ENV !== 'production') return load()
+  actorSectionPermissionsSql ??= await load()
+  return actorSectionPermissionsSql
+}
+
 function positiveResourceId(resource: AuthorizationResource): number | null {
   if (resource.type === 'university') return null
   const id = Number(resource.id)
@@ -94,6 +112,45 @@ export type ActorRoleSummary = {
   roleNames: string[]
   primaryRoleLabel: string
   canSelectAnyFaculty: boolean
+}
+
+async function queryCurrentSectionPermissions(): Promise<SectionPermissionCode[]> {
+  const session = await getSessionFromCookies()
+  if (!session?.userId || !session.login) {
+    throw new AuthorizationError('UNAUTHENTICATED', 'Требуется войти в систему.')
+  }
+
+  const pool = await getMsuSchedDbPool()
+  const result = await pool
+    .request()
+    .input('actor_user_id', sql.NVarChar(255), session.userId)
+    .input('actor_login', sql.NVarChar(255), session.login)
+    .query<{ code: string }>(await loadActorSectionPermissionsSql())
+
+  const allowed = new Set<string>(SECTION_PERMISSION_CODES)
+  return [...new Set(
+    (result.recordset ?? [])
+      .map((row) => row.code)
+      .filter((code): code is SectionPermissionCode => allowed.has(code))
+  )]
+}
+
+export async function getCurrentSectionPermissions(): Promise<SectionPermissionCode[]> {
+  try {
+    return await queryCurrentSectionPermissions()
+  } catch {
+    return []
+  }
+}
+
+export async function authorizeSectionAccess(
+  required: SectionPermissionCode | SectionPermissionCode[]
+): Promise<void> {
+  const granted = await queryCurrentSectionPermissions()
+  const accepted = Array.isArray(required) ? required : [required]
+  if (!accepted.some((permission) => granted.includes(permission))) {
+    throw new AuthorizationError('FORBIDDEN', 'Нет доступа к этому разделу.')
+  }
 }
 
 export async function getCurrentActorRoleSummary(): Promise<ActorRoleSummary> {

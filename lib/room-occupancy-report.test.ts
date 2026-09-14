@@ -33,7 +33,7 @@ test('source-backed attributes stay distinct from demo occupancy metrics', () =>
 })
 
 test('room occupancy report is registered in the report header and help', () => {
-  const page = readFileSync('app/reports/room-occupancy/page.tsx', 'utf8')
+  const page = readFileSync('app/reports/room-occupancy/RoomOccupancyPageClient.tsx', 'utf8')
   const bindingEditor = readFileSync('app/reports/room-occupancy/RoomBindingDialog.tsx', 'utf8')
   const sidebar = readFileSync('components/AppSidebar.tsx', 'utf8')
   const header = readFileSync('components/AppHeader.tsx', 'utf8')

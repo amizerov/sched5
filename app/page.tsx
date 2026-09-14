@@ -1,14 +1,15 @@
 import { Suspense } from 'react'
 import { getFaculties } from '@/app/groups/actions'
 import { getSessionFromCookies } from '@/lib/auth/session'
-import { getCurrentActorRoleSummary } from '@/lib/auth/authorization'
+import { getCurrentActorRoleSummary, getCurrentSectionPermissions } from '@/lib/auth/authorization'
 import HomeClient from './HomeClient'
 
 async function HomeContent() {
-  const [session, faculties, roleSummary] = await Promise.all([
+  const [session, faculties, roleSummary, sectionPermissions] = await Promise.all([
     getSessionFromCookies(),
     getFaculties(),
-    getCurrentActorRoleSummary()
+    getCurrentActorRoleSummary(),
+    getCurrentSectionPermissions()
   ])
 
   return (
@@ -20,6 +21,7 @@ async function HomeContent() {
         unionName: session?.displayName ?? session?.unionName ?? null,
         canSelectAnyFaculty: roleSummary.canSelectAnyFaculty
       }}
+      sectionPermissions={sectionPermissions}
     />
   )
 }

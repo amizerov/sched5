@@ -67,7 +67,7 @@ test('one-time lesson restores its exact date from one academic week and weekday
 test('bell schemes only provide grid guides and do not filter pool lessons', async () => {
   const [query, page, actions, globals] = await Promise.all([
     readFile(new URL('../sql/fetch_room_occupancy.sql', import.meta.url), 'utf8'),
-    readFile(new URL('../app/reports/room-occupancy/page.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/reports/room-occupancy/RoomOccupancyPageClient.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../app/reports/room-occupancy/actions.ts', import.meta.url), 'utf8'),
     readFile(new URL('../app/globals.css', import.meta.url), 'utf8')
   ])
@@ -165,7 +165,7 @@ test('bell schemes only provide grid guides and do not filter pool lessons', asy
 
 test('room occupancy grid provides lesson create and edit actions', async () => {
   const [page, actions, editor, bindingEditor, freeRoomSearch, query, bindingMigration] = await Promise.all([
-    readFile(new URL('../app/reports/room-occupancy/page.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/reports/room-occupancy/RoomOccupancyPageClient.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../app/reports/room-occupancy/actions.ts', import.meta.url), 'utf8'),
     readFile(new URL('../app/reports/room-occupancy/LessonEditorDialog.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../app/reports/room-occupancy/RoomBindingDialog.tsx', import.meta.url), 'utf8'),

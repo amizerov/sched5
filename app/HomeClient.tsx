@@ -9,8 +9,9 @@ import AppShell from '@/components/AppShell'
 import FacultyPicker from '@/components/modals/FacultyPicker'
 import HelpDocumentDialog from '@/components/modals/HelpDocumentDialog'
 import { useScheduleWorkspaceHref } from '@/components/useScheduleWorkspaceHref'
-import { loadFacultyFromSession, saveFacultyToSession, type SelectedFaculty } from '@/lib/facultySession'
+import { clearFacultyFromSession, loadFacultyFromSession, saveFacultyToSession, type SelectedFaculty } from '@/lib/facultySession'
 import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
+import type { SectionPermissionCode } from '@/lib/auth/authorization-core'
 
 type HomeClientProps = {
   faculties: Faculty[]
@@ -20,6 +21,7 @@ type HomeClientProps = {
     unionName: string | null
     canSelectAnyFaculty: boolean
   }
+  sectionPermissions: SectionPermissionCode[]
 }
 
 const modules = [
@@ -27,25 +29,29 @@ const modules = [
     href: '/schedule/timetable',
     title: 'Расписание',
     description: 'Формирование и ведение расписания',
-    icon: CalendarDays
+    icon: CalendarDays,
+    permission: 'section.schedule.view' as const
   },
   {
     href: '/educplans',
     title: 'Учебные планы',
     description: 'Просмотр и анализ учебных планов',
-    icon: BookOpen
+    icon: BookOpen,
+    permission: 'section.educplans.view' as const
   },
   {
     href: '/groups',
     title: 'Группы',
     description: 'Составы студентов выбранного факультета',
-    icon: Users
+    icon: Users,
+    permission: 'section.groups.view' as const
   },
   {
     href: '/audfond',
     title: 'Аудиторный фонд',
     description: 'Аудитории и корпуса для планирования занятий',
-    icon: Building2
+    icon: Building2,
+    permission: 'section.audfond.view' as const
   }
 ]
 
@@ -56,7 +62,7 @@ function toSelectedFaculty(faculty: Faculty): SelectedFaculty {
   }
 }
 
-export default function HomeClient({ faculties, user }: HomeClientProps) {
+export default function HomeClient({ faculties, user, sectionPermissions }: HomeClientProps) {
   const scheduleWorkspaceHref = useScheduleWorkspaceHref()
   const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
   const [isFacultyModalOpen, setIsFacultyModalOpen] = useState(false)
@@ -75,8 +81,14 @@ export default function HomeClient({ faculties, user }: HomeClientProps) {
       return
     }
 
+    if (!canSelectAnyFaculty) {
+      clearFacultyFromSession()
+      setSelectedFaculty(null)
+      return
+    }
+
     setSelectedFaculty(loadFacultyFromSession())
-  }, [assignedFaculty])
+  }, [assignedFaculty, canSelectAnyFaculty])
 
   useEffect(() => {
     const openHelp = () => setIsHelpOpen(true)
@@ -91,6 +103,7 @@ export default function HomeClient({ faculties, user }: HomeClientProps) {
   }
 
   const facultyLabel = selectedFaculty?.name ?? (user.nfirm ? `Факультет #${user.nfirm}` : '')
+  const hasUniversityOnlyContext = !canSelectAnyFaculty && !user.nfirm
 
   return (
     <>
@@ -112,14 +125,22 @@ export default function HomeClient({ faculties, user }: HomeClientProps) {
                 <GraduationCap aria-hidden="true" size={24} strokeWidth={1.8} />
               </span>
               <div>
-                <h3 id="faculty-context-title" className="text-lg font-bold leading-6 text-[#0b2b50]">Факультет</h3>
+                <h3 id="faculty-context-title" className="text-lg font-bold leading-6 text-[#0b2b50]">
+                  {hasUniversityOnlyContext ? 'Область работы' : 'Факультет'}
+                </h3>
                 <p className="text-sm leading-5 text-[#667a96]">
-                  {canSelectAnyFaculty ? 'Роль позволяет выбрать рабочий контекст' : 'Закреплен за учетной записью'}
+                  {hasUniversityOnlyContext
+                    ? 'Университетская область'
+                    : canSelectAnyFaculty
+                      ? 'Роль позволяет выбрать рабочий контекст'
+                      : 'Закреплён за учётной записью'}
                 </p>
               </div>
             </div>
 
-            <label className="mb-2 block text-sm font-semibold text-[#020817]">Текущий факультет</label>
+            <label className="mb-2 block text-sm font-semibold text-[#020817]">
+              {hasUniversityOnlyContext ? 'Текущий контекст' : 'Текущий факультет'}
+            </label>
             {canSelectAnyFaculty ? (
               <button
                 type="button"
@@ -130,21 +151,23 @@ export default function HomeClient({ faculties, user }: HomeClientProps) {
               </button>
             ) : (
               <div className="flex h-11 w-full items-center rounded-md border border-[#cbd5e1] bg-[#f8fafc] px-3 py-2 text-sm font-semibold text-[#020817] shadow-sm">
-                {facultyLabel || 'Факультет не найден'}
+                {hasUniversityOnlyContext ? 'Ректорат · без привязки к факультету' : facultyLabel || 'Факультет не найден'}
               </div>
             )}
 
             <p className="mt-3 text-xs leading-5 text-[#667a96]">
-              {canSelectAnyFaculty
-                ? 'Выбор факультета доступен роли с университетской областью редактирования.'
-                : 'Оператор работает только с закрепленным факультетом без права выбора другого.'}
+              {hasUniversityOnlyContext
+                ? 'Доступ к данным определяется университетской областью назначенной роли.'
+                : canSelectAnyFaculty
+                  ? 'Выбор факультета доступен роли с университетской областью редактирования.'
+                  : 'Оператор работает только с закреплённым факультетом без права выбора другого.'}
             </p>
           </section>
         </section>
 
         <section className="grid gap-7 md:grid-cols-2 xl:grid-cols-4" aria-label="Разделы системы">
-          {modules.map(({ href, title, description, icon: Icon }) => {
-            const disabled = !selectedFaculty
+          {modules.filter((module) => sectionPermissions.includes(module.permission)).map(({ href, title, description, icon: Icon }) => {
+            const disabled = href !== '/audfond' && !selectedFaculty
             const moduleHref = href === '/schedule/timetable' ? scheduleWorkspaceHref : href
             return disabled ? (
               <span key={href} className="app-module-card opacity-60" aria-disabled="true">

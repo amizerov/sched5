@@ -8,6 +8,7 @@ export interface CachedHeaderProfile {
   displayName: string
   roleLabel: string
   avatarSrc: string | null
+  sectionPermissions: string[]
 }
 
 function isCachedHeaderProfile(value: unknown): value is CachedHeaderProfile {
@@ -20,6 +21,8 @@ function isCachedHeaderProfile(value: unknown): value is CachedHeaderProfile {
     && typeof profile.displayName === 'string'
     && typeof profile.roleLabel === 'string'
     && (profile.avatarSrc == null || typeof profile.avatarSrc === 'string')
+    && Array.isArray(profile.sectionPermissions)
+    && profile.sectionPermissions.every((permission) => typeof permission === 'string')
 }
 
 export function loadHeaderProfileCache(): CachedHeaderProfile | null {

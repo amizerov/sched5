@@ -13,11 +13,12 @@ import {
 import AppShell from '@/components/AppShell'
 import { ensureUserProfile } from '@/lib/auth/profile'
 import { getSessionFromCookies } from '@/lib/auth/session'
-import { getCurrentActorRoleSummary } from '@/lib/auth/authorization'
+import { getCurrentActorRoleSummary, getCurrentSectionPermissions } from '@/lib/auth/authorization'
 import { saveProfileAction } from './actions'
 import LogoutForm from './LogoutForm'
 import ProfileAvatar from './ProfileAvatar'
 import ProfileCacheSync from './ProfileCacheSync'
+import ChangePasswordForm from './ChangePasswordForm'
 
 function initialsFromLogin(login: string): string {
   const trimmed = login.trim()
@@ -32,9 +33,10 @@ async function ProfileContent() {
   }
 
   const displayName = session.displayName || session.unionName || session.login
-  const [userProfile, roleSummary] = await Promise.all([
+  const [userProfile, roleSummary, sectionPermissions] = await Promise.all([
     ensureUserProfile(session.login),
-    getCurrentActorRoleSummary()
+    getCurrentActorRoleSummary(),
+    getCurrentSectionPermissions()
   ])
   const profileDisplayName = userProfile.fio || displayName
   const roleLabel = roleSummary.primaryRoleLabel
@@ -51,7 +53,8 @@ async function ProfileContent() {
         login: session.login,
         displayName: profileDisplayName,
         roleLabel: headerRoleLabel,
-        avatarSrc: userProfile.avatarSrc
+        avatarSrc: userProfile.avatarSrc,
+        sectionPermissions
       }} />
       <section className="mb-8">
         <h2 className="text-4xl font-bold leading-tight text-[#0b2b50]">Профиль пользователя</h2>
@@ -65,9 +68,12 @@ async function ProfileContent() {
             <p className="mt-1 text-sm font-medium leading-5 text-[#667a96]">{roleLabel}</p>
           </div>
 
-          <div className="mt-6 rounded-lg border border-[#edf0f4] bg-[#fffaf0] px-4 py-3 text-sm leading-6 text-[#667a96]">
-            Профиль и учётные данные хранятся в AppUser. Роли и области доступа назначаются отдельно и не изменяются этой формой.
+          <div className="mt-6 rounded-lg border border-[#edf0f4] bg-[#fffaf0] px-4 py-3">
+            <div className="text-xs font-semibold uppercase tracking-[0.12em] text-[#8a7751]">Логин</div>
+            <div className="mt-1 break-all text-sm font-bold text-[#0b2b50]">{session.login}</div>
           </div>
+
+          <ChangePasswordForm login={session.login} />
 
           <LogoutForm />
         </aside>

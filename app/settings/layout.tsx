@@ -1,10 +1,10 @@
 import { redirect } from 'next/navigation'
 import { Suspense } from 'react'
-import { authorize, AuthorizationError } from '@/lib/auth/authorization'
+import { authorizeSectionAccess, AuthorizationError } from '@/lib/auth/authorization'
 
 async function AuthorizedSettingsContent({ children }: Readonly<{ children: React.ReactNode }>) {
   try {
-    await authorize({ permission: 'rules.manage' })
+    await authorizeSectionAccess('section.settings.view')
   } catch (error) {
     if (error instanceof AuthorizationError) redirect('/schedule')
     throw error

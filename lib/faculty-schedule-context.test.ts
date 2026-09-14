@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test, { after, beforeEach } from 'node:test'
 import {
   FACULTY_CHANGED_EVENT,
+  clearFacultyFromSession,
   loadFacultyFromSession,
   saveFacultyToSession,
   type FacultyChangedEventDetail
@@ -137,6 +138,25 @@ test('saving the same faculty does not reset schedule state', () => {
   assert.equal(loadScheduleWorkspaceHref(), '/schedule/timetable/2204/flows')
   assert.equal(sessionStorageMock.getItem(SERIES_CONTEXT_STORAGE_KEY), existingContext)
   assert.equal(workspaceEventCount, 0)
+})
+
+test('clearing an unassigned faculty also removes the previous schedule context', () => {
+  localStorageMock.setItem('selectedFaculty', 'Previous Faculty')
+  localStorageMock.setItem('selectedFacultyId', '10')
+  sessionStorageMock.setItem(SCHEDULE_WORKSPACE_STORAGE_KEY, '/schedule/timetable/2204')
+  sessionStorageMock.setItem(SERIES_CONTEXT_STORAGE_KEY, JSON.stringify({ timetableId: 2204 }))
+
+  clearFacultyFromSession()
+
+  assert.equal(loadFacultyFromSession(), null)
+  assert.equal(loadScheduleWorkspaceHref(), DEFAULT_SCHEDULE_WORKSPACE_HREF)
+  assert.equal(sessionStorageMock.getItem(SERIES_CONTEXT_STORAGE_KEY), null)
+})
+
+test('home clears a saved faculty for a rectorate account without faculty binding', () => {
+  const home = readFileSync('app/HomeClient.tsx', 'utf8')
+  assert.match(home, /if \(!canSelectAnyFaculty\)[\s\S]*?clearFacultyFromSession\(\)[\s\S]*?setSelectedFaculty\(null\)/)
+  assert.match(home, /Ректорат · без привязки к факультету/)
 })
 
 test('no saved screen of the previous faculty remains a schedule entry point', () => {
