@@ -1,6 +1,12 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  fetchActivePlans,
+  fetchSchedulableSubplans,
+  type StudyPlanRow,
+  type SubPlanRow
+} from '@/app/educplans/actions'
 import AppShell from '@/components/AppShell'
 import Alert from '@/components/Alert'
 import { ErrorCloud } from '@/components/InfoCloud'
@@ -52,6 +58,9 @@ type EditorState = {
   comment: string
   expectedCount: string
   isActive: boolean
+  educPlanId: number | null
+  subPlanId: number | null
+  subPlanIds: number[]
   baseGroup: SourceGroupSummary | null
   members: SourceStudentSummary[]
   partIds: number[]
@@ -115,6 +124,9 @@ const emptyEditor: EditorState = {
   comment: '',
   expectedCount: '',
   isActive: true,
+  educPlanId: null,
+  subPlanId: null,
+  subPlanIds: [],
   baseGroup: null,
   members: [],
   partIds: []
@@ -193,6 +205,9 @@ function mapDetailToEditor(detail: AudienceDetail): EditorState {
     comment: detail.comment ?? '',
     expectedCount: detail.expectedCount == null ? '' : String(detail.expectedCount),
     isActive: detail.isActive,
+    educPlanId: detail.educPlanId,
+    subPlanId: detail.subPlanId,
+    subPlanIds: detail.subPlanIds,
     baseGroup,
     members: uniqueMembers(detail.members.map((member) => ({
       studentId: member.studentId,
@@ -314,6 +329,13 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   const participantsGroupIdsSnapshotRef = useRef<Set<number>>(new Set())
   const participantsGroupsInitializedForAudienceRef = useRef<number | null>(null)
   const [loadedDetail, setLoadedDetail] = useState<AudienceDetail | null>(null)
+  const [planOptions, setPlanOptions] = useState<StudyPlanRow[]>([])
+  const [subPlanOptions, setSubPlanOptions] = useState<SubPlanRow[]>([])
+  const [plansLoading, setPlansLoading] = useState(false)
+  const [subPlansLoading, setSubPlansLoading] = useState(false)
+  const [subPlansDialogOpen, setSubPlansDialogOpen] = useState(false)
+  const [subPlansDialogIds, setSubPlansDialogIds] = useState<number[]>([])
+  const [subPlansQuery, setSubPlansQuery] = useState('')
   const [structurePreview, setStructurePreview] = useState<AudienceStructurePreview | null>(null)
   const [structurePreviewLoading, setStructurePreviewLoading] = useState(false)
   const structurePreviewStartedRef = useRef(false)
@@ -401,8 +423,8 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         listCompatibleAudiencesForSeriesAction({
           facultyId,
           timetableId: loadedDetail?.timetableId ?? createContext?.timetableId ?? null,
-          planId: loadedDetail?.educPlanId ?? createContext?.educPlanId ?? null,
-          subPlanId: loadedDetail?.subPlanId ?? createContext?.subPlanId ?? null,
+          planId: editor.educPlanId,
+          subPlanId: editor.subPlanId,
           yearEnter: loadedDetail?.yearEnter ?? createContext?.yearEnter ?? null,
           numTerm: loadedDetail?.numTerm ?? createContext?.numTerm ?? null,
           includeAllFaculty: false
@@ -468,12 +490,12 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     }
     const context = {
       facultyId,
-      planId: loadedDetail?.educPlanId ?? createContext?.educPlanId ?? null,
-      subPlanId: loadedDetail?.subPlanId ?? createContext?.subPlanId ?? null,
+      planId: editor.educPlanId,
+      subPlanId: editor.subPlanId,
       yearEnter: loadedDetail?.yearEnter ?? createContext?.yearEnter ?? null,
       numTerm: loadedDetail?.numTerm ?? createContext?.numTerm ?? null
     }
-    if (participantsTab === 'students' && !context.subPlanId) {
+    if (participantsTab === 'students' && !context.planId) {
       setContextStudents([])
       return
     }
@@ -521,7 +543,8 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         })
       : getIndividualStudentsForAudienceAction({
           facultyId,
-          subPlanId: Number(context.subPlanId)
+          planId: Number(context.planId),
+          yearEnter: context.yearEnter
         }).then((items) => { if (!cancelled) setContextStudents(items) })
     request.catch(() => {
       if (cancelled) return
@@ -532,7 +555,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       else setContextStudents([])
     }).finally(() => { if (!cancelled) setParticipantsLoading(false) })
     return () => { cancelled = true }
-  }, [createContext?.educPlanId, createContext?.numTerm, createContext?.subPlanId, createContext?.timetableId, createContext?.yearEnter, editor.type, facultyId, flowGroupsKey, hasPlanFlowContext, isModal, loadedDetail?.educPlanId, loadedDetail?.id, loadedDetail?.numTerm, loadedDetail?.subPlanId, loadedDetail?.timetableId, loadedDetail?.yearEnter, participantsLoadMode, participantsOpen])
+  }, [createContext?.numTerm, createContext?.timetableId, createContext?.yearEnter, editor.educPlanId, editor.subPlanId, editor.type, facultyId, flowGroupsKey, hasPlanFlowContext, isModal, loadedDetail?.id, loadedDetail?.numTerm, loadedDetail?.timetableId, loadedDetail?.yearEnter, participantsLoadMode, participantsOpen])
   const [saving, setSaving] = useState(false)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [message, setMessage] = useState('')
@@ -552,6 +575,11 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     if (isModal && initialAudienceId == null) {
       setEditor((current) => ({
         ...current,
+        educPlanId: current.educPlanId ?? createContext?.educPlanId ?? null,
+        subPlanId: current.subPlanId ?? createContext?.subPlanId ?? null,
+        subPlanIds: current.subPlanIds.length > 0
+          ? current.subPlanIds
+          : createContext?.subPlanId ? [createContext.subPlanId] : [],
         type: current.name || current.baseGroup || current.members.length || current.partIds.length
           ? current.type
           : createContext?.flowGroups?.length ? 'virtual' : 'group'
@@ -560,8 +588,158 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   }, [
     createContext?.facultyId,
     createContext?.flowGroups?.length,
+    createContext?.educPlanId,
+    createContext?.subPlanId,
     initialAudienceId,
     isModal
+  ])
+
+  const contextCourseNo = loadedDetail?.courseNo ?? createContext?.courseNo ?? null
+  const contextNumTerm = loadedDetail?.numTerm ?? createContext?.numTerm ?? null
+  const contextYearEnter = loadedDetail?.yearEnter ?? createContext?.yearEnter ?? null
+  const academicYearStart = contextCourseNo && contextYearEnter
+    ? contextYearEnter + contextCourseNo - 1
+    : null
+  const semesterInCourse = contextNumTerm
+    ? (contextNumTerm % 2 === 0 ? 2 : 1)
+    : null
+
+  useEffect(() => {
+    if (editor.type !== 'group' || !facultyId || !academicYearStart || !contextNumTerm) {
+      setPlanOptions([])
+      return
+    }
+
+    let cancelled = false
+    setPlansLoading(true)
+    fetchActivePlans({
+      nFirm: facultyId,
+      yearStart: academicYearStart,
+      numTerm: contextNumTerm,
+      educLevelId: null,
+      fkFormEduc: null
+    })
+      .then((plans) => { if (!cancelled) setPlanOptions(plans) })
+      .catch(() => { if (!cancelled) setPlanOptions([]) })
+      .finally(() => { if (!cancelled) setPlansLoading(false) })
+
+    return () => { cancelled = true }
+  }, [
+    academicYearStart,
+    contextNumTerm,
+    editor.type,
+    facultyId
+  ])
+
+  const selectedEditorPlan = useMemo(
+    () => planOptions.find((plan) => plan.planId === editor.educPlanId) ?? null,
+    [editor.educPlanId, planOptions]
+  )
+
+  const mainSubPlanOption = useMemo(
+    () => subPlanOptions.find((subPlan) => String(subPlan.subPlanNumber ?? '').trim() === '0') ?? null,
+    [subPlanOptions]
+  )
+
+  const visibleAdditionalSubPlans = useMemo(() => {
+    const normalizedQuery = subPlansQuery.trim().toLocaleLowerCase('ru')
+    return subPlanOptions.filter((subPlan) => {
+      if (String(subPlan.subPlanNumber ?? '').trim() === '0') return false
+      if (!normalizedQuery) return true
+      return subPlan.subPlanName.toLocaleLowerCase('ru').includes(normalizedQuery)
+        || String(subPlan.subPlanNumber ?? '').includes(normalizedQuery)
+    })
+  }, [subPlanOptions, subPlansQuery])
+
+  const openSubPlansDialog = () => {
+    setSubPlansDialogIds([...editor.subPlanIds])
+    setSubPlansQuery('')
+    setSubPlansDialogOpen(true)
+  }
+
+  const cancelSubPlansDialog = () => {
+    setSubPlansDialogOpen(false)
+    setSubPlansQuery('')
+  }
+
+  const confirmSubPlansDialog = () => {
+    const mainSubPlanId = mainSubPlanOption?.subPlanId ?? null
+    setEditor((current) => ({
+      ...current,
+      subPlanId: mainSubPlanId,
+      subPlanIds: Array.from(new Set([
+        ...(mainSubPlanId ? [mainSubPlanId] : []),
+        ...subPlansDialogIds
+      ]))
+    }))
+    setSubPlansDialogOpen(false)
+    setSubPlansQuery('')
+  }
+
+  useEffect(() => {
+    if (!subPlansDialogOpen) return
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      cancelSubPlansDialog()
+    }
+    document.addEventListener('keydown', handleEscape, true)
+    return () => document.removeEventListener('keydown', handleEscape, true)
+  }, [subPlansDialogOpen])
+
+  useEffect(() => {
+    if (
+      editor.type !== 'group'
+      || !facultyId
+      || !editor.educPlanId
+      || !academicYearStart
+      || !contextCourseNo
+      || !semesterInCourse
+    ) {
+      setSubPlanOptions([])
+      return
+    }
+
+    let cancelled = false
+    const requestedPlanId = editor.educPlanId
+    setSubPlansLoading(true)
+    fetchSchedulableSubplans({
+      nFirm: facultyId,
+      planId: editor.educPlanId,
+      academicYearStart,
+      course: contextCourseNo,
+      semesterInCourse,
+      planActiveStudents: selectedEditorPlan?.activeStudentsCnt ?? null
+    })
+      .then((subPlans) => {
+        if (cancelled) return
+        setSubPlanOptions(subPlans)
+        const mainSubPlan = subPlans.find((subPlan) => String(subPlan.subPlanNumber ?? '').trim() === '0')
+        if (!mainSubPlan) return
+        const availableIds = new Set(subPlans.map((subPlan) => subPlan.subPlanId))
+        setEditor((current) => {
+          if (current.educPlanId !== requestedPlanId) return current
+          const selectedIds = current.subPlanIds.filter((subPlanId) => availableIds.has(subPlanId))
+          return {
+            ...current,
+            subPlanId: mainSubPlan.subPlanId,
+            subPlanIds: Array.from(new Set([mainSubPlan.subPlanId, ...selectedIds]))
+          }
+        })
+      })
+      .catch(() => { if (!cancelled) setSubPlanOptions([]) })
+      .finally(() => { if (!cancelled) setSubPlansLoading(false) })
+
+    return () => { cancelled = true }
+  }, [
+    academicYearStart,
+    contextCourseNo,
+    editor.educPlanId,
+    editor.type,
+    facultyId,
+    selectedEditorPlan?.activeStudentsCnt,
+    semesterInCourse
   ])
 
   const loadItems = async () => {
@@ -646,8 +824,8 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   }, [editor.baseGroup?.groupId, editor.type, facultyId])
 
   const canonicalEducationContext = useMemo<DerivedAudienceEducationContext | null>(() => {
-    const educationLevelId = createContext?.educationLevelId ?? loadedDetail?.educationLevelId ?? null
-    const educationFormId = createContext?.educationFormId ?? loadedDetail?.educationFormId ?? null
+    const educationLevelId = selectedEditorPlan?.educLevelId ?? createContext?.educationLevelId ?? loadedDetail?.educationLevelId ?? null
+    const educationFormId = selectedEditorPlan?.formId ?? createContext?.educationFormId ?? loadedDetail?.educationFormId ?? null
     const persistedContext = loadedDetail?.educationContext ?? null
     if (!educationLevelId || !educationFormId) return persistedContext
     return {
@@ -657,11 +835,11 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       formStatus: 'single',
       levels: [{
         id: educationLevelId,
-        name: createContext?.educationLevelName ?? loadedDetail?.educationLevelName ?? String(educationLevelId)
+        name: selectedEditorPlan?.educLevelName ?? createContext?.educationLevelName ?? loadedDetail?.educationLevelName ?? String(educationLevelId)
       }],
       forms: [{
         id: educationFormId,
-        name: createContext?.educationFormName ?? loadedDetail?.educationFormName ?? String(educationFormId)
+        name: selectedEditorPlan?.formName ?? createContext?.educationFormName ?? loadedDetail?.educationFormName ?? String(educationFormId)
       }],
       plans: persistedContext?.plans ?? [],
       warnings: persistedContext?.warnings ?? []
@@ -675,7 +853,11 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     loadedDetail?.educationFormId,
     loadedDetail?.educationFormName,
     loadedDetail?.educationLevelId,
-    loadedDetail?.educationLevelName
+    loadedDetail?.educationLevelName,
+    selectedEditorPlan?.educLevelId,
+    selectedEditorPlan?.educLevelName,
+    selectedEditorPlan?.formId,
+    selectedEditorPlan?.formName
   ])
   const partOptions = useMemo(
     () => allItems.filter((item) => (
@@ -714,12 +896,12 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     }
     const previewContext = {
       facultyId,
-      timetableId: createContext?.timetableId ?? null,
-      educPlanId: createContext?.educPlanId ?? null,
-      educationLevelId: createContext?.educationLevelId ?? null,
-      educationLevelName: createContext?.educationLevelName ?? null,
-      educationFormId: createContext?.educationFormId ?? null,
-      educationFormName: createContext?.educationFormName ?? null
+      timetableId: loadedDetail?.timetableId ?? createContext?.timetableId ?? null,
+      educPlanId: editor.educPlanId,
+      educationLevelId: selectedEditorPlan?.educLevelId ?? createContext?.educationLevelId ?? loadedDetail?.educationLevelId ?? null,
+      educationLevelName: selectedEditorPlan?.educLevelName ?? createContext?.educationLevelName ?? loadedDetail?.educationLevelName ?? null,
+      educationFormId: selectedEditorPlan?.formId ?? createContext?.educationFormId ?? loadedDetail?.educationFormId ?? null,
+      educationFormName: selectedEditorPlan?.formName ?? createContext?.educationFormName ?? loadedDetail?.educationFormName ?? null
     }
     const hasParticipants = previewMemberIdsKey.length > 0 || previewPartIdsKey.length > 0
     if (!hasParticipants && !structurePreviewStartedRef.current) return
@@ -767,17 +949,26 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       window.clearTimeout(timeoutId)
     }
   }, [
-    createContext?.educPlanId,
     createContext?.educationFormId,
     createContext?.educationFormName,
     createContext?.educationLevelId,
     createContext?.educationLevelName,
     createContext?.timetableId,
     editor.id,
+    editor.educPlanId,
     editor.type,
     facultyId,
+    loadedDetail?.educationFormId,
+    loadedDetail?.educationFormName,
+    loadedDetail?.educationLevelId,
+    loadedDetail?.educationLevelName,
+    loadedDetail?.timetableId,
     previewMemberIdsKey,
-    previewPartIdsKey
+    previewPartIdsKey,
+    selectedEditorPlan?.educLevelId,
+    selectedEditorPlan?.educLevelName,
+    selectedEditorPlan?.formId,
+    selectedEditorPlan?.formName
   ])
 
   const totalCount = useMemo(() => {
@@ -920,7 +1111,12 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
 
   const startNew = () => {
     setSelectedId(null)
-    setEditor(emptyEditor)
+    setEditor({
+      ...emptyEditor,
+      educPlanId: createContext?.educPlanId ?? null,
+      subPlanId: createContext?.subPlanId ?? null,
+      subPlanIds: createContext?.subPlanId ? [createContext.subPlanId] : []
+    })
     setMessage('')
     setError('')
     setDuplicateWarning(null)
@@ -1091,8 +1287,8 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
 
     const context = {
       facultyId,
-      planId: loadedDetail?.educPlanId ?? createContext?.educPlanId ?? null,
-      subPlanId: loadedDetail?.subPlanId ?? createContext?.subPlanId ?? null,
+      planId: editor.educPlanId,
+      subPlanId: editor.subPlanId,
       yearEnter: loadedDetail?.yearEnter ?? createContext?.yearEnter ?? null,
       numTerm: loadedDetail?.numTerm ?? createContext?.numTerm ?? null
     }
@@ -1143,6 +1339,10 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       setError('Сначала выберите факультет')
       return
     }
+    if (editor.type === 'group' && !editor.baseGroup && !editor.educPlanId) {
+      setError('Для группы без состава выберите учебный план')
+      return
+    }
     if (editor.type !== 'stream' && structurePreview && !structurePreview.isCompatible) {
       setError(structurePreview.incompatibilityReason ?? 'Планы участников несовместимы с текущим учебным планом серии')
       return
@@ -1169,17 +1369,18 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         courseNo: loadedDetail?.courseNo ?? createContext?.courseNo ?? null,
         timetableId: loadedDetail?.timetableId ?? createContext?.timetableId ?? null,
         scopeType: loadedDetail?.scopeType ?? createContext?.scopeType ?? (createContext?.timetableId ? 'timetable' : null),
-        educPlanId: loadedDetail?.educPlanId ?? createContext?.educPlanId ?? null,
-        subPlanId: loadedDetail?.subPlanId ?? createContext?.subPlanId ?? null,
-        educationLevelId: createContext?.educationLevelId ?? loadedDetail?.educationLevelId ?? null,
-        educationLevelName: createContext?.educationLevelName ?? loadedDetail?.educationLevelName ?? null,
-        educationFormId: createContext?.educationFormId ?? loadedDetail?.educationFormId ?? null,
-        educationFormName: createContext?.educationFormName ?? loadedDetail?.educationFormName ?? null,
+        educPlanId: editor.educPlanId,
+        subPlanId: editor.subPlanId,
+        subPlanIds: editor.subPlanIds,
+        educationLevelId: selectedEditorPlan?.educLevelId ?? createContext?.educationLevelId ?? loadedDetail?.educationLevelId ?? null,
+        educationLevelName: selectedEditorPlan?.educLevelName ?? createContext?.educationLevelName ?? loadedDetail?.educationLevelName ?? null,
+        educationFormId: selectedEditorPlan?.formId ?? createContext?.educationFormId ?? loadedDetail?.educationFormId ?? null,
+        educationFormName: selectedEditorPlan?.formName ?? createContext?.educationFormName ?? loadedDetail?.educationFormName ?? null,
         lockEducationToPlan: editor.type !== 'stream' && Boolean(
-          createContext?.educPlanId
-          && createContext?.educationLevelId
-          && createContext?.educationFormId
-          && createContext?.timetableId
+          editor.educPlanId
+          && (selectedEditorPlan?.educLevelId ?? createContext?.educationLevelId ?? loadedDetail?.educationLevelId)
+          && (selectedEditorPlan?.formId ?? createContext?.educationFormId ?? loadedDetail?.educationFormId)
+          && (loadedDetail?.timetableId ?? createContext?.timetableId)
         ),
         subjectId: loadedDetail?.subjectId ?? createContext?.subjectId ?? null,
         numTerm: loadedDetail?.numTerm ?? createContext?.numTerm ?? null,
@@ -1296,9 +1497,15 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                       className="mt-1 h-11 w-full rounded-md border border-[#cbd5e1] px-3 text-sm font-normal outline-none focus:border-[#3b82b6] focus:ring-2 focus:ring-[#3b82b6]/25"
                     />
                   </label>
-                  <label className="mb-3 inline-flex shrink-0 items-center gap-2 self-end text-sm text-[#334155]">
-                    <input type="checkbox" checked={editor.isActive} onChange={(event) => setEditor((current) => ({ ...current, isActive: event.target.checked }))} />
-                    Активен
+                  <label className="w-[42%] shrink-0 text-sm font-medium text-[#334155]">
+                    Тип состава
+                    <select
+                      value={editor.type}
+                      onChange={(event) => setEditor((current) => ({ ...current, type: event.target.value as AudienceType }))}
+                      className="mt-1 h-11 w-full cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-3 text-sm font-normal"
+                    >
+                      {editableTypeOptions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+                    </select>
                   </label>
                 </>
               ) : <div data-audience-editor-title>
@@ -1352,6 +1559,49 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                   {editableTypeOptions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
                 </select>
               </label>
+              {editor.type === 'group' ? (
+                <div className="grid gap-3 md:col-span-2 md:grid-cols-2" data-audience-plan-fields>
+                  <label className="block text-sm font-medium text-[#334155]">
+                    Учебный план {!editor.baseGroup ? <span className="text-red-600">*</span> : null}
+                    <select
+                      value={editor.educPlanId ?? ''}
+                      onChange={(event) => {
+                        const educPlanId = Number(event.target.value)
+                        setStructurePreview(null)
+                        setSubPlansDialogOpen(false)
+                        setEditor((current) => ({
+                          ...current,
+                          educPlanId: Number.isFinite(educPlanId) && educPlanId > 0 ? educPlanId : null,
+                          subPlanId: null,
+                          subPlanIds: []
+                        }))
+                      }}
+                      disabled={plansLoading}
+                      className="mt-1 w-full cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-sm font-normal disabled:cursor-wait disabled:bg-[#f1f5f9]"
+                    >
+                      <option value="">{plansLoading ? 'Загрузка планов...' : 'Выберите учебный план'}</option>
+                      {editor.educPlanId && !planOptions.some((plan) => plan.planId === editor.educPlanId) ? (
+                        <option value={editor.educPlanId}>Учебный план ID {editor.educPlanId}</option>
+                      ) : null}
+                      {planOptions.map((plan) => (
+                        <option key={plan.planId} value={plan.planId}>{plan.planName}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="block text-sm font-medium text-[#334155]">
+                    <div>Подпланы</div>
+                    <button
+                      type="button"
+                      onClick={openSubPlansDialog}
+                      disabled={!editor.educPlanId || subPlansLoading || subPlanOptions.length === 0}
+                      className="mt-1 flex h-10 w-full cursor-pointer items-center justify-between rounded-md border border-[#cbd5e1] bg-white px-3 text-left font-normal text-[#334155] hover:border-[#3b82b6] hover:bg-[#f8fbff] disabled:cursor-not-allowed disabled:bg-[#f1f5f9] disabled:text-[#94a3b8]"
+                    >
+                      <span>{subPlansLoading ? 'Загрузка...' : editor.subPlanIds.length > 0 ? `Выбрано: ${editor.subPlanIds.length}` : 'Выбрать подпланы'}</span>
+                      <span className="text-[#2f6f9f]">Изменить</span>
+                    </button>
+                  </div>
+                </div>
+              ) : null}
               <EducationContextCard
                 audienceId={loadedDetail?.id}
                 timetableId={loadedDetail?.timetableId ?? createContext?.timetableId}
@@ -1380,14 +1630,6 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                   />
                 </label>
               ) : null}
-              <label data-audience-active-field className="mt-7 inline-flex items-center gap-2 text-sm text-[#334155]">
-                <input
-                  type="checkbox"
-                  checked={editor.isActive}
-                  onChange={(event) => setEditor((current) => ({ ...current, isActive: event.target.checked }))}
-                />
-                Активен
-              </label>
             </div>
 
             {isModal ? (
@@ -1430,6 +1672,70 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                   </div>
                 </div>
               </>
+            ) : null}
+
+            {subPlansDialogOpen ? (
+              <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/35 p-4" onMouseDown={(event) => {
+                if (event.target === event.currentTarget) cancelSubPlansDialog()
+              }}>
+                <div role="dialog" aria-modal="true" aria-labelledby="subplans-dialog-title" className="flex max-h-[78vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[#cbd5e1] bg-white shadow-2xl">
+                  <div className="flex shrink-0 items-center justify-between border-b border-[#e2e8f0] bg-[#fffdf2] px-5 py-4">
+                    <div>
+                      <h3 id="subplans-dialog-title" className="text-lg font-bold text-[#0b2b50]">Выбор подпланов</h3>
+                      <p className="text-sm text-[#64748b]">Выбрано: {subPlansDialogIds.length}</p>
+                    </div>
+                    <button type="button" onClick={cancelSubPlansDialog} className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-xl text-[#64748b] hover:bg-[#f1f5f9]" aria-label="Закрыть выбор подпланов">×</button>
+                  </div>
+                  <div className="flex min-h-0 flex-1 flex-col p-5">
+                    <input
+                      value={subPlansQuery}
+                      onChange={(event) => setSubPlansQuery(event.target.value)}
+                      placeholder="Поиск подплана"
+                      autoFocus
+                      className="h-10 shrink-0 rounded-md border border-[#cbd5e1] px-3 text-sm outline-none focus:border-[#3b82b6] focus:ring-2 focus:ring-[#3b82b6]/25"
+                    />
+                    <div className="mt-3 min-h-0 flex-1 overflow-y-auto rounded-lg border border-[#e2e8f0]">
+                      {mainSubPlanOption ? (
+                        <div className="flex items-start gap-3 border-b border-[#e2e8f0] bg-[#f1f7fc] px-4 py-3 text-sm">
+                          <input type="checkbox" checked readOnly disabled className="mt-0.5" />
+                          <span>
+                            <span className="block font-semibold text-[#0b2b50]">{mainSubPlanOption.subPlanName}</span>
+                            <span className="block text-xs text-[#2f6f9f]">Основной подплан · включён всегда</span>
+                          </span>
+                        </div>
+                      ) : null}
+                      {visibleAdditionalSubPlans.map((subPlan) => {
+                        const checked = subPlansDialogIds.includes(subPlan.subPlanId)
+                        const disabled = subPlan.canSchedule === false
+                        return (
+                          <label key={subPlan.subPlanId} className={`flex items-start gap-3 border-b border-[#e2e8f0] px-4 py-3 text-sm last:border-b-0 ${disabled ? 'cursor-not-allowed bg-[#f8fafc] text-[#94a3b8]' : checked ? 'cursor-pointer bg-[#eaf3fb]' : 'cursor-pointer bg-white hover:bg-[#f8fbff]'}`}>
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={disabled}
+                              onChange={(event) => setSubPlansDialogIds((current) => event.target.checked
+                                ? Array.from(new Set([...current, subPlan.subPlanId]))
+                                : current.filter((subPlanId) => subPlanId !== subPlan.subPlanId))}
+                              className="mt-0.5"
+                            />
+                            <span>
+                              <span className="block font-semibold">{subPlan.subPlanName}</span>
+                              <span className="block text-xs text-[#64748b]">Подплан {subPlan.subPlanNumber ?? '—'}</span>
+                            </span>
+                          </label>
+                        )
+                      })}
+                      {visibleAdditionalSubPlans.length === 0 ? (
+                        <div className="px-4 py-8 text-center text-sm text-[#64748b]">Дополнительные подпланы не найдены</div>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 justify-end gap-2 border-t border-[#e2e8f0] px-5 py-4">
+                    <button type="button" onClick={cancelSubPlansDialog} className="h-10 cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#334155] hover:bg-[#f8fafc]">Отмена</button>
+                    <button type="button" onClick={confirmSubPlansDialog} className="h-10 cursor-pointer rounded-md bg-[#3b7fb3] px-5 text-sm font-semibold text-white hover:bg-[#2f6f9f]">Выбрать</button>
+                  </div>
+                </div>
+              </div>
             ) : null}
 
             <div className={isModal ? (participantsOpen ? 'fixed inset-0 z-[70] bg-black/25' : 'hidden') : ''}>
@@ -1771,7 +2077,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     </>
   )
 
-  if (isModal) return <div className="h-full min-h-0 [&_[data-audience-registry-header]]:hidden [&_[data-audience-active-field]]:hidden [&_[data-audience-editor-title]]:hidden [&_[data-audience-expected-field]]:hidden [&_[data-audience-name-field]]:hidden">{content}</div>
+  if (isModal) return <div className="h-full min-h-0 [&_[data-audience-registry-header]]:hidden [&_[data-audience-editor-title]]:hidden [&_[data-audience-expected-field]]:hidden [&_[data-audience-name-field]]:hidden [&_[data-audience-type-field]]:hidden">{content}</div>
   return <AppShell mainClassName="px-4 py-8">{content}</AppShell>
 }
 

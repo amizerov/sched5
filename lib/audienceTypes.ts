@@ -369,6 +369,7 @@ export interface AudienceUpsertInput {
   timetableId?: number | null
   educPlanId?: number | null
   subPlanId?: number | null
+  subPlanIds?: number[]
   subjectId?: number | null
   numTerm?: number | null
   yearEnter?: number | null

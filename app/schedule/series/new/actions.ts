@@ -22,6 +22,7 @@ import { normalizeSeriesSlotIdForSave } from '@/lib/series-slot-identity'
 import { normalizeSeriesSlotWriteTimeSemantics } from '@/lib/series-slot-time-override'
 import { assertSeriesSubjectConsistency, ensureLocalSubjectFromNewStud } from '@/lib/subject-references'
 import { durationToAcademicHours } from '@/lib/academic-hours'
+import { hasAssignedPlanLoadComposition, isUnplacedSeriesDraft } from '@/lib/series-draft-readiness'
 
 let getTermDatesSql: string | null = null
 let checkCompTermVariableDisciplineSql: string | null = null
@@ -1765,6 +1766,10 @@ export async function saveSeriesToDatabase(
   lessons: LessonRecord[],
   template?: SeriesTemplateData
 ): Promise<{ success: boolean; message: string; seriesId?: number }> {
+  const isUnplacedDraft = isUnplacedSeriesDraft({
+    lessonCount: lessons.length,
+    templateSlotCount: template?.slots?.length ?? 0
+  })
   const diagnosticId = `create-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
   const saveStartedAt = Date.now()
   console.info('[series-save] begin', {
@@ -1854,7 +1859,10 @@ export async function saveSeriesToDatabase(
             diagnosticId
           })
         )
-        if (!planLoadsForSave.length || !planLoadsForSave.some((load) => load.audienceId != null)) {
+        if (!planLoadsForSave.length) {
+          throw new Error('В серии не осталось ни одной плановой нагрузки.')
+        }
+        if (!isUnplacedDraft && !hasAssignedPlanLoadComposition(planLoadsForSave)) {
           throw new Error('Выбранный состав не содержит студентов ни одной из плановых нагрузок серии.')
         }
         const planLoadsValidationError = await runSeriesSaveStage(

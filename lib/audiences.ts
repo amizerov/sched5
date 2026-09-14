@@ -46,6 +46,7 @@ import type {
   SourceGroupSummary,
   SourceStudentSummary
 } from './audienceTypes'
+import { isPlannedManualGroup } from './audience-planned-group'
 
 const MSU_SCHED = 'msu_sched.dbo'
 const SERIES_AUDIENCE_TABLE = `${MSU_SCHED}.x_Series_Audience`
@@ -1478,16 +1479,18 @@ export async function searchSourceGroupsForSeries(args: {
 
 export async function getIndividualStudentsForAudience(args: {
   facultyId: number
-  subPlanId?: number | null
+  planId?: number | null
+  yearEnter?: number | null
 }): Promise<SourceStudentSummary[]> {
   const facultyId = Number(args.facultyId)
-  const subPlanId = Number(args.subPlanId)
+  const planId = Number(args.planId)
+  const yearEnter = normalizeOptionalId(args.yearEnter)
 
   if (
     !Number.isFinite(facultyId) ||
     facultyId <= 0 ||
-    !Number.isFinite(subPlanId) ||
-    subPlanId <= 0
+    !Number.isFinite(planId) ||
+    planId <= 0
   ) {
     return []
   }
@@ -1495,7 +1498,8 @@ export async function getIndividualStudentsForAudience(args: {
   const pool = await getDbPool()
   const result = await pool.request()
     .input('p_nfirm', sql.Int, facultyId)
-    .input('p_sub_plan_id', sql.Int, subPlanId)
+    .input('p_plan_id', sql.Int, planId)
+    .input('p_year_enter', sql.Int, yearEnter)
     .query(getFetchIndividualStudentsForAudienceSql())
 
   return (result.recordset || []).map((row: any) => {
@@ -1524,7 +1528,11 @@ export async function searchStudentsForSeriesContext(args: {
   yearEnter?: number | null
   numTerm?: number | null
 }): Promise<SourceStudentSummary[]> {
-  return getIndividualStudentsForAudience(args)
+  return getIndividualStudentsForAudience({
+    facultyId: args.facultyId,
+    planId: args.planId,
+    yearEnter: args.yearEnter
+  })
 }
 
 export async function getSourceGroupStudents(args: {
@@ -2320,6 +2328,10 @@ async function replaceNormalizedAudienceRelations(
   ])
   const planId = isStream ? null : normalizeOptionalId(input.educPlanId)
   const subplanId = isStream ? null : normalizeOptionalId(input.subPlanId)
+  const subplanIds = isStream ? [] : parseNumericArray([
+    ...(input.subPlanIds ?? []),
+    subplanId ?? 0
+  ])
 
   await requestOf(executor)
     .input('audience_id', sql.Int, audienceId)
@@ -2447,6 +2459,40 @@ async function replaceNormalizedAudienceRelations(
           AND existing.subplan_id = childSubplan.subplan_id
       );
   `)
+
+  for (const selectedSubplanId of subplanIds) {
+    await requestOf(executor)
+      .input('audience_id', sql.Int, audienceId)
+      .input('nfirm', sql.Int, nfirm)
+      .input('plan_id', sql.Int, planId)
+      .input('subplan_id', sql.Int, selectedSubplanId)
+      .query(`
+        IF @plan_id IS NULL OR NOT EXISTS
+        (
+          SELECT 1
+          FROM dbo.Sub_Plan
+          WHERE NFirm = @nfirm
+            AND FK_Plan = @plan_id
+            AND PrK_Sub_Plan = @subplan_id
+        )
+        BEGIN
+          ;THROW 51220, N'Выбранный подплан не относится к учебному плану группы.', 1;
+        END;
+
+        IF NOT EXISTS
+        (
+          SELECT 1
+          FROM ${MSU_SCHED}.AudienceSubplan
+          WHERE audience_id = @audience_id
+            AND nfirm = @nfirm
+            AND subplan_id = @subplan_id
+        )
+        BEGIN
+          INSERT INTO ${MSU_SCHED}.AudienceSubplan (audience_id, nfirm, subplan_id)
+          VALUES (@audience_id, @nfirm, @subplan_id);
+        END;
+      `)
+  }
 
   if (structure) {
     const planPairs = new Map<string, { nfirm: number; planId: number }>()
@@ -2819,11 +2865,17 @@ export async function saveAudienceResult(
     ...(input.sourceGroupIds ?? []),
     input.sourceGroupId ?? input.baseGroupId ?? 0
   ])
+  const plannedManualGroup = isPlannedManualGroup({
+    type,
+    educPlanId,
+    baseGroupId: effectiveBaseGroupId,
+    sourceGroupIds: requestedSourceGroupIds
+  })
 
-  if (type === 'group' && effectiveBaseGroupId == null) {
-    return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Для академической группы нужно выбрать базовую группу' }
+  if (type === 'group' && effectiveBaseGroupId == null && !plannedManualGroup) {
+    return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Для учебной группы выберите исходную группу NewStud или учебный план' }
   }
-  if (type === 'group' && requestedSourceGroupIds.length !== 1) {
+  if (type === 'group' && requestedSourceGroupIds.length !== 1 && !plannedManualGroup) {
     return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Для локальной учебной группы нужно выбрать ровно одну исходную группу NewStud' }
   }
   if (type === 'subgroup' && (effectiveBaseGroupId == null || memberIds.length === 0)) {

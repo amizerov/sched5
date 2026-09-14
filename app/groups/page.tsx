@@ -13,10 +13,11 @@ import {
 import AppShell from '@/components/AppShell'
 import { ErrorCloud } from '@/components/InfoCloud'
 import HelpDocumentDialog from '@/components/modals/HelpDocumentDialog'
-import { getTimetablesByFaculty, type TimetableListItem } from '@/app/schedule/series/actions'
+import { listTimetablesByFaculty, type TimetableRow } from '@/app/schedule/timetable/actions'
 import type { AudienceRegistryItem } from '@/lib/audienceTypes'
 import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
 import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
+import { resolveReportWorkingTimetable } from '@/lib/report-working-context'
 import { listAudienceRegistryAction } from './actions'
 import TableGroups from './TableGroups'
 import AudienceEditorModal from './components/AudienceEditorModal'
@@ -24,7 +25,6 @@ import AudienceEditorModal from './components/AudienceEditorModal'
 const CONTEXT_STORAGE_KEY = 'sched5.groups.editorContext.v1'
 
 type StoredContext = {
-  timetableId?: number | 'all' | 'unbound'
   academicYearStart?: number
   course?: number
   semester?: SemesterOption
@@ -51,11 +51,10 @@ function loadStoredContext(): StoredContext {
     const ownContext = window.sessionStorage.getItem(CONTEXT_STORAGE_KEY)
     const ownParsed = ownContext ? JSON.parse(ownContext) as StoredContext : {}
     const scheduleContext = window.sessionStorage.getItem('sched5.seriesContext.v1')
-    if (!scheduleContext) return { ...ownParsed, timetableId: 'all' }
+    if (!scheduleContext) return ownParsed
     const parsed = JSON.parse(scheduleContext) as Record<string, unknown>
     return {
       ...ownParsed,
-      timetableId: positiveNumber(parsed.scheduleId as number) ?? positiveNumber(parsed.timetableId as number) ?? 'all',
       academicYearStart: positiveNumber(parsed.academicYearStart as number) ?? undefined,
       course: positiveNumber(parsed.kurs as number) ?? undefined,
       semester: Number(parsed.semestr) === 2 ? 2 : 1,
@@ -77,7 +76,8 @@ function GroupsContent() {
   const [contextReady, setContextReady] = useState(false)
   const [academicYearStart, setAcademicYearStart] = useState(initialAcademicYear)
   const [timetableId, setTimetableId] = useState<number | 'all' | 'unbound'>('all')
-  const [timetables, setTimetables] = useState<TimetableListItem[]>([])
+  const [timetables, setTimetables] = useState<TimetableRow[]>([])
+  const [timetableContextState, setTimetableContextState] = useState<'idle' | 'loading' | 'ready' | 'no-faculty' | 'no-timetables' | 'no-working' | 'error'>('idle')
   const [course, setCourse] = useState(1)
   const [semester, setSemester] = useState<SemesterOption>(1)
   const [educLevelId, setEducLevelId] = useState('')
@@ -150,7 +150,6 @@ function GroupsContent() {
 
   useEffect(() => {
     const stored = loadStoredContext()
-    setTimetableId(stored.timetableId ?? 'all')
     setAcademicYearStart(stored.academicYearStart ?? initialAcademicYear)
     setCourse(stored.course && stored.course >= 1 && stored.course <= 6 ? stored.course : 1)
     setSemester(stored.semester === 2 ? 2 : 1)
@@ -162,9 +161,9 @@ function GroupsContent() {
     setContextReady(true)
 
     const handleFacultyChanged = () => {
-      const stored = loadStoredContext()
       setSelectedFaculty(loadFacultyFromSession())
-      setTimetableId(stored.timetableId ?? 'all')
+      setTimetableId('all')
+      setTimetableContextState('loading')
       setTimetables([])
       setPlanId(null)
       setSubPlanId(null)
@@ -180,23 +179,33 @@ function GroupsContent() {
   useEffect(() => {
     if (!contextReady || !selectedFaculty?.id) {
       setTimetables([])
+      setTimetableId('all')
+      setTimetableContextState('no-faculty')
       return
     }
 
     let cancelled = false
-    getTimetablesByFaculty(selectedFaculty.id)
+    setTimetableContextState('loading')
+    setTimetableId('all')
+    listTimetablesByFaculty(selectedFaculty.id)
       .then((result) => {
         if (cancelled) return
-        setTimetables(result)
-        setTimetableId((current) => {
-          if (typeof current === 'number' && result.some((item) => item.id === current)) return current
-          return 'all'
-        })
+        if (!result.success) {
+          setTimetables([])
+          setTimetableId('all')
+          setTimetableContextState('error')
+          return
+        }
+        const resolution = resolveReportWorkingTimetable(result.rows)
+        setTimetables(result.rows)
+        setTimetableContextState(resolution.state)
+        setTimetableId(resolution.timetable?.id ?? 'all')
       })
       .catch(() => {
         if (cancelled) return
         setTimetables([])
         setTimetableId('all')
+        setTimetableContextState('error')
       })
     return () => { cancelled = true }
   }, [contextReady, selectedFaculty?.id])
@@ -205,12 +214,7 @@ function GroupsContent() {
     if (!selectedTimetable) return
     const year = Number.parseInt(String(selectedTimetable.academicYear).slice(0, 4), 10)
     if (Number.isFinite(year)) setAcademicYearStart(year)
-    const period = String(selectedTimetable.periodName ?? '').toLocaleLowerCase('ru-RU')
-    setSemester(period === '1' || period.includes('осен') || period.includes('перв') ? 1 : 2)
-    if (selectedTimetable.educPlanId) {
-      setPlanId(selectedTimetable.educPlanId)
-      setSubPlanId(null)
-    }
+    setSemester(selectedTimetable.semestr)
   }, [selectedTimetable])
 
   useEffect(() => {
@@ -329,8 +333,10 @@ function GroupsContent() {
   }, [academicYearStart, contextReady, course, educLevelId, formEducId, planId, semester, subPlanId, timetableId])
 
   useEffect(() => {
-    if (!contextReady || !selectedFaculty?.id) {
+    if (!contextReady || !selectedFaculty?.id || timetableContextState !== 'ready' || typeof timetableId !== 'number') {
       setRegistry([])
+      setRegistryTotal(0)
+      setRegistryLoading(false)
       return
     }
 
@@ -372,7 +378,7 @@ function GroupsContent() {
       cancelled = true
       window.clearTimeout(timeoutId)
     }
-  }, [contextReady, course, educLevelId, formEducId, numTerm, planId, query, registryOffset, registryRevision, selectedFaculty?.id, subPlanId, timetableId, yearEnter])
+  }, [contextReady, course, educLevelId, formEducId, numTerm, planId, query, registryOffset, registryRevision, selectedFaculty?.id, subPlanId, timetableContextState, timetableId, yearEnter])
 
   useEffect(() => {
     setRegistryOffset(0)
@@ -478,8 +484,16 @@ function GroupsContent() {
           onOpen={setEditingAudienceId}
           onQueryChange={setQuery}
           onCreate={() => setCreateOpen(true)}
-          createDisabled={!selectedFaculty?.id || typeof timetableId !== 'number'}
-          createDisabledReason={typeof timetableId !== 'number' ? 'Сначала выберите расписание' : undefined}
+          createDisabled={!selectedFaculty?.id || timetableContextState !== 'ready' || typeof timetableId !== 'number'}
+          createDisabledReason={timetableContextState === 'loading'
+            ? 'Определяем рабочее расписание факультета'
+            : timetableContextState === 'no-working'
+              ? 'У факультета не назначено рабочее расписание'
+              : timetableContextState === 'no-timetables'
+                ? 'У факультета пока нет расписаний'
+                : timetableContextState === 'error'
+                  ? 'Не удалось определить рабочее расписание факультета'
+                  : undefined}
         />
       </div>
       {registryTotal > 50 ? (

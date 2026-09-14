@@ -107,6 +107,22 @@ test('AudienceManager keeps the explicitly selected type instead of inferring it
   )
 })
 
+test('planned group editor keeps the main subplan and saves multiple additional subplans', () => {
+  assert.match(managerSource, /subPlanIds: Array\.from\(new Set\(\[mainSubPlan\.subPlanId, \.\.\.selectedIds\]\)\)/)
+  assert.match(managerSource, /Выбор подпланов/)
+  assert.match(managerSource, /`Выбрано: \$\{editor\.subPlanIds\.length\}`/)
+  assert.match(managerSource, /Основной подплан · включён всегда/)
+  assert.match(managerSource, /subPlanIds: editor\.subPlanIds/)
+  assert.match(audiencesSource, /for \(const selectedSubplanId of subplanIds\)/)
+  assert.match(audiencesSource, /Выбранный подплан не относится к учебному плану группы/)
+})
+
+test('planned group participant editor loads students from the whole educational plan', () => {
+  assert.match(managerSource, /getIndividualStudentsForAudienceAction\(\{[\s\S]*?planId: Number\(context\.planId\),[\s\S]*?yearEnter: context\.yearEnter/)
+  assert.match(audiencesSource, /\.input\('p_plan_id', sql\.Int, planId\)/)
+  assert.match(audiencesSource, /\.input\('p_year_enter', sql\.Int, yearEnter\)/)
+})
+
 test('canonical group materialization retries exact Code lookup after SQL 2601 or 2627', () => {
   assert.equal(isSqlUniqueConstraintError({ number: 2601 }), true)
   assert.equal(isSqlUniqueConstraintError({ originalError: { info: { number: 2627 } } }), true)

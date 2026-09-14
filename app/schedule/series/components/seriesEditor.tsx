@@ -73,6 +73,11 @@ import {
   type SeriesPlacement
 } from '@/lib/series-placement-state'
 import { resolveLoadedSeriesSlotTimeOverride } from '@/lib/series-slot-time-override'
+import {
+  hasAssignedPlanLoadComposition,
+  isUnplacedSeriesDraft,
+  requiresCompositionForNewSeriesPlacement
+} from '@/lib/series-draft-readiness'
 
 // Типы данных на основе структуры БД
 interface ScheduleFormData {
@@ -2219,13 +2224,17 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
 
     try {
       const seriesData = convertToSeriesData(formData)
-      const hasPlanLoadComposition = seriesData.planLoads?.some((load) => (
-        load.audienceId != null || (load.sourceAudienceIds?.length ?? 0) > 0
-      )) ?? false
-      if (activePlanFlow && !isEditMode && !hasPlanLoadComposition) {
+      const hasPlanLoadComposition = hasAssignedPlanLoadComposition(seriesData.planLoads)
+      if (requiresCompositionForNewSeriesPlacement({
+        hasActivePlanFlow: activePlanFlow,
+        isEditMode,
+        hasComposition: hasPlanLoadComposition,
+        lessonCount: recordsForSave.length,
+        templateSlotCount: templatePayload.slots.length
+      })) {
         setValidationState({
           isValid: false,
-          errors: ['Перед сохранением выберите состав слушателей серии.']
+          errors: ['Чтобы разместить серию и создать занятия, выберите состав слушателей.']
         })
         return 'failed'
       }
@@ -2428,6 +2437,11 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       }
 
       const seriesData = convertToSeriesData(formData)
+      const templatePayload = buildTemplatePayload()
+      const isUnplacedTemplateSave = isUnplacedSeriesDraft({
+        lessonCount: lessonRecords.length,
+        templateSlotCount: templatePayload.slots.length
+      })
       if (activePlanFlow && !seriesData.planLoads?.length) {
         setValidationState({
           isValid: false,
@@ -2435,13 +2449,17 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         })
         return
       }
-      const hasPlanLoadComposition = seriesData.planLoads?.some((load) => (
-        load.audienceId != null || (load.sourceAudienceIds?.length ?? 0) > 0
-      )) ?? false
-      if (activePlanFlow && !isEditMode && !hasPlanLoadComposition) {
+      const hasPlanLoadComposition = hasAssignedPlanLoadComposition(seriesData.planLoads)
+      if (requiresCompositionForNewSeriesPlacement({
+        hasActivePlanFlow: activePlanFlow,
+        isEditMode,
+        hasComposition: hasPlanLoadComposition,
+        lessonCount: lessonRecords.length,
+        templateSlotCount: templatePayload.slots.length
+      })) {
         setValidationState({
           isValid: false,
-          errors: ['Перед сохранением выберите состав слушателей серии.']
+          errors: ['Чтобы разместить серию и создать занятия, выберите состав слушателей.']
         })
         return
       }
@@ -2454,8 +2472,6 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
 
       setValidationState(null)
       const { series: newSeries, records } = buildLessonsFromPlacements(lessonRecords, placements, templateApplyMode)
-      const templatePayload = buildTemplatePayload()
-      const isUnplacedTemplateSave = templatePayload.slots.length === 0 && lessonRecords.length === 0
       if (!records.length && !isUnplacedTemplateSave) {
         setValidationState({ isValid: false, errors: ['Выбранный шаблон недель не даёт ни одного занятия'] })
         return

@@ -212,7 +212,8 @@ export async function searchSeriesStudentsAction(args: {
 
 export async function getIndividualStudentsForAudienceAction(args: {
   facultyId: number
-  subPlanId: number
+  planId: number
+  yearEnter?: number | null
 }): Promise<SourceStudentSummary[]> {
   return getIndividualStudentsForAudience(args)
 }
