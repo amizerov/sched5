@@ -74,7 +74,7 @@ export default function LoginClient({ nextPath }: { nextPath: string }) {
 
               <div>
                 <label htmlFor="email" className="mb-2 block text-sm font-semibold text-[#0b0026]">
-                  Email
+                  Логин
                 </label>
                 <input
                   id="email"
