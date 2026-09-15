@@ -1967,7 +1967,7 @@ export async function listCompatibleAudiencesForSeries(args: {
     if (subPlanId && !allowedSubPlanIds.includes(subPlanId)) allowedSubPlanIds.push(subPlanId)
     const allowAnySubPlanInPlan = Boolean(args.allowAnySubPlanInPlan)
     const evaluateFactualCompatibility = Boolean(
-      planId && yearEnter && (allowAnySubPlanInPlan || allowedSubPlanIds.length > 0)
+      planId && yearEnter && numTerm && (allowAnySubPlanInPlan || allowedSubPlanIds.length > 0)
     )
     const pool = await getDbPool()
     const compatibilityFilters: string[] = []
@@ -2158,6 +2158,7 @@ export async function listCompatibleAudiencesForSeries(args: {
           .input('faculty_id', sql.Int, facultyId)
           .input('educ_plan_id', sql.Int, planId)
           .input('year_enter', sql.Int, yearEnter)
+          .input('num_term', sql.Int, numTerm)
           .input('allow_any_subplan', sql.Bit, allowAnySubPlanInPlan)
           .input('audience_ids_xml', sql.NVarChar(sql.MAX), attributeIdsXml(audienceIds))
           .input('allowed_subplan_ids_xml', sql.NVarChar(sql.MAX), attributeIdsXml(allowedSubPlanIds))

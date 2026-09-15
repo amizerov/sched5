@@ -11,6 +11,7 @@ const managerSource = readFileSync(
 )
 const compatibilitySql = readFileSync(path.join(process.cwd(), 'sql', 'fetch_series_audience_compatibility.sql'), 'utf8')
 const validationSql = readFileSync(path.join(process.cwd(), 'sql', 'validate_plan_load_audience_assignments.sql'), 'utf8')
+const planLoadValidationSource = readFileSync(path.join(process.cwd(), 'lib', 'plan-load-validation.ts'), 'utf8')
 const placementSql = readFileSync(path.join(process.cwd(), 'sql', 'check_schedule_placement.sql'), 'utf8')
 const reportSql = readFileSync(path.join(process.cwd(), 'sql', 'fetch_printable_course_schedule.sql'), 'utf8')
 
@@ -74,9 +75,22 @@ test('Series compatibility permits a mixed stream when it intersects the target 
   assert.match(validationSql, /intersection_count/)
 })
 
+test('Series compatibility permits an empty planned group in the exact plan scope', () => {
+  assert.match(compatibilitySql, /audience_count <= 0 AND plannedGroup\.is_planned_group = 1 THEN 1/)
+  assert.match(compatibilitySql, /AudienceType = N'group'/)
+  assert.match(compatibilitySql, /audience\.year_enter = @year_enter/)
+  assert.match(compatibilitySql, /audience\.num_term = @num_term/)
+  assert.match(compatibilitySql, /planLink\.plan_id = @educ_plan_id/)
+  assert.match(compatibilitySql, /Контингент не распределён/)
+  assert.match(validationSql, /audience\.AudienceType AS audience_type/)
+  assert.match(planLoadValidationSource, /const isEmptyPlannedGroup = row\.audience_type === 'group'/)
+  assert.match(planLoadValidationSource, /if \(isEmptyPlannedGroup\) continue/)
+})
+
 test('conflict checker and print recursively expand the same AudiencePart structure', () => {
   assert.match(placementSql, /SelectedAudienceTree/)
   assert.match(placementSql, /OtherAudienceTree/)
+  assert.match(placementSql, /OtherAudienceTree AS other[\s\S]*?@SelectedAudienceScopes AS selected/)
   assert.match(reportSql, /ScheduleAudienceTree/)
   assert.match(reportSql, /MatchingScheduleGroup/)
 })

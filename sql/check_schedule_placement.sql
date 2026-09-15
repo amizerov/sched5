@@ -56,6 +56,11 @@ DECLARE @CandidateStudents TABLE
     student_id INT NOT NULL PRIMARY KEY
 );
 
+DECLARE @SelectedAudienceScopes TABLE
+(
+    audience_id INT NOT NULL PRIMARY KEY
+);
+
 DECLARE @teacher_document XML = CONVERT(XML, @teacher_ids_xml);
 DECLARE @audience_document XML = CONVERT(XML, @audience_ids_xml);
 
@@ -89,12 +94,17 @@ WHERE CONVERT(INT, audience.node.value('(@id)[1]', 'NVARCHAR(20)')) > 0;
         ON part.parent_audience_id = tree.audience_id
     WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS nvarchar(20)) + N',', tree.visited_path) = 0
 )
+INSERT INTO @SelectedAudienceScopes (audience_id)
+SELECT DISTINCT tree.audience_id
+FROM SelectedAudienceTree AS tree
+OPTION (MAXRECURSION 50);
+
 INSERT INTO @CandidateStudents (student_id)
 SELECT DISTINCT member.student_id
-FROM SelectedAudienceTree AS tree
+FROM @SelectedAudienceScopes AS tree
 INNER JOIN msu_sched.dbo.AudienceMember AS member
     ON member.audience_id = tree.audience_id
-OPTION (MAXRECURSION 50);
+;
 
 -- Первый result set: численность для проверки вместимости аудитории.
 SELECT
@@ -198,9 +208,9 @@ OUTER APPLY
 OUTER APPLY
 (
     SELECT COUNT(*) AS overlap_count
-    FROM OtherAudiences AS other
-    INNER JOIN @AudienceIds AS selected
-        ON selected.id = other.audience_id
+    FROM OtherAudienceTree AS other
+    INNER JOIN @SelectedAudienceScopes AS selected
+        ON selected.audience_id = other.audience_id
     WHERE other.schedule_id = schedule.id
 ) AS audienceConflict
 WHERE @effective_timetable_id IS NOT NULL

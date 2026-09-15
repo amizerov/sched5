@@ -121,7 +121,7 @@ export async function checkPlacement(
   const listenerCount = resolveListenerCount(
     actualListenerCount,
     expectedListenerCount,
-    input.listenerCountFallback
+    audienceIds.length > 0 ? null : input.listenerCountFallback
   )
 
   const conflicts: PlacementConflictRow[] = (recordsets[1] ?? []).map((row: any) => ({

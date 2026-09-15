@@ -270,6 +270,7 @@ export async function validatePlanLoadAudienceAssignments(
       subPlanId="${escapeXmlAttribute(load.subPlanId)}"
       compTermId="${escapeXmlAttribute(load.compTermId)}"
       yearEnter="${escapeXmlAttribute(load.yearEnter)}"
+      numTerm="${escapeXmlAttribute(load.numTerm)}"
       audienceId="${escapeXmlAttribute(nullableId(load.audienceId))}"
     />`).join('')}</loads>`
 
@@ -285,6 +286,7 @@ export async function validatePlanLoadAudienceAssignments(
       subPlanId: Number(load.subPlanId),
       compTermId: Number(load.compTermId),
       yearEnter: Number(load.yearEnter),
+      numTerm: Number(load.numTerm),
       audienceId: nullableId(load.audienceId)
     }))
   }
@@ -323,9 +325,17 @@ export async function validatePlanLoadAudienceAssignments(
     if (Number(row.has_plan_link) !== 1 || Number(row.has_subplan_link) !== 1) {
       return `Состав «${audienceName}» не связан с планом или подпланом компоненты ${compTermId}.`
     }
-    if (Number(row.audience_count) <= 0) {
+    if (
+      Number(row.audience_year_enter) !== Number(assignedLoads[Number(row.row_number)]?.yearEnter)
+      || Number(row.audience_num_term) !== Number(assignedLoads[Number(row.row_number)]?.numTerm)
+    ) {
+      return `Состав «${audienceName}» не соответствует году набора или семестру компоненты ${compTermId}.`
+    }
+    const isEmptyPlannedGroup = row.audience_type === 'group' && Number(row.audience_count) <= 0
+    if (Number(row.audience_count) <= 0 && !isEmptyPlannedGroup) {
       return `В составе «${audienceName}» для компоненты ${compTermId} нет участников.`
     }
+    if (isEmptyPlannedGroup) continue
     if (Number(row.target_count) <= 0) {
       return `Для компоненты ${compTermId} не найдены активные целевые студенты.`
     }

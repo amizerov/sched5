@@ -15,6 +15,7 @@ DECLARE @plan_loads_xml nvarchar(max) = N'
     subPlanId="0"
     compTermId="0"
     yearEnter="2023"
+    numTerm="1"
     audienceId="0"
   />
 </loads>';
@@ -54,6 +55,7 @@ CREATE TABLE #Incoming
   sub_plan_id int NOT NULL,
   comp_term_id int NOT NULL,
   year_enter int NOT NULL,
+  num_term int NOT NULL,
   audience_id int NOT NULL,
   PRIMARY KEY CLUSTERED (row_number)
 );
@@ -65,6 +67,7 @@ INSERT INTO #Incoming
   sub_plan_id,
   comp_term_id,
   year_enter,
+  num_term,
   audience_id
 )
 SELECT
@@ -73,12 +76,13 @@ SELECT
   CONVERT(int, node.value('(@subPlanId)[1]', 'nvarchar(20)')),
   CONVERT(int, node.value('(@compTermId)[1]', 'nvarchar(20)')),
   CONVERT(int, node.value('(@yearEnter)[1]', 'nvarchar(20)')),
+  CONVERT(int, node.value('(@numTerm)[1]', 'nvarchar(20)')),
   CONVERT(int, node.value('(@audienceId)[1]', 'nvarchar(20)'))
 FROM @document.nodes('/loads/load') AS payload(node);
 
 CREATE NONCLUSTERED INDEX IX_Incoming_Audience
   ON #Incoming (audience_id, row_number)
-  INCLUDE (nfirm, sub_plan_id, comp_term_id, year_enter);
+  INCLUDE (nfirm, sub_plan_id, comp_term_id, year_enter, num_term);
 
 CREATE NONCLUSTERED INDEX IX_Incoming_TargetScope
   ON #Incoming (nfirm, sub_plan_id, year_enter, row_number)
@@ -504,6 +508,9 @@ SELECT
   incoming.comp_term_id,
   incoming.audience_id,
   audience.[Name] AS audience_name,
+  audience.AudienceType AS audience_type,
+  audience.year_enter AS audience_year_enter,
+  audience.num_term AS audience_num_term,
   audience.is_active,
   CASE WHEN EXISTS
   (

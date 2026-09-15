@@ -132,6 +132,12 @@ WHERE NOT EXISTS
         WHERE target.comp_term_id = pl.comp_term_id
           AND target.class_type_id = pl.class_type_id
     )
+      AND EXISTS
+      (
+        SELECT 1 FROM AudienceStudents AS member
+        WHERE member.comp_term_id = pl.comp_term_id
+          AND member.class_type_id = pl.class_type_id
+      )
 )
 AND NOT EXISTS
 (
@@ -225,34 +231,6 @@ IF EXISTS
 )
 BEGIN
     RAISERROR(N'Состав одной из выбранных нагрузок отсутствует или больше не активен.', 16, 1);
-    RETURN;
-END;
-
-IF EXISTS
-(
-    SELECT 1
-    FROM @PlanLoads AS pl
-    WHERE NOT EXISTS
-    (
-        SELECT 1
-        FROM dbo.AudienceMember AS member
-        WHERE member.audience_id = pl.audience_id
-          AND (member.valid_from IS NULL OR member.valid_from <= SYSUTCDATETIME())
-          AND (member.valid_to IS NULL OR member.valid_to >= SYSUTCDATETIME())
-
-        UNION ALL
-
-        SELECT 1
-        FROM dbo.AudiencePart AS part
-        INNER JOIN dbo.AudienceMember AS childMember
-            ON childMember.audience_id = part.child_audience_id
-           AND (childMember.valid_from IS NULL OR childMember.valid_from <= SYSUTCDATETIME())
-           AND (childMember.valid_to IS NULL OR childMember.valid_to >= SYSUTCDATETIME())
-        WHERE part.parent_audience_id = pl.audience_id
-    )
-)
-BEGIN
-    RAISERROR(N'В одном из выбранных составов нет участников.', 16, 1);
     RETURN;
 END;
 

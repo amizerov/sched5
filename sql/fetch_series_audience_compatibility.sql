@@ -9,6 +9,7 @@
 DECLARE @faculty_id int = 5;
 DECLARE @educ_plan_id int = 866;
 DECLARE @year_enter int = 2023;
+DECLARE @num_term int = 1;
 DECLARE @allow_any_subplan bit = 0;
 DECLARE @audience_ids_xml nvarchar(max) = N'<ids><id value="158"/><id value="159"/></ids>';
 DECLARE @allowed_subplan_ids_xml nvarchar(max) = N'<ids><id value="2863"/><id value="2868"/></ids>';
@@ -254,6 +255,7 @@ GROUP BY selected.audience_id;
 SELECT
   compatibility.audience_id,
   CASE
+    WHEN compatibility.audience_count <= 0 AND plannedGroup.is_planned_group = 1 THEN 1
     WHEN compatibility.audience_count <= 0 THEN 0
     WHEN audience.AudienceType = N'stream' AND compatibility.eligible_count > 0 THEN 1
     WHEN compatibility.unknown_plan_count > 0 THEN 0
@@ -262,6 +264,7 @@ SELECT
     ELSE 1
   END AS is_compatible,
   CASE
+    WHEN compatibility.audience_count <= 0 AND plannedGroup.is_planned_group = 1 THEN N'Контингент не распределён'
     WHEN compatibility.audience_count <= 0 THEN N'в составе нет участников'
     WHEN audience.AudienceType = N'stream' AND compatibility.eligible_count > 0 THEN N'поток содержит участников текущей нагрузки'
     WHEN compatibility.unknown_plan_count > 0 THEN N'не удалось определить план студента'
@@ -272,6 +275,47 @@ SELECT
   END AS compatibility_reason
 FROM #Compatibility AS compatibility
 INNER JOIN msu_sched.dbo.Audience AS audience ON audience.id = compatibility.audience_id
+OUTER APPLY
+(
+  SELECT CASE WHEN
+    audience.AudienceType = N'group'
+    AND audience.faculty_id = @faculty_id
+    AND audience.year_enter = @year_enter
+    AND audience.num_term = @num_term
+    AND EXISTS
+    (
+      SELECT 1
+      FROM msu_sched.dbo.AudiencePlan AS planLink
+      WHERE planLink.audience_id = audience.id
+        AND planLink.nfirm = @faculty_id
+        AND planLink.plan_id = @educ_plan_id
+    )
+    AND
+    (
+      (@allow_any_subplan = 1 AND EXISTS
+      (
+        SELECT 1
+        FROM msu_sched.dbo.AudienceSubplan AS subplanLink
+        INNER JOIN newstud.dbo.Sub_Plan AS subPlan
+          ON subPlan.NFirm = subplanLink.nfirm
+         AND subPlan.PrK_Sub_Plan = subplanLink.subplan_id
+         AND subPlan.FK_Plan = @educ_plan_id
+         AND ISNULL(subPlan.IsExt, 0) <> 55
+        WHERE subplanLink.audience_id = audience.id
+          AND subplanLink.nfirm = @faculty_id
+      ))
+      OR EXISTS
+      (
+        SELECT 1
+        FROM msu_sched.dbo.AudienceSubplan AS subplanLink
+        INNER JOIN #AllowedSubplans AS allowed
+          ON allowed.subplan_id = subplanLink.subplan_id
+        WHERE subplanLink.audience_id = audience.id
+          AND subplanLink.nfirm = @faculty_id
+      )
+    )
+  THEN 1 ELSE 0 END AS is_planned_group
+) AS plannedGroup
 ORDER BY compatibility.audience_id
 OPTION (RECOMPILE);
 

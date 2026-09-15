@@ -7,6 +7,7 @@ export type PlacementRuleCode =
   | 'STUDENT_OVERLAP'
   | 'AUDIENCE_OVERLAP'
   | 'ROOM_CAPACITY'
+  | 'LISTENER_COUNT_UNKNOWN'
 
 export interface PlacementViolation {
   ruleCode: PlacementRuleCode
@@ -174,6 +175,18 @@ export function buildPlacementCheck(facts: PlacementCheckFacts): PlacementCheck 
       message: `${facts.roomName?.trim() || `Аудитория #${facts.roomId}`} рассчитана на ${facts.roomCapacity} мест, состав — ${facts.listenerCount} чел.`,
       resourceType: 'room',
       resourceIds: [facts.roomId],
+      conflictingScheduleIds: [],
+      penalty: 0
+    })
+  }
+
+  if (facts.roomId != null && facts.audienceIds.length > 0 && facts.listenerCount == null) {
+    violations.push({
+      ruleCode: 'LISTENER_COUNT_UNKNOWN',
+      severity: 'soft',
+      message: 'Не задана численность группы; вместимость аудитории не проверена.',
+      resourceType: 'audience',
+      resourceIds: facts.audienceIds,
       conflictingScheduleIds: [],
       penalty: 0
     })

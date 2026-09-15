@@ -63,6 +63,17 @@ test('uses the audience overlap fallback when compositions have no expanded stud
   assert.equal(result.violations[0]?.ruleCode, 'AUDIENCE_OVERLAP')
 })
 
+test('allows placement with an empty group and warns when its size is unknown', () => {
+  const result = buildPlacementCheck({
+    ...baseFacts,
+    listenerCount: null
+  })
+
+  assert.equal(result.allowed, true)
+  assert.equal(result.violations[0]?.ruleCode, 'LISTENER_COUNT_UNKNOWN')
+  assert.equal(result.violations[0]?.severity, 'soft')
+})
+
 test('rejects a room that is smaller than the listener composition', () => {
   const result = buildPlacementCheck({
     ...baseFacts,
@@ -80,6 +91,7 @@ test('reads room capacity from the saved room label when the catalog lookup is u
 
 test('uses the editor listener count only when canonical and expected counts are absent', () => {
   assert.equal(resolveListenerCount(79, null, 12), 79)
+  assert.equal(resolveListenerCount(0, 25, 79), 25)
   assert.equal(resolveListenerCount(0, null, 79), 79)
 })
 
