@@ -59,6 +59,17 @@ test('room editor loads and displays the auditorium equipment list', () => {
   assert.match(dialog, /item\.statusName/)
 })
 
+test('new room keeps equipment locally and persists it after receiving the room id', () => {
+  assert.match(dialog, /if \(roomId == null \|\| roomId <= 0\)/)
+  assert.match(dialog, /Оборудование добавлено в создаваемую аудиторию/)
+  assert.match(dialog, /equipment: room\.room_id > 0 \? undefined : room\.equipment\.map/)
+  assert.doesNotMatch(dialog, /disabled=\{room\.room_id <= 0\}/)
+  assert.match(actions, /equipment\?: NewRoomEquipmentInput\[\]/)
+  assert.match(actions, /savedRoomId = Number\(\(insertResult as any\)\.insertId\)/)
+  assert.match(actions, /INSERT INTO room_equipment_pivot[\s\S]*?\[item\.equipmentId, savedRoomId, item\.quantity/)
+  assert.match(actions, /for \(const item of newRoomEquipment\)[\s\S]*?await connection\.commit\(\)/)
+})
+
 test('room editor updates or creates one primary capacity row', () => {
   assert.match(actions, /UPDATE room_capacity_type_pivot/)
   assert.match(actions, /AND is_primary = 1/)

@@ -59,7 +59,7 @@ type EquipmentDraft = {
 }
 
 function RoomEquipmentDialog({ roomId, items, equipmentOptions, statusOptions, roomLabel, onItemsChange, onClose }: {
-  roomId: number
+  roomId: number | null
   items: RoomEquipmentItem[]
   equipmentOptions: RoomEquipmentOption[]
   statusOptions: RoomEquipmentStatusOption[]
@@ -107,13 +107,51 @@ function RoomEquipmentDialog({ roomId, items, equipmentOptions, statusOptions, r
 
   const saveDraft = () => {
     if (!draft || isPending) return
+    const equipmentId = Number(draft.equipmentId)
+    const equipmentStatusId = Number(draft.equipmentStatusId)
+    const quantity = Number(draft.quantity)
+
+    if (!Number.isSafeInteger(quantity) || quantity <= 0 || quantity > 100000) {
+      setMessage('Количество должно быть целым числом от 1 до 100000.')
+      return
+    }
+    if (items.some((item) => item.equipmentId === equipmentId && item.id !== draft.id)) {
+      setMessage('Это оборудование уже добавлено. Измените существующую строку.')
+      return
+    }
+
+    if (roomId == null || roomId <= 0) {
+      const equipment = equipmentOptions.find((option) => option.id === equipmentId)
+      const status = statusOptions.find((option) => option.id === equipmentStatusId)
+      if (!equipment || !status) {
+        setMessage('Выберите оборудование и его статус.')
+        return
+      }
+      const localItem: RoomEquipmentItem = {
+        id: draft.id ?? items.reduce((minimum, item) => Math.min(minimum, item.id), 0) - 1,
+        equipmentId,
+        equipmentStatusId,
+        name: equipment.name,
+        typeName: equipment.typeName,
+        quantity,
+        statusName: status.name,
+        comment: draft.comment.trim()
+      }
+      onItemsChange(draft.id == null
+        ? [...items, localItem]
+        : items.map((item) => item.id === draft.id ? localItem : item))
+      setMessage('Оборудование добавлено в создаваемую аудиторию.')
+      setDraft(null)
+      return
+    }
+
     startTransition(async () => {
       const result = await saveRoomEquipmentData({
         roomId,
         pivotId: draft.id,
-        equipmentId: Number(draft.equipmentId),
-        quantity: Number(draft.quantity),
-        equipmentStatusId: Number(draft.equipmentStatusId),
+        equipmentId,
+        quantity,
+        equipmentStatusId,
         comment: draft.comment
       })
       setMessage(result.message)
@@ -125,6 +163,12 @@ function RoomEquipmentDialog({ roomId, items, equipmentOptions, statusOptions, r
 
   const deleteEquipment = () => {
     if (!deleteCandidate || isPending) return
+    if (roomId == null || roomId <= 0) {
+      onItemsChange(items.filter((item) => item.id !== deleteCandidate.id))
+      setMessage('Оборудование удалено из создаваемой аудитории.')
+      setDeleteCandidate(null)
+      return
+    }
     startTransition(async () => {
       const result = await deleteRoomEquipmentData(roomId, deleteCandidate.id)
       setMessage(result.message)
@@ -388,7 +432,13 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, layerClas
       comment: form.comment,
       primaryCapacityPivotId: room.primary_capacity_pivot_id,
       capacityTypeId: optionalNumber(form.capacityTypeId),
-      capacity: optionalNumber(form.capacity)
+      capacity: optionalNumber(form.capacity),
+      equipment: room.room_id > 0 ? undefined : room.equipment.map((item) => ({
+        equipmentId: item.equipmentId,
+        quantity: item.quantity,
+        equipmentStatusId: item.equipmentStatusId,
+        comment: item.comment
+      }))
     }
 
     startTransition(async () => {
@@ -478,8 +528,7 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, layerClas
                 <button
                   type="button"
                   onClick={() => setIsEquipmentOpen(true)}
-                  disabled={room.room_id <= 0}
-                  title={room.room_id <= 0 ? 'Сначала сохраните новую аудиторию' : 'Редактировать оборудование аудитории'}
+                  title={room.room_id <= 0 ? 'Добавить оборудование в создаваемую аудиторию' : 'Редактировать оборудование аудитории'}
                   aria-label={room.equipment.length ? `Оборудование: есть, позиций ${room.equipment.length}` : 'Оборудование: нет'}
                   className={`${oneCSecondaryButtonClassName} h-10 whitespace-nowrap px-4`}
                 >
@@ -519,7 +568,7 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, layerClas
       </div>
       {isEquipmentOpen && room ? (
         <RoomEquipmentDialog
-          roomId={room.room_id}
+          roomId={room.room_id > 0 ? room.room_id : null}
           items={room.equipment}
           equipmentOptions={room.equipmentOptions}
           statusOptions={room.equipmentStatusOptions}

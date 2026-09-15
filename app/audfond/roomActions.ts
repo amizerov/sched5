@@ -72,6 +72,13 @@ export type SaveRoomEquipmentInput = {
   comment: string;
 };
 
+export type NewRoomEquipmentInput = {
+  equipmentId: number;
+  quantity: number;
+  equipmentStatusId: number;
+  comment: string;
+};
+
 export type RoomEquipmentActionResult =
   | { success: true; equipment: RoomEquipmentItem[]; message: string }
   | { success: false; message: string };
@@ -89,6 +96,7 @@ export type SaveRoomInput = {
   primaryCapacityPivotId: number | null;
   capacityTypeId: number | null;
   capacity: number | null;
+  equipment?: NewRoomEquipmentInput[];
 };
 
 export type RoomEditorActionResult =
@@ -566,6 +574,18 @@ export async function saveRoomEditorData(input: SaveRoomInput): Promise<RoomEdit
     const capacity = nullableNumber(input.capacity, 'Вместимость', { integer: true, min: 0, max: 2147483647 });
     if (capacityTypeId == null) return { success: false, message: 'Выберите тип мест.' };
     if (capacity == null) return { success: false, message: 'Укажите вместимость.' };
+    const newRoomEquipment = isCreate ? (input.equipment ?? []).map((item) => {
+      const equipmentId = nullableNumber(item.equipmentId, 'Оборудование', { integer: true, min: 1, max: 2147483647 });
+      const equipmentStatusId = nullableNumber(item.equipmentStatusId, 'Статус оборудования', { integer: true, min: 1, max: 2147483647 });
+      const quantity = nullableNumber(item.quantity, 'Количество оборудования', { integer: true, min: 1, max: 100000 });
+      if (equipmentId == null) throw new Error('Выберите оборудование.');
+      if (equipmentStatusId == null) throw new Error('Выберите статус оборудования.');
+      if (quantity == null) throw new Error('Укажите количество оборудования.');
+      return { equipmentId, equipmentStatusId, quantity, comment: nullableText(item.comment, 255) };
+    }) : [];
+    if (new Set(newRoomEquipment.map((item) => item.equipmentId)).size !== newRoomEquipment.length) {
+      return { success: false, message: 'Одинаковое оборудование нельзя добавить дважды.' };
+    }
     const sourceFaculty = facultyId == null ? null : await loadRoomFacultyOption(facultyId);
     if (facultyId != null && !sourceFaculty) return { success: false, message: 'Выбранный факультет не найден в NewStud.' };
 
@@ -653,6 +673,27 @@ export async function saveRoomEditorData(input: SaveRoomInput): Promise<RoomEdit
           `INSERT INTO room_capacity_type_pivot (capacity_type_id, room_id, seats_number, is_deleted, is_primary)
            VALUES (?, ?, ?, 0, 1)`,
           [capacityTypeId, savedRoomId, capacity]
+        );
+      }
+
+      for (const item of newRoomEquipment) {
+        const [equipmentRows] = await connection.execute(
+          'SELECT equipment_id FROM equipment WHERE equipment_id = ? AND is_deleted = 0 LIMIT 1',
+          [item.equipmentId]
+        );
+        if ((equipmentRows as any[]).length === 0) throw new Error('Одно из выбранных видов оборудования не найдено.');
+
+        const [statusRows] = await connection.execute(
+          'SELECT equipment_status_id FROM equipment_status WHERE equipment_status_id = ? LIMIT 1',
+          [item.equipmentStatusId]
+        );
+        if ((statusRows as any[]).length === 0) throw new Error('Один из выбранных статусов оборудования не найден.');
+
+        await connection.execute(
+          `INSERT INTO room_equipment_pivot
+             (equipment_id, room_id, quantity, comment, equipment_status_id, is_deleted, is_2020)
+           VALUES (?, ?, ?, ?, ?, 0, 0)`,
+          [item.equipmentId, savedRoomId, item.quantity, item.comment, item.equipmentStatusId]
         );
       }
 
