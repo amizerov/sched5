@@ -1308,8 +1308,8 @@ function buildPassiveChecks(audience: AudienceSummary): Omit<AudienceCheckSummar
   if ((audience.effectiveMemberCount ?? 0) <= 0) {
     checks.push({
       checkType: 'audience_empty',
-      severity: 'error',
-      message: 'Состав слушателей не содержит студентов и не имеет ожидаемой численности',
+      severity: 'warning',
+      message: 'Контингент не распределён; вместимость аудитории не может быть проверена',
       detailsJson: null
     })
   }

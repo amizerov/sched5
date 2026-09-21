@@ -26,5 +26,13 @@ export async function loadHelpDocumentMarkdown(document: HelpDocumentDefinition)
     markdown = markdown.replace('{{PREVIEW_AUDIENCE_STRUCTURE_SQL}}', previewQuery.trim())
   }
 
+  if (document.apiSlug === 'audience-picker') {
+    const compatibilityQuery = await readFile(
+      path.join(process.cwd(), 'sql', 'fetch_series_audience_compatibility.sql'),
+      'utf8'
+    )
+    markdown = markdown.replace('{{FETCH_SERIES_AUDIENCE_COMPATIBILITY_SQL}}', compatibilityQuery.trim())
+  }
+
   return markdown
 }

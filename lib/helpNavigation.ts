@@ -44,6 +44,7 @@ export const HELP_NAVIGATION: HelpNavigationGroup[] = [
       { id: 'free-room-search', title: 'Поиск свободной аудитории', navTitle: 'Поиск аудитории', file: 'user-guide/free-room-search.md', href: '/help/user-guide/free-room-search', apiSlug: 'free-room-search' },
       { id: 'groups', title: 'Составы слушателей', navTitle: 'Составы слушателей', file: 'user-guide/groups.md', href: '/help/user-guide/groups', apiSlug: 'groups' },
       { id: 'audience-editor', title: 'Редактор состава слушателей', navTitle: 'Редактор состава', file: 'user-guide/audience-editor.md', href: '/help/user-guide/audience-editor', apiSlug: 'audience-editor' },
+      { id: 'audience-picker', title: 'Выбор состава слушателей', navTitle: 'Выбор состава', file: 'user-guide/audience-picker.md', href: '/help/user-guide/audience-picker', apiSlug: 'audience-picker' },
       { id: 'teacher-picker', title: 'Как подбираются преподаватели', navTitle: 'Подбор преподавателей', file: 'user-guide/teacher-picker.md', href: '/help/user-guide/teacher-picker', apiSlug: 'teacher-picker' },
       { id: 'audfond', title: 'Аудитории здания', navTitle: 'Аудиторный фонд', file: 'user-guide/audfond.md', href: '/help/user-guide/audfond', apiSlug: 'audfond' },
       { id: 'user-administration', title: 'Создание пользователей', navTitle: 'Создание пользователей', file: 'user-guide/user-administration.md', href: '/help/user-guide/user-administration' },

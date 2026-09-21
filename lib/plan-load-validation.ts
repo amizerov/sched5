@@ -331,11 +331,18 @@ export async function validatePlanLoadAudienceAssignments(
     ) {
       return `Состав «${audienceName}» не соответствует году набора или семестру компоненты ${compTermId}.`
     }
-    const isEmptyPlannedGroup = row.audience_type === 'group' && Number(row.audience_count) <= 0
-    if (Number(row.audience_count) <= 0 && !isEmptyPlannedGroup) {
+    const isEmptyAudience = Number(row.audience_count) <= 0
+    const isEmptyPlannedGroup = row.audience_type === 'group' && isEmptyAudience
+    const isEmptyPlannedStream = row.audience_type === 'stream'
+      && isEmptyAudience
+      && Number(row.has_group_parts) === 1
+    if (isEmptyAudience && row.audience_type === 'stream' && Number(row.has_group_parts) !== 1) {
+      return `В поток «${audienceName}» не добавлены группы.`
+    }
+    if (isEmptyAudience && !isEmptyPlannedGroup && !isEmptyPlannedStream) {
       return `В составе «${audienceName}» для компоненты ${compTermId} нет участников.`
     }
-    if (isEmptyPlannedGroup) continue
+    if (isEmptyPlannedGroup || isEmptyPlannedStream) continue
     if (Number(row.target_count) <= 0) {
       return `Для компоненты ${compTermId} не найдены активные целевые студенты.`
     }

@@ -509,6 +509,16 @@ SELECT
   incoming.audience_id,
   audience.[Name] AS audience_name,
   audience.AudienceType AS audience_type,
+  CASE WHEN EXISTS
+  (
+    SELECT 1
+    FROM msu_sched.dbo.AudiencePart AS part
+    INNER JOIN msu_sched.dbo.Audience AS child
+      ON child.id = part.child_audience_id
+     AND child.AudienceType = N'group'
+     AND ISNULL(child.is_active, 1) = 1
+    WHERE part.parent_audience_id = incoming.audience_id
+  ) THEN 1 ELSE 0 END AS has_group_parts,
   audience.year_enter AS audience_year_enter,
   audience.num_term AS audience_num_term,
   audience.is_active,

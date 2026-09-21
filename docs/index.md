@@ -54,6 +54,7 @@
 | [`user-guide/schedule-board.md`](user-guide/schedule-board.md) | Фактическая шахматка |
 | [`user-guide/groups.md`](user-guide/groups.md) | Реестр составов слушателей |
 | [`user-guide/audience-editor.md`](user-guide/audience-editor.md) | Создание и изменение состава |
+| [`user-guide/audience-picker.md`](user-guide/audience-picker.md) | Выбор совместимого состава для серии или занятия |
 | [`user-guide/teacher-picker.md`](user-guide/teacher-picker.md) | Подбор преподавателей |
 | [`user-guide/audfond.md`](user-guide/audfond.md) | Аудиторный фонд |
 | [`user-guide/room-occupancy-report.md`](user-guide/room-occupancy-report.md) | Загруженность аудиторий активного пула |

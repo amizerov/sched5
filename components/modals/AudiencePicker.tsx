@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import AudienceEditorModal from '@/app/groups/components/AudienceEditorModal'
+import HelpIconButton from '@/components/HelpIconButton'
 import { ErrorCloud } from '@/components/InfoCloud'
+import HelpDocumentDialog from '@/components/modals/HelpDocumentDialog'
 import {
   createAudienceFromSourceGroupsAction,
   createAudienceFromStudentSplitAction,
@@ -183,19 +185,26 @@ function getAudienceCompatibility(
   context: {
     selectedAudienceIds?: number[]
   }
-): { compatible: boolean; label: string } {
+): { compatible: boolean; label: string; warning: boolean } {
   const isSelected = (context.selectedAudienceIds ?? []).includes(audience.id)
   if (audience.seriesCompatible === true) {
+    const warning = audience.seriesCompatibilityReason === 'Контингент не распределён'
     return {
       compatible: true,
-      label: isSelected ? 'текущий выбранный состав' : (audience.seriesCompatibilityReason || 'совместим с текущей серией')
+      label: warning
+        ? 'Контингент не распределён'
+        : isSelected
+          ? 'текущий выбранный состав'
+          : (audience.seriesCompatibilityReason || 'совместим с текущей серией'),
+      warning
     }
   }
 
   const reason = audience.seriesCompatibilityReason || 'не удалось проверить участников состава'
   return {
     compatible: false,
-    label: isSelected ? `текущий состав несовместим: ${reason}` : reason
+    label: isSelected ? `текущий состав несовместим: ${reason}` : reason,
+    warning: false
   }
 }
 
@@ -263,6 +272,8 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   const isCreateAudienceOpenRef = useRef(false)
   const [editAudienceId, setEditAudienceId] = useState<number | null>(null)
   const isEditAudienceOpenRef = useRef(false)
+  const [isHelpOpen, setIsHelpOpen] = useState(false)
+  const isHelpOpenRef = useRef(false)
   const [savedAudiencesRevision, setSavedAudiencesRevision] = useState(0)
   const [error, setError] = useState('')
   const [duplicateAudienceId, setDuplicateAudienceId] = useState<number | null>(null)
@@ -426,7 +437,12 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     if (displayMode === 'page') return
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !isCreateAudienceOpenRef.current && !isEditAudienceOpenRef.current) onClose()
+      if (
+        event.key === 'Escape'
+        && !isCreateAudienceOpenRef.current
+        && !isEditAudienceOpenRef.current
+        && !isHelpOpenRef.current
+      ) onClose()
     }
 
     window.addEventListener('keydown', handleKeyDown)
@@ -440,6 +456,10 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   useEffect(() => {
     isEditAudienceOpenRef.current = editAudienceId != null
   }, [editAudienceId])
+
+  useEffect(() => {
+    isHelpOpenRef.current = isHelpOpen
+  }, [isHelpOpen])
 
   useEffect(() => {
     if (!isOpen) return
@@ -1044,15 +1064,21 @@ export default function AudiencePicker(props: AudiencePickerProps) {
               </div>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            onMouseDown={(event) => event.stopPropagation()}
-            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-xl text-[#64748b] hover:bg-[#e2e8f0] hover:text-[#020817]"
-            aria-label="Закрыть"
-          >
-            ×
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <HelpIconButton
+              onClick={() => setIsHelpOpen(true)}
+              title="Справка по выбору состава слушателей"
+            />
+            <button
+              type="button"
+              onClick={onClose}
+              onMouseDown={(event) => event.stopPropagation()}
+              className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-xl text-[#64748b] hover:bg-[#e2e8f0] hover:text-[#020817]"
+              aria-label="Закрыть"
+            >
+              ×
+            </button>
+          </div>
         </div> : null}
 
         {!hasContext ? (
@@ -1293,8 +1319,12 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                                   </button>
                                   <div className="mt-1 text-xs text-[#64748b]">
                                     Год набора: {group.yearEnter ?? 'не указан'}
-                                    {(group.studentCount ?? 0) <= 0 && checked ? ', ранее выбранная группа вне текущей активной выборки' : ''}
                                   </div>
+                                  {(group.studentCount ?? 0) <= 0 ? (
+                                    <div className="mt-1 text-xs font-semibold text-[#b45309]">
+                                      Контингент не распределён
+                                    </div>
+                                  ) : null}
                                 </td>
                                 <td className="px-3 py-3 text-right align-top font-semibold">{group.studentCount ?? 0}</td>
                                 <td className="px-3 py-3 text-right align-top text-[#334155]">{group.specializationName || '—'}</td>
@@ -1357,10 +1387,14 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                                 :
                               selected
                                 ? compatibility.compatible
-                                  ? 'border-[#3b7fb3] bg-[#e7f1fb] ring-1 ring-[#3b7fb3]'
+                                  ? compatibility.warning
+                                    ? 'border-[#f59e0b] bg-[#fffbeb] ring-1 ring-[#f59e0b]'
+                                    : 'border-[#3b7fb3] bg-[#e7f1fb] ring-1 ring-[#3b7fb3]'
                                   : 'border-[#ef4444] bg-[#fff1f2] ring-1 ring-[#ef4444]'
                                 : compatibility.compatible
-                                  ? 'border-[#dbe4ee] bg-white hover:bg-[#fff8d9]'
+                                  ? compatibility.warning
+                                    ? 'border-[#f4c97a] bg-[#fffbeb] hover:bg-[#fff7d6]'
+                                    : 'border-[#dbe4ee] bg-white hover:bg-[#fff8d9]'
                                   : 'cursor-not-allowed border-[#fecdd3] bg-[#fff7f7] opacity-90'
                             }`}
                           >
@@ -1393,7 +1427,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                                   {audienceCompositionLabel(audience)}
                                 </div>
                               </div>
-                              <div className={`shrink-0 rounded-full px-2 py-1 text-xs font-semibold ${unavailable ? 'bg-[#dfe5ec] text-[#64748b]' : compatibility.compatible ? 'bg-[#e7f1fb] text-[#2f6f9f]' : 'bg-[#fee2e2] text-[#b91c1c]'}`}>
+                              <div className={`shrink-0 rounded-full px-2 py-1 text-xs font-semibold ${unavailable ? 'bg-[#dfe5ec] text-[#64748b]' : compatibility.warning ? 'bg-[#fef3c7] text-[#b45309]' : compatibility.compatible ? 'bg-[#e7f1fb] text-[#2f6f9f]' : 'bg-[#fee2e2] text-[#b91c1c]'}`}>
                                 {unavailable
                                   ? unavailableAudienceIdSet.has(audience.id)
                                     ? `уже используется${subjectName ? `: ${subjectName}` : ' в серии'}`
@@ -1614,6 +1648,14 @@ export default function AudiencePicker(props: AudiencePickerProps) {
         onClose={() => setEditAudienceId(null)}
         onSaved={() => setSavedAudiencesRevision((revision) => revision + 1)}
         onDeleted={() => setSavedAudiencesRevision((revision) => revision + 1)}
+      />
+      <HelpDocumentDialog
+        open={isHelpOpen}
+        onClose={() => setIsHelpOpen(false)}
+        title="Справка: выбор состава слушателей"
+        summary="Плановые группы, сохранённые составы, совместимость, предупреждения и SQL проверки"
+        slug="audience-picker"
+        frameTitle="Справка по выбору состава слушателей"
       />
     </div>
   )

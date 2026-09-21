@@ -16,7 +16,11 @@
 
 > **Плановая группа без студентов** Учебную группу можно создать заранее, когда набор ещё не загружен в NewStud. Для неё обязательно выбирается учебный план. После выбора плана редактор автоматически выбирает его основной подплан; вместо него можно указать специализированный подплан.
 
+> **Поток из пустых групп** Поток обязан содержать хотя бы одну активную локальную учебную группу. Вложенные группы могут пока не иметь студентов. Такой поток можно назначить серии и использовать для создания занятий; в справочнике он выделяется предупреждением «Контингент не распределён». Поток без групп остаётся недоступным.
+
 > **Кнопка «i»** Показывает найденные планы, подпланы, серии и пересекающиеся составы.
+
+Выбор уже сохранённого состава для серии или занятия описан отдельно в документе [«Выбор состава слушателей»](audience-picker.md).
 
 ## 2. Откуда берётся контекст серии
 
@@ -119,6 +123,41 @@ ORDER BY subplan_id;
 SELECT
   (SELECT COUNT(*) FROM dbo.AudienceGroup WHERE audience_id = @audience_id) AS source_group_count,
   (SELECT COUNT(*) FROM dbo.AudienceMember WHERE audience_id = @audience_id) AS member_count;
+```
+
+Проверка структуры пустого потока (только чтение):
+
+```sql
+USE [msu_sched];
+GO
+
+DECLARE @stream_id int = 300;
+
+SELECT stream.id, stream.[Name], stream.AudienceType, stream.year_enter, stream.num_term
+FROM dbo.Audience AS stream
+WHERE stream.id = @stream_id;
+
+SELECT
+  part.child_audience_id,
+  child.[Name] AS group_name,
+  child.AudienceType,
+  COUNT(member.id) AS direct_member_count
+FROM dbo.AudiencePart AS part
+INNER JOIN dbo.Audience AS child ON child.id = part.child_audience_id
+LEFT JOIN dbo.AudienceMember AS member ON member.audience_id = child.id
+WHERE part.parent_audience_id = @stream_id
+GROUP BY part.child_audience_id, child.[Name], child.AudienceType
+ORDER BY part.child_audience_id;
+
+SELECT nfirm, plan_id
+FROM dbo.AudiencePlan
+WHERE audience_id = @stream_id
+ORDER BY nfirm, plan_id;
+
+SELECT nfirm, subplan_id
+FROM dbo.AudienceSubplan
+WHERE audience_id = @stream_id
+ORDER BY nfirm, subplan_id;
 ```
 
 ## 4. Как собирается итоговый список студентов
