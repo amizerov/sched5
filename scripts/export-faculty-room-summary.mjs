@@ -51,6 +51,7 @@ const [rooms] = await connection.query(`
   WHERE r.is_deleted = 0
   ORDER BY
     CASE WHEN r.msu_faculty_id IS NULL THEN 1 ELSE 0 END,
+    r.msu_faculty_id,
     faculty_name,
     campus_name,
     building_name,
@@ -209,10 +210,14 @@ ${unassignedRooms.length === 0
   ? '- Все аудитории привязаны к факультетам.'
   : unassignedRooms.map((room) => `- Не привязана к факультету: ${room.building_name}, аудитория ${room.room_number || room.room_name || room.room_id}, ${room.seats_number ?? 'число мест не указано'} мест, ${room.area == null ? 'площадь не указана' : `${decimal(room.area)} м²`} (room_id=${room.room_id}).`).join('\n')}
 
-Файлы для Excel:
+Готовые книги Excel:
 
-- \`${detailsFile}\` — поаудиторная детализация, сгруппированная по факультетам;
-- \`${summaryFile}\` — итоги по каждому факультету и общий итог.
+- \`${detailsFile.replace('.csv', '.xlsx')}\` — поаудиторная детализация, отсортированная по ID факультета;
+- \`${summaryFile.replace('.csv', '.xlsx')}\` — итоги по каждому факультету и общий итог.
+
+В книгах закреплена строка заголовков, включены фильтры, а номера аудиторий
+хранятся как текст и не преобразуются Excel в даты. CSV-файлы с теми же
+именами сохранены рядом как исходные данные.
 `
 
 await fs.writeFile(path.join(outputDir, notesFile), notes, 'utf8')
