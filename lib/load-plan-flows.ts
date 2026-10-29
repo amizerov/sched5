@@ -247,7 +247,12 @@ export async function loadPlanFlowCoverageSummary(
     })
   }
 
-  const contributionsByLoad = new Map<string, Map<number, { actualHours: number; studentIds: Set<number> }>>()
+  const contributionsByLoad = new Map<string, Map<number, {
+    actualHours: number
+    studentIds: Set<number>
+    manualStudentCount: number
+    countedAudienceKeys: Set<string>
+  }>>()
   for (const row of (runtime.recordset ?? []) as Record<string, unknown>[]) {
     const compTermId = positiveInt(row.comp_term_id)
     const classTypeId = positiveInt(row.class_type_id)
@@ -257,10 +262,21 @@ export async function loadPlanFlowCoverageSummary(
     const contributions = contributionsByLoad.get(loadKey) ?? new Map()
     const contribution = contributions.get(seriesId) ?? {
       actualHours: Math.max(0, valueNumber(row.actual_hours)),
-      studentIds: new Set<number>()
+      studentIds: new Set<number>(),
+      manualStudentCount: 0,
+      countedAudienceKeys: new Set<string>()
     }
     const studentId = positiveInt(row.student_id)
     if (studentId) contribution.studentIds.add(studentId)
+    const linkId = positiveInt(row.link_id)
+    const audienceId = positiveInt(row.audience_id)
+    const audienceKey = linkId && audienceId ? `${linkId}|${audienceId}` : null
+    if (audienceKey && !contribution.countedAudienceKeys.has(audienceKey)) {
+      contribution.countedAudienceKeys.add(audienceKey)
+      const actualMemberCount = Math.max(0, Math.trunc(valueNumber(row.actual_member_count)))
+      const effectiveMemberCount = Math.max(0, Math.trunc(valueNumber(row.effective_member_count)))
+      contribution.manualStudentCount += Math.max(0, effectiveMemberCount - actualMemberCount)
+    }
     contributions.set(seriesId, contribution)
     contributionsByLoad.set(loadKey, contributions)
   }
@@ -429,7 +445,12 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
     const existingLinks = linksByLoadKey.get(makeLoadKey(compTermId, classTypeId)) ?? []
     const linkedSeriesIds = new Set<number>()
     const seriesAudienceAssignments = new Map<number, number | null>()
-    const seriesCoverage = new Map<number, { actualHours: number; studentIds: Set<number> }>()
+    const seriesCoverage = new Map<number, {
+      actualHours: number
+      studentIds: Set<number>
+      manualStudentCount: number
+      countedAudienceKeys: Set<string>
+    }>()
     for (const link of existingLinks) {
       const seriesId = positiveInt(link.series_id)
       if (!seriesId) continue
@@ -439,10 +460,21 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       }
       const coverage = seriesCoverage.get(seriesId) ?? {
         actualHours: Math.max(0, valueNumber(link.actual_hours)),
-        studentIds: new Set<number>()
+        studentIds: new Set<number>(),
+        manualStudentCount: 0,
+        countedAudienceKeys: new Set<string>()
       }
       const studentId = positiveInt(link.student_id)
       if (studentId) coverage.studentIds.add(studentId)
+      const linkId = positiveInt(link.link_id)
+      const audienceId = positiveInt(link.audience_id)
+      const audienceKey = linkId && audienceId ? `${linkId}|${audienceId}` : null
+      if (audienceKey && !coverage.countedAudienceKeys.has(audienceKey)) {
+        coverage.countedAudienceKeys.add(audienceKey)
+        const actualMemberCount = Math.max(0, Math.trunc(valueNumber(link.actual_member_count)))
+        const effectiveMemberCount = Math.max(0, Math.trunc(valueNumber(link.effective_member_count)))
+        coverage.manualStudentCount += Math.max(0, effectiveMemberCount - actualMemberCount)
+      }
       seriesCoverage.set(seriesId, coverage)
     }
     const resolution = classifyPlanLoadResolution({

@@ -1353,6 +1353,13 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     setMessage('')
     setDuplicateWarning(null)
     try {
+      if (editor.expectedCount.trim()) {
+        const parsedExpectedCount = Number(editor.expectedCount)
+        if (!Number.isInteger(parsedExpectedCount) || parsedExpectedCount < 0) {
+          setError('Количество студентов должно быть целым неотрицательным числом')
+          return
+        }
+      }
       const expectedCount = editor.expectedCount.trim() ? Number(editor.expectedCount) : null
       const sourceGroupMemberIds = Array.from(new Set(
         Array.from(selectedContextGroupIds).flatMap((groupId) => contextGroupMemberIds[groupId] ?? [])
@@ -1637,7 +1644,20 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                 <div className="mt-4 flex w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-[#dbe4ee] bg-[#f8fafc] px-4 py-3">
                   <div className="min-w-0">
                     <div className="text-sm font-bold text-[#0b2b50]">Участники</div>
-                    <div className="mt-0.5 text-sm text-[#64748b]">{participantsSummary}</div>
+                    {editor.type === 'group' && displayedActualMemberCount === 0 ? (
+                      <div className="mt-1.5 flex items-center gap-2 text-sm text-[#64748b]">
+                        <input
+                          type="number"
+                          min="0"
+                          step="1"
+                          value={editor.expectedCount}
+                          onChange={(event) => setEditor((current) => ({ ...current, expectedCount: event.target.value }))}
+                          aria-label="Количество студентов"
+                          className="h-8 w-16 rounded-md border border-[#cbd5e1] bg-white px-2 text-sm text-[#334155] outline-none focus:border-[#3b82b6] focus:ring-2 focus:ring-[#3b82b6]/25"
+                        />
+                        <span>студентов</span>
+                      </div>
+                    ) : <div className="mt-0.5 text-sm text-[#64748b]">{participantsSummary}</div>}
                   </div>
                   <button type="button" onClick={openParticipants} className="h-10 shrink-0 cursor-pointer whitespace-nowrap rounded-md border border-[#cbd5e1] bg-white px-4 text-sm font-semibold text-[#2f6f9f] hover:bg-[#f8fbff]">
                     Участники

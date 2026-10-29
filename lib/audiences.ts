@@ -130,7 +130,7 @@ function normalizeOptionalId(value: unknown): number | null {
 
 function normalizeExpectedCount(value: unknown): number | null {
   const normalized = Number(value)
-  return Number.isFinite(normalized) && normalized > 0 ? Math.trunc(normalized) : null
+  return Number.isFinite(normalized) && Number.isInteger(normalized) && normalized >= 0 ? normalized : null
 }
 
 function getPreviewAudienceStructureSql(): string {
@@ -2846,7 +2846,12 @@ export async function saveAudienceResult(
       ? [...individualMemberIds]
       : memberIds.filter((studentId) => !sourceMembers.has(studentId))
   }
-  const expectedCount = normalizeExpectedCount(input.expectedCount)
+  const expectedCountInput = input.expectedCount
+  const expectedCountWasProvided = expectedCountInput != null && String(expectedCountInput).trim() !== ''
+  const expectedCount = normalizeExpectedCount(expectedCountInput)
+  if (expectedCountWasProvided && expectedCount == null) {
+    return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Количество студентов должно быть целым неотрицательным числом' }
+  }
   const scopeType = normalizeScopeType(input.scopeType)
   const timetableId = normalizeOptionalId(input.timetableId)
   const educPlanId = normalizeOptionalId(input.educPlanId)
@@ -2882,13 +2887,13 @@ export async function saveAudienceResult(
   if (type === 'subgroup' && (effectiveBaseGroupId == null || memberIds.length === 0)) {
     return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Для подгруппы нужно выбрать базовую академическую группу и хотя бы одного студента' }
   }
-  if (type === 'stream' && partAudienceIds.length === 0 && memberIds.length === 0 && expectedCount == null) {
+  if (type === 'stream' && partAudienceIds.length === 0 && memberIds.length === 0 && (expectedCount == null || expectedCount <= 0)) {
     return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Для потока добавьте группы, студентов, дочерний состав или укажите ожидаемую численность' }
   }
   if (type !== 'stream' && partAudienceIds.length > 0) {
     return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Дочерние учебные группы можно включать только в поток' }
   }
-  if (type === 'virtual' && normalizedAudienceId == null && !input.allowEmpty && memberIds.length === 0 && partAudienceIds.length === 0 && expectedCount == null) {
+  if (type === 'virtual' && normalizedAudienceId == null && !input.allowEmpty && memberIds.length === 0 && partAudienceIds.length === 0 && (expectedCount == null || expectedCount <= 0)) {
     return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Для произвольного состава добавьте студентов, дочерний состав или ожидаемую численность' }
   }
 
@@ -3859,7 +3864,7 @@ export async function createAudienceManual(input: CreateAudienceManualInput): Pr
     throw new Error('Некорректные параметры для ручного создания состава')
   }
 
-  const expectedCount = Number(input.expectedCount)
+  const expectedCount = input.expectedCount == null ? null : Number(input.expectedCount)
   const detail = await saveAudience({
     name,
     shortName: name,

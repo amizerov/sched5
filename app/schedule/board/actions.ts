@@ -548,7 +548,7 @@ type UnplacedSeriesPlacementContext = {
   seriesRowVersion: string
   timetableId: number
   classTypeId: number
-  mainPrepodId: number
+  mainPrepodId: number | null
   teacherIds: number[]
   audienceIds: number[]
   weeksCount: number
@@ -602,7 +602,6 @@ async function loadUnplacedSeriesPlacementContext(
     (recordsets[3] ?? []).map((row) => positiveInteger(row.audience_id))
   )
   const mainPrepodId = storedMainPrepodId ?? teacherIds[0] ?? null
-  if (!mainPrepodId) return null
 
   return {
     seriesId: input.seriesId,
@@ -1486,7 +1485,6 @@ function unassignedSeriesTargetIssue(
   input: BoardPlaceUnassignedSeriesInput,
   context: UnplacedSeriesPlacementContext
 ): string | null {
-  if (!context.teacherIds.length) return 'В серии не выбран преподаватель.'
   if (!context.audienceIds.length) return 'В серии не выбран состав слушателей.'
 
   if (input.view === 'rooms') {

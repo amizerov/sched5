@@ -16,6 +16,8 @@
 
 > **Плановая группа без студентов** Учебную группу можно создать заранее, когда набор ещё не загружен в NewStud. Для неё обязательно выбирается учебный план. После выбора плана редактор автоматически выбирает его основной подплан; вместо него можно указать специализированный подплан.
 
+> **Ручная численность пустой учебной группы.** В карточке «Участники» пустой учебной группы доступно поле «Количество студентов». Введите целое неотрицательное число и сохраните состав: оно хранится в `Audience.expected_count`. Записи `AudienceMember` при этом не создаются. Если впоследствии будет добавлен персональный состав, для расчётов используется его фактическое количество, а не сумма с ручной численностью.
+
 > **Поток из пустых групп** Поток обязан содержать хотя бы одну активную локальную учебную группу. Вложенные группы могут пока не иметь студентов. Такой поток можно назначить серии и использовать для создания занятий; в справочнике он выделяется предупреждением «Контингент не распределён». Поток без групп остаётся недоступным.
 
 > **Кнопка «i»** Показывает найденные планы, подпланы, серии и пересекающиеся составы.
@@ -291,6 +293,33 @@ DECLARE @p_part_audience_ids_xml xml =
 
 ```sql
 {{PREVIEW_AUDIENCE_STRUCTURE_SQL}}
+```
+
+### Проверить ручную численность пустой группы
+
+```sql
+DECLARE @audience_id int = 321;
+
+SELECT
+    audience.id,
+    audience.[Name],
+    audience.[AudienceType],
+    audience.expected_count,
+    (SELECT COUNT(*)
+     FROM msu_sched.dbo.AudienceMember AS member
+     WHERE member.audience_id = audience.id) AS actual_member_count,
+    CASE
+        WHEN EXISTS (
+            SELECT 1
+            FROM msu_sched.dbo.AudienceMember AS member
+            WHERE member.audience_id = audience.id
+        ) THEN (SELECT COUNT(*)
+                FROM msu_sched.dbo.AudienceMember AS member
+                WHERE member.audience_id = audience.id)
+        ELSE ISNULL(audience.expected_count, 0)
+    END AS effective_member_count
+FROM msu_sched.dbo.Audience AS audience
+WHERE audience.id = @audience_id;
 ```
 
 Справка подставляет содержимое рабочего SQL-файла при открытии, поэтому показанный текст совпадает с кодом приложения.

@@ -82,10 +82,11 @@ test('room projection uses the canonical room id and exposes capacity', () => {
   }])
 })
 
-test('missing resources stay visible in a separate final column', () => {
+test('teacherless lessons stay out of the teacher view but remain in the room view', () => {
   const missing = { ...event, roomId: null, roomName: null, teachers: [], teacherName: null }
   const teacherColumns = buildScheduleBoardColumns('teachers', [], [], [event, missing])
-  assert.equal(teacherColumns.at(-1)?.key, 'teacher:missing')
+  assert.deepEqual(eventColumnKeys(missing, 'teachers'), [])
+  assert.equal(teacherColumns.some((column) => column.key.startsWith('teacher:missing')), false)
   assert.deepEqual(eventColumnKeys(missing, 'rooms'), ['room:missing'])
 })
 

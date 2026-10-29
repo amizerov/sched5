@@ -69,6 +69,11 @@ test('report query filters factual schedules by effective child audience educati
   assert.match(source, /ISNULL\(sc\.is_cancelled, 0\) = 0/)
 })
 
+test('printable report keeps a lesson when its teacher list is empty', () => {
+  const source = readFileSync('app/reports/ReportsPageClient.tsx', 'utf8')
+  assert.match(source, /event\.teacherNames \|\| 'Преподаватель не назначен'/)
+})
+
 test('report columns use active canonical NewStud academic groups even without schedules', () => {
   const source = readFileSync('sql/fetch_printable_report_groups.sql', 'utf8')
   assert.match(source, /dbo\.Plan_Year_Enter AS pye/)

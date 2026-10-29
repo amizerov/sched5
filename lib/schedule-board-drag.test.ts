@@ -109,3 +109,16 @@ test('unassigned series placement validates every occurrence and writes one temp
   assert.match(placementSql, /x_Schedule_Prepod/i)
   assert.match(placementSql, /x_Schedule_Audience/i)
 })
+
+test('teacherless series can be placed without weakening other placement checks', () => {
+  const actions = readFileSync('app/schedule/board/actions.ts', 'utf8')
+  const queueSql = readFileSync('sql/fetch_schedule_board_unplaced_series.sql', 'utf8')
+  const placementSql = readFileSync('sql/check_schedule_placement.sql', 'utf8')
+
+  assert.match(actions, /mainPrepodId: number \| null/)
+  assert.doesNotMatch(actions, /if \(!context\.teacherIds\.length\) return/)
+  assert.match(actions, /input\('teacher_ids_xml', sql\.NVarChar\(sql\.MAX\), resourceIdsXml\(context\.teacherIds, 'teacher'\)\)/)
+  assert.match(queueSql, /CASE[\s\S]*audience_list\.audience_ids[\s\S]*AS missing_reason/i)
+  assert.match(placementSql, /@teacher_ids_xml\s+NVARCHAR\(MAX\)/i)
+  assert.match(placementSql, /@audience_ids_xml\s+NVARCHAR\(MAX\)/i)
+})

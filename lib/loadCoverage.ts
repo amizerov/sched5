@@ -12,6 +12,7 @@ export interface LoadCoverageSummary {
 export interface SeriesCoverageContribution {
   actualHours: number
   studentIds?: Iterable<number>
+  manualStudentCount?: number
 }
 
 export interface StudentHourCoverage {
@@ -37,6 +38,8 @@ export function calculateStudentHourCoverage(input: {
   )
   const plannedStudentHours = requiredHours * targetStudentIds.size
   const hoursByStudentId = new Map<number, number>()
+  let manualCoveredStudentHours = 0
+  let manualFulfilledStudentHours = 0
 
   for (const contribution of input.series) {
     const actualHours = Number.isFinite(contribution.actualHours)
@@ -53,12 +56,18 @@ export function calculateStudentHourCoverage(input: {
         (hoursByStudentId.get(studentId) ?? 0) + actualHours
       )
     }
+
+    const manualStudentCount = Number.isFinite(Number(contribution.manualStudentCount))
+      ? Math.max(0, Math.trunc(Number(contribution.manualStudentCount)))
+      : 0
+    manualCoveredStudentHours += manualStudentCount * actualHours
+    manualFulfilledStudentHours += manualStudentCount * Math.min(requiredHours, actualHours)
   }
 
   const coveredStudentHours = Array.from(hoursByStudentId.values())
-    .reduce((sum, studentHours) => sum + studentHours, 0)
+    .reduce((sum, studentHours) => sum + studentHours, manualCoveredStudentHours)
   const fulfilledStudentHours = Array.from(hoursByStudentId.values())
-    .reduce((sum, studentHours) => sum + Math.min(requiredHours, studentHours), 0)
+    .reduce((sum, studentHours) => sum + Math.min(requiredHours, studentHours), manualFulfilledStudentHours)
   const coveragePercent = plannedStudentHours > 0
     ? Math.max(0, Math.round((coveredStudentHours / plannedStudentHours) * 100))
     : null

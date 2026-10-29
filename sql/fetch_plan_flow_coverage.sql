@@ -94,17 +94,43 @@ CREATE UNIQUE CLUSTERED INDEX IX_CoverageStudents
     ON #CoverageStudents(link_id, audience_id, student_id);
 
 SELECT
+    coverageLink.link_id,
+    coverageLink.audience_id,
+    COUNT(DISTINCT student.student_id) AS actual_member_count,
+    CASE
+        WHEN COUNT(DISTINCT student.student_id) > 0 THEN COUNT(DISTINCT student.student_id)
+        WHEN ISNULL(audience.expected_count, 0) > 0 THEN audience.expected_count
+        ELSE 0
+    END AS effective_member_count
+INTO #CoverageAudienceCounts
+FROM #CoverageLinks AS coverageLink
+INNER JOIN dbo.Audience AS audience
+    ON audience.id = coverageLink.audience_id
+LEFT JOIN #CoverageStudents AS student
+    ON student.link_id = coverageLink.link_id
+   AND student.audience_id = coverageLink.audience_id
+GROUP BY coverageLink.link_id, coverageLink.audience_id, audience.expected_count;
+
+CREATE UNIQUE CLUSTERED INDEX IX_CoverageAudienceCounts
+    ON #CoverageAudienceCounts(link_id, audience_id);
+
+SELECT
     coverageLink.comp_term_id,
     coverageLink.class_type_id,
     coverageLink.series_id,
     ISNULL(seriesHours.actual_hours, 0) AS actual_hours,
-    student.student_id
+    student.student_id,
+    ISNULL(audienceCounts.actual_member_count, 0) AS actual_member_count,
+    ISNULL(audienceCounts.effective_member_count, 0) AS effective_member_count
 FROM #CoverageLinks AS coverageLink
 LEFT JOIN #CoverageSeriesHours AS seriesHours
     ON seriesHours.series_id = coverageLink.series_id
 LEFT JOIN #CoverageStudents AS student
     ON student.link_id = coverageLink.link_id
    AND student.audience_id = coverageLink.audience_id
+LEFT JOIN #CoverageAudienceCounts AS audienceCounts
+    ON audienceCounts.link_id = coverageLink.link_id
+   AND audienceCounts.audience_id = coverageLink.audience_id
 ORDER BY
     coverageLink.comp_term_id,
     coverageLink.class_type_id,
@@ -112,5 +138,6 @@ ORDER BY
     student.student_id;
 
 DROP TABLE #CoverageStudents;
+DROP TABLE #CoverageAudienceCounts;
 DROP TABLE #CoverageSeriesHours;
 DROP TABLE #CoverageLinks;

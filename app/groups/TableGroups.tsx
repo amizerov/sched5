@@ -20,7 +20,13 @@ type TableGroupsProps = {
 }
 
 function audienceStudentCount(audience: AudienceRegistryItem): number {
-  return Math.max(0, Number(audience.actualMemberCount ?? 0) || 0)
+  return Math.max(0, Number(
+    audience.effectiveMemberCount
+      ?? audience.actualMemberCount
+      ?? audience.memberCount
+      ?? audience.expectedCount
+      ?? 0
+  ) || 0)
 }
 
 function audienceCourseLabel(audience: AudienceRegistryItem): string {

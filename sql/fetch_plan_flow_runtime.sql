@@ -107,6 +107,18 @@ LinkedAudienceStudents AS
        AND (childMember.valid_from IS NULL OR childMember.valid_from <= SYSUTCDATETIME())
        AND (childMember.valid_to IS NULL OR childMember.valid_to >= SYSUTCDATETIME())
 ),
+LinkedAudienceCounts AS
+(
+    SELECT
+        relevantLink.id AS link_id,
+        relevantLink.effective_audience_id,
+        COUNT(DISTINCT linkedStudent.student_id) AS actual_member_count
+    FROM RelevantPlanLoadLinks AS relevantLink
+    LEFT JOIN LinkedAudienceStudents AS linkedStudent
+        ON linkedStudent.link_id = relevantLink.id
+       AND linkedStudent.effective_audience_id = relevantLink.effective_audience_id
+    GROUP BY relevantLink.id, relevantLink.effective_audience_id
+),
 ScheduleHours AS
 (
     SELECT
@@ -130,6 +142,7 @@ ScheduleHours AS
     GROUP BY scheduleRow.series_id
 )
 SELECT
+    link.id AS link_id,
     link.series_id,
     link.sub_plan_id,
     link.comp_term_id,
@@ -143,6 +156,12 @@ SELECT
     p.[Name] AS prepod_name,
     s.hoursLoad,
     ISNULL(scheduleHours.actual_hours, 0) AS actual_hours,
+    ISNULL(audienceCounts.actual_member_count, 0) AS actual_member_count,
+    CASE
+        WHEN ISNULL(audienceCounts.actual_member_count, 0) > 0 THEN audienceCounts.actual_member_count
+        WHEN ISNULL(audience.expected_count, 0) > 0 THEN audience.expected_count
+        ELSE 0
+    END AS effective_member_count,
     s.subplan_id AS series_subplan_id,
     linkedStudent.student_id
 FROM RelevantPlanLoadLinks AS link
@@ -152,6 +171,11 @@ LEFT JOIN dbo.Prepod AS p
     ON p.id = s.prepod_id
 LEFT JOIN ScheduleHours AS scheduleHours
     ON scheduleHours.series_id = link.series_id
+LEFT JOIN dbo.Audience AS audience
+    ON audience.id = link.effective_audience_id
+LEFT JOIN LinkedAudienceCounts AS audienceCounts
+    ON audienceCounts.link_id = link.id
+   AND audienceCounts.effective_audience_id = link.effective_audience_id
 LEFT JOIN LinkedAudienceStudents AS linkedStudent
     ON linkedStudent.link_id = link.id
    AND linkedStudent.effective_audience_id = link.effective_audience_id
@@ -251,16 +275,6 @@ CREATE UNIQUE CLUSTERED INDEX IX_RelevantAudienceStudents
 
 SELECT
     student.series_id,
-    COUNT(DISTINCT student.student_id) AS student_count
-INTO #SeriesStudentCounts
-FROM #RelevantAudienceStudents AS student
-GROUP BY student.series_id;
-
-CREATE UNIQUE CLUSTERED INDEX IX_SeriesStudentCounts
-    ON #SeriesStudentCounts(series_id);
-
-SELECT
-    student.series_id,
     student.audience_id,
     COUNT(*) AS member_count
 INTO #AudienceMemberCounts
@@ -269,6 +283,39 @@ GROUP BY student.series_id, student.audience_id;
 
 CREATE UNIQUE CLUSTERED INDEX IX_AudienceMemberCounts
     ON #AudienceMemberCounts(series_id, audience_id);
+
+/*
+  Для состава без персональных участников ручная численность хранится в
+  Audience.expected_count. Она заменяет, а не дополняет фактический состав.
+*/
+SELECT
+    relevant.series_id,
+    relevant.audience_id,
+    CASE
+        WHEN ISNULL(memberCounts.member_count, 0) > 0 THEN memberCounts.member_count
+        WHEN ISNULL(audience.expected_count, 0) > 0 THEN audience.expected_count
+        ELSE 0
+    END AS effective_member_count
+INTO #AudienceEffectiveCounts
+FROM #SeriesPlanLoadAudiences AS relevant
+INNER JOIN dbo.Audience AS audience
+    ON audience.id = relevant.audience_id
+LEFT JOIN #AudienceMemberCounts AS memberCounts
+    ON memberCounts.series_id = relevant.series_id
+   AND memberCounts.audience_id = relevant.audience_id;
+
+CREATE UNIQUE CLUSTERED INDEX IX_AudienceEffectiveCounts
+    ON #AudienceEffectiveCounts(series_id, audience_id);
+
+SELECT
+    effectiveCounts.series_id,
+    SUM(effectiveCounts.effective_member_count) AS student_count
+INTO #SeriesStudentCounts
+FROM #AudienceEffectiveCounts AS effectiveCounts
+GROUP BY effectiveCounts.series_id;
+
+CREATE UNIQUE CLUSTERED INDEX IX_SeriesStudentCounts
+    ON #SeriesStudentCounts(series_id);
 
 SELECT
     relevant.series_id,
@@ -384,15 +431,15 @@ SELECT
     relevant.series_id,
     relevant.audience_id,
     audience.[Name] AS audience_name,
-    ISNULL(memberCounts.member_count, 0) AS member_count,
+    ISNULL(effectiveCounts.effective_member_count, 0) AS member_count,
     ISNULL(groupStats.group_count, 0) AS group_count,
     groupStats.group_ids
 FROM #SeriesPlanLoadAudiences AS relevant
 INNER JOIN dbo.Audience AS audience
     ON audience.id = relevant.audience_id
-LEFT JOIN #AudienceMemberCounts AS memberCounts
-    ON memberCounts.series_id = relevant.series_id
-   AND memberCounts.audience_id = relevant.audience_id
+LEFT JOIN #AudienceEffectiveCounts AS effectiveCounts
+    ON effectiveCounts.series_id = relevant.series_id
+   AND effectiveCounts.audience_id = relevant.audience_id
 LEFT JOIN #AudienceGroupStats AS groupStats
     ON groupStats.series_id = relevant.series_id
    AND groupStats.audience_id = relevant.audience_id
@@ -426,6 +473,7 @@ ORDER BY
 DROP TABLE #SeriesScheduleStats;
 DROP TABLE #SeriesAudienceNames;
 DROP TABLE #AudienceGroupStats;
+DROP TABLE #AudienceEffectiveCounts;
 DROP TABLE #AudienceMemberCounts;
 DROP TABLE #SeriesStudentCounts;
 DROP TABLE #RelevantAudienceStudents;

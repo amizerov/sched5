@@ -234,7 +234,11 @@ SELECT
             CASE WHEN NULLIF(audience_list.audience_ids, N'') IS NULL THEN N'не выбран состав слушателей' ELSE N'' END
         ),
         N''
-    ) AS missing_reason
+    ) AS legacy_missing_reason,
+    CASE
+        WHEN NULLIF(audience_list.audience_ids, N'') IS NULL THEN N'Отсутствует состав слушателей'
+        ELSE NULL
+    END AS missing_reason
 FROM #CandidateSeries AS candidate
 OUTER APPLY
 (

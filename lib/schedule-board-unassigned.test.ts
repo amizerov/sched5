@@ -42,20 +42,17 @@ test('builds the queue from valid unplaced series rows', () => {
   assert.equal(result[0].remainingHours, 36)
 })
 
-test('marks an incomplete series as blocked and exposes the reason', () => {
+test('a teacherless series remains ready for placement when its listeners are set', () => {
   const [result] = buildScheduleBoardUnassignedItems([
     seriesRow({
       teacher_ids: '',
       teacher_names: '',
-      audience_ids: '',
-      audience_names: '',
-      student_count: 0,
-      missing_reason: 'не выбран преподаватель; не выбран состав слушателей'
+      missing_reason: null
     })
   ])
 
-  assert.equal(result.status, 'blocked')
-  assert.equal(result.reason, 'не выбран преподаватель; не выбран состав слушателей')
+  assert.equal(result.status, 'unassigned')
+  assert.equal(result.reason, null)
   assert.equal(result.canCreateSeriesNow, false)
 })
 

@@ -323,6 +323,9 @@ export default function ScheduleBoardGrid({
           ? null
           : 'Перетащите серию в колонку одной из её учебных групп.'
       }
+      if (!source.item.teacherIds.length) {
+        return 'Серия без преподавателя не отображается в разрезе преподавателей. Разместите её в разрезе групп или аудиторий.'
+      }
       return column.teacherId && source.item.teacherIds.includes(column.teacherId)
         ? null
         : 'Перетащите серию в колонку одного из её преподавателей.'

@@ -81,11 +81,8 @@ function firstText(values: string[]): string | null {
   return values.length ? values.join(', ') : null
 }
 
-function reasonFor(row: Record<string, unknown>, teacherIds: number[], audienceIds: number[]): string | null {
-  const explicit = String(row.missing_reason ?? '').trim()
-  if (explicit) return explicit
+function reasonFor(row: Record<string, unknown>, audienceIds: number[]): string | null {
   const reasons: string[] = []
-  if (!teacherIds.length) reasons.push('не выбран преподаватель')
   if (!audienceIds.length) reasons.push('не выбран состав слушателей')
   return reasons.length ? reasons.join('; ') : null
 }
@@ -107,7 +104,7 @@ export function buildScheduleBoardUnassignedItems(
     const teacherNames = parseNamesCsv(row.teacher_names ?? row.teacher_name)
     const audienceNames = parseNamesCsv(row.audience_names ?? row.audience_name)
     const totalHours = normalizedHours(row.total_hours)
-    const reason = reasonFor(row, teacherIds, audienceIds)
+    const reason = reasonFor(row, audienceIds)
     const status: ScheduleBoardUnassignedStatus = reason ? 'blocked' : 'unassigned'
 
     return [{

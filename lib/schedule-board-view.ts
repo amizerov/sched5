@@ -24,7 +24,6 @@ export type ScheduleBoardEventSpan = {
 }
 
 const MISSING_ROOM_KEY = 'room:missing'
-const MISSING_TEACHER_KEY = 'teacher:missing'
 
 function roomKey(event: ScheduleBoardEvent): string {
   if (event.roomId) return `room:${event.roomId}`
@@ -40,9 +39,9 @@ function roomCapacityLabel(roomName: string | null): string | null {
 export function eventColumnKeys(event: ScheduleBoardEvent, view: ScheduleBoardView): string[] {
   if (view === 'rooms') return [roomKey(event)]
   if (view === 'teachers') {
-    return event.teachers.length
-      ? event.teachers.map((teacher) => `teacher:${teacher.id}`)
-      : [MISSING_TEACHER_KEY]
+    // A missing teacher is not a shared resource and must not be projected into
+    // a teacher lane. The lesson remains visible in the audience and room views.
+    return event.teachers.map((teacher) => `teacher:${teacher.id}`)
   }
   return event.studyGroups?.length
     ? event.studyGroups.map((group) => `group:${group.id}`)
@@ -132,16 +131,7 @@ export function buildScheduleBoardColumns(
       continue
     }
 
-    if (!event.teachers.length) {
-      columns.set(MISSING_TEACHER_KEY, {
-        key: MISSING_TEACHER_KEY,
-        name: 'Преподаватель не указан',
-        subtitle: null,
-        missing: true,
-        teacherId: null
-      })
-      continue
-    }
+    if (!event.teachers.length) continue
 
     for (const teacher of event.teachers) {
       const key = `teacher:${teacher.id}`

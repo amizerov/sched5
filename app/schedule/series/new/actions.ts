@@ -2474,10 +2474,6 @@ export async function validateScheduleData(scheduleData: SeriesData) {
     errors.push('Неверно указано количество часов')
   }
   
-  if (scheduleData.prepods.length === 0) {
-    errors.push('Не добавлены преподаватели')
-  }
-  
   return {
     isValid: errors.length === 0,
     errors

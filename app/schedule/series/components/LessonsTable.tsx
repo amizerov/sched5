@@ -196,7 +196,7 @@ export default function LessonsTable({
                     {lesson.startTime} - {lesson.endTime}
                   </td>
                   <td className="px-4 py-4 text-sm text-gray-500">
-                    {lesson.prepods.join(', ')}
+                    {lesson.prepods.length ? lesson.prepods.join(', ') : 'Преподаватель не назначен'}
                   </td>
                   <td className="px-4 py-4 text-sm text-gray-500">
                     {lesson.groups.length
