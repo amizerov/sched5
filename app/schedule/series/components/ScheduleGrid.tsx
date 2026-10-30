@@ -20,10 +20,12 @@ export interface ScheduleSlot {
 }
 
 export interface TimeSlot { paraNumId?: number; number?: number; startTime: string; endTime: string }
-export interface TeacherBusySlot { prepodId: number; day: number; slot: number; paraNum?: number | null; startTime?: string; endTime?: string; seriesId: number; seriesName: string; startWeek?: number | null; endWeek?: number | null; skipWeeks?: number | null }
-export interface RoomBusySlot { roomId: number; roomName: string; roomNumber: string; day: number; slot: number; paraNum?: number | null; startTime?: string; endTime?: string; seriesId: number; seriesName: string }
+export interface TeacherBusySlot { sourceSlotId: number; prepodId: number; day: number; slot: number; paraNum?: number | null; startTime?: string; endTime?: string; seriesId: number; seriesName: string; startWeek?: number | null; endWeek?: number | null; skipWeeks?: number | null }
+export interface RoomBusySlot { sourceSlotId: number; roomId: number; roomName: string; roomNumber: string; day: number; slot: number; paraNum?: number | null; startTime?: string; endTime?: string; seriesId: number; seriesName: string }
 export interface StudentBusyConflict { studentId: number; studentName: string; seriesId: number; seriesName: string; audienceId: number; audienceName: string }
-export interface StudentBusySlot { day: number; slot: number; paraNum?: number | null; startTime?: string; endTime?: string; busyStudentCount: number; selectedStudentCount: number; conflictingSeriesCount: number; conflictingAudienceCount: number; conflicts: StudentBusyConflict[] }
+export interface StudentBusySlot { sourceSlotId: number; seriesId: number; seriesName: string; day: number; slot: number; paraNum?: number | null; startTime?: string; endTime?: string; busyStudentCount: number; selectedStudentCount: number; conflictingSeriesCount: number; conflictingAudienceCount: number; conflicts: StudentBusyConflict[] }
+export type ConflictKind = 'teacher' | 'room' | 'students'
+export type ScheduleGridConflictReference = { seriesId: number; sourceSlotId: number; kinds: ConflictKind[] }
 
 interface ScheduleGridProps {
   selectedPlacements: SelectedPlacement[]
@@ -42,6 +44,7 @@ interface ScheduleGridProps {
   onMovePlacement: (identity: string, day: number, startTime: string, endTime: string) => void
   onResizePlacement: (identity: string, startTime: string, endTime: string) => void
   onBlockedPlacement?: () => void
+  onOpenConflictContext?: (references: ScheduleGridConflictReference[]) => void
 }
 
 const DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб']
@@ -49,7 +52,7 @@ const FALLBACK_START_MINUTES = 8 * 60
 const FALLBACK_END_MINUTES = 20 * 60
 const TIME_COLUMN_WIDTH = 48
 type BusyKind = 'teacher' | 'room' | 'students'
-type BusyBlock = { day: number; startTime: string; endTime: string; kinds: Set<BusyKind>; labels: Set<string> }
+type BusyBlock = { day: number; startTime: string; endTime: string; kinds: Set<BusyKind>; labels: Set<string>; references: Map<string, { seriesId: number; sourceSlotId: number; kinds: Set<BusyKind> }> }
 type Preview = { identity: string; day: number; startTime: string; endTime: string; blocked: boolean }
 type Interaction = {
   identity: string
@@ -158,7 +161,7 @@ function timeGeometry(startTime: string, endTime: string, scale: TimelineScale):
   return { top, height: Math.max(0.4, Math.min(height, 100 - top)) }
 }
 
-export default function ScheduleGrid({ selectedPlacements, timeSlots, selectedBellSchemaId, showBellGuides = true, teacherBusySlots = [], roomBusySlots = [], studentBusySlots = [], defaultLessonDurationMinutes = 90, onDeletePlacement, onEditPlacement, onCreatePlacement, onMovePlacement, onResizePlacement, onBlockedPlacement }: ScheduleGridProps) {
+export default function ScheduleGrid({ selectedPlacements, timeSlots, selectedBellSchemaId, showBellGuides = true, teacherBusySlots = [], roomBusySlots = [], studentBusySlots = [], defaultLessonDurationMinutes = 90, onDeletePlacement, onEditPlacement, onCreatePlacement, onMovePlacement, onResizePlacement, onBlockedPlacement, onOpenConflictContext }: ScheduleGridProps) {
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const interactionRef = useRef<Interaction | null>(null)
   const previewRef = useRef<Preview | null>(null)
@@ -180,17 +183,23 @@ export default function ScheduleGrid({ selectedPlacements, timeSlots, selectedBe
 
   const busyBlocks = useMemo(() => {
     const blocks = new Map<string, BusyBlock>()
-    const add = (day: number, startTime: string | undefined, endTime: string | undefined, kind: BusyKind, label: string) => {
+    const add = (day: number, startTime: string | undefined, endTime: string | undefined, kind: BusyKind, label: string, seriesId: number, sourceSlotId: number) => {
       if (!startTime || !endTime) return
       const key = `${day}|${startTime}|${endTime}`
-      const current = blocks.get(key) ?? { day, startTime, endTime, kinds: new Set<BusyKind>(), labels: new Set<string>() }
+      const current = blocks.get(key) ?? { day, startTime, endTime, kinds: new Set<BusyKind>(), labels: new Set<string>(), references: new Map() }
       current.kinds.add(kind)
       current.labels.add(label)
+      if (seriesId > 0 && sourceSlotId > 0) {
+        const referenceKey = `${seriesId}:${sourceSlotId}`
+        const reference = current.references.get(referenceKey) ?? { seriesId, sourceSlotId, kinds: new Set<BusyKind>() }
+        reference.kinds.add(kind)
+        current.references.set(referenceKey, reference)
+      }
       blocks.set(key, current)
     }
-    teacherBusySlots.forEach((slot) => add(slot.day, slot.startTime, slot.endTime, 'teacher', slot.seriesName || 'Преподаватель занят'))
-    roomBusySlots.forEach((slot) => add(slot.day, slot.startTime, slot.endTime, 'room', slot.seriesName || 'Аудитория занята'))
-    studentBusySlots.forEach((slot) => add(slot.day, slot.startTime, slot.endTime, 'students', `Студенты заняты: ${slot.busyStudentCount}`))
+    teacherBusySlots.forEach((slot) => add(slot.day, slot.startTime, slot.endTime, 'teacher', slot.seriesName || 'Преподаватель занят', slot.seriesId, slot.sourceSlotId))
+    roomBusySlots.forEach((slot) => add(slot.day, slot.startTime, slot.endTime, 'room', slot.seriesName || 'Аудитория занята', slot.seriesId, slot.sourceSlotId))
+    studentBusySlots.forEach((slot) => add(slot.day, slot.startTime, slot.endTime, 'students', slot.seriesName || 'Конфликт состава слушателей', slot.seriesId, slot.sourceSlotId))
     return Array.from(blocks.values())
   }, [roomBusySlots, studentBusySlots, teacherBusySlots])
 
@@ -361,7 +370,8 @@ export default function ScheduleGrid({ selectedPlacements, timeSlots, selectedBe
                   if (!geometry) return null
                   const studentCount = studentBusySlots.filter((busy) => busy.day === block.day && busy.startTime === block.startTime && busy.endTime === block.endTime).reduce((maximum, busy) => Math.max(maximum, busy.busyStudentCount), 0)
                   const labels = busyKindLabels(block.kinds, studentCount)
-                  return <div key={`${block.startTime}-${block.endTime}`} className="absolute left-2 right-2 z-[1] overflow-hidden rounded-md border p-2 text-[10px] leading-3 text-[#334155] shadow-sm" style={{ top: `${geometry.top}%`, height: `${Math.max(3, geometry.height)}%`, ...busyBlockStyle(block.kinds) }} onClick={(event) => event.stopPropagation()} title={Array.from(block.labels).join(', ')}><div className="font-bold">{block.startTime} – {block.endTime}</div><div className="mt-1 flex flex-wrap gap-1 font-semibold">{labels.map((label) => { const kind = label.startsWith('Преподаватель') ? 'teacher' : label.startsWith('Аудитория') ? 'room' : 'students'; const color = kind === 'teacher' ? 'border-[#efaaa3] bg-[#fff0ee] text-[#9f3028]' : kind === 'room' ? 'border-[#efbf73] bg-[#fff7e7] text-[#945c08]' : 'border-[#b9a8df] bg-[#f6f2ff] text-[#604697]'; return <span key={kind} className={`rounded border px-1 ${color}`}>{label}</span> })}</div></div>
+                  const references = Array.from(block.references.values()).map((reference) => ({ seriesId: reference.seriesId, sourceSlotId: reference.sourceSlotId, kinds: Array.from(reference.kinds) }))
+                  return <button key={`${block.startTime}-${block.endTime}`} type="button" className="absolute left-2 right-2 z-[1] overflow-hidden rounded-md border p-2 text-left text-[10px] leading-3 text-[#334155] shadow-sm hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82b6]" style={{ top: `${geometry.top}%`, height: `${Math.max(3, geometry.height)}%`, ...busyBlockStyle(block.kinds) }} onClick={(event) => { event.stopPropagation(); onOpenConflictContext?.(references) }} title={`${Array.from(block.labels).join(', ')}. Открыть подробности.`}><div className="font-bold">{block.startTime} – {block.endTime}</div><div className="mt-1 line-clamp-2 font-semibold text-[#0f172a]">{Array.from(block.labels).filter((label) => !label.startsWith('Студенты')).join(', ') || 'Конфликт состава слушателей'}</div><div className="mt-1 flex flex-wrap gap-1 font-semibold">{labels.map((label) => { const kind = label.startsWith('Преподаватель') ? 'teacher' : label.startsWith('Аудитория') ? 'room' : 'students'; const color = kind === 'teacher' ? 'border-[#efaaa3] bg-[#fff0ee] text-[#9f3028]' : kind === 'room' ? 'border-[#efbf73] bg-[#fff7e7] text-[#945c08]' : 'border-[#b9a8df] bg-[#f6f2ff] text-[#604697]'; return <span key={kind} className={`rounded border px-1 ${color}`}>{label}</span> })}</div></button>
                 })}
                 {selectedPlacements.filter((placement) => placement.day === dayIndex).map((placement) => {
                   if (!placement.startTime || !placement.endTime) return null

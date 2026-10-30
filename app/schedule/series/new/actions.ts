@@ -29,6 +29,7 @@ let checkCompTermVariableDisciplineSql: string | null = null
 let fetchTeacherRegularBusySlotsSql: string | null = null
 let fetchRoomRegularBusySlotsSql: string | null = null
 let fetchStudentRegularBusySlotsSql: string | null = null
+let fetchSeriesConflictContextSql: string | null = null
 const tracedSeriesSaveStages = new Set([
   'sql.resolvePlanLoadAudienceAssignments',
   'sql.validatePlanLoadAudienceAssignments'
@@ -147,6 +148,21 @@ async function getStudentRegularBusySlotsSqlText(): Promise<string> {
   return fetchStudentRegularBusySlotsSql
 }
 
+async function getSeriesConflictContextSqlText(): Promise<string> {
+  const fileName = 'fetch_series_conflict_context.sql'
+  if (process.env.NODE_ENV !== 'production') {
+    const sqlFile = await readFile(path.join(process.cwd(), 'sql', fileName), 'utf8')
+    return getAppQuery(sqlFile, fileName)
+  }
+
+  if (!fetchSeriesConflictContextSql) {
+    const sqlFile = await readFile(path.join(process.cwd(), 'sql', fileName), 'utf8')
+    fetchSeriesConflictContextSql = getAppQuery(sqlFile, fileName)
+  }
+
+  return fetchSeriesConflictContextSql
+}
+
 export interface TeacherRegularBusySlot {
   sourceSlotId: number
   prepodId: number
@@ -219,6 +235,30 @@ export interface StudentRegularBusySlot {
 export type StudentRegularBusySlotsResult =
   | { success: true; slots: StudentRegularBusySlot[] }
   | { success: false; message: string; slots: [] }
+
+export type SeriesConflictContext = {
+  seriesId: number
+  sourceSlotId: number
+  subjectName: string
+  lessonType: string | null
+  courseNumber: number | null
+  educPlanName: string | null
+  day: number
+  paraNum: number | null
+  startTime: string
+  endTime: string
+  startWeek: number | null
+  endWeek: number | null
+  skipWeeks: number | null
+  roomName: string | null
+  teachers: string[]
+  listenerComposition: string
+  listenerStudentCount: number
+}
+
+export type SeriesConflictContextResult =
+  | { success: true; context: SeriesConflictContext }
+  | { success: false; message: string; context: null }
 
 export type BellSchedulesResult =
   | { success: true; schedules: BellSchedule[] }
@@ -536,6 +576,106 @@ export async function getStudentRegularBusySlots(input: {
       success: false,
       message: error instanceof Error ? error.message : 'Не удалось проверить занятость студентов',
       slots: []
+    }
+  }
+}
+
+/** Loads the complete context of one conflicting SeriesSlot on demand. */
+export async function getSeriesConflictContext(input: {
+  timetableId: number
+  seriesId: number
+  sourceSlotId: number
+}): Promise<SeriesConflictContextResult> {
+  try {
+    const timetableId = Number(input.timetableId)
+    const seriesId = Number(input.seriesId)
+    const sourceSlotId = Number(input.sourceSlotId)
+    if (![timetableId, seriesId, sourceSlotId].every((value) => Number.isSafeInteger(value) && value > 0)) {
+      return { success: false, message: 'Не удалось определить конфликтующее занятие.', context: null }
+    }
+
+    await authorize({
+      permission: 'schedule.edit',
+      resource: { type: 'timetable', id: timetableId }
+    })
+
+    const pool = await getMsuSchedDbPool()
+    const result = await pool.request()
+      .input('timetable_id', sql.Int, timetableId)
+      .input('series_id', sql.Int, seriesId)
+      .input('source_slot_id', sql.Int, sourceSlotId)
+      .query(await getSeriesConflictContextSqlText())
+    const recordsets = result.recordsets as unknown as Array<Array<Record<string, unknown>>>
+    const row = recordsets[0]?.[0]
+    if (!row) return { success: false, message: 'Конфликтующее занятие больше не найдено.', context: null }
+
+    const names = (rows: Array<Record<string, unknown>> | undefined, field: string): string[] => Array.from(new Set(
+      (rows ?? []).map((item) => String(item[field] ?? '').trim()).filter(Boolean)
+    ))
+    const audienceTypeLabel = (type: unknown): string => {
+      switch (String(type ?? '').trim()) {
+        case 'group': return 'Учебная группа'
+        case 'subgroup': return 'Подгруппа'
+        case 'stream': return 'Поток'
+        case 'virtual': return 'Индивидуальный состав'
+        default: return 'Состав'
+      }
+    }
+    const linkedGroups = Array.from(new Map((recordsets[3] ?? []).map((item) => {
+      const groupId = Number(item.group_id)
+      const groupName = String(item.group_name ?? '').trim()
+      const studentCount = Math.max(0, Number(item.student_count) || 0)
+      return [`${groupId}:${groupName}`, { groupName, studentCount }] as const
+    }).filter(([, group]) => Boolean(group.groupName))).values())
+    const directGroups = Array.from(new Map((recordsets[2] ?? []).filter((item) => String(item.audience_type ?? '').trim() === 'group').map((item) => {
+      const groupName = String(item.audience_name ?? '').trim()
+      const actualCount = Math.max(0, Number(item.actual_member_count) || 0)
+      const expectedCount = Math.max(0, Number(item.expected_count) || 0)
+      return [groupName, { groupName, studentCount: actualCount > 0 ? actualCount : expectedCount }] as const
+    }).filter(([groupName]) => Boolean(groupName))).values())
+    const groups = linkedGroups.length ? linkedGroups : directGroups
+    const audienceDescriptions = Array.from(new Set((recordsets[2] ?? []).map((item) => {
+      const name = String(item.audience_name ?? '').trim()
+      return name ? `${audienceTypeLabel(item.audience_type)}: ${name}` : ''
+    }).filter(Boolean)))
+    const rootListenerCount = (recordsets[2] ?? []).reduce((total, item) => {
+      const actualCount = Math.max(0, Number(item.actual_member_count) || 0)
+      const expectedCount = Math.max(0, Number(item.expected_count) || 0)
+      return total + (actualCount > 0 ? actualCount : expectedCount)
+    }, 0)
+    const groupsStudentCount = groups.reduce((total, group) => total + group.studentCount, 0)
+    const listenerStudentCount = rootListenerCount > 0 ? rootListenerCount : groupsStudentCount
+
+    return {
+      success: true,
+      context: {
+        seriesId: Number(row.series_id),
+        sourceSlotId: Number(row.source_slot_id),
+        subjectName: String(row.series_name ?? '').trim() || `Серия #${seriesId}`,
+        lessonType: String(row.class_type_name ?? '').trim() || null,
+        courseNumber: row.kurs_number == null ? null : Number(row.kurs_number),
+        educPlanName: String(row.educ_plan_name ?? '').trim() || null,
+        day: Number(row.day_of_week),
+        paraNum: row.para_num == null ? null : Number(row.para_num),
+        startTime: toHHmm(row.start_time),
+        endTime: toHHmm(row.end_time),
+        startWeek: row.start_week == null ? null : Number(row.start_week),
+        endWeek: row.end_week == null ? null : Number(row.end_week),
+        skipWeeks: row.skip_weeks == null ? null : Number(row.skip_weeks),
+        roomName: String(row.room_name ?? '').trim() || null,
+        teachers: names(recordsets[1], 'prepod_name'),
+        listenerComposition: groups.length
+          ? groups.map((group) => `Учебная группа: ${group.groupName} (${group.studentCount})`).join(', ')
+          : audienceDescriptions.join(', ') || 'Состав не указан',
+        listenerStudentCount
+      }
+    }
+  } catch (error) {
+    console.error('getSeriesConflictContext error:', error)
+    return {
+      success: false,
+      message: error instanceof Error ? error.message : 'Не удалось загрузить контекст конфликтующего занятия.',
+      context: null
     }
   }
 }

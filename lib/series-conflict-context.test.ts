@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+
+const read = (path: string) => readFileSync(path, 'utf8')
+
+test('conflict context SQL resolves teachers, audiences and groups from the selected SeriesSlot', () => {
+  const sql = read('sql/fetch_series_conflict_context.sql')
+
+  assert.match(sql, /DECLARE @timetable_id INT/i)
+  assert.match(sql, /DECLARE @series_id INT/i)
+  assert.match(sql, /DECLARE @source_slot_id INT/i)
+  assert.match(sql, /-- APP_QUERY_BEGIN/i)
+  assert.match(sql, /INNER JOIN dbo\.SeriesSlot AS ss/i)
+  assert.match(sql, /ss\.id = @source_slot_id/i)
+  assert.match(sql, /AS kurs_number/i)
+  assert.match(sql, /NewStud\.dbo\.Educ_Plan AS educ_plan/i)
+  assert.match(sql, /\(plan_load\.num_term \+ 1\) \/ 2 AS kurs_number/i)
+  assert.match(sql, /INNER JOIN[\s\S]*?FROM dbo\.x_Series_PlanLoad AS link/i)
+  assert.doesNotMatch(sql, /OUTER APPLY/i)
+  assert.match(sql, /dbo\.x_Prepod_Series/i)
+  assert.match(sql, /dbo\.x_Series_Audience/i)
+  assert.match(sql, /dbo\.AudiencePart/i)
+  assert.match(sql, /dbo\.AudienceGroup/i)
+  assert.match(sql, /actual_member_count/i)
+  assert.match(sql, /expected_count/i)
+  assert.match(sql, /NewStud\.dbo\.Group_Stud/i)
+  assert.match(sql, /MAXRECURSION 50/i)
+  assert.match(sql, /dbo\.AudienceMember/i)
+})
+
+test('conflict context is requested on demand and cached by series slot', () => {
+  const actions = read('app/schedule/series/new/actions.ts')
+  const editor = read('app/schedule/series/components/seriesEditor.tsx')
+  const grid = read('app/schedule/series/components/ScheduleGrid.tsx')
+
+  assert.match(actions, /export async function getSeriesConflictContext/i)
+  assert.match(actions, /fetch_series_conflict_context\.sql/i)
+  assert.match(actions, /\.input\('source_slot_id', sql\.Int, sourceSlotId\)/i)
+  assert.match(actions, /teachers: names\(recordsets\[1\], 'prepod_name'\)/i)
+  assert.match(actions, /courseNumber: row\.kurs_number == null \? null : Number\(row\.kurs_number\)/i)
+  assert.match(actions, /educPlanName: String\(row\.educ_plan_name \?\? ''\)\.trim\(\) \|\| null/i)
+  assert.match(actions, /const linkedGroups = Array\.from\(new Map\(\(recordsets\[3\] \?\? \[\]\)/i)
+  assert.match(actions, /const directGroups = Array\.from\(new Map\(\(recordsets\[2\] \?\? \[\]\)\.filter/i)
+  assert.match(actions, /Учебная группа: \$\{group\.groupName\} \(\$\{group\.studentCount\}\)/i)
+  assert.match(actions, /listenerComposition: groups\.length/i)
+  assert.match(actions, /listenerStudentCount/i)
+
+  assert.match(editor, /const openConflictContext = \(references: ScheduleGridConflictReference\[\]\)/i)
+  assert.match(editor, /conflictContextCacheRef\.current/i)
+  assert.match(editor, /missing\.map\(\(reference\) => getSeriesConflictContext\(/i)
+  assert.match(editor, /onOpenConflictContext=\{openConflictContext\}/i)
+  assert.match(editor, /Просмотр без редактирования/i)
+  assert.match(editor, /Состав слушателей/i)
+  assert.match(editor, /Учебный план/i)
+  assert.match(editor, /Курс/i)
+  assert.match(editor, /context\.listenerComposition \|\| 'Состав не указан'/i)
+  assert.match(editor, /всего \{context\.listenerStudentCount\} студентов/i)
+  assert.match(editor, /с чередованием: через неделю/i)
+  assert.match(editor, /!context\.subjectName\.toLocaleLowerCase\(\)\.includes\(context\.lessonType\.toLocaleLowerCase\(\)\)/i)
+
+  assert.match(grid, /onOpenConflictContext\?\.\(references\)/i)
+  assert.match(grid, /sourceSlotId: number/i)
+  assert.match(grid, /Открыть подробности/i)
+  assert.match(grid, /slot\.seriesName \|\| 'Конфликт состава слушателей'/i)
+})

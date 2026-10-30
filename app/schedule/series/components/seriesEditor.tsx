@@ -4,7 +4,7 @@ import { useState, useTransition, useEffect, useMemo, useRef } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import AppShell from '@/components/AppShell'
-import { validateScheduleData, saveSeriesToDatabase, SeriesData, getBellSchedules, getSubjectHours, getTermDates, getRoomRegularBusySlots, getStudentRegularBusySlots, getTeacherRegularBusySlots, type RoomRegularBusySlot, type SeriesTemplateSlot, type StudentRegularBusySlot, type SubjectHoursData, type TeacherRegularBusySlot, type TermDatesResult } from '../new/actions'
+import { validateScheduleData, saveSeriesToDatabase, SeriesData, getBellSchedules, getSubjectHours, getTermDates, getRoomRegularBusySlots, getStudentRegularBusySlots, getTeacherRegularBusySlots, getSeriesConflictContext, type RoomRegularBusySlot, type SeriesConflictContext, type SeriesTemplateSlot, type StudentRegularBusySlot, type SubjectHoursData, type TeacherRegularBusySlot, type TermDatesResult } from '../new/actions'
 import { getSubPlanSummaryById } from '../actions'
 import type { SubPlanRow } from '@/app/educplans/actions'
 import { checkLessonPlacementAction, deleteSeries, loadSeriesForEdit, saveSeriesEdits } from '../[id]/actions'
@@ -27,7 +27,7 @@ import { normalizeSeriesOccupancy } from '@/lib/series-occupancy'
 import ScheduleAuditDialog from '@/components/ScheduleAuditDialog'
 import { ValidationErrorCloud, OperationMessageCloud } from '@/components/InfoCloud'
 import LessonsTable, { LessonRecord } from './LessonsTable'
-import ScheduleGrid, { TimeSlot } from './ScheduleGrid'
+import ScheduleGrid, { TimeSlot, type ScheduleGridConflictReference } from './ScheduleGrid'
 import BellScheme, { DEFAULT_BELL_SCHEDULES, getTimeSlotsByScheduleId, type BellSchedule } from '@/components/BellScheme'
 import type { AudienceSummary } from '../../../../lib/audienceTypes'
 import { useSeriesContext } from '../../SeriesContext'
@@ -1430,6 +1430,11 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   const [teacherBusySlots, setTeacherBusySlots] = useState<TeacherRegularBusySlot[]>([])
   const [roomBusySlots, setRoomBusySlots] = useState<RoomRegularBusySlot[]>([])
   const [studentBusySlots, setStudentBusySlots] = useState<StudentRegularBusySlot[]>([])
+  const [conflictContextReferences, setConflictContextReferences] = useState<ScheduleGridConflictReference[] | null>(null)
+  const [conflictContextCache, setConflictContextCache] = useState<Record<string, SeriesConflictContext>>({})
+  const [isConflictContextLoading, setIsConflictContextLoading] = useState(false)
+  const [conflictContextError, setConflictContextError] = useState<string | null>(null)
+  const conflictContextCacheRef = useRef<Record<string, SeriesConflictContext>>({})
   // Prepared for recurrence filtering and geometry; ScheduleGrid still receives the legacy sources.
   const normalizedOccupancy = useMemo(() => normalizeSeriesOccupancy({
     teachers: teacherBusySlots,
@@ -1521,6 +1526,41 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       cancelled = true
     }
   }, [editSeriesId, formData.audiences, isEditMode, seriesCtx.timetableId])
+
+  const openConflictContext = (references: ScheduleGridConflictReference[]) => {
+    const timetableId = Number(seriesCtx.timetableId)
+    const uniqueReferences = Array.from(new Map(references
+      .filter((reference) => reference.seriesId > 0 && reference.sourceSlotId > 0)
+      .map((reference) => [`${reference.seriesId}:${reference.sourceSlotId}`, reference])
+    ).values())
+    if (!Number.isSafeInteger(timetableId) || timetableId <= 0 || !uniqueReferences.length) return
+
+    setConflictContextReferences(uniqueReferences)
+    setConflictContextError(null)
+    const missing = uniqueReferences.filter((reference) => !conflictContextCacheRef.current[`${reference.seriesId}:${reference.sourceSlotId}`])
+    if (!missing.length) return
+
+    setIsConflictContextLoading(true)
+    void Promise.all(missing.map((reference) => getSeriesConflictContext({
+      timetableId,
+      seriesId: reference.seriesId,
+      sourceSlotId: reference.sourceSlotId
+    }))).then((results) => {
+      const additions: Record<string, SeriesConflictContext> = {}
+      let firstError: string | null = null
+      results.forEach((result) => {
+        if (result.success) additions[`${result.context.seriesId}:${result.context.sourceSlotId}`] = result.context
+        else firstError ||= result.message
+      })
+      if (Object.keys(additions).length) {
+        conflictContextCacheRef.current = { ...conflictContextCacheRef.current, ...additions }
+        setConflictContextCache(conflictContextCacheRef.current)
+      }
+      setConflictContextError(firstError)
+    }).catch(() => {
+      setConflictContextError('Не удалось загрузить подробности конфликтующего занятия.')
+    }).finally(() => setIsConflictContextLoading(false))
+  }
 
   // Серии занятий для формирования в таблицу Timetable
   const [seriesLessons, setSeriesLessons] = useState<SeriesLesson[]>([])
@@ -3343,6 +3383,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
               onMovePlacement={movePlacementOnTimeline}
               onResizePlacement={resizePlacementOnTimeline}
               onBlockedPlacement={() => setOperationMessage('Выбранный интервал занят. Изменение отменено')}
+              onOpenConflictContext={openConflictContext}
             />
           </div>
           </div>
@@ -3382,6 +3423,51 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
           entityType="Series"
           entityId={Number(editSeriesId)}
         />
+      ) : null}
+
+      {conflictContextReferences ? (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 p-4" role="dialog" aria-modal="true" aria-label="Подробности конфликтующего занятия">
+          <div className="flex max-h-[min(760px,calc(100vh-2rem))] w-full max-w-2xl flex-col overflow-hidden rounded-lg border border-[#cbd5e1] bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#dbe3ec] bg-[#fffdf5] px-5 py-3">
+              <div>
+                <h2 className="text-lg font-semibold text-[#0b2b50]">Конфликтующее занятие</h2>
+                <p className="mt-0.5 text-xs text-[#64748b]">Просмотр без редактирования</p>
+              </div>
+              <button type="button" onClick={() => setConflictContextReferences(null)} className="flex h-8 w-8 items-center justify-center rounded text-xl text-[#475569] hover:bg-[#ece7cf]" aria-label="Закрыть">×</button>
+            </div>
+            <div className="min-h-0 overflow-y-auto p-5">
+              {isConflictContextLoading ? <div className="rounded border border-[#cbd5e1] bg-[#f8fafc] p-4 text-sm text-[#475569]">Загрузка подробностей…</div> : null}
+              {conflictContextError ? <div className="mb-3 rounded border border-[#efaaa3] bg-[#fff0ee] p-3 text-sm text-[#9f3028]">{conflictContextError}</div> : null}
+              <div className="space-y-4">
+                {conflictContextReferences.map((reference) => {
+                  const key = `${reference.seriesId}:${reference.sourceSlotId}`
+                  const context = conflictContextCache[key]
+                  if (!context) return null
+                  const kinds = new Set(reference.kinds)
+                  const reasons = [kinds.has('teacher') ? 'преподаватель занят' : '', kinds.has('room') ? 'аудитория занята' : '', kinds.has('students') ? 'состав слушателей занят' : ''].filter(Boolean)
+                  const dayName = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота'][context.day] ?? 'День не указан'
+                  const showLessonType = Boolean(context.lessonType && !context.subjectName.toLocaleLowerCase().includes(context.lessonType.toLocaleLowerCase()))
+                  return <section key={key} className="rounded-lg border border-[#dbe3ec] bg-[#fbfdff] p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div><h3 className="font-semibold text-[#0b2b50]">{context.subjectName}</h3>{showLessonType ? <p className="text-sm text-[#475569]">{context.lessonType}</p> : null}</div>
+                      <span className="rounded bg-[#fff0ee] px-2 py-1 text-xs font-semibold text-[#9f3028]">{reasons.join(', ')}</span>
+                    </div>
+                    <dl className="mt-3 grid gap-x-5 gap-y-3 text-sm sm:grid-cols-2">
+                      <div><dt className="text-xs font-semibold uppercase text-[#64748b]">Время</dt><dd className="mt-0.5 text-[#0f172a]">{dayName}, {context.startTime}–{context.endTime}{context.paraNum ? ` · ${context.paraNum} пара` : ''}</dd></div>
+                      <div><dt className="text-xs font-semibold uppercase text-[#64748b]">Недели</dt><dd className="mt-0.5 text-[#0f172a]">{context.startWeek ?? 1}–{context.endWeek ?? '…'}, {context.skipWeeks === 1 ? 'с чередованием: через неделю' : context.skipWeeks && context.skipWeeks > 1 ? `с чередованием: раз в ${context.skipWeeks + 1} нед.` : 'каждую неделю'}</dd></div>
+                      <div><dt className="text-xs font-semibold uppercase text-[#64748b]">Курс</dt><dd className="mt-0.5 text-[#0f172a]">{context.courseNumber ? `${context.courseNumber}-й` : 'Курс не указан'}</dd></div>
+                      <div><dt className="text-xs font-semibold uppercase text-[#64748b]">Учебный план</dt><dd className="mt-0.5 text-[#0f172a]">{context.educPlanName || 'Учебный план не указан'}</dd></div>
+                      <div><dt className="text-xs font-semibold uppercase text-[#64748b]">Преподаватели</dt><dd className="mt-0.5 text-[#0f172a]">{context.teachers.join(', ') || 'Преподаватель не назначен'}</dd></div>
+                      <div><dt className="text-xs font-semibold uppercase text-[#64748b]">Аудитория</dt><dd className="mt-0.5 text-[#0f172a]">{context.roomName || 'Аудитория не указана'}</dd></div>
+                      <div className="sm:col-span-2"><dt className="text-xs font-semibold uppercase text-[#64748b]">Состав слушателей</dt><dd className="mt-0.5 text-[#0f172a]">{context.listenerComposition || 'Состав не указан'} · всего {context.listenerStudentCount} студентов</dd></div>
+                    </dl>
+                  </section>
+                })}
+              </div>
+            </div>
+            <div className="flex justify-end border-t border-[#dbe3ec] bg-[#fffdf5] px-5 py-3"><button type="button" onClick={() => setConflictContextReferences(null)} className={secondaryButtonClassName}>Закрыть</button></div>
+          </div>
+        </div>
       ) : null}
 
       {templateSaveDialog.isOpen ? (
