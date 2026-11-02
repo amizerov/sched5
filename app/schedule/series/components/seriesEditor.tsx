@@ -2485,7 +2485,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       if (activePlanFlow && !seriesData.planLoads?.length) {
         setValidationState({
           isValid: false,
-          errors: ['Выберите хотя бы один состав слушателей из совместимых подпланов.']
+          errors: ['В выбранном потоке нет доступной плановой нагрузки. Вернитесь к плановым потокам и проверьте статус нагрузки.']
         })
         return
       }

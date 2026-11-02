@@ -1366,6 +1366,23 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                       {visibleSavedAudiences.map(({ audience, compatibility }) => {
                         const selected = selectedSavedAudienceIds.has(audience.id)
                         const unavailable = unavailableSavedAudienceIdSet.has(audience.id)
+                        const audienceSubPlanIds = new Set([
+                          audience.subPlanId,
+                          ...(audience.subPlanIds ?? [])
+                        ].map(Number).filter((id) => Number.isFinite(id) && id > 0))
+                        const matchingSubPlans = normalizedAllowedSubPlans.filter((item) => audienceSubPlanIds.has(item.id))
+                        const planContextLabel = audience.educPlanId
+                          ? Number(audience.educPlanId) === Number(planId) && planName
+                            ? `${planName} (ID ${audience.educPlanId})`
+                            : `ID ${audience.educPlanId}`
+                          : 'не указан'
+                        const subPlanContextLabel = matchingSubPlans.length > 0
+                          ? matchingSubPlans.map((item) => `${item.name} (ID ${item.id})`).join(', ')
+                          : audience.subPlanIds.length > 0
+                            ? audience.subPlanIds.map((id) => `ID ${id}`).join(', ')
+                            : audience.subPlanId
+                              ? `ID ${audience.subPlanId}`
+                              : 'не указан'
                         return (
                           <div key={audience.id} className="relative">
                           <button
@@ -1418,9 +1435,10 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                                   ) : null}
                                 </div>
                                 <div className="mt-1 text-xs text-[#64748b]">
-                                  {audience.educPlanId ? `План ID ${audience.educPlanId}` : 'Без плана'}
-                                  {audience.subPlanId ? `, подплан ID ${audience.subPlanId}` : ', без подплана'}
-                                  {audience.yearEnter ? `, год набора ${audience.yearEnter}` : ', год набора не указан'}
+                                  План: {planContextLabel}. Подплан: {subPlanContextLabel}.
+                                </div>
+                                <div className="mt-1 text-xs text-[#64748b]">
+                                  {audience.yearEnter ? `Год набора ${audience.yearEnter}` : 'Год набора не указан'}
                                   {audience.numTerm ? `, семестр ${audience.numTerm}` : ', семестр не указан'}
                                 </div>
                                 <div className="mt-1 text-xs text-[#475569]" title={audienceSourceGroupsLabel(audience)}>

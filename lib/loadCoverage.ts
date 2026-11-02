@@ -24,6 +24,32 @@ export interface StudentHourCoverage {
   excessStudentHours: number
 }
 
+export type PlanLoadCoverageStatus = 'uncovered' | 'partial' | 'covered' | 'not_applicable'
+
+export function classifyPlanLoadCoverage(input: {
+  isSchedulable: boolean
+  targetStudentCount: number
+  coveredStudentHours: number
+  fulfilledStudentHours: number
+  plannedStudentHours: number
+}): PlanLoadCoverageStatus {
+  if (!input.isSchedulable) return 'not_applicable'
+
+  const targetStudentCount = Math.max(0, Math.trunc(Number(input.targetStudentCount) || 0))
+  const coveredStudentHours = Math.max(0, Number(input.coveredStudentHours) || 0)
+  const fulfilledStudentHours = Math.max(0, Number(input.fulfilledStudentHours) || 0)
+  const plannedStudentHours = Math.max(0, Number(input.plannedStudentHours) || 0)
+
+  if (coveredStudentHours <= 0) return 'uncovered'
+
+  // Пока NewStud не распределил студентов, ручная численность уже созданной
+  // плановой группы подтверждает лишь частичное покрытие. Она не доказывает,
+  // что вся нагрузка закрыта, и не должна блокировать следующие группы.
+  if (targetStudentCount <= 0) return 'partial'
+
+  return fulfilledStudentHours >= plannedStudentHours ? 'covered' : 'partial'
+}
+
 export function calculateStudentHourCoverage(input: {
   requiredHours: number
   targetStudentIds: Iterable<number>

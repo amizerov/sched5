@@ -5,7 +5,7 @@ import path from 'path'
 import sql from 'mssql'
 import { cacheLife, cacheTag } from 'next/cache'
 import { getMsuSchedDbPool } from './db'
-import { calculateStudentHourCoverage } from './loadCoverage'
+import { calculateStudentHourCoverage, classifyPlanLoadCoverage } from './loadCoverage'
 import { buildExactFlowCompatibilityKey, buildPlanFlowClusters } from './plan-flows'
 import { classifyPlanLoadResolution, resolutionStateToReplacementKind } from './plan-load-resolution'
 import { getPlanLoadAvailability } from './plan-load-availability'
@@ -544,13 +544,13 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       ? fulfilledStudentHours / targetStudentIds.length
       : 0
     const remainingHours = Math.max(0, requiredHours - fulfilledHours)
-    const coverageStatus = !resolution.isSchedulable
-      ? 'not_applicable'
-      : coveredStudentHours <= 0
-        ? 'uncovered'
-        : fulfilledStudentHours >= plannedStudentHours
-          ? 'covered'
-          : 'partial'
+    const coverageStatus = classifyPlanLoadCoverage({
+      isSchedulable: resolution.isSchedulable,
+      targetStudentCount: targetStudentIds.length,
+      coveredStudentHours,
+      fulfilledStudentHours,
+      plannedStudentHours
+    })
     const listenerGroups = Array.from(listenerGroupsBySubPlanId.get(subPlanId)?.values() ?? []).map((group) => ({
       groupId: group.groupId,
       groupOwner: group.groupOwner,
