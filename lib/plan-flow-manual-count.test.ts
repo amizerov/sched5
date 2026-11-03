@@ -20,3 +20,11 @@ test('покрытие плановой нагрузки включает руч
   assert.match(coverageSource, /manualStudentCount\?: number/)
   assert.match(coverageSource, /manualCoveredStudentHours \+= manualStudentCount \* actualHours/)
 })
+
+test('пустой поток наследует ожидаемую численность дочерних учебных групп', () => {
+  for (const source of [runtimeSql, coverageSql]) {
+    assert.match(source, /SUM\(ISNULL\(childAudience\.expected_count, 0\)\) AS expected_count/)
+    assert.match(source, /childAudience\.AudienceType = N'group'/)
+    assert.match(source, /WHEN ISNULL\(childExpected\.expected_count, 0\) > 0 THEN childExpected\.expected_count/)
+  }
+})

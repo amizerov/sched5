@@ -100,6 +100,7 @@ SELECT
     CASE
         WHEN COUNT(DISTINCT student.student_id) > 0 THEN COUNT(DISTINCT student.student_id)
         WHEN ISNULL(audience.expected_count, 0) > 0 THEN audience.expected_count
+        WHEN ISNULL(childExpected.expected_count, 0) > 0 THEN childExpected.expected_count
         ELSE 0
     END AS effective_member_count
 INTO #CoverageAudienceCounts
@@ -109,7 +110,21 @@ INNER JOIN dbo.Audience AS audience
 LEFT JOIN #CoverageStudents AS student
     ON student.link_id = coverageLink.link_id
    AND student.audience_id = coverageLink.audience_id
-GROUP BY coverageLink.link_id, coverageLink.audience_id, audience.expected_count;
+OUTER APPLY
+(
+    SELECT SUM(ISNULL(childAudience.expected_count, 0)) AS expected_count
+    FROM dbo.AudiencePart AS part
+    INNER JOIN dbo.Audience AS childAudience
+        ON childAudience.id = part.child_audience_id
+       AND childAudience.AudienceType = N'group'
+       AND ISNULL(childAudience.is_active, 1) = 1
+    WHERE part.parent_audience_id = coverageLink.audience_id
+) AS childExpected
+GROUP BY
+    coverageLink.link_id,
+    coverageLink.audience_id,
+    audience.expected_count,
+    childExpected.expected_count;
 
 CREATE UNIQUE CLUSTERED INDEX IX_CoverageAudienceCounts
     ON #CoverageAudienceCounts(link_id, audience_id);

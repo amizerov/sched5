@@ -15,6 +15,13 @@ test('ручная численность пустой учебной групп
   assert.equal(coverage.coveredStudentHours, 36 * 29)
   assert.equal(coverage.fulfilledStudentHours, 36 * 29)
   assert.equal(coverage.coveragePercent, 14)
+  assert.equal(classifyPlanLoadCoverage({
+    isSchedulable: true,
+    targetStudentCount: 202,
+    coveredStudentHours: coverage.coveredStudentHours,
+    fulfilledStudentHours: coverage.fulfilledStudentHours,
+    plannedStudentHours: coverage.plannedStudentHours
+  }), 'partial')
 })
 
 test('ручная численность не закрывает всю нагрузку при нулевом контингенте плана', () => {

@@ -37,6 +37,10 @@ test('a new uncovered PlanLoad without a series remains creatable', () => {
   assert.equal(shouldIncludePlanLoadInEditor({ ...base, linkedSeriesIds: [] }, null), true)
 })
 
+test('a partially covered PlanLoad remains creatable for another audience', () => {
+  assert.equal(shouldIncludePlanLoadInEditor({ ...base, coverageStatus: 'partial' }, null), true)
+})
+
 test('assignment key includes faculty, subplan, component and class type', () => {
   assert.equal(planLoadAssignmentKey(base), '5:2852:2167:1')
 })

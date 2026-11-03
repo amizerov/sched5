@@ -160,6 +160,7 @@ SELECT
     CASE
         WHEN ISNULL(audienceCounts.actual_member_count, 0) > 0 THEN audienceCounts.actual_member_count
         WHEN ISNULL(audience.expected_count, 0) > 0 THEN audience.expected_count
+        WHEN ISNULL(childExpected.expected_count, 0) > 0 THEN childExpected.expected_count
         ELSE 0
     END AS effective_member_count,
     s.subplan_id AS series_subplan_id,
@@ -173,6 +174,16 @@ LEFT JOIN ScheduleHours AS scheduleHours
     ON scheduleHours.series_id = link.series_id
 LEFT JOIN dbo.Audience AS audience
     ON audience.id = link.effective_audience_id
+OUTER APPLY
+(
+    SELECT SUM(ISNULL(childAudience.expected_count, 0)) AS expected_count
+    FROM dbo.AudiencePart AS part
+    INNER JOIN dbo.Audience AS childAudience
+        ON childAudience.id = part.child_audience_id
+       AND childAudience.AudienceType = N'group'
+       AND ISNULL(childAudience.is_active, 1) = 1
+    WHERE part.parent_audience_id = link.effective_audience_id
+) AS childExpected
 LEFT JOIN LinkedAudienceCounts AS audienceCounts
     ON audienceCounts.link_id = link.id
    AND audienceCounts.effective_audience_id = link.effective_audience_id
@@ -286,7 +297,9 @@ CREATE UNIQUE CLUSTERED INDEX IX_AudienceMemberCounts
 
 /*
   Для состава без персональных участников ручная численность хранится в
-  Audience.expected_count. Она заменяет, а не дополняет фактический состав.
+  Audience.expected_count. Для пустого потока без собственной численности
+  используются ожидаемые численности его дочерних учебных групп. Ручная
+  численность заменяет, а не дополняет фактический состав.
 */
 SELECT
     relevant.series_id,
@@ -294,6 +307,7 @@ SELECT
     CASE
         WHEN ISNULL(memberCounts.member_count, 0) > 0 THEN memberCounts.member_count
         WHEN ISNULL(audience.expected_count, 0) > 0 THEN audience.expected_count
+        WHEN ISNULL(childExpected.expected_count, 0) > 0 THEN childExpected.expected_count
         ELSE 0
     END AS effective_member_count
 INTO #AudienceEffectiveCounts
@@ -302,7 +316,17 @@ INNER JOIN dbo.Audience AS audience
     ON audience.id = relevant.audience_id
 LEFT JOIN #AudienceMemberCounts AS memberCounts
     ON memberCounts.series_id = relevant.series_id
-   AND memberCounts.audience_id = relevant.audience_id;
+   AND memberCounts.audience_id = relevant.audience_id
+OUTER APPLY
+(
+    SELECT SUM(ISNULL(childAudience.expected_count, 0)) AS expected_count
+    FROM dbo.AudiencePart AS part
+    INNER JOIN dbo.Audience AS childAudience
+        ON childAudience.id = part.child_audience_id
+       AND childAudience.AudienceType = N'group'
+       AND ISNULL(childAudience.is_active, 1) = 1
+    WHERE part.parent_audience_id = relevant.audience_id
+) AS childExpected;
 
 CREATE UNIQUE CLUSTERED INDEX IX_AudienceEffectiveCounts
     ON #AudienceEffectiveCounts(series_id, audience_id);

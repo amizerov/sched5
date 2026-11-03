@@ -138,3 +138,84 @@ DECLARE @AcademicYear INT = 2026, @Course INT = 1, @SemesterInCourse INT = 1;
 | `NewStud` | `Graph` | Соответствие фактических номеров семестров (`Term`) выбранному курсу |
 | `NewStud` | `Sub_Plan` | Принадлежность компоненты выбранному плану и сведения о подплане |
 | `NewStud` | `Bloc` | Необязательное название блока дисциплины; отсутствие строки не исключает нагрузку |
+
+### Подготовленная локальная модель рабочих планов
+
+Для постепенного отказа от обязательного подключения к `NewStud` подготовлен
+идемпотентный DDL-файл `sql/create_work_plan_tables.sql`. Скрипт не применён к
+рабочей базе автоматически и сам по себе не меняет текущий поток страницы.
+
+После отдельного применения он создаёт локальный контур:
+
+| Таблица | Назначение |
+|---|---|
+| `WorkPlan` | Устойчивая идентичность плана в пространстве имён источника |
+| `WorkPlanVersion` | Неизменяемая импортированная версия и метаданные успешного импорта |
+| `WorkPlanPart` | Общая часть, профиль или другой подплан версии |
+| `WorkPlanItem` | Отдельная позиция подплана для курса и семестра |
+| `WorkPlanLoad` | Недельные и семестровые часы по виду занятия и периоду |
+| `AudienceWorkPlanPart` | Связь локальной группы/потока `Audience` с применимым подпланом |
+| `x_Series_WorkPlanLoad` | Связь существующей `Series` с локальной нагрузкой и составом |
+
+Один и тот же набор таблиц принимает нормализованные поставки из файлов и
+выгрузки из NewStud. Источник задаётся строковыми `source_namespace` и
+`external_key`; новые файловые планы не получают фиктивные `NFirm`,
+`educ_plan_id`, `sub_plan_id` или `comp_term_id`. Старая
+`x_Series_PlanLoad` остаётся неизменной для ранее созданных серий.
+
+Общая часть хранится одной строкой `WorkPlanPart` с `part_kind = 'common'`.
+Профиль с `includes_common = 1` получает позиции общей части при чтении; сами
+`WorkPlanItem` не копируются, поэтому часы не учитываются дважды. Одинаковые
+названия не объединяют позиции: уникальность строится по внешнему ключу внутри
+части плана.
+
+Группы импортируются как существующие `Audience` типа `group` с заполненным
+`expected_count`, но без обязательных строк `AudienceMember`. Потоки продолжают
+собираться через `AudiencePart`. Связь группы с точной версией подплана хранится
+в `AudienceWorkPlanPart`.
+
+Для read-only проверки установленной схемы в SSMS используйте:
+
+```sql
+USE msu_sched;
+GO
+
+DECLARE @ExpectedTableCount INT = 7;
+
+SELECT
+    t.[name] AS table_name,
+    SUM(p.[rows]) AS row_count
+FROM sys.tables AS t
+LEFT JOIN sys.partitions AS p
+    ON p.[object_id] = t.[object_id]
+   AND p.index_id IN (0, 1)
+WHERE t.schema_id = SCHEMA_ID(N'dbo')
+  AND t.[name] IN
+  (
+      N'WorkPlan',
+      N'WorkPlanVersion',
+      N'WorkPlanPart',
+      N'WorkPlanItem',
+      N'WorkPlanLoad',
+      N'AudienceWorkPlanPart',
+      N'x_Series_WorkPlanLoad'
+  )
+GROUP BY t.[name]
+ORDER BY t.[name];
+
+SELECT
+    expected_table_count = @ExpectedTableCount,
+    actual_table_count = COUNT(*)
+FROM sys.tables AS t
+WHERE t.schema_id = SCHEMA_ID(N'dbo')
+  AND t.[name] IN
+  (
+      N'WorkPlan',
+      N'WorkPlanVersion',
+      N'WorkPlanPart',
+      N'WorkPlanItem',
+      N'WorkPlanLoad',
+      N'AudienceWorkPlanPart',
+      N'x_Series_WorkPlanLoad'
+  );
+```
