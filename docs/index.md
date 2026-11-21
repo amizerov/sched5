@@ -28,6 +28,7 @@
 | Проверить границы автопланировщика v1 | [`architecture/autoscheduling-v1.md`](architecture/autoscheduling-v1.md) |
 | Понять текущие и целевые интеграции | [`integrations/`](integrations/) |
 | Подготовить универсальный файл расписания | [`integrations/schedule-interchange-format.md`](integrations/schedule-interchange-format.md) |
+| Импортировать штатную XML-выгрузку учебного плана NewStud | [`integrations/newstud-work-plan-xml.md`](integrations/newstud-work-plan-xml.md) |
 | Запустить автоматические и ручные проверки | [`operations/testing.md`](operations/testing.md) |
 | Найти исторический исходный материал | [`legacy/`](legacy/README.md) |
 

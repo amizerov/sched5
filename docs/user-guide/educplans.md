@@ -144,17 +144,30 @@ DECLARE @AcademicYear INT = 2026, @Course INT = 1, @SemesterInCourse INT = 1;
 Для постепенного отказа от обязательного подключения к `NewStud` подготовлен
 идемпотентный DDL-файл `sql/create_work_plan_tables.sql`. Скрипт не применён к
 рабочей базе автоматически и сам по себе не меняет текущий поток страницы.
+Модель учитывает штатную выгрузку программы «Учебный план»: один комплект
+содержит шесть XML-файлов `Subject_NameL`, `Subject_Name_Order`, `Graph`,
+`Comp_Term`, `Comp_Account` и `Sub_Plan`.
 
 После отдельного применения он создаёт локальный контур:
 
 | Таблица | Назначение |
 |---|---|
 | `WorkPlan` | Устойчивая идентичность плана в пространстве имён источника |
-| `WorkPlanVersion` | Неизменяемая импортированная версия и метаданные успешного импорта |
+| `WorkPlanVersion` | Полный неизменяемый снимок плана и метаданные успешного импорта |
+| `WorkPlanCohort` | Год набора из `Plan_Year_Enter`, использующий версию плана |
+| `WorkPlanSourceFile` | Имя, вид, SHA-256, число строк и обязательная исходная XML-копия каждого файла комплекта |
+| `WorkPlanSourceSubject` | Полная без потерь копия строк `Subject_NameL.xml` |
+| `WorkPlanSourceSubjectOrder` | Строки `Subject_Name_Order.xml` и связь с дисциплиной через `Sub_NFirm` |
+| `WorkPlanSourceTermGrad` | Расшифровка `Graph.FK_Term_Grad` без вычисления курса по номеру терма |
+| `WorkPlanSourceGraph` | Все этапы учебного календаря из `Graph.xml` |
+| `WorkPlanSourceSubPlan` | Подпланы из `Sub_Plan.xml`, включая основной подплан №0 |
+| `WorkPlanSourceCompTerm` | Исторические варианты компонентов из `Comp_Term.xml` |
+| `WorkPlanSourceCompAccount` | Типы учёта компонентов из `Comp_Account.xml` |
 | `WorkPlanPart` | Общая часть, профиль или другой подплан версии |
 | `WorkPlanItem` | Отдельная позиция подплана для курса и семестра |
+| `WorkPlanItemControl` | Все формы контроля позиции; их может быть несколько |
 | `WorkPlanLoad` | Недельные и семестровые часы по виду занятия и периоду |
-| `AudienceWorkPlanPart` | Связь локальной группы/потока `Audience` с применимым подпланом |
+| `AudienceWorkPlanPart` | Связь локальной группы/потока `Audience` с подпланом и конкретным годом набора |
 | `x_Series_WorkPlanLoad` | Связь существующей `Series` с локальной нагрузкой и составом |
 
 Один и тот же набор таблиц принимает нормализованные поставки из файлов и
@@ -162,6 +175,36 @@ DECLARE @AcademicYear INT = 2026, @Course INT = 1, @SemesterInCourse INT = 1;
 `external_key`; новые файловые планы не получают фиктивные `NFirm`,
 `educ_plan_id`, `sub_plan_id` или `comp_term_id`. Старая
 `x_Series_PlanLoad` остаётся неизменной для ранее созданных серий.
+
+Таблицы `WorkPlanSource*` являются воспроизводимым исходным слоем. Они сохраняют
+составные ключи NewStud и исторические диапазоны `Beg_Act`/`End_Act`, но эти
+числа не становятся внешними ключами рабочих таблиц расписания. Нормализованные
+`WorkPlanPart`, `WorkPlanItem` и `WorkPlanLoad` строятся из исходного слоя для
+нужного года набора. Повторная обработка не требует соединения с `NewStud`.
+
+Версия плана не равна году набора. Одна активная `WorkPlanVersion` хранит полный
+снимок с историческими вариантами компонентов, а `WorkPlanCohort` перечисляет
+годы набора. Рабочая позиция сохраняет диапазон применимости и прямую ссылку на
+`WorkPlanSourceCompTerm`. Для выбранного года используется условие
+`Beg_Act <= @AdmissionYear AND (End_Act = 0 OR End_Act >= @AdmissionYear)`.
+
+`Lect_Load`, `Sem_Load`, `Lab_Load` и `Pract_Load` трактуются как недельные
+значения; итог для вида занятия равен `Quan_Week * weekly_hours`. `Ind_Load` —
+отдельная итоговая величина и повторно на недели не умножается. Единица NewStud
+сохраняется как `source_unit_*`; `Les_Minuten` не считается автоматически
+45-минутным академическим часом. Формы контроля хранятся отдельными строками
+`WorkPlanItemControl`, поэтому несколько `Comp_Account` не сворачиваются в одну.
+
+Файлы не содержат название самого плана, форму и уровень образования, учебный
+год поставки и даты недель из справочника `Num_Week`. Эти метаданные должны
+приходить из карточки импорта или отдельного манифеста; импортёр не должен
+угадывать их по имени каталога. Полный контракт комплекта и связи файлов описаны
+в `docs/integrations/newstud-work-plan-xml.md`.
+
+Расширенный read-only экспорт выполняют `sql/export_work_plan_full.sql` и
+`scripts/export-work-plan-xml.js`. Он сохраняет совместимые исходные шесть XML,
+добавляет карточку плана, годы набора, недели, блоки, формы контроля, этапы,
+режимы компонентов и специальности, а также формирует манифест с SHA-256.
 
 Общая часть хранится одной строкой `WorkPlanPart` с `part_kind = 'common'`.
 Профиль с `includes_common = 1` получает позиции общей части при чтении; сами
@@ -180,7 +223,7 @@ DECLARE @AcademicYear INT = 2026, @Course INT = 1, @SemesterInCourse INT = 1;
 USE msu_sched;
 GO
 
-DECLARE @ExpectedTableCount INT = 7;
+DECLARE @ExpectedTableCount INT = 17;
 
 SELECT
     t.[name] AS table_name,
@@ -194,8 +237,18 @@ WHERE t.schema_id = SCHEMA_ID(N'dbo')
   (
       N'WorkPlan',
       N'WorkPlanVersion',
+      N'WorkPlanCohort',
+      N'WorkPlanSourceFile',
+      N'WorkPlanSourceSubject',
+      N'WorkPlanSourceSubjectOrder',
+      N'WorkPlanSourceTermGrad',
+      N'WorkPlanSourceGraph',
+      N'WorkPlanSourceSubPlan',
+      N'WorkPlanSourceCompTerm',
+      N'WorkPlanSourceCompAccount',
       N'WorkPlanPart',
       N'WorkPlanItem',
+      N'WorkPlanItemControl',
       N'WorkPlanLoad',
       N'AudienceWorkPlanPart',
       N'x_Series_WorkPlanLoad'
@@ -212,8 +265,18 @@ WHERE t.schema_id = SCHEMA_ID(N'dbo')
   (
       N'WorkPlan',
       N'WorkPlanVersion',
+      N'WorkPlanCohort',
+      N'WorkPlanSourceFile',
+      N'WorkPlanSourceSubject',
+      N'WorkPlanSourceSubjectOrder',
+      N'WorkPlanSourceTermGrad',
+      N'WorkPlanSourceGraph',
+      N'WorkPlanSourceSubPlan',
+      N'WorkPlanSourceCompTerm',
+      N'WorkPlanSourceCompAccount',
       N'WorkPlanPart',
       N'WorkPlanItem',
+      N'WorkPlanItemControl',
       N'WorkPlanLoad',
       N'AudienceWorkPlanPart',
       N'x_Series_WorkPlanLoad'
