@@ -567,7 +567,7 @@ export async function getStudentRegularBusySlots(input: {
         && Number.isInteger(slot.slot)
         && slot.slot >= 0
         && slot.slot <= 5
-        && slot.busyStudentCount > 0
+        && (slot.busyStudentCount > 0 || slot.conflictingAudienceCount > 0)
       ))
     }
   } catch (error) {

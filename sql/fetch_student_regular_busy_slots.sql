@@ -27,6 +27,11 @@ DECLARE @SelectedAudienceIds TABLE
     audience_id INT NOT NULL PRIMARY KEY
 );
 
+DECLARE @SelectedAudienceScopes TABLE
+(
+    audience_id INT NOT NULL PRIMARY KEY
+);
+
 INSERT INTO @SelectedAudienceIds (audience_id)
 SELECT DISTINCT
     CONVERT(INT, audience.node.value('(@id)[1]', 'NVARCHAR(20)'))
@@ -70,12 +75,16 @@ CREATE TABLE #SelectedStudents
     WHERE parent.audience_path NOT LIKE
           N'%/' + CONVERT(NVARCHAR(20), child.id) + N'/%'
 )
-INSERT INTO #SelectedStudents (student_id)
-SELECT DISTINCT
-    member.student_id
+INSERT INTO @SelectedAudienceScopes (audience_id)
+SELECT DISTINCT tree.audience_id
 FROM SelectedAudienceTree AS tree
+OPTION (MAXRECURSION 100);
+
+INSERT INTO #SelectedStudents (student_id)
+SELECT DISTINCT member.student_id
+FROM @SelectedAudienceScopes AS scope
 INNER JOIN dbo.AudienceMember AS member
-    ON member.audience_id = tree.audience_id
+    ON member.audience_id = scope.audience_id
 WHERE @timetable_start_date IS NOT NULL
   AND @timetable_end_date IS NOT NULL
   AND (
@@ -85,8 +94,7 @@ WHERE @timetable_start_date IS NOT NULL
   AND (
         member.valid_to IS NULL
         OR CONVERT(DATE, member.valid_to) >= @timetable_start_date
-      )
-OPTION (MAXRECURSION 100);
+      );
 
 CREATE TABLE #StudentOccupancy
 (
@@ -102,7 +110,7 @@ CREATE TABLE #StudentOccupancy
     series_id INT NOT NULL,
     series_name NVARCHAR(200) NOT NULL,
     root_audience_id INT NOT NULL,
-    student_id INT NOT NULL
+    student_id INT NULL
 );
 
 ;WITH ExistingSeriesAudienceTree AS
@@ -168,6 +176,16 @@ ExistingSeriesStudents AS
             member.valid_to IS NULL
             OR CONVERT(DATE, member.valid_to) >= @timetable_start_date
           )
+),
+ExistingSeriesScopeConflicts AS
+(
+    SELECT DISTINCT
+        tree.series_id,
+        tree.series_name,
+        tree.root_audience_id
+    FROM ExistingSeriesAudienceTree AS tree
+    INNER JOIN @SelectedAudienceScopes AS selected
+        ON selected.audience_id = tree.audience_id
 )
 INSERT INTO #StudentOccupancy
 (
@@ -202,6 +220,27 @@ SELECT DISTINCT
 FROM #SelectedStudents AS selected
 INNER JOIN ExistingSeriesStudents AS existing
     ON existing.student_id = selected.student_id
+INNER JOIN dbo.SeriesSlot AS slot
+    ON slot.series_id = existing.series_id
+   AND slot.is_active = 1
+
+UNION
+
+SELECT DISTINCT
+    slot.id,
+    slot.day_of_week,
+    slot.slot_index,
+    slot.para_num,
+    slot.start_time,
+    slot.end_time,
+    slot.start_week,
+    slot.end_week,
+    slot.skip_weeks,
+    existing.series_id,
+    existing.series_name,
+    existing.root_audience_id,
+    CAST(NULL AS INT) AS student_id
+FROM ExistingSeriesScopeConflicts AS existing
 INNER JOIN dbo.SeriesSlot AS slot
     ON slot.series_id = existing.series_id
    AND slot.is_active = 1
@@ -265,6 +304,7 @@ INNER JOIN dbo.Student AS student
     ON student.id = occupancy.student_id
 LEFT JOIN dbo.Audience AS audience
     ON audience.id = occupancy.root_audience_id
+WHERE occupancy.student_id IS NOT NULL
 ORDER BY
     occupancy.day_of_week,
     occupancy.start_time,
