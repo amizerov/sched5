@@ -54,6 +54,13 @@ test('effective members use recursive AudiencePart and DISTINCT student ids', ()
   assert.match(audiencesSource, /OPTION \(MAXRECURSION 50\)/)
 })
 
+test('stream cards fall back to the summed expected counts of active child groups', () => {
+  assert.match(audiencesSource, /child_expected_counts AS \([\s\S]*?SUM\(ISNULL\(child\.expected_count, 0\)\)/)
+  assert.match(audiencesSource, /child\.AudienceType = N'group'/)
+  assert.match(audiencesSource, /ISNULL\(child\.is_active, 1\) = 1/)
+  assert.match(audiencesSource, /expectedCount != null && expectedCount > 0[\s\S]*?: childExpectedCount/)
+})
+
 test('stream save uses AudiencePart without NewStud identity or direct source-group members', () => {
   assert.match(managerSource, /sourceGroupIds: editor\.type === 'stream' \? \[\]/)
   assert.match(managerSource, /partAudienceIds: editor\.type === 'stream' \? editor\.partIds : \[\]/)

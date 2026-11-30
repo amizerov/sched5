@@ -2142,13 +2142,28 @@ export async function listCompatibleAudiencesForSeries(args: {
           am.membership_type
         FROM AudienceTree AS tree
         JOIN ${MSU_SCHED}.AudienceMember am ON am.audience_id = tree.audience_id
+      ),
+      child_expected_counts AS (
+        SELECT
+          desired.audience_id,
+          SUM(ISNULL(child.expected_count, 0)) AS expected_count
+        FROM desired
+        JOIN ${MSU_SCHED}.AudiencePart AS part
+          ON part.parent_audience_id = desired.audience_id
+        JOIN ${MSU_SCHED}.Audience AS child
+          ON child.id = part.child_audience_id
+         AND child.AudienceType = N'group'
+         AND ISNULL(child.is_active, 1) = 1
+        GROUP BY desired.audience_id
       )
       SELECT
         d.audience_id,
         COUNT(DISTINCT members.student_id) AS member_count,
-        COUNT(DISTINCT CASE WHEN COALESCE(members.membership_type, N'manual') <> N'source_group' THEN members.student_id END) AS manual_member_count
+        COUNT(DISTINCT CASE WHEN COALESCE(members.membership_type, N'manual') <> N'source_group' THEN members.student_id END) AS manual_member_count,
+        MAX(ISNULL(childExpected.expected_count, 0)) AS child_expected_count
       FROM desired d
       LEFT JOIN all_members members ON members.audience_id = d.audience_id
+      LEFT JOIN child_expected_counts AS childExpected ON childExpected.audience_id = d.audience_id
       GROUP BY d.audience_id
       OPTION (MAXRECURSION 50)
     `).finally(() => logCompatibleAudiencesTiming('counts batch SQL', countsStartedAt))
@@ -2209,12 +2224,14 @@ export async function listCompatibleAudiencesForSeries(args: {
 
     const memberCountByAudienceId = new Map<number, number>()
     const manualMemberCountByAudienceId = new Map<number, number>()
+    const childExpectedCountByAudienceId = new Map<number, number>()
     for (const row of countsResult.recordset || []) {
       const audienceId = Number(row.audience_id)
       const memberCount = Number(row.member_count)
       if (Number.isFinite(audienceId) && audienceId > 0) {
         memberCountByAudienceId.set(audienceId, Number.isFinite(memberCount) ? memberCount : 0)
         manualMemberCountByAudienceId.set(audienceId, Math.max(0, Number(row.manual_member_count) || 0))
+        childExpectedCountByAudienceId.set(audienceId, Math.max(0, Number(row.child_expected_count) || 0))
       }
     }
 
@@ -2234,7 +2251,8 @@ export async function listCompatibleAudiencesForSeries(args: {
         groupsByAudienceId,
         sourcesByAudienceId,
         memberCountByAudienceId,
-        manualMemberCountByAudienceId
+        manualMemberCountByAudienceId,
+        childExpectedCountByAudienceId
       )
       const compatibility = compatibilityByAudienceId.get(item.id)
       return compatibility
@@ -3611,14 +3629,20 @@ function mapAudienceSummaryFromBatch(
   groupsByAudienceId: Map<number, AudienceGroupBinding[]>,
   sourcesByAudienceId: Map<number, AudienceSourceSummary[]>,
   memberCountByAudienceId: Map<number, number>,
-  manualMemberCountByAudienceId: Map<number, number> = new Map()
+  manualMemberCountByAudienceId: Map<number, number> = new Map(),
+  childExpectedCountByAudienceId: Map<number, number> = new Map()
 ): AudienceSummary {
   const id = Number(row.id)
   const groups = groupsByAudienceId.get(id) ?? []
   const sources = sourcesByAudienceId.get(id) ?? []
   const actualMemberCount = memberCountByAudienceId.get(id) ?? 0
   const expectedCount = normalizeExpectedCount(row.expected_count)
-  const effectiveMemberCount = actualMemberCount > 0 ? actualMemberCount : (expectedCount ?? 0)
+  const childExpectedCount = childExpectedCountByAudienceId.get(id) ?? 0
+  const effectiveMemberCount = actualMemberCount > 0
+    ? actualMemberCount
+    : expectedCount != null && expectedCount > 0
+      ? expectedCount
+      : childExpectedCount
   const sourceGroup = groups[0] ?? null
   const sourceSystem = normalizeOptionalText(row.source_system)
   const comment = normalizeOptionalText(row.comment)

@@ -65,6 +65,7 @@
 - Поток может включать группы разных планов и подпланов для общей лекции.
 - Поток из пустых групп допустим, если содержит хотя бы одну активную локальную группу и его нормализованные связи подходят нагрузке.
 - Поток без групп недоступен с причиной **«в поток не добавлены группы»**.
+- Если у потока нет персональных участников и собственной ручной численности, карточка показывает сумму `Audience.expected_count` его активных дочерних учебных групп. Например, для потока `101-116` учитывается заданное в группе `101` количество 13 даже без фамилий в `AudienceMember`.
 
 Пустая плановая группа и допустимый поток из пустых групп выделяются жёлтым предупреждением **«Контингент не распределён»**, но не блокируют создание серии и занятий.
 
@@ -93,10 +94,11 @@
 1. `AudiencePicker` получает контекст серии или занятия.
 2. `searchSeriesSourceGroupsAction` и `searchSeriesStudentsAction` загружают плановые группы и студентов.
 3. `listCompatibleAudiencesForSeriesAction` передаёт список сохранённых составов в `sql/fetch_series_audience_compatibility.sql`.
-4. SQL раскрывает effective-участников через `AudiencePart → AudienceMember`, читает `AudiencePlan` и `AudienceSubplan` и возвращает `is_compatible` с причиной.
-5. Интерфейс разрешает отметить только совместимые строки, но сохраняет предупреждающее состояние пустых плановых составов.
-6. При сохранении серии `validate_plan_load_audience_assignments.sql` повторно проверяет выбранные ID в транзакции.
-7. Связь нагрузки с составом записывается в `x_Series_PlanLoad.audience_id`, а составы серии — в `x_Series_Audience`; созданные занятия получают `x_Schedule_Audience`.
+4. Пакетный запрос списка раскрывает effective-участников через `AudiencePart → AudienceMember`. Если персональных участников нет, он использует собственный `Audience.expected_count`, а при его отсутствии — сумму ручной численности активных дочерних групп.
+5. SQL совместимости читает `AudiencePlan` и `AudienceSubplan` и возвращает `is_compatible` с причиной.
+6. Интерфейс разрешает отметить только совместимые строки, но сохраняет предупреждающее состояние пустых плановых составов.
+7. При сохранении серии `validate_plan_load_audience_assignments.sql` повторно проверяет выбранные ID в транзакции.
+8. Связь нагрузки с составом записывается в `x_Series_PlanLoad.audience_id`, а составы серии — в `x_Series_Audience`; созданные занятия получают `x_Schedule_Audience`.
 
 ## 8. Участвующие таблицы
 
@@ -119,6 +121,58 @@
 
 ```sql
 {{FETCH_SERIES_AUDIENCE_COMPATIBILITY_SQL}}
+```
+
+Для отдельной проверки численности карточки потока в SSMS укажите его ID:
+
+```sql
+DECLARE @audience_id INT = 365;
+
+WITH AudienceTree AS (
+    SELECT
+        audience.id AS audience_id,
+        CAST(N',' + CAST(audience.id AS NVARCHAR(20)) + N',' AS NVARCHAR(MAX)) AS visited_path
+    FROM msu_sched.dbo.Audience AS audience
+    WHERE audience.id = @audience_id
+
+    UNION ALL
+
+    SELECT
+        part.child_audience_id,
+        CAST(tree.visited_path + CAST(part.child_audience_id AS NVARCHAR(20)) + N',' AS NVARCHAR(MAX))
+    FROM AudienceTree AS tree
+    INNER JOIN msu_sched.dbo.AudiencePart AS part
+        ON part.parent_audience_id = tree.audience_id
+    WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS NVARCHAR(20)) + N',', tree.visited_path) = 0
+)
+SELECT
+    parent.id AS audience_id,
+    parent.[Name] AS audience_name,
+    ISNULL(parent.expected_count, 0) AS own_expected_count,
+    COUNT(DISTINCT member.student_id) AS actual_member_count,
+    ISNULL(childCounts.expected_count, 0) AS child_expected_count,
+    CASE
+        WHEN COUNT(DISTINCT member.student_id) > 0 THEN COUNT(DISTINCT member.student_id)
+        WHEN ISNULL(parent.expected_count, 0) > 0 THEN parent.expected_count
+        ELSE ISNULL(childCounts.expected_count, 0)
+    END AS effective_member_count
+FROM msu_sched.dbo.Audience AS parent
+LEFT JOIN AudienceTree AS tree
+    ON 1 = 1
+LEFT JOIN msu_sched.dbo.AudienceMember AS member
+    ON member.audience_id = tree.audience_id
+OUTER APPLY (
+    SELECT SUM(ISNULL(child.expected_count, 0)) AS expected_count
+    FROM msu_sched.dbo.AudiencePart AS part
+    INNER JOIN msu_sched.dbo.Audience AS child
+        ON child.id = part.child_audience_id
+       AND child.AudienceType = N'group'
+       AND ISNULL(child.is_active, 1) = 1
+    WHERE part.parent_audience_id = parent.id
+) AS childCounts
+WHERE parent.id = @audience_id
+GROUP BY parent.id, parent.[Name], parent.expected_count, childCounts.expected_count
+OPTION (MAXRECURSION 50);
 ```
 
 ## 10. Связанные документы
