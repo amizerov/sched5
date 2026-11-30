@@ -17,6 +17,10 @@ test('рабочий план использует ручную численно
 test('покрытие плановой нагрузки включает ручную численность без двойного учёта', () => {
   assert.match(coverageSql, /INTO #CoverageAudienceCounts/)
   assert.match(coverageSql, /effective_member_count/)
+  assert.match(
+    coverageSql,
+    /SELECT\s+coverageLink\.link_id,\s+coverageLink\.audience_id,\s+coverageLink\.comp_term_id/
+  )
   assert.match(coverageSource, /manualStudentCount\?: number/)
   assert.match(coverageSource, /manualCoveredStudentHours \+= manualStudentCount \* actualHours/)
 })

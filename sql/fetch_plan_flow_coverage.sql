@@ -130,6 +130,8 @@ CREATE UNIQUE CLUSTERED INDEX IX_CoverageAudienceCounts
     ON #CoverageAudienceCounts(link_id, audience_id);
 
 SELECT
+    coverageLink.link_id,
+    coverageLink.audience_id,
     coverageLink.comp_term_id,
     coverageLink.class_type_id,
     coverageLink.series_id,
