@@ -1769,6 +1769,18 @@ export async function listAudienceRegistry(args: {
         FROM all_members
         GROUP BY audience_id
       ),
+      child_group_summaries AS (
+        SELECT
+          part.parent_audience_id AS audience_id,
+          COUNT(DISTINCT child.id) AS group_count,
+          SUM(ISNULL(child.expected_count, 0)) AS expected_count
+        FROM ${MSU_SCHED}.AudiencePart AS part
+        INNER JOIN ${MSU_SCHED}.Audience AS child
+          ON child.id = part.child_audience_id
+         AND child.AudienceType = N'group'
+         AND ISNULL(child.is_active, 1) = 1
+        GROUP BY part.parent_audience_id
+      ),
       group_counts AS (
         SELECT audience_id, COUNT(DISTINCT group_id) AS group_count
         FROM ${MSU_SCHED}.AudienceGroup
@@ -1848,7 +1860,12 @@ export async function listAudienceRegistry(args: {
         a.created_at,
         a.updated_at,
         COALESCE(mc.member_count, 0) AS actual_member_count,
-        COALESCE(gc.group_count, 0) AS group_count,
+        COALESCE(childSummary.expected_count, 0) AS child_expected_count,
+        CASE
+          WHEN a.AudienceType = N'stream' AND COALESCE(childSummary.group_count, 0) > 0
+            THEN childSummary.group_count
+          ELSE COALESCE(gc.group_count, 0)
+        END AS group_count,
         COALESCE(pc.plan_count, 0) AS plan_count,
         COALESCE(spc.subplan_count, 0) AS subplan_count,
         COALESCE(sc.usage_count, 0) AS usage_count,
@@ -1859,6 +1876,7 @@ export async function listAudienceRegistry(args: {
       LEFT JOIN ${MSU_SCHED}.Educ_Level AS education_level
         ON education_level.id = a.education_level_id
       LEFT JOIN member_counts mc ON mc.audience_id = a.id
+      LEFT JOIN child_group_summaries childSummary ON childSummary.audience_id = a.id
       LEFT JOIN group_counts gc ON gc.audience_id = a.id
       LEFT JOIN plan_counts pc ON pc.audience_id = a.id
       LEFT JOIN subplan_counts spc ON spc.audience_id = a.id
@@ -1884,7 +1902,7 @@ export async function listAudienceRegistry(args: {
         AND COALESCE(a.source_system, N'') <> N'plan_load_split'
         ${status === 'used' ? 'AND COALESCE(sc.usage_count, 0) > 0' : ''}
         ${status === 'unused' ? 'AND COALESCE(sc.usage_count, 0) = 0' : ''}
-        ${status === 'empty' ? 'AND COALESCE(mc.member_count, 0) = 0' : ''}
+        ${status === 'empty' ? 'AND COALESCE(mc.member_count, 0) = 0 AND COALESCE(a.expected_count, 0) = 0 AND COALESCE(childSummary.expected_count, 0) = 0' : ''}
       ORDER BY COALESCE(sc.usage_count, 0) DESC, a.[Name]
       OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY
     `)
@@ -1897,7 +1915,9 @@ export async function listAudienceRegistry(args: {
       row,
       emptyGroups,
       emptySources,
-      new Map([[Number(row.id), Number(row.actual_member_count) || 0]])
+      new Map([[Number(row.id), Number(row.actual_member_count) || 0]]),
+      new Map(),
+      new Map([[Number(row.id), Number(row.child_expected_count) || 0]])
     ),
     groupCount: Number(row.group_count) || 0,
     planCount: Number(row.plan_count) || 0,

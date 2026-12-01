@@ -61,6 +61,13 @@ test('stream cards fall back to the summed expected counts of active child group
   assert.match(audiencesSource, /expectedCount != null && expectedCount > 0[\s\S]*?: childExpectedCount/)
 })
 
+test('audience registry uses child group counts and expected students for streams', () => {
+  assert.match(audiencesSource, /child_group_summaries AS \([\s\S]*?COUNT\(DISTINCT child\.id\) AS group_count[\s\S]*?SUM\(ISNULL\(child\.expected_count, 0\)\)/)
+  assert.match(audiencesSource, /a\.AudienceType = N'stream'[\s\S]*?THEN childSummary\.group_count/)
+  assert.match(audiencesSource, /Number\(row\.child_expected_count\) \|\| 0/)
+  assert.match(audiencesSource, /COALESCE\(childSummary\.expected_count, 0\) = 0/)
+})
+
 test('stream save uses AudiencePart without NewStud identity or direct source-group members', () => {
   assert.match(managerSource, /sourceGroupIds: editor\.type === 'stream' \? \[\]/)
   assert.match(managerSource, /partAudienceIds: editor\.type === 'stream' \? editor\.partIds : \[\]/)
