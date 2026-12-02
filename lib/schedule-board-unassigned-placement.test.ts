@@ -37,10 +37,11 @@ test('respects start week, skipped weeks and period end', () => {
   })
 
   assert.deepEqual(result.map((item) => item.lessonDate), [
-    '2025-09-15',
-    '2025-09-29'
+    '2025-09-08',
+    '2025-09-22',
+    '2025-10-06'
   ])
-  assert.deepEqual(result.map((item) => item.occurrenceNo), [2, 4])
+  assert.deepEqual(result.map((item) => item.occurrenceNo), [2, 4, 6])
 })
 
 test('rejects an incomplete calendar or invalid interval', () => {

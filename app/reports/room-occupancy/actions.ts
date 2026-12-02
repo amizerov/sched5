@@ -237,13 +237,18 @@ function mapLesson(row: Record<string, unknown>): RoomOccupancyLesson | null {
   }
 }
 
-export async function loadRoomOccupancyData(): Promise<RoomOccupancyDataResult> {
+export async function loadRoomOccupancyData(loadPoolIdValue?: number | null): Promise<RoomOccupancyDataResult> {
   try {
     await authorize({ permission: 'schedule.view', resource: { type: 'university' } })
+    const requestedLoadPoolId = loadPoolIdValue == null ? null : positiveInteger(loadPoolIdValue)
+    if (loadPoolIdValue != null && requestedLoadPoolId == null) {
+      return { success: false, message: 'Некорректный пул загрузки.' }
+    }
 
     const pool = await getSchedTmpDbPool()
     const [result, buildingResult, facultyResult, roomResult] = await Promise.all([
       pool.request()
+        .input('requested_load_pool_id', sql.BigInt, requestedLoadPoolId)
         .query(await getQueryText()),
       mysql.execute(`
         SELECT
@@ -286,7 +291,7 @@ export async function loadRoomOccupancyData(): Promise<RoomOccupancyDataResult> 
     const sets = result.recordsets as Array<Array<Record<string, unknown>>>
     const pools = (sets[0] ?? []).map(mapPool)
     const selectedPool = sets[1]?.[0] ? mapPool(sets[1][0]) : null
-    if (!selectedPool) return { success: false, message: 'Активный пул загрузки со status = 1 не найден.' }
+    if (!selectedPool) return { success: false, message: 'Пулы загрузки не найдены.' }
     const bellSchemasById = new Map<number, RoomOccupancyBellSchema>()
     for (const row of sets[2] ?? []) {
       const id = positiveInteger(row.id)
@@ -461,8 +466,8 @@ export async function saveRoomOccupancyRoomBinding(input: SaveRoomOccupancyRoomB
 
     const poolResult = await pool.request()
       .input('load_pool_id', sql.BigInt, loadPoolId)
-      .query('SELECT id FROM dbo.LoadPools WHERE id = @load_pool_id')
-    if (!poolResult.recordset.length) return { success: false, message: 'Выбранный пул загрузки не найден.' }
+      .query('SELECT id FROM dbo.LoadPools WHERE id = @load_pool_id AND status = 1')
+    if (!poolResult.recordset.length) return { success: false, message: 'Изменять можно только активный пул загрузки.' }
 
     const previewResult = await pool.request()
       .input('load_pool_id', sql.BigInt, loadPoolId)
@@ -663,14 +668,22 @@ export async function saveRoomOccupancyLesson(input: SaveRoomOccupancyLessonInpu
     const loadResult = await pool.request()
       .input('load_id', sql.BigInt, loadId)
       .input('load_pool_id', sql.BigInt, loadPoolId)
-      .query('SELECT id FROM dbo.Loads WHERE id = @load_id AND load_pool_id = @load_pool_id')
-    if (!loadResult.recordset.length) return { success: false, message: 'Выбранная загрузка не относится к текущему пулу.' }
+      .query(`
+        SELECT load_item.id
+        FROM dbo.Loads AS load_item
+        INNER JOIN dbo.LoadPools AS load_pool ON load_pool.id = load_item.load_pool_id
+        WHERE load_item.id = @load_id
+          AND load_item.load_pool_id = @load_pool_id
+          AND load_pool.status = 1
+          AND ISNULL(load_item.load_kind, N'') NOT LIKE N'АИС ·%'
+      `)
+    if (!loadResult.recordset.length) return { success: false, message: 'Изменять можно только занятие активного пула.' }
 
     if (id != null) {
       const lessonResult = await pool.request()
         .input('lesson_id', sql.BigInt, id)
         .input('load_pool_id', sql.BigInt, loadPoolId)
-        .query(`SELECT lesson.id FROM dbo.Lessons AS lesson INNER JOIN dbo.Loads AS load_item ON load_item.id = lesson.load_id WHERE lesson.id = @lesson_id AND load_item.load_pool_id = @load_pool_id`)
+        .query(`SELECT lesson.id FROM dbo.Lessons AS lesson INNER JOIN dbo.Loads AS load_item ON load_item.id = lesson.load_id WHERE lesson.id = @lesson_id AND load_item.load_pool_id = @load_pool_id AND ISNULL(load_item.load_kind, N'') NOT LIKE N'АИС ·%'`)
       if (!lessonResult.recordset.length) return { success: false, message: 'Занятие не найдено в выбранном пуле.' }
     }
 
@@ -854,7 +867,11 @@ export async function deleteRoomOccupancyLesson(lessonIdValue: number, loadPoolI
         OUTPUT DELETED.id
         FROM dbo.Lessons AS lesson
         INNER JOIN dbo.Loads AS load_item ON load_item.id = lesson.load_id
-        WHERE lesson.id = @lesson_id AND load_item.load_pool_id = @load_pool_id
+        INNER JOIN dbo.LoadPools AS load_pool ON load_pool.id = load_item.load_pool_id
+        WHERE lesson.id = @lesson_id
+          AND load_item.load_pool_id = @load_pool_id
+          AND load_pool.status = 1
+          AND ISNULL(load_item.load_kind, N'') NOT LIKE N'АИС ·%'
       `)
     if (!result.recordset.length) return { success: false, message: 'Занятие не найдено.' }
     return { success: true, id: lessonId, lesson: null, message: 'Занятие удалено.' }

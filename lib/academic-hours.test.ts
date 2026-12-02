@@ -41,7 +41,7 @@ test('series coverage is calculated from persisted slot workload, not its time i
   const editor = readFileSync('app/schedule/series/components/seriesEditor.tsx', 'utf8')
   const actions = readFileSync('app/schedule/series/new/actions.ts', 'utf8')
 
-  assert.match(editor, /return slot\.academicHours \* countWeeks/)
+  assert.match(editor, /return slot\.academicHours \* occurrenceCount/)
   assert.match(editor, /Академические часы нагрузки/)
   assert.match(actions, /academic_hours = @academic_hours/)
 })

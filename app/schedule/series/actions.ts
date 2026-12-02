@@ -15,6 +15,7 @@ import { loadPlanFlows } from '@/lib/load-plan-flows'
 import { fetchPlanFlowListeners } from '@/lib/fetch-plan-flow-listeners'
 import sql from 'mssql'
 import { authorize } from '@/lib/auth/authorization'
+import { isoDateOnly } from '@/lib/date-only'
 
 const MSU_SCHED = 'msu_sched.dbo'
 let fetchCoverageSeriesListSql: string | null = null
@@ -421,10 +422,7 @@ function toIsoDateTime(value: any): string | null {
 }
 
 function toIsoDate(value: any): string | null {
-  if (!value) return null
-  const d = value instanceof Date ? value : new Date(value)
-  if (Number.isNaN(d.getTime())) return null
-  return d.toISOString().slice(0, 10)
+  return isoDateOnly(value)
 }
 
 function computeNumTerm(kurs: number, semestr: number): number | null {

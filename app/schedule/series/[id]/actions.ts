@@ -1,6 +1,6 @@
 'use server'
 
-import { getDbPool } from '@/lib/db'
+import { getDbPool, getSchedTmpDbPool } from '@/lib/db'
 import { getSeriesAudienceSelections, syncSeriesAudiences } from '@/lib/audiences'
 import { resolveRoomLabelById } from '@/lib/rooms'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata'
@@ -12,7 +12,8 @@ import { resolvePlanLoadAudienceAssignments } from '@/lib/plan-load-audience-res
 import { checkPlacement } from '@/lib/schedule-placement-db'
 import { buildPlacementCheck, type PlacementCheck } from '@/lib/schedule-placement'
 import type { LessonRecord } from '../components/LessonsTable'
-import { ensureTeacherRefs, enrichTemplateSlotsWithResolvedRooms, syncSeriesTemplate, type SeriesTemplateSlot, type SeriesWeekParity } from '../new/actions'
+import { ensureTeacherRefs, enrichTemplateSlotsWithResolvedRooms, getTermDates, syncSeriesTemplate, type SeriesTemplateSlot, type SeriesWeekParity } from '../new/actions'
+import { assertActiveLessonsInsidePeriod } from '@/lib/series-period'
 import { normalizeSeriesPlacementMode } from '@/lib/series-placement-mode'
 import sql from 'mssql'
 import { authorize } from '@/lib/auth/authorization'
@@ -1187,6 +1188,19 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       throw new Error('У существующей серии не указан учебный план.')
     }
 
+    const academicYearStart = Number(data.series.academicYearStart)
+    const courseNumber = Number(data.series.kursNumber)
+    const semesterNumber = Number(data.series.semestr)
+    const termDates = await getTermDates({
+      planId: authoritativeEducPlanId,
+      yearStudy: academicYearStart,
+      term: (courseNumber - 1) * 2 + semesterNumber
+    })
+    if (!termDates.success) {
+      throw new Error(`Не удалось определить учебный период: ${termDates.message}`)
+    }
+    assertActiveLessonsInsidePeriod(data.lessons, termDates.startDate, termDates.endDate)
+
     const expectedSeriesRowVersion = requireExpectedRowVersion(data.series.rowVersion, 'Series')
     const expectedLessonVersions = (data.expectedLessonVersions ?? []).map((entry) => ({
       id: Number(entry.id),
@@ -1376,8 +1390,8 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       template: data.templateSlots || data.series.groups || data.series.weeksCount || data.series.startDate || data.series.endDate || data.series.bellScheduleId || data.series.defaultRoomId != null || data.series.defaultRoomName || data.series.startWeek != null || data.series.skipWeeks != null
         ? {
             weeksCount: data.series.weeksCount ?? data.lessons.length,
-            startDate: data.series.startDate ?? null,
-            endDate: data.series.endDate ?? null,
+            startDate: termDates.startDate,
+            endDate: termDates.endDate,
             bellScheduleId: data.series.bellScheduleId ?? null,
             defaultRoomId: data.series.defaultRoomId ?? null,
             defaultRoomName: data.series.defaultRoomName ?? null,
@@ -2000,6 +2014,30 @@ export async function deleteSeries(seriesId: string): Promise<{ success: boolean
     return {
       success: false,
       message: error instanceof Error ? error.message : 'Недостаточно прав для удаления серии.'
+    }
+  }
+
+  try {
+    const occupancyPool = await getSchedTmpDbPool()
+    const capability = await occupancyPool.request().query(`
+      SELECT CASE WHEN COL_LENGTH(N'dbo.Loads', N'source_series_id') IS NULL THEN 0 ELSE 1 END AS installed;
+    `)
+    if (Number(capability.recordset[0]?.installed) === 1) {
+      const linkedLoad = await occupancyPool.request()
+        .input('series_id', sql.Int, idNum)
+        .query(`SELECT TOP (1) load_pool_id FROM dbo.Loads WHERE source_series_id = @series_id;`)
+      if (linkedLoad.recordset.length) {
+        return {
+          success: false,
+          message: 'Серия передана в аудиторный фонд. Сначала уберите её из всех связанных пулов в окне синхронизации, затем повторите удаление.'
+        }
+      }
+    }
+  } catch (error) {
+    console.error('deleteSeries occupancy link check error:', error)
+    return {
+      success: false,
+      message: 'Не удалось проверить связь серии с аудиторным фондом. Удаление остановлено, чтобы не оставить устаревшую занятость.'
     }
   }
 

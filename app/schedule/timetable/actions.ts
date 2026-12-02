@@ -17,6 +17,7 @@ import {
   getTimetableAuditSnapshot
 } from '@/lib/schedule-audit'
 import { loadPlanFlowCoverageSummary } from '@/lib/load-plan-flows'
+import { isoDateOnly } from '@/lib/date-only'
 
 const MSU_SCHED = 'msu_sched.dbo'
 let fetchActiveEducPlansSql: string | null = null
@@ -302,16 +303,11 @@ export type TermDatesResult =
     }
 
 function toIsoDate(value: any): string {
-  const d = value instanceof Date ? value : new Date(value)
-  if (Number.isNaN(d.getTime())) return ''
-  return d.toISOString().slice(0, 10)
+  return isoDateOnly(value) ?? ''
 }
 
 function toIsoDateOrNull(value: unknown): string | null {
-  if (!value) return null
-  const d = value instanceof Date ? value : new Date(String(value))
-  if (Number.isNaN(d.getTime())) return null
-  return d.toISOString().slice(0, 10)
+  return isoDateOnly(value)
 }
 
 /**

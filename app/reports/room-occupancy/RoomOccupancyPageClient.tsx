@@ -12,6 +12,12 @@ import { selectMaximumCapacity, selectMinimumCapacity } from '@/lib/room-occupan
 import { groupLessonsForParityDisplay, sortRoomColumnsByCapacity } from '@/lib/room-occupancy-grid'
 import { ROOM_OCCUPANCY_LESSON_TONE_LEGEND, roomOccupancyLessonTone } from '@/lib/room-occupancy-lesson-tone'
 import {
+  defaultOccupancyWeek,
+  lessonOccursInOccupancyWeek,
+  occupancyPoolLabel,
+  occupancyWeekStart
+} from '@/lib/room-occupancy-period'
+import {
   buildScheduleBoardLaneLayout,
   buildScheduleBoardTimeline,
   scheduleBoardTimeGeometry
@@ -96,6 +102,18 @@ function lessonCourseType(lesson: RoomOccupancyLesson): string {
   return `${lesson.course == null ? 'Курс не указан' : `${lesson.course} курс`} · ${lesson.classTypeText || 'Тип не указан'}`
 }
 
+function aisLoadBadge(loadKind: string | undefined): string | null {
+  if (!loadKind?.startsWith('АИС ·')) return null
+  return loadKind.includes('разовая') ? 'АИС · разовое' : 'АИС'
+}
+
+function occupancyDayLabel(weekStart: string, dayOfWeek: number): string {
+  const match = weekStart.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (!match) return ''
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + dayOfWeek - 1))
+  return `${String(date.getUTCDate()).padStart(2, '0')}.${String(date.getUTCMonth() + 1).padStart(2, '0')}`
+}
+
 function readStoredBellSchemaId(): number {
   try {
     const value = Number(window.localStorage.getItem(BELL_SCHEMA_STORAGE_KEY))
@@ -121,6 +139,8 @@ export default function RoomOccupancyPage() {
   const [data, setData] = useState<Extract<RoomOccupancyDataResult, { success: true }> | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [bellSchemaId, setBellSchemaId] = useState(0)
+  const [selectedPoolId, setSelectedPoolId] = useState(0)
+  const [selectedWeekStart, setSelectedWeekStart] = useState('')
   const [selectedFaculty, setSelectedFaculty] = useState('all')
   const [selectedCampus, setSelectedCampus] = useState('all')
   const [selectedBuilding, setSelectedBuilding] = useState('all')
@@ -149,14 +169,21 @@ export default function RoomOccupancyPage() {
     setMaximumCapacity(nextRange.maximumCapacity)
   }
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (loadPoolId?: number | null) => {
     setIsLoading(true)
-    const result = await loadRoomOccupancyData()
+    const result = await loadRoomOccupancyData(loadPoolId)
     if (!result.success) {
       setData(null)
       setMessage(result.message)
     } else {
       setData(result)
+      setSelectedPoolId(result.selectedPool?.id ?? 0)
+      setSelectedWeekStart(defaultOccupancyWeek(result.selectedPool?.dateFrom ?? null, result.selectedPool?.dateTo ?? null))
+      setSelectedFaculty('all')
+      setSelectedCampus('all')
+      setSelectedBuilding('all')
+      setSelectedRoom('all')
+      setSelectedLessonId(null)
       setBellSchemaId((current) => {
         const preferred = current > 0 ? current : readStoredBellSchemaId()
         const next = result.bellSchemas.some((schema) => schema.id === preferred)
@@ -200,7 +227,9 @@ export default function RoomOccupancyPage() {
   }, [])
 
   const activeBellSchema = useMemo(() => data?.bellSchemas.find((schema) => schema.id === bellSchemaId) ?? null, [bellSchemaId, data?.bellSchemas])
-  const poolLessons = useMemo(() => data?.lessons ?? [], [data?.lessons])
+  const poolLessons = useMemo(() => (data?.lessons ?? []).filter((lesson) => (
+    lessonOccursInOccupancyWeek(lesson, selectedWeekStart, data?.selectedPool?.dateFrom ?? null)
+  )), [data?.lessons, data?.selectedPool?.dateFrom, selectedWeekStart])
   const loadsById = useMemo(() => new Map((data?.loads ?? []).map((load) => [load.id, load])), [data?.loads])
   const buildingsById = useMemo(() => new Map((data?.buildings ?? []).map((building) => [building.id, building])), [data?.buildings])
   const handleBuildingChange = useCallback((nextBuildingKey: string) => {
@@ -319,6 +348,7 @@ export default function RoomOccupancyPage() {
   }, [visibleLessons])
 
   const activePool = data?.selectedPool ?? null
+  const poolIsEditable = activePool?.status === 1
   const showError = useCallback((nextMessage: string) => setMessage(nextMessage), [])
   const handleSaved = useCallback((result: Extract<RoomOccupancyLessonActionResult, { success: true }>) => {
     setEditorTarget(null)
@@ -438,7 +468,15 @@ export default function RoomOccupancyPage() {
     <AppShell width="full" showFooter={false} pageClassName="room-occupancy-page" mainClassName="flex min-h-0 flex-col overflow-hidden px-3 pb-4 pt-4">
       <section ref={reportRef} className="room-occupancy-report mx-auto flex min-h-0 w-full max-w-[1900px] flex-1 flex-col gap-3">
         <div className="rounded-lg border border-slate-200 bg-white px-3 py-3 shadow-sm">
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[max-content_max-content_max-content_max-content_max-content_max-content_max-content_minmax(136px,1fr)]">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[max-content_max-content_max-content_max-content_max-content_max-content_max-content_max-content_max-content_minmax(136px,1fr)]">
+            <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Пул загрузок
+              <select disabled={isLoading || !data} className="h-10 min-w-[210px] max-w-[330px] [field-sizing:content] rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={selectedPoolId} onChange={(event) => { const next = Number(event.target.value); setSelectedPoolId(next); void refresh(next) }}>
+                {(data?.pools ?? []).map((pool) => <option key={pool.id} value={pool.id}>{occupancyPoolLabel(pool)}{pool.status === 1 ? ' · активный' : ' · исторический'}</option>)}
+              </select>
+            </label>
+            <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Неделя с
+              <input type="date" disabled={isLoading || !data} min={activePool?.dateFrom ? occupancyWeekStart(activePool.dateFrom) : undefined} max={activePool?.dateTo ? occupancyWeekStart(activePool.dateTo) : undefined} className="h-10 w-[145px] rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={selectedWeekStart} onChange={(event) => setSelectedWeekStart(occupancyWeekStart(event.target.value))} />
+            </label>
             <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Схема звонков
               <select disabled={isLoading || !data} className="h-10 min-w-[120px] max-w-[170px] [field-sizing:content] rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={bellSchemaId} onChange={(event) => { const next = Number(event.target.value); setBellSchemaId(next); storeBellSchemaId(next) }}>
                 {(data?.bellSchemas ?? []).map((schema) => <option key={schema.id} value={schema.id}>{schema.name}</option>)}
@@ -487,12 +525,19 @@ export default function RoomOccupancyPage() {
               </select>
             </label>
             <div className="flex min-w-0 items-end justify-end gap-2">
-              <button type="button" disabled={isLoading || !data} className="inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50" onClick={() => setFreeRoomSearchOpen(true)}><Search size={16} />Поиск</button>
+              <button type="button" disabled={isLoading || !data || !poolIsEditable} className="inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50" onClick={() => setFreeRoomSearchOpen(true)} title={poolIsEditable ? undefined : 'Исторический пул доступен только для просмотра'}><Search size={16} />Поиск</button>
               <button type="button" className="inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50" onClick={() => void toggleFullscreen()} title={isFullscreen ? 'Свернуть' : 'На весь экран'} aria-label={isFullscreen ? 'Свернуть' : 'На весь экран'}>{isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}<span className="hidden 2xl:inline">{isFullscreen ? 'Свернуть' : 'На весь экран'}</span></button>
               <button type="button" className="inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50" onClick={() => setMessage('Экспорт будет добавлен отдельным этапом.')}><Download size={16} />Экспорт</button>
-              <button type="button" disabled={isLoading} style={{ backgroundColor: isLoading ? 'var(--app-primary-disabled, #7fb0d4)' : 'var(--app-primary, #3b7fb3)', borderColor: isLoading ? 'var(--app-primary-disabled, #7fb0d4)' : 'var(--app-primary, #3b7fb3)', color: '#ffffff' }} className="app-button-primary inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-[var(--app-primary,#3b7fb3)] bg-[var(--app-primary,#3b7fb3)] px-4 text-sm font-semibold text-white shadow-sm hover:border-[var(--app-primary-hover,#326f9d)] hover:bg-[var(--app-primary-hover,#326f9d)] active:border-[var(--app-primary-active,#2c628a)] active:bg-[var(--app-primary-active,#2c628a)] disabled:border-[var(--app-primary-disabled,#7fb0d4)] disabled:bg-[var(--app-primary-disabled,#7fb0d4)] disabled:opacity-70" onClick={() => void refresh()}><RefreshCw size={16} className={isLoading ? 'animate-spin' : ''} />Обновить</button>
+              <button type="button" disabled={isLoading} style={{ backgroundColor: isLoading ? 'var(--app-primary-disabled, #7fb0d4)' : 'var(--app-primary, #3b7fb3)', borderColor: isLoading ? 'var(--app-primary-disabled, #7fb0d4)' : 'var(--app-primary, #3b7fb3)', color: '#ffffff' }} className="app-button-primary inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-[var(--app-primary,#3b7fb3)] bg-[var(--app-primary,#3b7fb3)] px-4 text-sm font-semibold text-white shadow-sm hover:border-[var(--app-primary-hover,#326f9d)] hover:bg-[var(--app-primary-hover,#326f9d)] active:border-[var(--app-primary-active,#2c628a)] active:bg-[var(--app-primary-active,#2c628a)] disabled:border-[var(--app-primary-disabled,#7fb0d4)] disabled:bg-[var(--app-primary-disabled,#7fb0d4)] disabled:opacity-70" onClick={() => void refresh(selectedPoolId || null)}><RefreshCw size={16} className={isLoading ? 'animate-spin' : ''} />Обновить</button>
             </div>
           </div>
+          {activePool ? <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-100 pt-2 text-xs text-slate-600">
+            <span className="font-semibold text-slate-800">{activePool.name}</span>
+            <span>Учебный год: {activePool.academicYear}/{activePool.academicYear + 1}</span>
+            <span>Семестр: {activePool.period}</span>
+            <span>Период: {activePool.dateFrom ?? '—'} — {activePool.dateTo ?? '—'}</span>
+            {!poolIsEditable ? <span className="font-semibold text-amber-700">Только просмотр</span> : null}
+          </div> : null}
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-300 bg-white shadow-sm">
@@ -505,7 +550,14 @@ export default function RoomOccupancyPage() {
             onPointerCancel={finishGridDrag}
             onPointerLeave={cancelPendingGridDrag}
             onClickCapture={suppressClickAfterGridDrag}
-            onDoubleClickCapture={suppressClickAfterGridDrag}
+            onDoubleClickCapture={(event) => {
+              suppressClickAfterGridDrag(event)
+              if (!poolIsEditable) {
+                event.preventDefault()
+                event.stopPropagation()
+                setMessage('Исторический пул доступен только для просмотра.')
+              }
+            }}
           >
             {isLoading ? <div className="flex min-h-full items-center justify-center text-sm text-slate-500">Загрузка расписания аудиторий…</div> : null}
             {!isLoading && data ? (
@@ -532,7 +584,7 @@ export default function RoomOccupancyPage() {
                   {days.map((dayOfWeek) => (
                     <tr key={dayOfWeek}>
                       <th className="sticky left-0 z-20 w-[56px] min-w-[56px] border-b border-r border-slate-300 bg-[#f6f9fc] px-1 py-3 text-center align-middle font-bold text-[#123b67]">
-                        <span className="mx-auto block whitespace-nowrap [writing-mode:vertical-rl] rotate-180">{DAY_NAMES[dayOfWeek - 1]}</span>
+                        <span className="mx-auto block whitespace-nowrap [writing-mode:vertical-rl] rotate-180">{DAY_NAMES[dayOfWeek - 1]} · {occupancyDayLabel(selectedWeekStart, dayOfWeek)}</span>
                       </th>
                       <th className="sticky left-[56px] z-20 w-[100px] min-w-[100px] border-b border-r border-slate-300 bg-white p-0 text-left align-top">
                         <div className="relative" style={{ height: dayHeight }}>
@@ -563,9 +615,12 @@ export default function RoomOccupancyPage() {
                               const width = 100 / lane.laneCount
                               const regularLesson = block.lessons.length === 1 && block.lessons[0].weekParity !== 1 && block.lessons[0].weekParity !== 2 ? block.lessons[0] : null
                               const position = { top: `${geometry.topPercent}%`, height: `${geometry.heightPercent}%`, left: `calc(${lane.lane * width}% + 3px)`, width: `calc(${width}% - 6px)` }
-                              const regularFaculty = regularLesson ? loadsById.get(regularLesson.loadId)?.facultyName || `Факультет #${regularLesson.facultyId}` : ''
+                              const regularLoad = regularLesson ? loadsById.get(regularLesson.loadId) : undefined
+                              const regularFaculty = regularLesson ? regularLoad?.facultyName || `Факультет #${regularLesson.facultyId}` : ''
+                              const regularAisBadge = aisLoadBadge(regularLoad?.loadKind)
                               const conflictClassName = lane.laneCount > 1 ? 'ring-2 ring-red-500' : ''
-                              if (regularLesson) return <button key={block.key} type="button" aria-pressed={selectedLessonId === regularLesson.id} className={`absolute overflow-hidden rounded-md border px-2 py-1.5 text-left shadow-sm ${selectedLessonId === regularLesson.id ? 'z-30 outline outline-2 outline-offset-[-3px] outline-[#123b67]' : 'z-10'} ${roomOccupancyLessonTone(regularLesson.classTypeText)} ${conflictClassName}`} style={position} onClick={() => setSelectedLessonId(regularLesson.id)} onDoubleClick={() => setEditorTarget({ lesson: regularLesson, room: column, dayOfWeek: regularLesson.dayOfWeek, startTime: regularLesson.startTime, endTime: regularLesson.endTime, pairNo: regularLesson.pairNo })} title={`Один щелчок — выбрать, двойной — открыть редактор\n${regularFaculty}\n${regularLesson.subjectText}\n${lessonCourseType(regularLesson)}\n${regularLesson.teacherText}\n${regularLesson.startTime}–${regularLesson.endTime}`}>
+                              if (regularLesson) return <button key={block.key} type="button" aria-pressed={selectedLessonId === regularLesson.id} className={`absolute overflow-hidden rounded-md border px-2 py-1.5 text-left shadow-sm ${selectedLessonId === regularLesson.id ? 'z-30 outline outline-2 outline-offset-[-3px] outline-[#123b67]' : 'z-10'} ${roomOccupancyLessonTone(regularLesson.classTypeText)} ${conflictClassName}`} style={position} onClick={() => setSelectedLessonId(regularLesson.id)} onDoubleClick={() => { if (!regularAisBadge) setEditorTarget({ lesson: regularLesson, room: column, dayOfWeek: regularLesson.dayOfWeek, startTime: regularLesson.startTime, endTime: regularLesson.endTime, pairNo: regularLesson.pairNo }) }} title={`${regularAisBadge ? 'Занятие передано из АИС и изменяется в редакторе серии' : 'Один щелчок — выбрать, двойной — открыть редактор'}\n${regularFaculty}\n${regularLesson.subjectText}\n${lessonCourseType(regularLesson)}\n${regularLesson.teacherText}\n${regularLesson.startTime}–${regularLesson.endTime}`}>
+                                {regularAisBadge ? <span className="absolute right-1 top-1 rounded bg-[#163a5f] px-1 py-0.5 text-[8px] font-bold uppercase tracking-wide text-white">{regularAisBadge}</span> : null}
                                 <span className="line-clamp-2 block text-sm font-extrabold leading-4">{regularFaculty}</span>
                                 <span className="line-clamp-2 block text-xs font-semibold leading-4">{regularLesson.subjectText}</span>
                                 <span className="block truncate text-[10px]">{lessonCourseType(regularLesson)}</span>
@@ -615,17 +670,17 @@ export default function RoomOccupancyPage() {
         </div>
       </section>
 
-      {dialogPortalTarget && editorTarget && activePool && data ? createPortal(
+      {dialogPortalTarget && editorTarget && activePool && poolIsEditable && data ? createPortal(
         <LessonEditorDialog target={editorTarget} loadPoolId={activePool.id} poolDateFrom={activePool.dateFrom} poolDateTo={activePool.dateTo} loads={data.loads} rooms={editorRooms} bellSlots={bellSlots} onClose={() => setEditorTarget(null)} onSaved={handleSaved} onError={showError} />,
         dialogPortalTarget
       ) : null}
 
-      {dialogPortalTarget && bindingTarget?.sourceRoomText && activePool && data ? createPortal(
+      {dialogPortalTarget && bindingTarget?.sourceRoomText && activePool && poolIsEditable && data ? createPortal(
         <RoomBindingDialog loadPoolId={activePool.id} sourceRoomText={bindingTarget.sourceRoomText} affectedCount={bindingTarget.unresolvedLessonCount} buildings={data.buildings} rooms={data.rooms} onClose={() => setBindingTarget(null)} onRoomCreated={handleRoomCreated} onSaved={handleBindingSaved} onError={showError} />,
         dialogPortalTarget
       ) : null}
 
-      {dialogPortalTarget && freeRoomSearchOpen && data ? createPortal(
+      {dialogPortalTarget && freeRoomSearchOpen && poolIsEditable && data ? createPortal(
         <FreeRoomSearchDialog
           buildings={data.buildings}
           rooms={data.rooms}

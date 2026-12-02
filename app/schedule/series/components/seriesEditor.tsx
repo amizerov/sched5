@@ -8,6 +8,12 @@ import { validateScheduleData, saveSeriesToDatabase, SeriesData, getBellSchedule
 import { getSubPlanSummaryById } from '../actions'
 import type { SubPlanRow } from '@/app/educplans/actions'
 import { checkLessonPlacementAction, deleteSeries, loadSeriesForEdit, saveSeriesEdits } from '../[id]/actions'
+import {
+  loadSeriesRoomOccupancyOptions,
+  removeSeriesFromRoomOccupancy,
+  syncSeriesWithRoomOccupancy,
+  type SeriesRoomOccupancyOptionsResult
+} from '../[id]/room-occupancy-actions'
 import RoomPicker from '@/components/modals/RoomPicker'
 import SubjectPicker, { type SubjectSelectionDetails } from '@/components/modals/SubjectPicker'
 import PrepodPicker from '@/components/modals/PrepodPicker'
@@ -57,6 +63,8 @@ import {
 } from '@/lib/series-editor-draft'
 import { normalizeSeriesPlacementMode, type SeriesPlacementMode } from '@/lib/series-placement-mode'
 import { buildSelectedPlacements } from '@/lib/series-placement-projection'
+import { buildSeriesOccurrenceDates } from '@/lib/series-occurrence-dates'
+import { activeLessonsOutsidePeriod } from '@/lib/series-period'
 import {
   assignStorageSlotIndexes,
   allocateStorageSlotIndex,
@@ -128,6 +136,7 @@ interface SeriesLesson {
   roomId?: number | null
   prepods: string[]
   weekNumbers: number[]
+  academicHours: number
 }
 
 const SKIP_WEEKS_OPTIONS: Array<{ value: number; label: string }> = [
@@ -440,16 +449,27 @@ function countWeeks(startWeek: number, endWeek: number, weekPattern: number): nu
   return count
 }
 
-function calcSlotHours(slot: Pick<SeriesPlacement, 'startWeek' | 'endWeek' | 'skipWeeks' | 'academicHours'>, semesterWeeks: number, fallbackStartWeek: number, fallbackSkipWeeks: number): number {
+function calcSlotHours(slot: Pick<SeriesPlacement, 'day' | 'startWeek' | 'endWeek' | 'skipWeeks' | 'academicHours'>, semesterWeeks: number, fallbackStartWeek: number, fallbackSkipWeeks: number, periodStart?: string | null, periodEnd?: string | null): number {
   const endWeek = normalizeStartWeek(slot.endWeek ?? semesterWeeks, semesterWeeks)
   const startWeek = normalizeStartWeek(slot.startWeek ?? fallbackStartWeek, endWeek)
   const skipWeeks = normalizeSkipWeeks(slot.skipWeeks ?? fallbackSkipWeeks)
-  return slot.academicHours * countWeeks(startWeek, endWeek, skipWeeks)
+  const occurrenceCount = periodStart
+    ? buildSeriesOccurrenceDates({
+        startDate: periodStart,
+        endDate: periodEnd,
+        dayOfWeek: slot.day,
+        weeksCount: semesterWeeks,
+        startWeek,
+        endWeek,
+        skipWeeks
+      }).length
+    : countWeeks(startWeek, endWeek, skipWeeks)
+  return slot.academicHours * occurrenceCount
 }
 
-function calcPlacedHours(slots: SeriesPlacement[], semesterWeeks: number, fallbackStartWeek: number, fallbackSkipWeeks: number): number {
+function calcPlacedHours(slots: SeriesPlacement[], semesterWeeks: number, fallbackStartWeek: number, fallbackSkipWeeks: number, periodStart?: string | null, periodEnd?: string | null): number {
   return slots
-    .reduce((sum, slot) => sum + calcSlotHours(slot, semesterWeeks, fallbackStartWeek, fallbackSkipWeeks), 0)
+    .reduce((sum, slot) => sum + calcSlotHours(slot, semesterWeeks, fallbackStartWeek, fallbackSkipWeeks, periodStart, periodEnd), 0)
 }
 
 function formatSkipWeeksLabel(skipWeeks: number): string {
@@ -478,9 +498,8 @@ function inferWeekPatternFromLessons(
   if (Number.isNaN(baseDate.getTime())) return null
 
   const firstMonday = new Date(baseDate)
-  while (firstMonday.getDay() !== 1) {
-    firstMonday.setDate(firstMonday.getDate() + 1)
-  }
+  const mondayOffset = (firstMonday.getDay() + 6) % 7
+  firstMonday.setDate(firstMonday.getDate() - mondayOffset)
 
   const uniqueWeekNumbers = Array.from(
     new Set(
@@ -594,6 +613,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     && (!isEditMode || seriesCtx.planFlow.seriesId === Number(editSeriesId))
   const [isPending, startTransition] = useTransition()
   const [isDeletePending, startDeleteTransition] = useTransition()
+  const [isRoomOccupancyPending, startRoomOccupancyTransition] = useTransition()
   const [validationState, setValidationState] = useState<{ isValid: boolean; errors: string[] } | null>(null)
   const [operationMessage, setOperationMessage] = useState<string>('')
   const [currentStep, setCurrentStep] = useState<'template' | 'list'>(initialStep)
@@ -601,6 +621,9 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   const [isContextApplied, setIsContextApplied] = useState(false)
   const [isEditSeriesLoaded, setIsEditSeriesLoaded] = useState(false)
   const [isDeleteSeriesAlertOpen, setIsDeleteSeriesAlertOpen] = useState(false)
+  const [isRoomOccupancyOpen, setIsRoomOccupancyOpen] = useState(false)
+  const [roomOccupancyOptions, setRoomOccupancyOptions] = useState<SeriesRoomOccupancyOptionsResult | null>(null)
+  const [selectedRoomOccupancyPoolId, setSelectedRoomOccupancyPoolId] = useState<number | null>(null)
   const [isHelpOpen, setIsHelpOpen] = useState(false)
   const [isAuditOpen, setIsAuditOpen] = useState(false)
   const [seriesRowVersion, setSeriesRowVersion] = useState<string | null>(null)
@@ -691,6 +714,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
 
   const [isSubjectPickerOpen, setIsSubjectPickerOpen] = useState(false)
   const [isLessonTypeDropdownOpen, setIsLessonTypeDropdownOpen] = useState(false)
+  const [isSaveActionsOpen, setIsSaveActionsOpen] = useState(false)
   const [isPrepodPickerOpen, setIsPrepodPickerOpen] = useState(false)
   const [isAudiencePickerOpen, setIsAudiencePickerOpen] = useState(false)
   const [planLoadAssignments, setPlanLoadAssignments] = useState<Record<string, PlanLoadEditorAssignment>>({})
@@ -706,6 +730,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   const [draftReadyStorageKey, setDraftReadyStorageKey] = useState<string | null>(null)
   const restoredDraftStorageKeyRef = useRef<string | null>(null)
   const lessonTypeDropdownRef = useRef<HTMLDivElement | null>(null)
+  const saveActionsRef = useRef<HTMLDivElement | null>(null)
 
   const creationDraftStorageKey = !isEditMode && isSeriesContextHydrated
     ? buildSeriesEditorDraftStorageKey({
@@ -1346,6 +1371,26 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     }
   }, [isLessonTypeDropdownOpen])
 
+  useEffect(() => {
+    if (!isSaveActionsOpen) return
+
+    const handlePointerDown = (event: MouseEvent) => {
+      if (saveActionsRef.current && !saveActionsRef.current.contains(event.target as Node)) {
+        setIsSaveActionsOpen(false)
+      }
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsSaveActionsOpen(false)
+    }
+
+    document.addEventListener('mousedown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [isSaveActionsOpen])
+
   const yearStudy = seriesCtx.academicYearStart != null ? Number(seriesCtx.academicYearStart) : null
   const term = seriesCtx.kurs != null && seriesCtx.semestr != null ? (Number(seriesCtx.kurs) - 1) * 2 + Number(seriesCtx.semestr) : null
   const planId = seriesCtx.educPlanId != null ? Number(seriesCtx.educPlanId) : null
@@ -1637,32 +1682,22 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     skipWeeks: number,
     endWeek: number = weeksCount
   ): Array<{ date: Date; weekNumber: number }> => {
-    const dates: Array<{ date: Date; weekNumber: number }> = []
     const fallbackYear = Number.parseInt(formData.year.split('-')[0], 10) || new Date().getFullYear()
     const fallbackMonth = formData.semester === 'Весенний' ? 1 : 8
-    const startDate = termDates?.success
-      ? new Date(`${termDates.startDate}T00:00:00`)
-      : new Date(fallbackYear, fallbackMonth, 1)
-    
-    // Находим первый понедельник периода
-    const firstMonday = new Date(startDate)
-    while (firstMonday.getDay() !== 1) {
-      firstMonday.setDate(firstMonday.getDate() + 1)
-    }
-    
-    // Генерируем даты для каждой недели
-    const normalizedEndWeek = normalizeStartWeek(endWeek, weeksCount)
-    const activeWeekNumbers = getActiveWeekNumbers(normalizedEndWeek, startWeek, skipWeeks)
+    const fallbackStart = `${fallbackYear}-${String(fallbackMonth + 1).padStart(2, '0')}-01`
 
-    for (const weekNumber of activeWeekNumbers) {
-      const week = weekNumber - 1
-
-      const lessonDate = new Date(firstMonday)
-      lessonDate.setDate(firstMonday.getDate() + (week * 7) + dayOfWeek)
-      dates.push({ date: lessonDate, weekNumber })
-    }
-    
-    return dates
+    return buildSeriesOccurrenceDates({
+      startDate: termDates?.success ? termDates.startDate : fallbackStart,
+      endDate: termDates?.success ? termDates.endDate : null,
+      dayOfWeek,
+      weeksCount,
+      startWeek,
+      endWeek: normalizeStartWeek(endWeek, weeksCount),
+      skipWeeks
+    }).map(({ date, weekNumber }) => ({
+      date: new Date(`${date}T00:00:00`),
+      weekNumber
+    }))
   }
 
   // Обработчик выбора аудитории
@@ -2126,7 +2161,8 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
           auditoriya: placement.auditoriya,
           roomId: placement.roomId,
           prepods: [...formData.prepods],
-          weekNumbers: [weekNumber]
+          weekNumbers: [weekNumber],
+          academicHours: placement.academicHours
         })
       })
     })
@@ -2196,7 +2232,10 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         occurrenceNo,
         plannedDayOfWeek: lesson.day,
         plannedSlotIndex: lesson.slot,
-        isCancelled: preserveManual ? Boolean(existingRecord?.isCancelled) : false
+        isCancelled: preserveManual ? Boolean(existingRecord?.isCancelled) : false,
+        academicHours: preserveManual
+          ? (existingRecord?.academicHours ?? lesson.academicHours)
+          : lesson.academicHours
       }
     })
 
@@ -2814,6 +2853,52 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     setIsDeleteSeriesAlertOpen(true)
   }
 
+  const refreshRoomOccupancyOptions = async (seriesIdValue: number, preferredPoolId?: number | null) => {
+    const result = await loadSeriesRoomOccupancyOptions(seriesIdValue)
+    setRoomOccupancyOptions(result)
+    if (result.success) {
+      const availableIds = new Set(result.pools.map((pool) => pool.id))
+      const nextPoolId = preferredPoolId && availableIds.has(preferredPoolId)
+        ? preferredPoolId
+        : result.syncedPoolIds.find((poolId) => availableIds.has(poolId)) ?? result.pools[0]?.id ?? null
+      setSelectedRoomOccupancyPoolId(nextPoolId)
+    }
+    return result
+  }
+
+  const openRoomOccupancySync = () => {
+    const seriesIdValue = Number(editSeriesId)
+    if (!Number.isSafeInteger(seriesIdValue) || seriesIdValue <= 0) return
+    setIsRoomOccupancyOpen(true)
+    setRoomOccupancyOptions(null)
+    setSelectedRoomOccupancyPoolId(null)
+    startRoomOccupancyTransition(async () => {
+      await refreshRoomOccupancyOptions(seriesIdValue)
+    })
+  }
+
+  const synchronizeRoomOccupancy = () => {
+    const seriesIdValue = Number(editSeriesId)
+    if (!Number.isSafeInteger(seriesIdValue) || seriesIdValue <= 0 || !selectedRoomOccupancyPoolId) return
+    const poolId = selectedRoomOccupancyPoolId
+    startRoomOccupancyTransition(async () => {
+      const result = await syncSeriesWithRoomOccupancy(seriesIdValue, poolId)
+      setOperationMessage(result.message)
+      if (result.success) await refreshRoomOccupancyOptions(seriesIdValue, poolId)
+    })
+  }
+
+  const removeRoomOccupancySync = () => {
+    const seriesIdValue = Number(editSeriesId)
+    if (!Number.isSafeInteger(seriesIdValue) || seriesIdValue <= 0 || !selectedRoomOccupancyPoolId) return
+    const poolId = selectedRoomOccupancyPoolId
+    startRoomOccupancyTransition(async () => {
+      const result = await removeSeriesFromRoomOccupancy(seriesIdValue, poolId)
+      setOperationMessage(result.message)
+      if (result.success) await refreshRoomOccupancyOptions(seriesIdValue, poolId)
+    })
+  }
+
   const confirmDeleteSeries = () => {
     if (!editSeriesId) return
     const planFlowReturnHref = activePlanFlow && seriesCtx.planFlow
@@ -2884,7 +2969,13 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       : formData.auditoriya
   const plannedWeeklyHours = Number(formData.hours) || 0
   const plannedSemesterHours = Number(formData.totalHours) || (plannedWeeklyHours > 0 ? plannedWeeklyHours * formData.weeks : 0)
-  const placedHours = Number(calcPlacedHours(selectedTemplateSlots, formData.weeks, formData.startWeek, formData.skipWeeks).toFixed(2))
+  const placedHours = Number(calcPlacedHours(selectedTemplateSlots,
+    formData.weeks,
+    formData.startWeek,
+    formData.skipWeeks,
+    termDates?.success ? termDates.startDate : null,
+    termDates?.success ? termDates.endDate : null
+  ).toFixed(2))
   const contextGroupNames = activePlanFlow && seriesCtx.planFlow
     ? Array.from(new Set(seriesCtx.planFlow.groups.map((group) => group.groupName.trim()).filter(Boolean)))
     : []
@@ -2911,6 +3002,10 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   const visibleTeachingChairs = historicalOtherChairs.length > 0
     ? `${teachingChairs.chairNames[0]} и др.`
     : teachingChairs.chairNames.join(', ')
+  const outOfPeriodLessonDates = termDates?.success
+    ? activeLessonsOutsidePeriod(lessonRecords, termDates.startDate, termDates.endDate)
+        .map((lesson) => lesson.date)
+    : []
   const seriesContextCard = (
     <div className={`${cardClassName} p-3`}>
       <h2 className="mb-3 text-sm font-bold text-[#163a5f]">Контекст серии</h2>
@@ -2922,6 +3017,9 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
           ['Уровень', formatTypeBusiness()],
           ['Форма обучения', formatFormEduc()],
           ['Стадия', 'Теоретическое обучение'],
+          ['Начало стадии', termDates?.success ? termDates.startDate : '—'],
+          ['Окончание стадии', termDates?.success ? termDates.endDate : '—'],
+          ['Длительность', termDates?.success && termDates.durationWeeks != null ? `${termDates.durationWeeks} нед.` : '—'],
           ['Тип занятия', formData.lessonType || '—'],
           ['Нагрузка', `${formData.hours || '0'} ч/нед × ${formData.weeks} нед = ${plannedSemesterHours} ч`],
           activePlanFlow && seriesCtx.planFlow
@@ -2940,6 +3038,12 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
           </div>
         ))}
       </dl>
+      {outOfPeriodLessonDates.length > 0 ? (
+        <div className="mt-3 rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">
+          Обнаружены занятия вне допустимого периода: {Array.from(new Set(outOfPeriodLessonDates)).sort().join(', ')}.
+          Они не будут создаваться генератором; существующие записи нужно проверить вручную.
+        </div>
+      ) : null}
       {teachingChairs.chairNames.length > 0 ? (
         <div className="mt-3 border-t border-[#e2e8f0] pt-3 text-xs leading-5 text-[#1e293b]">
           <div>
@@ -3337,32 +3441,72 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
               </div>
               <div className="flex shrink-0 gap-2">
                 {isEditMode ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={goToLessonsList}
-                      className={`${secondaryButtonClassName} min-w-[148px]`}
-                    >
-                      Список занятий
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleDeleteSeries}
-                      disabled={isDeletePending}
-                      className={`${secondaryButtonClassName} min-w-[96px]`}
-                    >
-                      {isDeletePending ? 'Удаление...' : 'Удалить'}
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    onClick={goToLessonsList}
+                    className={`${secondaryButtonClassName} min-w-[148px]`}
+                  >
+                    Список занятий
+                  </button>
                 ) : null}
-                <button
-                  type="button"
-                  onClick={requestTemplateSave}
-                  disabled={isPending}
-                  className={`${primaryButtonClassName} min-w-[162px]`}
-                >
-                  {isPending ? 'Сохранение...' : 'Сохранить'}
-                </button>
+                {isEditMode ? (
+                  <div ref={saveActionsRef} className="relative flex">
+                    <button
+                      type="button"
+                      onClick={requestTemplateSave}
+                      disabled={isPending}
+                      className={`${primaryButtonClassName} min-w-[142px] rounded-r-none`}
+                    >
+                      {isPending ? 'Сохранение...' : 'Сохранить'}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Другие действия"
+                      aria-haspopup="menu"
+                      aria-expanded={isSaveActionsOpen}
+                      onClick={() => setIsSaveActionsOpen((current) => !current)}
+                      className={`${primaryButtonClassName} min-w-0 rounded-l-none border-l border-white/40 px-3`}
+                    >
+                      <span aria-hidden="true">▾</span>
+                    </button>
+                    {isSaveActionsOpen ? (
+                      <div role="menu" className="absolute right-0 top-full z-30 mt-1 min-w-[180px] overflow-hidden rounded-md border border-[#cbd5e1] bg-white py-1 shadow-lg">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setIsSaveActionsOpen(false)
+                            openRoomOccupancySync()
+                          }}
+                          className="flex w-full items-center px-4 py-2 text-left text-sm font-semibold text-[#163a5f] hover:bg-[#f1f5f9] focus:bg-[#f1f5f9] focus:outline-none"
+                        >
+                          Синх. с АФ
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setIsSaveActionsOpen(false)
+                            handleDeleteSeries()
+                          }}
+                          disabled={isDeletePending}
+                          className="flex w-full items-center px-4 py-2 text-left text-sm font-semibold text-[#b42318] hover:bg-[#fff1f0] focus:bg-[#fff1f0] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {isDeletePending ? 'Удаление...' : 'Удалить'}
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={requestTemplateSave}
+                    disabled={isPending}
+                    className={`${primaryButtonClassName} min-w-[162px]`}
+                  >
+                    {isPending ? 'Сохранение...' : 'Сохранить'}
+                  </button>
+                )}
               </div>
             </div>
             
@@ -3825,6 +3969,83 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         onSelect={handleAuditoriumSelect}
         facultyId={formData.facultetId}
       />
+
+      {isRoomOccupancyOpen ? (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/55 p-4" role="dialog" aria-modal="true" aria-label="Синхронизация с аудиторным фондом">
+          <div className="w-full max-w-xl overflow-hidden rounded-lg border border-[#cbd5e1] bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#d7e1eb] bg-[#edf4fa] px-4 py-3">
+              <h2 className="text-base font-bold text-[#163a5f]">Синхронизация с аудиторным фондом</h2>
+              <button
+                type="button"
+                onClick={() => setIsRoomOccupancyOpen(false)}
+                disabled={isRoomOccupancyPending}
+                className="rounded px-2 py-1 text-lg leading-none text-[#475569] hover:bg-white"
+                aria-label="Закрыть"
+              >×</button>
+            </div>
+            <div className="space-y-4 p-4 text-sm text-[#334155]">
+              {isRoomOccupancyPending && roomOccupancyOptions == null ? (
+                <p>Проверяем учебный период и доступные пулы…</p>
+              ) : roomOccupancyOptions == null ? (
+                <p>Не удалось загрузить параметры синхронизации.</p>
+              ) : !roomOccupancyOptions.success ? (
+                <div className="rounded-md border border-red-200 bg-red-50 p-3 text-red-700">{roomOccupancyOptions.message}</div>
+              ) : (
+                <>
+                  <div className="rounded-md border border-[#dbeafe] bg-[#f8fbff] p-3">
+                    <div><strong>Учебный год:</strong> {roomOccupancyOptions.academicYear}/{roomOccupancyOptions.academicYear + 1}</div>
+                    <div><strong>Семестр:</strong> {roomOccupancyOptions.semester}</div>
+                    <div><strong>Фактических занятий:</strong> {roomOccupancyOptions.occurrenceCount}</div>
+                    <div><strong>Вид:</strong> {roomOccupancyOptions.isSingleOccurrence ? 'разовое занятие' : 'регулярная серия'}</div>
+                  </div>
+                  {!roomOccupancyOptions.migrationInstalled ? (
+                    <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-amber-800">
+                      Подготовленная миграция ещё не применена к sched_tmp. До её применения передача недоступна.
+                    </div>
+                  ) : null}
+                  <label className="block">
+                    <span className="mb-1 block font-semibold text-[#234f79]">Пул загрузок</span>
+                    <select
+                      value={selectedRoomOccupancyPoolId ?? ''}
+                      onChange={(event) => setSelectedRoomOccupancyPoolId(Number(event.target.value) || null)}
+                      disabled={isRoomOccupancyPending || roomOccupancyOptions.pools.length === 0}
+                      className="h-10 w-full rounded-md border border-[#cbd5e1] bg-white px-3"
+                    >
+                      {roomOccupancyOptions.pools.length === 0 ? <option value="">Подходящих активных пулов нет</option> : null}
+                      {roomOccupancyOptions.pools.map((pool) => (
+                        <option key={pool.id} value={pool.id}>
+                          {pool.name} · {pool.academicYear}/{pool.academicYear + 1} · {pool.semester} семестр · {pool.dateFrom}—{pool.dateTo}{pool.status === 1 ? '' : ' · закрыт'}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <p className="text-xs text-[#64748b]">
+                    Повторная синхронизация заменяет только ранее переданные занятия этой серии в выбранном пуле. Импортированные занятия и другие серии не изменяются.
+                  </p>
+                </>
+              )}
+            </div>
+            <div className="flex flex-wrap justify-end gap-2 border-t border-[#d7e1eb] bg-[#f8fafc] px-4 py-3">
+              <button type="button" onClick={() => setIsRoomOccupancyOpen(false)} disabled={isRoomOccupancyPending} className={secondaryButtonClassName}>
+                Закрыть
+              </button>
+              {roomOccupancyOptions?.success && selectedRoomOccupancyPoolId != null && roomOccupancyOptions.syncedPoolIds.includes(selectedRoomOccupancyPoolId) ? (
+                <button type="button" onClick={removeRoomOccupancySync} disabled={isRoomOccupancyPending} className={dangerButtonClassName}>
+                  Убрать из аудиторного фонда
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={synchronizeRoomOccupancy}
+                disabled={isRoomOccupancyPending || !roomOccupancyOptions?.success || !roomOccupancyOptions.migrationInstalled || selectedRoomOccupancyPoolId == null || roomOccupancyOptions.pools.find((pool) => pool.id === selectedRoomOccupancyPoolId)?.status !== 1}
+                className={primaryButtonClassName}
+              >
+                {isRoomOccupancyPending ? 'Выполнение…' : 'Синхронизировать'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <Alert
         isOpen={isDeleteSeriesAlertOpen}

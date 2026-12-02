@@ -2,10 +2,34 @@ SET NOCOUNT ON;
 
 DECLARE @effective_load_pool_id BIGINT;
 
-SELECT TOP (1) @effective_load_pool_id = pool.id
-FROM dbo.LoadPools AS pool
-WHERE pool.status = 1
-ORDER BY pool.academic_year DESC, pool.period DESC, pool.id DESC;
+IF @requested_load_pool_id IS NOT NULL
+BEGIN
+    SELECT @effective_load_pool_id = pool.id
+    FROM dbo.LoadPools AS pool
+    WHERE pool.id = @requested_load_pool_id;
+
+    IF @effective_load_pool_id IS NULL
+    BEGIN
+        RAISERROR(N'Выбранный пул загрузки не найден.', 16, 1);
+        RETURN;
+    END;
+END;
+
+IF @effective_load_pool_id IS NULL
+BEGIN
+    SELECT TOP (1) @effective_load_pool_id = pool.id
+    FROM dbo.LoadPools AS pool
+    WHERE CONVERT(DATE, GETDATE()) BETWEEN pool.date_from AND pool.date_to
+    ORDER BY CASE WHEN pool.status = 1 THEN 0 ELSE 1 END, pool.id DESC;
+END;
+
+IF @effective_load_pool_id IS NULL
+BEGIN
+    SELECT TOP (1) @effective_load_pool_id = pool.id
+    FROM dbo.LoadPools AS pool
+    ORDER BY CASE WHEN pool.status = 1 THEN 0 ELSE 1 END,
+             pool.academic_year DESC, pool.period DESC, pool.id DESC;
+END;
 
 SELECT
     pool.id,
@@ -17,7 +41,6 @@ SELECT
     pool.status,
     pool.note
 FROM dbo.LoadPools AS pool
-WHERE pool.status = 1
 ORDER BY pool.academic_year DESC, pool.period DESC, pool.id DESC;
 
 SELECT
@@ -81,7 +104,11 @@ SELECT
 FROM dbo.Lessons AS lesson
 INNER JOIN dbo.Loads AS load_item
     ON load_item.id = lesson.load_id
+INNER JOIN dbo.LoadPools AS selected_pool
+    ON selected_pool.id = load_item.load_pool_id
 WHERE load_item.load_pool_id = @effective_load_pool_id
+  AND load_item.year_start = selected_pool.academic_year
+  AND load_item.semester = selected_pool.period
   AND NULLIF(LTRIM(RTRIM(lesson.room_text)), N'') IS NOT NULL
 ORDER BY lesson.day_of_week, lesson.start_time, lesson.room_capacity DESC, lesson.room_text, lesson.id;
 
@@ -96,7 +123,11 @@ SELECT
     load_item.bell_schema_id,
     load_item.load_kind
 FROM dbo.Loads AS load_item
+INNER JOIN dbo.LoadPools AS selected_pool
+    ON selected_pool.id = load_item.load_pool_id
 WHERE load_item.load_pool_id = @effective_load_pool_id
+  AND load_item.year_start = selected_pool.academic_year
+  AND load_item.semester = selected_pool.period
 ORDER BY load_item.faculty_id, load_item.kurs, load_item.id;
 
 IF OBJECT_ID(N'dbo.RoomOccupancyRoomBinding', N'U') IS NOT NULL

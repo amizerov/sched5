@@ -23,6 +23,8 @@ import { normalizeSeriesSlotWriteTimeSemantics } from '@/lib/series-slot-time-ov
 import { assertSeriesSubjectConsistency, ensureLocalSubjectFromNewStud } from '@/lib/subject-references'
 import { durationToAcademicHours } from '@/lib/academic-hours'
 import { hasAssignedPlanLoadComposition, isUnplacedSeriesDraft } from '@/lib/series-draft-readiness'
+import { isoDateOnly } from '@/lib/date-only'
+import { assertActiveLessonsInsidePeriod } from '@/lib/series-period'
 
 let getTermDatesSql: string | null = null
 let checkCompTermVariableDisciplineSql: string | null = null
@@ -699,10 +701,7 @@ export type TermDatesResult =
     }
 
 function toIsoDate(value: unknown): string | null {
-  if (!value) return null
-  const d = value instanceof Date ? value : new Date(String(value))
-  if (Number.isNaN(d.getTime())) return null
-  return d.toISOString().slice(0, 10)
+  return isoDateOnly(value)
 }
 
 /**
@@ -1938,6 +1937,22 @@ export async function saveSeriesToDatabase(
       })
     )
 
+    const academicYearStart = Number.parseInt(seriesData.year, 10)
+    const courseNumber = parseKursValue(seriesData.course)
+    const semesterNumber = seriesData.semester === 'Весенний' ? 2 : 1
+    const termDates = await getTermDates({
+      planId: Number(seriesData.educPlanId),
+      yearStudy: academicYearStart,
+      term: (courseNumber - 1) * 2 + semesterNumber
+    })
+    if (!termDates.success) {
+      return { success: false, message: `Не удалось определить учебный период: ${termDates.message}` }
+    }
+    assertActiveLessonsInsidePeriod(lessons, termDates.startDate, termDates.endDate)
+    const canonicalTemplate = template
+      ? { ...template, startDate: termDates.startDate, endDate: termDates.endDate }
+      : template
+
     const componentValidation = seriesData.planLoads?.length
       ? { error: null, subjectId: null, subjectOrderId: null }
       : await runSeriesSaveStage(
@@ -2100,10 +2115,10 @@ export async function saveSeriesToDatabase(
       )
 
       const templatePrepodIds = resolvedSeriesTeacherIds
-      const templateWithResolvedRooms = template
+      const templateWithResolvedRooms = canonicalTemplate
         ? {
-            ...template,
-            slots: await enrichTemplateSlotsWithResolvedRooms(template.slots, template.facultetId ?? seriesData.facultetId ?? null)
+            ...canonicalTemplate,
+            slots: await enrichTemplateSlotsWithResolvedRooms(canonicalTemplate.slots, canonicalTemplate.facultetId ?? seriesData.facultetId ?? null)
           }
         : undefined
 

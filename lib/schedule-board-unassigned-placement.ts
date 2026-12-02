@@ -1,3 +1,5 @@
+import { buildSeriesOccurrenceDates } from './series-occurrence-dates'
+
 export type ScheduleBoardUnassignedOccurrence = {
   occurrenceNo: number
   lessonDate: string
@@ -23,14 +25,6 @@ function dateOnly(value: string): Date | null {
   return Number.isNaN(date.getTime()) ? null : date
 }
 
-function formatDateOnly(value: Date): string {
-  return [
-    value.getFullYear(),
-    String(value.getMonth() + 1).padStart(2, '0'),
-    String(value.getDate()).padStart(2, '0')
-  ].join('-')
-}
-
 function normalizedPositiveInteger(value: unknown, fallback: number): number {
   const parsed = Number(value)
   return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : fallback
@@ -45,7 +39,6 @@ export function buildScheduleBoardUnassignedOccurrences(
   input: ScheduleBoardUnassignedOccurrenceInput
 ): ScheduleBoardUnassignedOccurrence[] {
   const periodStart = dateOnly(input.startDate)
-  const periodEnd = input.endDate ? dateOnly(input.endDate) : null
   const weeksCount = normalizedPositiveInteger(input.weeksCount, 0)
   const startWeek = Math.min(weeksCount, normalizedPositiveInteger(input.startWeek, 1))
   const skipWeeks = normalizedSkipWeeks(input.skipWeeks)
@@ -66,24 +59,17 @@ export function buildScheduleBoardUnassignedOccurrences(
     return []
   }
 
-  const firstMonday = new Date(periodStart)
-  while (firstMonday.getDay() !== 1) {
-    firstMonday.setDate(firstMonday.getDate() + 1)
-  }
-
-  const occurrences: ScheduleBoardUnassignedOccurrence[] = []
-  for (let weekNumber = startWeek; weekNumber <= weeksCount; weekNumber += skipWeeks + 1) {
-    const lessonDate = new Date(firstMonday)
-    lessonDate.setDate(firstMonday.getDate() + ((weekNumber - 1) * 7) + dayOfWeek)
-    if (periodEnd && lessonDate > periodEnd) break
-    const date = formatDateOnly(lessonDate)
-    occurrences.push({
-      occurrenceNo: weekNumber,
-      lessonDate: date,
-      startDt: `${date}T${startTime}:00`,
-      endDt: `${date}T${endTime}:00`
-    })
-  }
-
-  return occurrences
+  return buildSeriesOccurrenceDates({
+    startDate: input.startDate,
+    endDate: input.endDate,
+    weeksCount,
+    startWeek,
+    skipWeeks,
+    dayOfWeek
+  }).map(({ date, weekNumber }) => ({
+    occurrenceNo: weekNumber,
+    lessonDate: date,
+    startDt: `${date}T${startTime}:00`,
+    endDt: `${date}T${endTime}:00`
+  }))
 }
