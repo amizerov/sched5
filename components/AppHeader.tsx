@@ -103,13 +103,53 @@ function ScheduleHeaderSteps({
   pathname,
   seriesNavigationContext,
   selectedFaculty,
-  onOpenFacultyPicker
+  onOpenFacultyPicker,
+  profileLogin
 }: {
   pathname: string
   seriesNavigationContext: SeriesNavigationContext
   selectedFaculty: SelectedFaculty | null
   onOpenFacultyPicker: () => void
+  profileLogin: string | null
 }) {
+  if (pathname === '/settings/bell-schemes' || pathname === '/settings/users') {
+    const settingsSections = [
+      { href: '/settings/bell-schemes', label: 'Схемы звонков', adminOnly: false },
+      { href: '/settings/users', label: 'Пользователи', adminOnly: true }
+    ].filter((section) => !section.adminOnly || profileLogin === 'admin')
+
+    return (
+      <nav
+        aria-label="Разделы настроек"
+        className="app-auditorium-tabs flex h-full min-w-0 items-center gap-1.5 overflow-x-auto py-1 sm:gap-2"
+      >
+        {settingsSections.map((section) => {
+          const active = pathname === section.href
+          return (
+            <Link
+              key={section.href}
+              href={section.href}
+              className={`app-auditorium-tab relative inline-flex min-h-10 shrink-0 items-center rounded-md border px-3.5 py-2 text-lg font-semibold tracking-[-0.01em] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9b8a46]/30 focus-visible:ring-offset-2 sm:text-xl ${active
+                ? 'app-auditorium-tab-active border-transparent bg-gradient-to-b from-[#fdfdfb] via-[#fffdf7] to-[var(--app-bg)] text-[#33495e]'
+                : 'border-transparent text-[#4b6074] hover:border-[#e5e7e9] hover:bg-[#f6f7f7] hover:text-[#334b62]'
+              }`}
+              aria-current={active ? 'page' : undefined}
+            >
+              {section.label}
+              {active ? (
+                <span aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-md">
+                  <span className="absolute bottom-0 left-0 top-0 w-px bg-gradient-to-b from-transparent via-[#ece9df]/20 to-[#d8d2ba]/30" />
+                  <span className="absolute bottom-0 right-0 top-0 w-px bg-gradient-to-b from-transparent via-[#ece9df]/20 to-[#d8d2ba]/30" />
+                  <span className="absolute inset-x-0 bottom-0 h-px bg-[#d8d2ba]/25" />
+                </span>
+              ) : null}
+            </Link>
+          )
+        })}
+      </nav>
+    )
+  }
+
   if (pathname === '/audfond' || pathname.startsWith('/audfond/') || pathname === '/reports/room-occupancy') {
     const auditoriumFundSections = [
       { href: '/audfond', label: 'Аудиторный фонд' },
@@ -305,6 +345,7 @@ export default function AppHeader({
               seriesNavigationContext={seriesNavigationContext}
               selectedFaculty={selectedFaculty}
               onOpenFacultyPicker={() => setIsFacultyModalOpen(true)}
+              profileLogin={profile?.login ?? null}
             />
           )}
 

@@ -47,7 +47,7 @@ export const HELP_NAVIGATION: HelpNavigationGroup[] = [
       { id: 'audience-picker', title: 'Выбор состава слушателей', navTitle: 'Выбор состава', file: 'user-guide/audience-picker.md', href: '/help/user-guide/audience-picker', apiSlug: 'audience-picker' },
       { id: 'teacher-picker', title: 'Как подбираются преподаватели', navTitle: 'Подбор преподавателей', file: 'user-guide/teacher-picker.md', href: '/help/user-guide/teacher-picker', apiSlug: 'teacher-picker' },
       { id: 'audfond', title: 'Аудитории здания', navTitle: 'Аудиторный фонд', file: 'user-guide/audfond.md', href: '/help/user-guide/audfond', apiSlug: 'audfond' },
-      { id: 'user-administration', title: 'Создание пользователей', navTitle: 'Создание пользователей', file: 'user-guide/user-administration.md', href: '/help/user-guide/user-administration' },
+      { id: 'user-administration', title: 'Управление пользователями', navTitle: 'Пользователи', file: 'user-guide/user-administration.md', href: '/help/user-guide/user-administration' },
       { id: 'max-student', title: 'Расписание студента в MAX', navTitle: 'Расписание в MAX', file: 'user-guide/max-student.md', href: '/help/user-guide/max-student' }
     ]
   },
