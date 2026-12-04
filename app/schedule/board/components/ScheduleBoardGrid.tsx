@@ -106,6 +106,36 @@ function roomLabel(value: string | null): string {
   return /^ауд(?:\.|\s)/i.test(value.trim()) ? value.trim() : `ауд. ${value.trim()}`
 }
 
+type ParityDisplayItem = {
+  event: ScheduleBoardEvent
+  alternate: ScheduleBoardEvent | null
+}
+
+function groupParityEvents(events: ScheduleBoardEvent[]): ParityDisplayItem[] {
+  const used = new Set<number>()
+  return events.flatMap((event): ParityDisplayItem[] => {
+    if (used.has(event.scheduleId)) return []
+    if (event.skipWeeks === 1 && (event.weekParity === 1 || event.weekParity === 2)) {
+      const alternate = events.find((candidate) =>
+        candidate.scheduleId !== event.scheduleId
+        && !used.has(candidate.scheduleId)
+        && candidate.skipWeeks === 1
+        && candidate.weekParity !== event.weekParity
+        && candidate.weekParity !== 0
+        && candidate.startTime === event.startTime
+        && candidate.endTime === event.endTime
+      ) ?? null
+      if (alternate) {
+        used.add(event.scheduleId)
+        used.add(alternate.scheduleId)
+        return [{ event: event.weekParity === 1 ? event : alternate, alternate: event.weekParity === 1 ? alternate : event }]
+      }
+    }
+    used.add(event.scheduleId)
+    return [{ event, alternate: null }]
+  })
+}
+
 function ScheduleBoardEventCard({
   event,
   conflict,
@@ -113,7 +143,8 @@ function ScheduleBoardEventCard({
   view,
   dragKey,
   onDragStart,
-  onDragEnd
+  onDragEnd,
+  clipPath
 }: {
   event: ScheduleBoardEvent
   conflict: boolean
@@ -122,13 +153,14 @@ function ScheduleBoardEventCard({
   dragKey: string
   onDragStart?: (event: ScheduleBoardEvent, dragKey: string) => void
   onDragEnd?: () => void
+  clipPath?: string
 }) {
   const suppressClickAfterDragRef = useRef(false)
   const canDrag = event.seriesSlotId != null && !event.isManualOverride && event.lockMask <= 0
   const audienceNames = event.audiences.map((audience) => audience.name)
   const teacherNames = event.teachers.map((teacher) => teacher.name)
   const content = (
-    <div className={`h-full overflow-hidden rounded-md border bg-white px-2.5 py-2 shadow-sm transition-colors ${!presentation && canDrag ? 'cursor-grab active:cursor-grabbing' : ''} ${conflict ? 'border-[#e99696] bg-[#fff6f6]' : 'border-[#c9d8e6] hover:border-[#5793bd] hover:bg-[#f7fbff]'}`}>
+    <div style={clipPath ? { clipPath } : undefined} className={`h-full overflow-hidden rounded-md border bg-white px-2.5 py-2 shadow-sm transition-colors ${!presentation && canDrag ? 'cursor-grab active:cursor-grabbing' : ''} ${conflict ? 'border-[#e99696] bg-[#fff6f6]' : 'border-[#c9d8e6] hover:border-[#5793bd] hover:bg-[#f7fbff]'}`}>
       <div className="line-clamp-2 text-sm font-semibold leading-4 text-[#0b2b50]">{event.subjectName || 'Без названия'}</div>
       <div className="mt-1 text-xs font-medium text-[#3b7fb3]">{event.lessonType}</div>
       {view !== 'audiences' ? (
@@ -183,7 +215,7 @@ function ScheduleBoardEventCard({
         }
         clickEvent.currentTarget.blur()
       }}
-      className="block h-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82b6]"
+      className={`${clipPath ? 'absolute inset-0 block h-full' : 'block h-full'} focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82b6]`}
     >
       {content}
     </Link>
@@ -543,6 +575,7 @@ export default function ScheduleBoardGrid({
               {columns.map((column) => {
                 const key = cellKey(dayOfWeek, column.key)
                 const cellEvents = eventsByCell.get(key) ?? []
+                const displayEvents = groupParityEvents(cellEvents)
                 const conflictingScheduleIds = new Set<number>()
                 if (!column.missing) {
                   for (let leftIndex = 0; leftIndex < cellEvents.length; leftIndex += 1) {
@@ -655,7 +688,9 @@ export default function ScheduleBoardGrid({
                         </div>
                       )
                     })}
-                    {cellEvents.map((event) => {
+                    {displayEvents.map((displayEvent) => {
+                      const event = displayEvent.event
+                      const alternate = displayEvent.alternate
                       const geometry = scheduleBoardTimeGeometry(event, timeline)
                       if (!geometry) return null
                       const audienceSpan = view === 'audiences'
@@ -687,6 +722,7 @@ export default function ScheduleBoardGrid({
                             presentation={presentation}
                             view={view}
                             dragKey={`${event.scheduleId}:${column.key}:${event.startTime}:${event.endTime}`}
+                            clipPath={alternate ? 'polygon(0 0, 100% 0, 0 100%)' : undefined}
                             onDragStart={(nextEvent, dragKey) => {
                               previewCacheRef.current.clear()
                               clearPreview()
@@ -697,6 +733,26 @@ export default function ScheduleBoardGrid({
                               clearPreview()
                             }}
                           />
+                          {alternate ? <>
+                            <ScheduleBoardEventCard
+                              event={alternate}
+                              conflict={conflictingScheduleIds.has(alternate.scheduleId)}
+                              presentation={presentation}
+                              view={view}
+                              dragKey={`${alternate.scheduleId}:${column.key}:${alternate.startTime}:${alternate.endTime}`}
+                              clipPath="polygon(100% 0, 100% 100%, 0 100%)"
+                              onDragStart={(nextEvent, dragKey) => {
+                                previewCacheRef.current.clear()
+                                clearPreview()
+                                setDragged({ event: nextEvent, key: dragKey })
+                              }}
+                              onDragEnd={() => {
+                                setDragged(null)
+                                clearPreview()
+                              }}
+                            />
+                            <span aria-hidden="true" className="pointer-events-none absolute inset-0 z-20" style={{ background: 'linear-gradient(to bottom right, transparent calc(50% - 0.75px), rgb(100 116 139) 50%, transparent calc(50% + 0.75px))' }} />
+                          </> : null}
                         </div>
                       )
                     })}

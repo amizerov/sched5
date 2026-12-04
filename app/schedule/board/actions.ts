@@ -357,6 +357,7 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
     const startWeek = positiveInteger(row.start_week)
     const endWeek = positiveInteger(row.end_week)
     const skipWeeks = Math.max(0, Number(row.skip_weeks) || 0)
+    const weekParity = Math.max(0, Math.min(2, Number(row.week_parity) || 0))
     const scheduleRefs = parseScheduleRefs(row.schedule_refs)
     const eventKey = [
       seriesId,
@@ -435,6 +436,7 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
         startWeek,
         endWeek,
         skipWeeks,
+        weekParity,
         audienceId,
         audiences: [audience],
         studyGroups: studyGroupId ? [{

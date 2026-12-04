@@ -29,7 +29,6 @@ import type {
 import ScheduleBoardGrid from './ScheduleBoardGrid'
 import ScheduleBoardHelpDialog from './ScheduleBoardHelpDialog'
 import ScheduleBoardToolbar from './ScheduleBoardToolbar'
-import ScheduleBoardUnassignedPanel from './ScheduleBoardUnassignedPanel'
 
 const EMPTY_DATA: ScheduleBoardData = {
   selectedAcademicYear: null,
@@ -73,7 +72,6 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
   const [moving, setMoving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [isHelpOpen, setIsHelpOpen] = useState(false)
-  const [unassignedVisible, setUnassignedVisible] = useState(!presentation)
   const [draggedUnassignedItem, setDraggedUnassignedItem] = useState<
     ScheduleBoardData['unassignedItems'][number] | null
   >(null)
@@ -531,28 +529,15 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
         loading={loading}
         contextFilter={contextFilter}
         contextOptions={contextOptions}
-        unassignedCount={visibleData.unassignedItems.length}
-        unassignedVisible={unassignedVisible}
         onViewChange={setView}
         onWeekChange={changeWeek}
         onEducationLevelChange={changeEducationLevel}
         onEducationFormChange={changeEducationForm}
         onCourseChange={changeCourse}
         onEducPlanChange={changeEducPlan}
-        onToggleUnassigned={() => setUnassignedVisible((visible) => !visible)}
       />
 
       <div className="flex min-h-0 flex-1">
-        {!presentation && unassignedVisible && faculty && workingTimetable ? (
-          <ScheduleBoardUnassignedPanel
-            items={visibleData.unassignedItems}
-            contextAvailable={data.unassignedContextAvailable}
-            error={data.unassignedError}
-            onDragStart={setDraggedUnassignedItem}
-            onDragEnd={() => setDraggedUnassignedItem(null)}
-          />
-        ) : null}
-
         {!faculty ? (
           <div className="flex min-h-0 flex-1 items-center justify-center p-8 text-center text-[#64748b]">Выберите факультет в шапке приложения.</div>
         ) : !workingTimetable ? (

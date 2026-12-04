@@ -13,15 +13,12 @@ type Props = {
   loading: boolean
   contextFilter: ScheduleBoardContextFilter
   contextOptions: ScheduleBoardContextOptions
-  unassignedCount: number
-  unassignedVisible: boolean
   onViewChange: (value: ScheduleBoardView) => void
   onWeekChange: (value: number | null) => void
   onEducationLevelChange: (value: number | null) => void
   onEducationFormChange: (value: number | null) => void
   onCourseChange: (value: number | null) => void
   onEducPlanChange: (value: number | null) => void
-  onToggleUnassigned: () => void
 }
 
 export default function ScheduleBoardToolbar({
@@ -32,16 +29,17 @@ export default function ScheduleBoardToolbar({
   loading,
   contextFilter,
   contextOptions,
-  unassignedCount,
-  unassignedVisible,
   onViewChange,
   onWeekChange,
   onEducationLevelChange,
   onEducationFormChange,
   onCourseChange,
   onEducPlanChange,
-  onToggleUnassigned
 }: Props) {
+  const unassignedCount = 0
+  const unassignedVisible = false
+  const onToggleUnassigned = () => undefined
+
   return (
     <div className={`shrink-0 border-b border-[#d7e0e9] bg-[#fffdf5] px-4 py-2 ${presentation ? 'text-base' : 'text-sm'}`}>
       <div className="flex min-w-0 flex-wrap items-end gap-2">
@@ -91,7 +89,7 @@ export default function ScheduleBoardToolbar({
       </label>
 
       <div className="ml-auto flex items-center gap-2">
-        {!presentation ? (
+        {false && !presentation ? (
           <button
             type="button"
             aria-pressed={unassignedVisible}

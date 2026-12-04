@@ -96,6 +96,7 @@ export type ScheduleBoardEvent = {
   startWeek: number | null
   endWeek: number | null
   skipWeeks: number
+  weekParity: number
   audienceId: number
   audiences: ScheduleBoardAudience[]
   studyGroups: ScheduleBoardStudyGroup[]

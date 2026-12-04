@@ -187,6 +187,8 @@ FactRows AS (
         sc.series_id,
         sc.series_slot_id,
         s.[Name] AS series_name,
+        ISNULL(s.week_parity, 0) AS week_parity,
+        ISNULL(ss.skip_weeks, 0) AS skip_weeks,
         sc.classType_id,
         teacher.teacher_id,
         teacher.teacher_name,
@@ -219,6 +221,7 @@ FactRows AS (
         studyGroup.student_count AS study_group_student_count
     FROM RelevantSchedules AS sc
     INNER JOIN dbo.Series AS s ON s.id = sc.series_id
+    LEFT JOIN dbo.SeriesSlot AS ss ON ss.id = sc.series_slot_id
     INNER JOIN dbo.x_Schedule_Audience AS xsa ON xsa.schedule_id = sc.id
     INNER JOIN dbo.Audience AS a ON a.id = xsa.audience_id
     LEFT JOIN ScheduleTeacherRows AS teacher ON teacher.schedule_id = sc.id
@@ -243,7 +246,8 @@ SELECT
     room_name,
     MIN(week_number) AS start_week,
     MAX(week_number) AS end_week,
-    CAST(0 AS INT) AS skip_weeks,
+    MAX(week_parity) AS week_parity,
+    MAX(skip_weeks) AS skip_weeks,
     STRING_AGG(
         CONCAT(
             schedule_id,
