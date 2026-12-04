@@ -39,12 +39,67 @@ DECLARE @week_end DATE = CASE
     ELSE DATEADD(DAY, 7, @week_start)
 END;
 
+DECLARE @board_bell_schema_id INT = 1;
+IF OBJECT_ID(N'dbo.TimetableBellSchema', N'U') IS NOT NULL
+BEGIN
+    DECLARE @bell_sql NVARCHAR(MAX) = N'
+      SELECT TOP (1) @resolved = bell_schema_id
+      FROM dbo.TimetableBellSchema
+      WHERE timetable_id = @timetable_id
+        AND EXISTS (SELECT 1 FROM dbo.BellSchema WHERE id = bell_schema_id)
+      ORDER BY is_default DESC, sort_order, bell_schema_id;';
+    EXEC sp_executesql @bell_sql, N'@timetable_id INT, @resolved INT OUTPUT',
+      @timetable_id = @effective_timetable_id, @resolved = @board_bell_schema_id OUTPUT;
+END;
+IF @bell_schema_id IS NOT NULL
+   AND EXISTS (
+       SELECT 1
+       FROM dbo.BellSchema AS requested_schema
+       WHERE requested_schema.id = @bell_schema_id
+   )
+   AND (
+       OBJECT_ID(N'dbo.TimetableBellSchema', N'U') IS NULL
+       OR EXISTS (
+           SELECT 1
+           FROM dbo.TimetableBellSchema AS requested_link
+           WHERE requested_link.timetable_id = @effective_timetable_id
+             AND requested_link.bell_schema_id = @bell_schema_id
+       )
+   )
+BEGIN
+    SET @board_bell_schema_id = @bell_schema_id;
+END;
+
 SELECT
     @effective_academic_year AS academic_year,
     @effective_semester AS semester,
     @effective_timetable_id AS timetable_id,
     @period_start AS period_start,
-    @period_end AS period_end;
+    @period_end AS period_end,
+    @board_bell_schema_id AS bell_schema_id;
+
+IF OBJECT_ID(N'dbo.TimetableBellSchema', N'U') IS NOT NULL
+BEGIN
+    SELECT
+        bs.id,
+        bs.[Name] AS name,
+        bs.[Description] AS description,
+        CONVERT(bit, CASE WHEN link.is_default = 1 THEN 1 ELSE 0 END) AS is_default
+    FROM dbo.TimetableBellSchema AS link
+    INNER JOIN dbo.BellSchema AS bs ON bs.id = link.bell_schema_id
+    WHERE link.timetable_id = @effective_timetable_id
+    ORDER BY link.is_default DESC, link.sort_order, bs.id;
+END
+ELSE
+BEGIN
+    SELECT
+        bs.id,
+        bs.[Name] AS name,
+        bs.[Description] AS description,
+        CONVERT(bit, CASE WHEN bs.id = @board_bell_schema_id THEN 1 ELSE 0 END) AS is_default
+    FROM dbo.BellSchema AS bs
+    ORDER BY bs.id;
+END;
 
 SELECT DISTINCT
     t.academic_year,
@@ -55,18 +110,6 @@ WHERE t.id = @effective_timetable_id
   AND f.NFirm = @faculty_id
   AND NULLIF(LTRIM(RTRIM(t.academic_year)), N'') IS NOT NULL
 ORDER BY t.academic_year DESC, semester;
-
-DECLARE @board_bell_schema_id INT = 1;
-IF OBJECT_ID(N'dbo.TimetableBellSchema', N'U') IS NOT NULL
-BEGIN
-    DECLARE @bell_sql NVARCHAR(MAX) = N'
-      SELECT TOP (1) @resolved = bell_schema_id
-      FROM dbo.TimetableBellSchema
-      WHERE timetable_id = @timetable_id
-      ORDER BY is_default DESC, sort_order, bell_schema_id;';
-    EXEC sp_executesql @bell_sql, N'@timetable_id INT, @resolved INT OUTPUT',
-      @timetable_id = @effective_timetable_id, @resolved = @board_bell_schema_id OUTPUT;
-END;
 
 SELECT
     pn.[Number] AS pair_number,

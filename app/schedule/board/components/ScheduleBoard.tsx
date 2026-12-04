@@ -34,6 +34,8 @@ const EMPTY_DATA: ScheduleBoardData = {
   selectedAcademicYear: null,
   selectedSemester: null,
   periods: [],
+  bellSchemas: [],
+  selectedBellSchemaId: null,
   timeSlots: [],
   audiences: [],
   studyGroups: [],
@@ -67,6 +69,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
   const [workingTimetable, setWorkingTimetable] = useState<TimetableRow | null>(null)
   const [data, setData] = useState<ScheduleBoardData>(EMPTY_DATA)
   const [week, setWeek] = useState<number | null>(null)
+  const [bellSchemaId, setBellSchemaId] = useState<number | null>(null)
   const [view, setView] = useState<ScheduleBoardView>('audiences')
   const [loading, setLoading] = useState(true)
   const [moving, setMoving] = useState(false)
@@ -84,7 +87,8 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
   const refresh = useCallback(async (
     selectedFaculty: SelectedFaculty,
     timetable: TimetableRow,
-    nextWeek: number | null
+    nextWeek: number | null,
+    nextBellSchemaId: number | null
   ) => {
     setLoading(true)
     setError(null)
@@ -95,11 +99,13 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
         academicYear: timetable.academicYear,
         semester: timetable.semestr,
         week: nextWeek,
+        bellSchemaId: nextBellSchemaId,
         timetableName: timetable.name,
         facultyName: selectedFaculty.name
       })
       setData(result)
       setWeek(nextWeek)
+      setBellSchemaId(result.selectedBellSchemaId)
     } catch (loadError) {
       console.error('Failed to load schedule board', loadError)
       setData(EMPTY_DATA)
@@ -272,7 +278,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
               timetableName: selectedWorkingTimetable.name
             })
           }
-          await refresh(selectedFaculty, selectedWorkingTimetable, null)
+          await refresh(selectedFaculty, selectedWorkingTimetable, null, null)
         } else {
           setLoading(false)
         }
@@ -304,7 +310,13 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
   const changeWeek = (nextWeek: number | null) => {
     if (!faculty || !workingTimetable) return
     setWeek(nextWeek)
-    void refresh(faculty, workingTimetable, nextWeek)
+    void refresh(faculty, workingTimetable, nextWeek, bellSchemaId)
+  }
+
+  const changeBellSchema = (nextBellSchemaId: number) => {
+    if (!faculty || !workingTimetable) return
+    setBellSchemaId(nextBellSchemaId)
+    void refresh(faculty, workingTimetable, week, nextBellSchemaId)
   }
 
   const handleMoveEvent = async (
@@ -355,7 +367,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
         setError(result.message)
         return
       }
-      await refresh(faculty, workingTimetable, week)
+      await refresh(faculty, workingTimetable, week, bellSchemaId)
     } catch (moveError) {
       console.error('Failed to move schedule board event', moveError)
       setError(moveError instanceof Error ? moveError.message : 'Не удалось перенести занятие в шахматке')
@@ -468,7 +480,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
         setError(result.message)
         return
       }
-      await refresh(faculty, workingTimetable, week)
+      await refresh(faculty, workingTimetable, week, bellSchemaId)
     } catch (placeError) {
       console.error('Failed to place unassigned series', placeError)
       setError(placeError instanceof Error ? placeError.message : 'Не удалось разместить серию в шахматке')
@@ -526,11 +538,14 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
         timetableName={workingTimetable?.name ?? ''}
         view={view}
         week={week}
+        bellSchemas={data.bellSchemas}
+        bellSchemaId={bellSchemaId}
         loading={loading}
         contextFilter={contextFilter}
         contextOptions={contextOptions}
         onViewChange={setView}
         onWeekChange={changeWeek}
+        onBellSchemaChange={changeBellSchema}
         onEducationLevelChange={changeEducationLevel}
         onEducationFormChange={changeEducationForm}
         onCourseChange={changeCourse}

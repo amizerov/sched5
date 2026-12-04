@@ -1,6 +1,6 @@
 'use client'
 
-import type { ScheduleBoardView } from '../types'
+import type { ScheduleBoardBellSchema, ScheduleBoardView } from '../types'
 import type { ScheduleBoardContextFilter } from '../types'
 import type { ScheduleBoardContextOptions } from '@/lib/schedule-board-context'
 import FullscreenButton from './FullscreenButton'
@@ -10,11 +10,14 @@ type Props = {
   timetableName: string
   view: ScheduleBoardView
   week: number | null
+  bellSchemas: ScheduleBoardBellSchema[]
+  bellSchemaId: number | null
   loading: boolean
   contextFilter: ScheduleBoardContextFilter
   contextOptions: ScheduleBoardContextOptions
   onViewChange: (value: ScheduleBoardView) => void
   onWeekChange: (value: number | null) => void
+  onBellSchemaChange: (value: number) => void
   onEducationLevelChange: (value: number | null) => void
   onEducationFormChange: (value: number | null) => void
   onCourseChange: (value: number | null) => void
@@ -26,11 +29,14 @@ export default function ScheduleBoardToolbar({
   timetableName,
   view,
   week,
+  bellSchemas,
+  bellSchemaId,
   loading,
   contextFilter,
   contextOptions,
   onViewChange,
   onWeekChange,
+  onBellSchemaChange,
   onEducationLevelChange,
   onEducationFormChange,
   onCourseChange,
@@ -59,8 +65,8 @@ export default function ScheduleBoardToolbar({
 
       <div className="basis-full xl:hidden" />
 
-      <label className="flex items-center gap-1.5 font-medium text-[#334155]">
-        Неделя
+      <label className="flex min-w-0 flex-col gap-0.5 text-[11px] font-medium text-[#64748b]">
+        <span>Неделя</span>
         <select
           value={week ?? ''}
           disabled={loading}
@@ -74,8 +80,22 @@ export default function ScheduleBoardToolbar({
         </select>
       </label>
 
-      <label className="flex items-center gap-1.5 font-medium text-[#334155]">
-        Вид
+      <label className="flex min-w-0 flex-col gap-0.5 text-[11px] font-medium text-[#64748b]">
+        <span>Схема звонков</span>
+        <select
+          value={bellSchemaId ?? ''}
+          disabled={loading || bellSchemas.length === 0}
+          onChange={(event) => onBellSchemaChange(Number(event.target.value))}
+          className="h-9 min-w-[150px] max-w-[220px] rounded-md border border-[#cbd5e1] bg-white px-2 text-sm"
+        >
+          {bellSchemas.map((schema) => (
+            <option key={schema.id} value={schema.id}>{schema.name}</option>
+          ))}
+        </select>
+      </label>
+
+      <label className="flex min-w-0 flex-col gap-0.5 text-[11px] font-medium text-[#64748b]">
+        <span>Вид</span>
         <select
           value={view}
           disabled={loading}

@@ -13,10 +13,10 @@ export default function ScheduleBoardHelpDialog({
     <HelpDocumentDialog
       open={open}
       onClose={onClose}
-      title="Справка: шахматка расписания"
+      title="Справка: доска расписания"
       summary="Рабочий контекст, разрезы, конфликты и SQL экрана"
       slug="schedule-board"
-      frameTitle="Справка по шахматке расписания"
+      frameTitle="Справка по доске расписания"
     />
   )
 }

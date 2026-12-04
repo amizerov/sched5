@@ -9,7 +9,7 @@ export default function ScheduleBoardHeader() {
   return (
     <div className="flex min-w-0 items-center gap-5">
       <h1 className="shrink-0 text-lg font-bold leading-6 text-[#0b2b50] sm:text-xl">
-        Шахматка
+        Доска
       </h1>
       <Link
         href="/schedule/timetable"

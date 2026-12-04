@@ -11,6 +11,13 @@ export type ScheduleBoardTimeSlot = {
   endTime: string
 }
 
+export type ScheduleBoardBellSchema = {
+  id: number
+  name: string
+  description: string | null
+  isDefault: boolean
+}
+
 export type ScheduleBoardAudience = {
   id: number
   name: string
@@ -112,6 +119,8 @@ export type ScheduleBoardData = {
   selectedAcademicYear: string | null
   selectedSemester: 1 | 2 | null
   periods: ScheduleBoardPeriod[]
+  bellSchemas: ScheduleBoardBellSchema[]
+  selectedBellSchemaId: number | null
   timeSlots: ScheduleBoardTimeSlot[]
   audiences: ScheduleBoardAudience[]
   studyGroups: ScheduleBoardStudyGroup[]
@@ -128,6 +137,7 @@ export type ScheduleBoardFilters = {
   academicYear?: string | null
   semester?: 1 | 2 | null
   week?: number | null
+  bellSchemaId?: number | null
   educPlanId?: number | null
   academicYearStart?: number | null
   course?: number | null

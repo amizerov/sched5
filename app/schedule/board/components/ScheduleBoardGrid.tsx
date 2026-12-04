@@ -691,6 +691,12 @@ export default function ScheduleBoardGrid({
                     {displayEvents.map((displayEvent) => {
                       const event = displayEvent.event
                       const alternate = displayEvent.alternate
+                      const isAlternating = event.skipWeeks === 1
+                      const eventClipPath = isAlternating
+                        ? event.weekParity === 2
+                          ? 'polygon(100% 0, 100% 100%, 0 100%)'
+                          : 'polygon(0 0, 100% 0, 0 100%)'
+                        : undefined
                       const geometry = scheduleBoardTimeGeometry(event, timeline)
                       if (!geometry) return null
                       const audienceSpan = view === 'audiences'
@@ -722,7 +728,7 @@ export default function ScheduleBoardGrid({
                             presentation={presentation}
                             view={view}
                             dragKey={`${event.scheduleId}:${column.key}:${event.startTime}:${event.endTime}`}
-                            clipPath={alternate ? 'polygon(0 0, 100% 0, 0 100%)' : undefined}
+                            clipPath={alternate ? 'polygon(0 0, 100% 0, 0 100%)' : eventClipPath}
                             onDragStart={(nextEvent, dragKey) => {
                               previewCacheRef.current.clear()
                               clearPreview()
@@ -752,7 +758,7 @@ export default function ScheduleBoardGrid({
                               }}
                             />
                             <span aria-hidden="true" className="pointer-events-none absolute inset-0 z-20" style={{ background: 'linear-gradient(to bottom right, transparent calc(50% - 0.75px), rgb(100 116 139) 50%, transparent calc(50% + 0.75px))' }} />
-                          </> : null}
+                          </> : isAlternating ? <span aria-hidden="true" className="pointer-events-none absolute inset-0 z-20" style={{ background: 'linear-gradient(to bottom right, transparent calc(50% - 0.75px), rgb(100 116 139) 50%, transparent calc(50% + 0.75px))' }} /> : null}
                         </div>
                       )
                     })}

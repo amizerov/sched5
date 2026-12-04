@@ -43,6 +43,7 @@ import {
 import type {
   ScheduleBoardAudience,
   ScheduleBoardAudienceContext,
+  ScheduleBoardBellSchema,
   ScheduleBoardData,
   ScheduleBoardEvent,
   ScheduleBoardFilters,
@@ -263,6 +264,7 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
   if (!timetableId) throw new Error('Для загрузки шахматки необходимо выбрать расписание')
 
   const week = filters.week == null ? null : positiveInteger(filters.week)
+  const bellSchemaId = filters.bellSchemaId == null ? null : positiveInteger(filters.bellSchemaId)
   const semester = semesterValue(filters.semester)
   const academicYear = String(filters.academicYear ?? '').trim() || null
   const startedAt = performance.now()
@@ -274,6 +276,7 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
     .input('academic_year', sql.NVarChar(20), academicYear)
     .input('semester', sql.Int, semester)
     .input('week', sql.Int, week)
+    .input('bell_schema_id', sql.Int, bellSchemaId)
 
   const [query, unassigned, audienceContexts] = await Promise.all([
     request.query(await getFetchScheduleBoardSql()),
@@ -284,9 +287,21 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
     ? query.recordsets as Array<Array<Record<string, unknown>>>
     : []
   const selectionRow = recordsets[0]?.[0] as Record<string, unknown> | undefined
-  const periodRows = recordsets[1] ?? []
-  const timeRows = recordsets[2] ?? []
-  const eventRows = recordsets[3] ?? []
+  const bellSchemaRows = recordsets[1] ?? []
+  const periodRows = recordsets[2] ?? []
+  const timeRows = recordsets[3] ?? []
+  const eventRows = recordsets[4] ?? []
+
+  const bellSchemas: ScheduleBoardBellSchema[] = bellSchemaRows.flatMap((row: any) => {
+    const id = positiveInteger(row.id)
+    if (!id) return []
+    return [{
+      id,
+      name: String(row.name ?? '').trim() || `Схема #${id}`,
+      description: String(row.description ?? '').trim() || null,
+      isDefault: Boolean(row.is_default)
+    }]
+  })
 
   const periods: ScheduleBoardPeriod[] = periodRows.flatMap((row: any) => {
     const rowSemester = semesterValue(row.semester)
@@ -494,6 +509,8 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
     selectedAcademicYear: String(selectionRow?.academic_year ?? '').trim() || null,
     selectedSemester: semesterValue(selectionRow?.semester),
     periods,
+    bellSchemas,
+    selectedBellSchemaId: positiveInteger(selectionRow?.bell_schema_id),
     timeSlots,
     audiences,
     studyGroups,
