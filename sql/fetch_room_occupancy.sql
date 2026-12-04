@@ -2,46 +2,17 @@ SET NOCOUNT ON;
 
 DECLARE @effective_load_pool_id BIGINT;
 
-IF @requested_load_pool_id IS NOT NULL
-BEGIN
-    SELECT @effective_load_pool_id = pool.id
-    FROM dbo.LoadPools AS pool
-    WHERE pool.id = @requested_load_pool_id;
-
-    IF @effective_load_pool_id IS NULL
-    BEGIN
-        RAISERROR(N'Выбранный пул загрузки не найден.', 16, 1);
-        RETURN;
-    END;
-END;
-
-IF @effective_load_pool_id IS NULL
-BEGIN
-    SELECT TOP (1) @effective_load_pool_id = pool.id
-    FROM dbo.LoadPools AS pool
-    WHERE CONVERT(DATE, GETDATE()) BETWEEN pool.date_from AND pool.date_to
-    ORDER BY CASE WHEN pool.status = 1 THEN 0 ELSE 1 END, pool.id DESC;
-END;
-
-IF @effective_load_pool_id IS NULL
-BEGIN
-    SELECT TOP (1) @effective_load_pool_id = pool.id
-    FROM dbo.LoadPools AS pool
-    ORDER BY CASE WHEN pool.status = 1 THEN 0 ELSE 1 END,
-             pool.academic_year DESC, pool.period DESC, pool.id DESC;
-END;
-
-SELECT
-    pool.id,
-    pool.[name],
-    pool.academic_year,
-    pool.period,
-    CONVERT(CHAR(10), pool.date_from, 23) AS date_from,
-    CONVERT(CHAR(10), pool.date_to, 23) AS date_to,
-    pool.status,
-    pool.note
+SELECT TOP (1) @effective_load_pool_id = pool.id
 FROM dbo.LoadPools AS pool
-ORDER BY pool.academic_year DESC, pool.period DESC, pool.id DESC;
+WHERE pool.status = 1
+  AND CONVERT(DATE, GETDATE()) BETWEEN pool.date_from AND pool.date_to
+ORDER BY pool.id DESC;
+
+IF @effective_load_pool_id IS NULL
+BEGIN
+    RAISERROR(N'Текущий активный пул загрузки не найден.', 16, 1);
+    RETURN;
+END;
 
 SELECT
     pool.id,

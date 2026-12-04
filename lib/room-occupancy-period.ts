@@ -41,6 +41,14 @@ export function occupancyWeekNumber(weekStartValue: string, poolDateFrom: string
   return week > 0 ? week : null
 }
 
+export function occupancyWeekStartForNumber(weekNumber: number, poolDateFrom: string | null): string {
+  if (!Number.isInteger(weekNumber) || weekNumber < 1) return ''
+  const firstPoolMonday = parseDateOnly(occupancyWeekStart(poolDateFrom ?? ''))
+  if (!firstPoolMonday) return ''
+  firstPoolMonday.setUTCDate(firstPoolMonday.getUTCDate() + (weekNumber - 1) * 7)
+  return dateOnly(firstPoolMonday)
+}
+
 export function occupancyDayOfWeek(value: string): number | null {
   const date = parseDateOnly(value)
   if (!date) return null

@@ -7,7 +7,8 @@ import {
   occupancyDayOfWeek,
   occupancyPoolLabel,
   occupancyWeekNumber,
-  occupancyWeekStart
+  occupancyWeekStart,
+  occupancyWeekStartForNumber
 } from './room-occupancy-period'
 
 test('week numbering starts on the Monday containing pool date_from', () => {
@@ -25,6 +26,12 @@ test('calendar date is converted to the SQL day-of-week convention', () => {
 test('default week is current inside the pool and clamped outside it', () => {
   assert.equal(defaultOccupancyWeek('2026-09-01', '2026-12-31', new Date(2026, 11, 1)), '2026-11-30')
   assert.equal(defaultOccupancyWeek('2026-09-01', '2026-12-31', new Date(2027, 0, 10)), '2026-12-28')
+})
+
+test('week number maps to the pool week start', () => {
+  assert.equal(occupancyWeekStartForNumber(1, '2026-09-01'), '2026-08-31')
+  assert.equal(occupancyWeekStartForNumber(2, '2026-09-01'), '2026-09-07')
+  assert.equal(occupancyWeekStartForNumber(18, '2026-09-01'), '2026-12-28')
 })
 
 test('week range and parity are applied together', () => {

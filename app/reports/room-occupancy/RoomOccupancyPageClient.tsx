@@ -14,8 +14,7 @@ import { ROOM_OCCUPANCY_LESSON_TONE_LEGEND, roomOccupancyLessonTone } from '@/li
 import {
   defaultOccupancyWeek,
   lessonOccursInOccupancyWeek,
-  occupancyPoolLabel,
-  occupancyWeekStart
+  occupancyWeekStartForNumber
 } from '@/lib/room-occupancy-period'
 import {
   buildScheduleBoardLaneLayout,
@@ -139,8 +138,7 @@ export default function RoomOccupancyPage() {
   const [data, setData] = useState<Extract<RoomOccupancyDataResult, { success: true }> | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [bellSchemaId, setBellSchemaId] = useState(0)
-  const [selectedPoolId, setSelectedPoolId] = useState(0)
-  const [selectedWeekStart, setSelectedWeekStart] = useState('')
+  const [selectedWeekNumber, setSelectedWeekNumber] = useState<number | null>(null)
   const [selectedFaculty, setSelectedFaculty] = useState('all')
   const [selectedCampus, setSelectedCampus] = useState('all')
   const [selectedBuilding, setSelectedBuilding] = useState('all')
@@ -169,16 +167,15 @@ export default function RoomOccupancyPage() {
     setMaximumCapacity(nextRange.maximumCapacity)
   }
 
-  const refresh = useCallback(async (loadPoolId?: number | null) => {
+  const refresh = useCallback(async () => {
     setIsLoading(true)
-    const result = await loadRoomOccupancyData(loadPoolId)
+    const result = await loadRoomOccupancyData()
     if (!result.success) {
       setData(null)
       setMessage(result.message)
     } else {
       setData(result)
-      setSelectedPoolId(result.selectedPool?.id ?? 0)
-      setSelectedWeekStart(defaultOccupancyWeek(result.selectedPool?.dateFrom ?? null, result.selectedPool?.dateTo ?? null))
+      setSelectedWeekNumber(null)
       setSelectedFaculty('all')
       setSelectedCampus('all')
       setSelectedBuilding('all')
@@ -227,9 +224,15 @@ export default function RoomOccupancyPage() {
   }, [])
 
   const activeBellSchema = useMemo(() => data?.bellSchemas.find((schema) => schema.id === bellSchemaId) ?? null, [bellSchemaId, data?.bellSchemas])
-  const poolLessons = useMemo(() => (data?.lessons ?? []).filter((lesson) => (
-    lessonOccursInOccupancyWeek(lesson, selectedWeekStart, data?.selectedPool?.dateFrom ?? null)
-  )), [data?.lessons, data?.selectedPool?.dateFrom, selectedWeekStart])
+  const selectedWeekStart = useMemo(() => (
+    selectedWeekNumber == null
+      ? defaultOccupancyWeek(data?.selectedPool?.dateFrom ?? null, data?.selectedPool?.dateTo ?? null)
+      : occupancyWeekStartForNumber(selectedWeekNumber, data?.selectedPool?.dateFrom ?? null)
+  ), [data?.selectedPool?.dateFrom, data?.selectedPool?.dateTo, selectedWeekNumber])
+  const poolLessons = useMemo(() => selectedWeekNumber == null
+    ? (data?.lessons ?? [])
+    : (data?.lessons ?? []).filter((lesson) => lessonOccursInOccupancyWeek(lesson, selectedWeekStart, data?.selectedPool?.dateFrom ?? null)),
+  [data?.lessons, data?.selectedPool?.dateFrom, selectedWeekNumber, selectedWeekStart])
   const loadsById = useMemo(() => new Map((data?.loads ?? []).map((load) => [load.id, load])), [data?.loads])
   const buildingsById = useMemo(() => new Map((data?.buildings ?? []).map((building) => [building.id, building])), [data?.buildings])
   const handleBuildingChange = useCallback((nextBuildingKey: string) => {
@@ -468,14 +471,12 @@ export default function RoomOccupancyPage() {
     <AppShell width="full" showFooter={false} pageClassName="room-occupancy-page" mainClassName="flex min-h-0 flex-col overflow-hidden px-3 pb-4 pt-4">
       <section ref={reportRef} className="room-occupancy-report mx-auto flex min-h-0 w-full max-w-[1900px] flex-1 flex-col gap-3">
         <div className="rounded-lg border border-slate-200 bg-white px-3 py-3 shadow-sm">
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[max-content_max-content_max-content_max-content_max-content_max-content_max-content_max-content_max-content_minmax(136px,1fr)]">
-            <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Пул загрузок
-              <select disabled={isLoading || !data} className="h-10 min-w-[210px] max-w-[330px] [field-sizing:content] rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={selectedPoolId} onChange={(event) => { const next = Number(event.target.value); setSelectedPoolId(next); void refresh(next) }}>
-                {(data?.pools ?? []).map((pool) => <option key={pool.id} value={pool.id}>{occupancyPoolLabel(pool)}{pool.status === 1 ? ' · активный' : ' · исторический'}</option>)}
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[max-content_max-content_max-content_max-content_max-content_max-content_max-content_max-content_minmax(136px,1fr)]">
+            <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">№ недели
+              <select disabled={isLoading || !data} className="h-10 w-fit min-w-0 [field-sizing:content] rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={selectedWeekNumber ?? ''} onChange={(event) => setSelectedWeekNumber(event.target.value ? Number(event.target.value) : null)}>
+                <option value="">Все</option>
+                {Array.from({ length: 18 }, (_, index) => index + 1).map((weekNumber) => <option key={weekNumber} value={weekNumber}>{weekNumber}</option>)}
               </select>
-            </label>
-            <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Неделя с
-              <input type="date" disabled={isLoading || !data} min={activePool?.dateFrom ? occupancyWeekStart(activePool.dateFrom) : undefined} max={activePool?.dateTo ? occupancyWeekStart(activePool.dateTo) : undefined} className="h-10 w-[145px] rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={selectedWeekStart} onChange={(event) => setSelectedWeekStart(occupancyWeekStart(event.target.value))} />
             </label>
             <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-600">Схема звонков
               <select disabled={isLoading || !data} className="h-10 min-w-[120px] max-w-[170px] [field-sizing:content] rounded-md border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900" value={bellSchemaId} onChange={(event) => { const next = Number(event.target.value); setBellSchemaId(next); storeBellSchemaId(next) }}>
@@ -524,20 +525,13 @@ export default function RoomOccupancyPage() {
                 <option value={200}>До 200</option>
               </select>
             </label>
-            <div className="flex min-w-0 items-end justify-end gap-2">
+            <div className="ml-auto flex min-w-0 items-end justify-end gap-2">
               <button type="button" disabled={isLoading || !data || !poolIsEditable} className="inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50" onClick={() => setFreeRoomSearchOpen(true)} title={poolIsEditable ? undefined : 'Исторический пул доступен только для просмотра'}><Search size={16} />Поиск</button>
-              <button type="button" className="inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50" onClick={() => void toggleFullscreen()} title={isFullscreen ? 'Свернуть' : 'На весь экран'} aria-label={isFullscreen ? 'Свернуть' : 'На весь экран'}>{isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}<span className="hidden 2xl:inline">{isFullscreen ? 'Свернуть' : 'На весь экран'}</span></button>
-              <button type="button" className="inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50" onClick={() => setMessage('Экспорт будет добавлен отдельным этапом.')}><Download size={16} />Экспорт</button>
-              <button type="button" disabled={isLoading} style={{ backgroundColor: isLoading ? 'var(--app-primary-disabled, #7fb0d4)' : 'var(--app-primary, #3b7fb3)', borderColor: isLoading ? 'var(--app-primary-disabled, #7fb0d4)' : 'var(--app-primary, #3b7fb3)', color: '#ffffff' }} className="app-button-primary inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-[var(--app-primary,#3b7fb3)] bg-[var(--app-primary,#3b7fb3)] px-4 text-sm font-semibold text-white shadow-sm hover:border-[var(--app-primary-hover,#326f9d)] hover:bg-[var(--app-primary-hover,#326f9d)] active:border-[var(--app-primary-active,#2c628a)] active:bg-[var(--app-primary-active,#2c628a)] disabled:border-[var(--app-primary-disabled,#7fb0d4)] disabled:bg-[var(--app-primary-disabled,#7fb0d4)] disabled:opacity-70" onClick={() => void refresh(selectedPoolId || null)}><RefreshCw size={16} className={isLoading ? 'animate-spin' : ''} />Обновить</button>
+              <button type="button" disabled={isLoading} title="Обновить" aria-label="Обновить" style={{ backgroundColor: isLoading ? 'var(--app-primary-disabled, #7fb0d4)' : 'var(--app-primary, #3b7fb3)', borderColor: isLoading ? 'var(--app-primary-disabled, #7fb0d4)' : 'var(--app-primary, #3b7fb3)', color: '#ffffff' }} className="app-button-primary inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-[var(--app-primary,#3b7fb3)] bg-[var(--app-primary,#3b7fb3)] p-0 text-white shadow-sm hover:border-[var(--app-primary-hover,#326f9d)] hover:bg-[var(--app-primary-hover,#326f9d)] active:border-[var(--app-primary-active,#2c628a)] active:bg-[var(--app-primary-active,#2c628a)] disabled:border-[var(--app-primary-disabled,#7fb0d4)] disabled:bg-[var(--app-primary-disabled,#7fb0d4)] disabled:opacity-70" onClick={() => void refresh()}><RefreshCw size={16} className={isLoading ? 'animate-spin' : ''} /></button>
+              <button type="button" title="Экспорт" aria-label="Экспорт" className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-slate-300 bg-white p-0 text-slate-700 shadow-sm hover:bg-slate-50" onClick={() => setMessage('Экспорт будет добавлен отдельным этапом.')}><Download size={16} /></button>
+              <button type="button" title={isFullscreen ? 'Свернуть' : 'На весь экран'} aria-label={isFullscreen ? 'Свернуть' : 'На весь экран'} className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-slate-300 bg-white p-0 text-slate-700 shadow-sm hover:bg-slate-50" onClick={() => void toggleFullscreen()}>{isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button>
             </div>
           </div>
-          {activePool ? <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-slate-100 pt-2 text-xs text-slate-600">
-            <span className="font-semibold text-slate-800">{activePool.name}</span>
-            <span>Учебный год: {activePool.academicYear}/{activePool.academicYear + 1}</span>
-            <span>Семестр: {activePool.period}</span>
-            <span>Период: {activePool.dateFrom ?? '—'} — {activePool.dateTo ?? '—'}</span>
-            {!poolIsEditable ? <span className="font-semibold text-amber-700">Только просмотр</span> : null}
-          </div> : null}
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-300 bg-white shadow-sm">

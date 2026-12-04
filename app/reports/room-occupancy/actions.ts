@@ -152,7 +152,6 @@ export type RoomOccupancyRoomBindingActionResult =
 export type RoomOccupancyDataResult =
   | {
       success: true
-      pools: RoomOccupancyPool[]
       selectedPool: RoomOccupancyPool | null
       bellSchemas: RoomOccupancyBellSchema[]
       buildings: RoomOccupancyBuilding[]
@@ -237,19 +236,12 @@ function mapLesson(row: Record<string, unknown>): RoomOccupancyLesson | null {
   }
 }
 
-export async function loadRoomOccupancyData(loadPoolIdValue?: number | null): Promise<RoomOccupancyDataResult> {
+export async function loadRoomOccupancyData(): Promise<RoomOccupancyDataResult> {
   try {
     await authorize({ permission: 'schedule.view', resource: { type: 'university' } })
-    const requestedLoadPoolId = loadPoolIdValue == null ? null : positiveInteger(loadPoolIdValue)
-    if (loadPoolIdValue != null && requestedLoadPoolId == null) {
-      return { success: false, message: 'Некорректный пул загрузки.' }
-    }
-
     const pool = await getSchedTmpDbPool()
     const [result, buildingResult, facultyResult, roomResult] = await Promise.all([
-      pool.request()
-        .input('requested_load_pool_id', sql.BigInt, requestedLoadPoolId)
-        .query(await getQueryText()),
+      pool.request().query(await getQueryText()),
       mysql.execute(`
         SELECT
           b.building_id,
@@ -289,11 +281,10 @@ export async function loadRoomOccupancyData(loadPoolIdValue?: number | null): Pr
       `)
     ])
     const sets = result.recordsets as Array<Array<Record<string, unknown>>>
-    const pools = (sets[0] ?? []).map(mapPool)
-    const selectedPool = sets[1]?.[0] ? mapPool(sets[1][0]) : null
-    if (!selectedPool) return { success: false, message: 'Пулы загрузки не найдены.' }
+    const selectedPool = sets[0]?.[0] ? mapPool(sets[0][0]) : null
+    if (!selectedPool) return { success: false, message: 'Текущий активный пул загрузки не найден.' }
     const bellSchemasById = new Map<number, RoomOccupancyBellSchema>()
-    for (const row of sets[2] ?? []) {
+    for (const row of sets[1] ?? []) {
       const id = positiveInteger(row.id)
       if (id == null) continue
       const schema = bellSchemasById.get(id) ?? {
@@ -352,13 +343,13 @@ export async function loadRoomOccupancyData(loadPoolIdValue?: number | null): Pr
       roomsById.set(id, room)
     }
     const rooms = [...roomsById.values()]
-    const rawLessons = (sets[3] ?? []).flatMap((row): RoomOccupancyLesson[] => {
+    const rawLessons = (sets[2] ?? []).flatMap((row): RoomOccupancyLesson[] => {
       const lesson = mapLesson(row)
       return lesson ? [lesson] : []
     })
 
     const bindingsByKey = new Map<string, { id: number; roomId: number }>()
-    for (const row of sets[5] ?? []) {
+    for (const row of sets[4] ?? []) {
       const id = positiveInteger(row.id)
       const roomId = positiveInteger(row.room_id)
       const key = String(row.source_room_key ?? '').trim()
@@ -381,7 +372,7 @@ export async function loadRoomOccupancyData(loadPoolIdValue?: number | null): Pr
       }
     })
 
-    const loads = (sets[4] ?? []).flatMap((row): RoomOccupancyLoad[] => {
+    const loads = (sets[3] ?? []).flatMap((row): RoomOccupancyLoad[] => {
       const id = positiveInteger(row.id)
       const facultyId = positiveInteger(row.faculty_id)
       const yearStart = positiveInteger(row.year_start)
@@ -402,7 +393,7 @@ export async function loadRoomOccupancyData(loadPoolIdValue?: number | null): Pr
       }]
     })
 
-    return { success: true, pools, selectedPool, bellSchemas, buildings, rooms, loads, lessons }
+    return { success: true, selectedPool, bellSchemas, buildings, rooms, loads, lessons }
   } catch (error) {
     console.error('loadRoomOccupancyData error:', error)
     return { success: false, message: error instanceof Error ? error.message : 'Не удалось загрузить расписание аудиторий.' }
