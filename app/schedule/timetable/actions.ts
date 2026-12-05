@@ -18,6 +18,7 @@ import {
 } from '@/lib/schedule-audit'
 import { loadPlanFlowCoverageSummary } from '@/lib/load-plan-flows'
 import { isoDateOnly } from '@/lib/date-only'
+import { fetchBellSchemes } from '@/lib/bell-schemes'
 
 const MSU_SCHED = 'msu_sched.dbo'
 let fetchActiveEducPlansSql: string | null = null
@@ -180,6 +181,23 @@ export interface CreateTimetableInput {
   semestr: Semestr
   startDate: string // YYYY-MM-DD
   endDate: string // YYYY-MM-DD
+  bellSchemeIds?: number[]
+  defaultBellSchemeId?: number | null
+}
+
+export type NewTimetableBellSchemeOption = { id: number; name: string }
+
+export async function getNewTimetableBellSchemes(nFirmInput: number): Promise<NewTimetableBellSchemeOption[]> {
+  const nFirm = parseId(nFirmInput)
+  if (!Number.isFinite(nFirm) || nFirm <= 0) return []
+  const facultetId = await resolveMsuFacultetIdByNFirm(nFirm)
+  if (!facultetId) return []
+  try {
+    await authorize({ permission: 'schedule.edit', resource: { type: 'faculty', id: facultetId } })
+    return (await fetchBellSchemes(false, facultetId)).map((scheme) => ({ id: scheme.id, name: scheme.name }))
+  } catch {
+    return []
+  }
 }
 
 export type TimetableBellSchemeSetting = {
@@ -575,6 +593,11 @@ export async function createTimetable(input: CreateTimetableInput): Promise<{ su
     const semestr = input.semestr
     const startDate = (input.startDate || '').trim()
     const endDate = (input.endDate || '').trim()
+    const bellSchemeIds = Array.from(new Set((input.bellSchemeIds ?? []).map(Number).filter((value) => Number.isSafeInteger(value) && value > 0)))
+    const defaultBellSchemeId = input.defaultBellSchemeId == null ? null : Number(input.defaultBellSchemeId)
+    if (defaultBellSchemeId != null && !bellSchemeIds.includes(defaultBellSchemeId)) {
+      return { success: false, message: 'Схема по умолчанию должна входить в выбранный набор.' }
+    }
 
     if (!name) return { success: false, message: 'Название расписания обязательно' }
     if (!academicYear) return { success: false, message: 'Учебный год обязателен' }
@@ -596,6 +619,8 @@ export async function createTimetable(input: CreateTimetableInput): Promise<{ su
       .input('start_date', sql.Date, startDate)
       .input('end_date', sql.Date, endDate)
       .input('status', sql.NVarChar(20), 'draft')
+      .input('bell_schemes_xml', sql.NVarChar(sql.MAX), `<schemes>${bellSchemeIds.map((id, index) => `<scheme id="${id}" order="${index}" />`).join('')}</schemes>`)
+      .input('default_bell_scheme_id', sql.Int, defaultBellSchemeId)
       .query(
         `
         DECLARE @make_working BIT =
@@ -623,7 +648,9 @@ export async function createTimetable(input: CreateTimetableInput): Promise<{ su
             is_working,
             working_selected_at
           )
-        OUTPUT INSERTED.id AS id
+        DECLARE @created TABLE (id int);
+
+        OUTPUT INSERTED.id INTO @created(id)
         VALUES
           (
             @name,
@@ -826,6 +853,29 @@ export async function updateTimetable(
           AND row_version = @expected_row_version
 
         SELECT row_version FROM @updated;
+
+        SELECT id FROM @created;
+
+        IF OBJECT_ID(N'msu_sched.dbo.TimetableBellSchema', N'U') IS NOT NULL
+        BEGIN
+          DECLARE @bell_schemes TABLE (id int NOT NULL PRIMARY KEY, sort_order int NOT NULL);
+          DECLARE @bell_xml xml = CONVERT(xml, @bell_schemes_xml);
+          INSERT INTO @bell_schemes(id, sort_order)
+          SELECT node.value('@id', 'int'), node.value('@order', 'int')
+          FROM @bell_xml.nodes('/schemes/scheme') AS source(node);
+
+          IF EXISTS (
+            SELECT 1
+            FROM @bell_schemes AS selected
+            LEFT JOIN ${MSU_SCHED}.BellSchema AS scheme ON scheme.id = selected.id
+            WHERE scheme.id IS NULL OR scheme.facultet_id <> @facultet_id
+          ) THROW 51012, N'Выбрана схема звонков другого факультета.', 1;
+
+          INSERT INTO ${MSU_SCHED}.TimetableBellSchema(timetable_id, bell_schema_id, is_default, sort_order)
+          SELECT created.id, selected.id, CASE WHEN selected.id = @default_bell_scheme_id THEN 1 ELSE 0 END, selected.sort_order
+          FROM @created AS created
+          CROSS JOIN @bell_schemes AS selected;
+        END
         `
       )
 

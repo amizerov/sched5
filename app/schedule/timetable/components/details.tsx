@@ -300,6 +300,10 @@ export function NewTimetableDetailsForm(props: {
 	isPending: boolean
 	onCreate: () => void
 	showHeader?: boolean
+	bellSchemes?: Array<{ id: number; name: string }>
+	selectedBellSchemeIds?: number[]
+	defaultBellSchemeId?: number | null
+	onBellSchemesChange?: (ids: number[], defaultId: number | null) => void
 }) {
 	const academicYearOptions = useMemo(() => {
 		const currentStart = getCurrentAcademicYearStart()
@@ -398,15 +402,46 @@ export function NewTimetableDetailsForm(props: {
 			</div>
 
 			<div className="mt-4 rounded-md border border-[#dbe4ee] bg-[#f8fbff] px-4 py-3">
-				<div className="flex gap-3">
-					<span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[#b9d7ef] bg-white text-xs font-bold text-[#2f6f9f]">i</span>
-					<div className="min-w-0">
-						<div className="text-sm font-bold leading-5 text-[#0b2b50]">Периоды учебного процесса</div>
-						<p className="mt-1 text-xs leading-5 text-[#64748b]">
-							Внутри выбранного семестра расписание должно учитывать периоды учебного процесса: теоретическое обучение, экзаменационную сессию, практики, каникулы, государственные экзамены и другие этапы. На следующем этапе эти периоды будут определяться по графику учебного плана.
-						</p>
-					</div>
+				<div className="flex items-center justify-between gap-3">
+					<div className="text-sm font-bold leading-5 text-[#0b2b50]">Схемы звонков</div>
+					{props.bellSchemes?.length === 1 ? <span className="text-xs text-[#64748b]">Выбрана автоматически</span> : null}
 				</div>
+				{props.bellSchemes?.length ? (
+					<div className="mt-2 flex flex-wrap gap-x-5 gap-y-2">
+						{props.bellSchemes.map((scheme) => {
+							const selected = props.selectedBellSchemeIds?.includes(scheme.id) ?? false
+							return (
+								<div key={scheme.id} className="flex items-center gap-2 text-xs text-[#334155]">
+									<input
+										type="checkbox"
+										checked={selected}
+										onChange={(event) => {
+										const ids = event.target.checked
+											? [...(props.selectedBellSchemeIds ?? []), scheme.id]
+											: (props.selectedBellSchemeIds ?? []).filter((id) => id !== scheme.id)
+											const defaultId = ids.includes(props.defaultBellSchemeId ?? -1)
+												? (props.defaultBellSchemeId ?? null)
+												: (event.target.checked ? scheme.id : null)
+										props.onBellSchemesChange?.(ids, defaultId)
+										}}
+									/>
+									<span>{scheme.name}</span>
+									{selected ? (
+										<label className="ml-1 flex items-center gap-1 text-[#64748b]">
+											<input
+												type="radio"
+												name="new-timetable-default-bell"
+												checked={props.defaultBellSchemeId === scheme.id}
+												onChange={() => props.onBellSchemesChange?.(props.selectedBellSchemeIds ?? [], scheme.id)}
+											/>
+												по умолчанию
+										</label>
+									) : null}
+								</div>
+							)
+						})}
+					</div>
+				) : <p className="mt-2 text-xs text-[#64748b]">Для факультета схемы звонков не созданы.</p>}
 			</div>
 
 			<div className="mt-6">

@@ -14,7 +14,7 @@ import {
 	useWindowChrome
 } from '@/components/modals/windowChrome'
 import { loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
-import { createTimetable, type Semestr, type TimetableStatus } from '../actions'
+import { createTimetable, getNewTimetableBellSchemes, type NewTimetableBellSchemeOption, type Semestr, type TimetableStatus } from '../actions'
 import {
 	getCurrentAcademicYearStart,
 	NewTimetableDetailsForm,
@@ -120,6 +120,9 @@ export default function NewTimetablePage() {
 	const [nameTouched, setNameTouched] = useState(false)
 	const [datesTouched, setDatesTouched] = useState(false)
 	const [createError, setCreateError] = useState('')
+	const [bellSchemes, setBellSchemes] = useState<NewTimetableBellSchemeOption[]>([])
+	const [selectedBellSchemeIds, setSelectedBellSchemeIds] = useState<number[]>([])
+	const [defaultBellSchemeId, setDefaultBellSchemeId] = useState<number | null>(null)
 	const newTimetableWindow = useWindowChrome({
 		defaultState: {
 			x: 70,
@@ -137,6 +140,29 @@ export default function NewTimetablePage() {
 		setSelectedFaculty(faculty)
 		setIsLoadingFaculty(false)
 	}, [])
+
+	useEffect(() => {
+		if (!selectedFaculty) return
+		let cancelled = false
+		getNewTimetableBellSchemes(selectedFaculty.id).then((schemes) => {
+			if (cancelled) return
+			setBellSchemes(schemes)
+			if (schemes.length === 1) {
+				setSelectedBellSchemeIds([schemes[0].id])
+				setDefaultBellSchemeId(schemes[0].id)
+			} else {
+				setSelectedBellSchemeIds([])
+				setDefaultBellSchemeId(null)
+			}
+		}).catch(() => {
+			if (!cancelled) {
+				setBellSchemes([])
+				setSelectedBellSchemeIds([])
+				setDefaultBellSchemeId(null)
+			}
+		})
+		return () => { cancelled = true }
+	}, [selectedFaculty])
 
 	useEffect(() => {
 		if (!selectedFaculty) return
@@ -201,7 +227,9 @@ export default function NewTimetablePage() {
 				academicYear,
 				semestr: form.semestr,
 				startDate: form.startDate,
-				endDate: form.endDate
+				endDate: form.endDate,
+				bellSchemeIds: selectedBellSchemeIds,
+				defaultBellSchemeId
 			})
 
 			if (!res.success || !res.id) {
@@ -291,6 +319,13 @@ export default function NewTimetablePage() {
 						isPending={isPending}
 						onCreate={handleCreate}
 						showHeader={false}
+						bellSchemes={bellSchemes}
+						selectedBellSchemeIds={selectedBellSchemeIds}
+						defaultBellSchemeId={defaultBellSchemeId}
+						onBellSchemesChange={(ids, defaultId) => {
+							setSelectedBellSchemeIds(ids)
+							setDefaultBellSchemeId(defaultId)
+						}}
 					/>
 					</div>
 
