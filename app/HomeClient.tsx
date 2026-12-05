@@ -197,6 +197,7 @@ export default function HomeClient({ faculties, user, sectionPermissions }: Home
         faculties={faculties}
         onSelect={handleFacultySelect}
         selectedFacName={selectedFaculty?.name ?? ''}
+        allowSelection={canSelectAnyFaculty}
       />
       <HelpDocumentDialog
         open={isHelpOpen}

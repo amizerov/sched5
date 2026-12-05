@@ -54,7 +54,8 @@ async function ProfileContent() {
         displayName: profileDisplayName,
         roleLabel: headerRoleLabel,
         avatarSrc: userProfile.avatarSrc,
-        sectionPermissions
+        sectionPermissions,
+        canSelectAnyFaculty: roleSummary.canSelectAnyFaculty
       }} />
       <section className="mb-8">
         <h2 className="text-4xl font-bold leading-tight text-[#0b2b50]">Профиль пользователя</h2>

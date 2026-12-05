@@ -10,6 +10,7 @@ interface SelectFacultyModalProps {
   faculties?: Faculty[]; // Опциональный - если не передан, загружаем через getFaculties
   onSelect: (faculty: Faculty) => void;
   selectedFacName: string;
+  allowSelection?: boolean;
 }
 
 export default function SelectFacultyModal({ 
@@ -17,7 +18,8 @@ export default function SelectFacultyModal({
   onClose, 
   faculties, 
   onSelect, 
-  selectedFacName 
+  selectedFacName,
+  allowSelection = true
 }: SelectFacultyModalProps) {
   const [loadedFaculties, setLoadedFaculties] = useState<Faculty[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -48,6 +50,8 @@ export default function SelectFacultyModal({
   const facultiesToUse = faculties || loadedFaculties;
 
   // Если загружаем данные, показываем состояние загрузки
+  if (!allowSelection) return null;
+
   if (isLoading) {
     return (
       <PickerBase

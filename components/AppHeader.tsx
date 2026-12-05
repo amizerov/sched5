@@ -104,13 +104,15 @@ function ScheduleHeaderSteps({
   seriesNavigationContext,
   selectedFaculty,
   onOpenFacultyPicker,
-  profileLogin
+  profileLogin,
+  canSelectAnyFaculty
 }: {
   pathname: string
   seriesNavigationContext: SeriesNavigationContext
   selectedFaculty: SelectedFaculty | null
   onOpenFacultyPicker: () => void
   profileLogin: string | null
+  canSelectAnyFaculty: boolean
 }) {
   if (pathname === '/settings/bell-schemes' || pathname === '/settings/users') {
     const settingsSections = [
@@ -243,7 +245,7 @@ function ScheduleHeaderSteps({
       <h1 className="min-w-0 text-lg font-bold leading-6 text-[#0b2b50] sm:text-xl">
         {title}
       </h1>
-      {shouldShowFacultyInHeader(pathname) ? (
+      {shouldShowFacultyInHeader(pathname) && canSelectAnyFaculty ? (
         <button
           type="button"
           onClick={onOpenFacultyPicker}
@@ -267,6 +269,7 @@ export default function AppHeader({
     planFlowOriginHref: null
   })
   const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
+  const [canSelectAnyFaculty, setCanSelectAnyFaculty] = useState(false)
   const [isFacultyModalOpen, setIsFacultyModalOpen] = useState(false)
   const displayName = profile?.displayName || 'Профиль'
   const roleLabel = profile?.roleLabel || 'Личный кабинет'
@@ -299,6 +302,7 @@ export default function AppHeader({
         ? event.detail as CachedHeaderProfile | undefined
         : undefined
       setProfile(updatedProfile ?? loadHeaderProfileCache())
+      setCanSelectAnyFaculty((updatedProfile ?? loadHeaderProfileCache())?.canSelectAnyFaculty === true)
     }
 
     window.addEventListener(HEADER_PROFILE_CACHE_UPDATED_EVENT, handleProfileCacheUpdated)
@@ -306,6 +310,7 @@ export default function AppHeader({
     const cachedProfile = loadHeaderProfileCache()
     if (cachedProfile) {
       setProfile(cachedProfile)
+      setCanSelectAnyFaculty(cachedProfile.canSelectAnyFaculty)
       return () => {
         cancelled = true
         window.removeEventListener(HEADER_PROFILE_CACHE_UPDATED_EVENT, handleProfileCacheUpdated)
@@ -317,7 +322,10 @@ export default function AppHeader({
       .then((data: CachedHeaderProfile | null) => {
         if (cancelled) return
         setProfile(data)
-        if (data) saveHeaderProfileCache(data)
+        if (data) {
+          setCanSelectAnyFaculty(data.canSelectAnyFaculty === true)
+          saveHeaderProfileCache(data)
+        }
       })
       .catch(() => {
         if (!cancelled) setProfile(null)
@@ -346,6 +354,7 @@ export default function AppHeader({
               selectedFaculty={selectedFaculty}
               onOpenFacultyPicker={() => setIsFacultyModalOpen(true)}
               profileLogin={profile?.login ?? null}
+              canSelectAnyFaculty={canSelectAnyFaculty}
             />
           )}
 
@@ -372,6 +381,7 @@ export default function AppHeader({
         onClose={() => setIsFacultyModalOpen(false)}
         onSelect={handleFacultySelect}
         selectedFacName={selectedFaculty?.name || ''}
+        allowSelection={canSelectAnyFaculty}
       />
     </>
   )

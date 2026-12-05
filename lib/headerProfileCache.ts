@@ -9,6 +9,7 @@ export interface CachedHeaderProfile {
   roleLabel: string
   avatarSrc: string | null
   sectionPermissions: string[]
+  canSelectAnyFaculty: boolean
 }
 
 function isCachedHeaderProfile(value: unknown): value is CachedHeaderProfile {
@@ -23,6 +24,7 @@ function isCachedHeaderProfile(value: unknown): value is CachedHeaderProfile {
     && (profile.avatarSrc == null || typeof profile.avatarSrc === 'string')
     && Array.isArray(profile.sectionPermissions)
     && profile.sectionPermissions.every((permission) => typeof permission === 'string')
+    && typeof profile.canSelectAnyFaculty === 'boolean'
 }
 
 export function loadHeaderProfileCache(): CachedHeaderProfile | null {

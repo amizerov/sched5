@@ -11,6 +11,7 @@ import FacultyPicker from '@/components/modals/FacultyPicker'
 import { Faculty } from '@/app/groups/actions'
 import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import { loadFacultyFromSession, saveFacultyToSession, type SelectedFaculty } from '@/lib/facultySession'
+import { useFacultySelection } from '@/lib/useFacultySelection'
 import {
   listTimetablesByFaculty,
   loadWorkingTimetableCoverage,
@@ -46,6 +47,7 @@ export default function TimetableListPage() {
   const { setState: setSeriesContext } = useSeriesContext()
   const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
   const [isFacultyModalOpen, setIsFacultyModalOpen] = useState(false)
+  const canSelectAnyFaculty = useFacultySelection()
   const [isHelpOpen, setIsHelpOpen] = useState(false)
   const [isLoadingFaculty, setIsLoadingFaculty] = useState(true)
   const [rows, setRows] = useState<TimetableRow[]>([])
@@ -259,7 +261,8 @@ export default function TimetableListPage() {
           <p className="text-sm font-medium leading-5 text-[#3b7fb3]">Расписания факультета</p>
           <button
             type="button"
-            onClick={() => setIsFacultyModalOpen(true)}
+            onClick={() => canSelectAnyFaculty && setIsFacultyModalOpen(true)}
+            disabled={!canSelectAnyFaculty}
             className="cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-2.5 py-1 text-sm font-semibold text-[#020817] shadow-sm transition-colors hover:bg-[#f8fafc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
             title="Сменить факультет"
           >
@@ -501,6 +504,7 @@ export default function TimetableListPage() {
         onClose={() => setIsFacultyModalOpen(false)}
         onSelect={handleFacultySelect}
         selectedFacName={selectedFaculty.name}
+        allowSelection={canSelectAnyFaculty}
       />
       {isHelpOpen ? <TimetableHelpDialog open onClose={() => setIsHelpOpen(false)} /> : null}
       <TimetableEditorDialog

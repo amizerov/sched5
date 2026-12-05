@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import FacultyPicker from '@/components/modals/FacultyPicker'
 import { ErrorCloud } from '@/components/InfoCloud'
 import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
+import { useFacultySelection } from '@/lib/useFacultySelection'
 import {
   loadAudfondFacultyPreference,
   resolveAudfondFaculty,
@@ -58,6 +59,7 @@ export default function BuildingsTable() {
   const [buildings, setBuildings] = useState<Building[]>([])
   const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
   const [isFacultyModalOpen, setIsFacultyModalOpen] = useState(false)
+  const canSelectAnyFaculty = useFacultySelection()
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string>('')
   const [searchQuery, setSearchQuery] = useState('')
@@ -436,7 +438,8 @@ export default function BuildingsTable() {
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setIsFacultyModalOpen(true)}
+              onClick={() => canSelectAnyFaculty && setIsFacultyModalOpen(true)}
+              disabled={!canSelectAnyFaculty}
               className="app-focus-ring inline-flex h-10 min-w-[260px] max-w-full items-center justify-between rounded-md border border-[#cbd5e1] bg-white px-3 text-left text-sm font-semibold text-[#020817] shadow-sm transition-colors hover:bg-[var(--app-accent-hover)] focus:border-[var(--app-focus)]"
             >
               <span className="truncate">{selectedFaculty?.name || 'Все факультеты'}</span>
@@ -671,6 +674,7 @@ export default function BuildingsTable() {
       onClose={() => setIsFacultyModalOpen(false)}
       onSelect={handleFacultySelect}
       selectedFacName={selectedFaculty?.name || ''}
+      allowSelection={canSelectAnyFaculty}
     />
     </>
   )

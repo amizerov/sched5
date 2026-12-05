@@ -33,7 +33,8 @@ export async function GET() {
       displayName,
       roleLabel: roleSummary.primaryRoleLabel,
       avatarSrc: profile?.avatarSrc ?? null,
-      sectionPermissions
+      sectionPermissions,
+      canSelectAnyFaculty: roleSummary.canSelectAnyFaculty
     })
   } finally {
     if (process.env.NODE_ENV === 'development') {

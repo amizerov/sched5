@@ -179,11 +179,12 @@ export async function getCurrentActorRoleSummary(): Promise<ActorRoleSummary> {
     const rows = result.recordset ?? []
     const roleCodes = [...new Set(rows.map((row) => row.role_code))]
     const roleNames = [...new Set(rows.map((row) => row.role_name))]
+    const hasFacultyDispatcherRole = roleCodes.includes('faculty_dispatcher')
     return {
       roleCodes,
       roleNames,
       primaryRoleLabel: roleNames.join(', ') || empty.primaryRoleLabel,
-      canSelectAnyFaculty: rows.some((row) => Boolean(row.can_select_any_faculty))
+      canSelectAnyFaculty: !hasFacultyDispatcherRole && rows.some((row) => Boolean(row.can_select_any_faculty))
     }
   } catch {
     // Это только подпись интерфейса. Серверные действия всё равно fail-closed

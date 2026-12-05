@@ -40,6 +40,7 @@ SELECT DISTINCT
       AND permission_row.code = N'schedule.edit'
   )
   AND scope.scope_type = N'university'
+  AND role_row.code <> N'faculty_dispatcher'
   THEN 1 ELSE 0 END) AS can_select_any_faculty
 FROM Actor app_user
 INNER JOIN dbo.UserRoleScope scope

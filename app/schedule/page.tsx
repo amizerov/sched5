@@ -5,12 +5,14 @@ import { useRouter } from 'next/navigation'
 import FacultyPicker from '@/components/modals/FacultyPicker'
 import { Faculty } from '@/app/groups/actions'
 import { saveFacultyToSession } from '@/lib/facultySession'
+import { useFacultySelection } from '@/lib/useFacultySelection'
 import AppShell from '@/components/AppShell'
 
 export default function SchedulePage() {
   const router = useRouter()
   const [selectedFaculty, setSelectedFaculty] = useState('')
   const [isFacultyModalOpen, setIsFacultyModalOpen] = useState(false)
+  const canSelectAnyFaculty = useFacultySelection()
 
   // Загружаем выбранный факультет из localStorage при инициализации
   useEffect(() => {
@@ -62,7 +64,8 @@ export default function SchedulePage() {
             </label>
             <button
               type="button"
-              onClick={() => setIsFacultyModalOpen(true)}
+              onClick={() => canSelectAnyFaculty && setIsFacultyModalOpen(true)}
+              disabled={!canSelectAnyFaculty}
               className="app-focus-ring h-10 w-full cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-left text-sm text-[#020817] shadow-sm transition-colors duration-200 hover:bg-[var(--app-accent-hover)] focus:border-[var(--app-focus)]"
             >
               {selectedFaculty || 'Выберите факультет'}
@@ -81,6 +84,7 @@ export default function SchedulePage() {
         onClose={handleFacultyModalClose}
         onSelect={handleFacultySelect}
         selectedFacName={selectedFaculty}
+        allowSelection={canSelectAnyFaculty}
       />
     </>
   )
