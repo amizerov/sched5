@@ -50,8 +50,11 @@ BEGIN
       WHERE timetable_id = @timetable_id
         AND EXISTS (SELECT 1 FROM dbo.BellSchema WHERE id = bell_schema_id AND facultet_id = @effective_facultet_id)
       ORDER BY is_default DESC, sort_order, bell_schema_id;';
-    EXEC sp_executesql @bell_sql, N'@timetable_id INT, @resolved INT OUTPUT',
-      @timetable_id = @effective_timetable_id, @resolved = @board_bell_schema_id OUTPUT;
+    EXEC sp_executesql @bell_sql,
+      N'@timetable_id INT, @effective_facultet_id INT, @resolved INT OUTPUT',
+      @timetable_id = @effective_timetable_id,
+      @effective_facultet_id = @effective_facultet_id,
+      @resolved = @board_bell_schema_id OUTPUT;
 END;
 IF @bell_schema_id IS NOT NULL
    AND EXISTS (
