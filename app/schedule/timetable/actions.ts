@@ -208,9 +208,11 @@ export async function getTimetableBellSchemeSettings(timetableIdInput: number): 
            CASE WHEN link.bell_schema_id IS NULL THEN 0 ELSE 1 END AS selected,
            ISNULL(link.is_default, 0) AS is_default,
            ISNULL(link.sort_order, 2147483647) AS sort_order
-    FROM msu_sched.dbo.BellSchema AS bs
+    FROM msu_sched.dbo.Timetable AS t
+    INNER JOIN msu_sched.dbo.BellSchema AS bs ON bs.facultet_id = t.facultet_id
     LEFT JOIN msu_sched.dbo.TimetableBellSchema AS link
       ON link.bell_schema_id = bs.id AND link.timetable_id = @timetable_id
+    WHERE t.id = @timetable_id
     ORDER BY CASE WHEN link.bell_schema_id IS NULL THEN 1 ELSE 0 END, ISNULL(link.sort_order, 2147483647), bs.[name], bs.id;
   `)
   return {
@@ -257,6 +259,13 @@ export async function saveTimetableBellSchemeSettings(input: {
         SELECT node.value('@id', 'INT'), node.value('@order', 'INT')
         FROM @xml.nodes('/schemes/scheme') AS source(node);
 
+        IF EXISTS (
+          SELECT 1
+          FROM @schemes s
+          INNER JOIN msu_sched.dbo.BellSchema b ON b.id = s.id
+          INNER JOIN msu_sched.dbo.Timetable t ON t.id = @timetable_id
+          WHERE b.facultet_id <> t.facultet_id
+        ) RAISERROR(N'Схема звонков принадлежит другому факультету.', 16, 1);
         IF EXISTS (SELECT 1 FROM @schemes s LEFT JOIN msu_sched.dbo.BellSchema b ON b.id = s.id WHERE b.id IS NULL)
           RAISERROR(N'Одна из схем звонков больше не существует.', 16, 1);
 

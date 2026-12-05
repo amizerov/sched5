@@ -4,11 +4,13 @@ DECLARE @effective_academic_year NVARCHAR(20) = NULLIF(LTRIM(RTRIM(@academic_yea
 DECLARE @effective_semester INT = @semester;
 DECLARE @requested_timetable_id INT = @timetable_id;
 DECLARE @effective_timetable_id INT = NULL;
+DECLARE @effective_facultet_id INT = NULL;
 DECLARE @period_start DATE = NULL;
 DECLARE @period_end DATE = NULL;
 
 SELECT TOP (1)
     @effective_timetable_id = t.id,
+    @effective_facultet_id = t.facultet_id,
     @effective_academic_year = t.academic_year,
     @effective_semester = CASE
         WHEN LOWER(t.period_name) LIKE N'%весен%' THEN 2
@@ -39,14 +41,14 @@ DECLARE @week_end DATE = CASE
     ELSE DATEADD(DAY, 7, @week_start)
 END;
 
-DECLARE @board_bell_schema_id INT = 1;
+DECLARE @board_bell_schema_id INT = NULL;
 IF OBJECT_ID(N'dbo.TimetableBellSchema', N'U') IS NOT NULL
 BEGIN
     DECLARE @bell_sql NVARCHAR(MAX) = N'
       SELECT TOP (1) @resolved = bell_schema_id
       FROM dbo.TimetableBellSchema
       WHERE timetable_id = @timetable_id
-        AND EXISTS (SELECT 1 FROM dbo.BellSchema WHERE id = bell_schema_id)
+        AND EXISTS (SELECT 1 FROM dbo.BellSchema WHERE id = bell_schema_id AND facultet_id = @effective_facultet_id)
       ORDER BY is_default DESC, sort_order, bell_schema_id;';
     EXEC sp_executesql @bell_sql, N'@timetable_id INT, @resolved INT OUTPUT',
       @timetable_id = @effective_timetable_id, @resolved = @board_bell_schema_id OUTPUT;
@@ -56,6 +58,7 @@ IF @bell_schema_id IS NOT NULL
        SELECT 1
        FROM dbo.BellSchema AS requested_schema
        WHERE requested_schema.id = @bell_schema_id
+         AND requested_schema.facultet_id = @effective_facultet_id
    )
    AND (
        OBJECT_ID(N'dbo.TimetableBellSchema', N'U') IS NULL
@@ -88,6 +91,7 @@ BEGIN
     FROM dbo.TimetableBellSchema AS link
     INNER JOIN dbo.BellSchema AS bs ON bs.id = link.bell_schema_id
     WHERE link.timetable_id = @effective_timetable_id
+      AND bs.facultet_id = @effective_facultet_id
     ORDER BY link.is_default DESC, link.sort_order, bs.id;
 END
 ELSE
@@ -98,6 +102,7 @@ BEGIN
         bs.[Description] AS description,
         CONVERT(bit, CASE WHEN bs.id = @board_bell_schema_id THEN 1 ELSE 0 END) AS is_default
     FROM dbo.BellSchema AS bs
+    WHERE bs.facultet_id = @effective_facultet_id
     ORDER BY bs.id;
 END;
 

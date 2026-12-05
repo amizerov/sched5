@@ -4,6 +4,7 @@ import { authorize } from '@/lib/auth/authorization'
 import {
   deleteBellScheme,
   fetchBellSchemes,
+  getCurrentUserFacultyId,
   fetchParaNumbers,
   saveBellScheme,
   type BellSchemeRecord,
@@ -15,6 +16,21 @@ export type BellSchemeActionResult =
   | { success: false; message: string }
 
 const TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/
+
+export async function authorizeBellSchemeManagement() {
+  const userFacultetId = await getCurrentUserFacultyId()
+  try {
+    const actor = await authorize({ permission: 'rules.manage', resource: { type: 'university', id: null } })
+    if (actor.scopeType === 'university' && actor.roleCode === 'system_admin') {
+      return { userFacultetId: null, canManageAll: true }
+    }
+  } catch {
+    // Проверяем факультетный доступ ниже. Отсутствие университетского права — штатный случай.
+  }
+  if (userFacultetId == null) throw new Error('Для управления схемами звонков требуется привязка к факультету или роль системного администратора.')
+  await authorize({ permission: 'rules.manage', resource: { type: 'faculty', id: userFacultetId } })
+  return { userFacultetId, canManageAll: false }
+}
 
 function minutes(value: string): number {
   const [hours, mins] = value.split(':').map(Number)
@@ -52,11 +68,19 @@ export async function saveBellSchemeAction(input: {
   id: number | null
   name: string
   description: string
+  facultetId: number
   slots: BellSchemeSlot[]
 }): Promise<BellSchemeActionResult> {
   try {
-    await authorize({ permission: 'rules.manage' })
+    const access = await authorizeBellSchemeManagement()
     const id = input.id == null ? null : Number(input.id)
+    const facultetId = Number(input.facultetId)
+    if (!Number.isSafeInteger(facultetId) || facultetId <= 0) return { success: false, message: 'Выберите факультет.' }
+    if (access.userFacultetId != null && access.userFacultetId !== facultetId) return { success: false, message: 'Нельзя сохранить схему другого факультета.' }
+    if (id != null) {
+      const visible = await fetchBellSchemes(true, access.userFacultetId)
+      if (!visible.some((scheme) => scheme.id === id)) return { success: false, message: 'Схема звонков недоступна для текущего пользователя.' }
+    }
     const name = String(input.name ?? '').trim()
     const description = String(input.description ?? '').trim()
     if (id != null && (!Number.isSafeInteger(id) || id <= 0)) return { success: false, message: 'Некорректный идентификатор схемы.' }
@@ -72,12 +96,12 @@ export async function saveBellSchemeAction(input: {
     const validationError = await validateSlots(slots)
     if (validationError) return { success: false, message: validationError }
 
-    const savedId = await saveBellScheme({ id, name, description, slots })
+    const savedId = await saveBellScheme({ id, name, description, facultetId, slots })
     if (!Number.isSafeInteger(savedId) || savedId <= 0) throw new Error('База данных не вернула идентификатор схемы.')
     return {
       success: true,
       message: id == null ? 'Схема звонков создана.' : 'Схема звонков сохранена.',
-      schemes: await fetchBellSchemes(true),
+      schemes: await fetchBellSchemes(true, access.userFacultetId),
       savedId
     }
   } catch (error) {
@@ -88,14 +112,16 @@ export async function saveBellSchemeAction(input: {
 
 export async function deleteBellSchemeAction(idValue: number): Promise<BellSchemeActionResult> {
   try {
-    await authorize({ permission: 'rules.manage' })
+    const access = await authorizeBellSchemeManagement()
     const id = Number(idValue)
     if (!Number.isSafeInteger(id) || id <= 0) return { success: false, message: 'Некорректный идентификатор схемы.' }
+    const visible = await fetchBellSchemes(true, access.userFacultetId)
+    if (!visible.some((scheme) => scheme.id === id)) return { success: false, message: 'Схема звонков недоступна для текущего пользователя.' }
     await deleteBellScheme(id)
     return {
       success: true,
       message: 'Схема звонков удалена.',
-      schemes: await fetchBellSchemes(true)
+      schemes: await fetchBellSchemes(true, access.userFacultetId)
     }
   } catch (error) {
     console.error('deleteBellSchemeAction error:', error)

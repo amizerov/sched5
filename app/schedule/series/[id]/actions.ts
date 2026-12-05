@@ -12,6 +12,7 @@ import { resolvePlanLoadAudienceAssignments } from '@/lib/plan-load-audience-res
 import { checkPlacement } from '@/lib/schedule-placement-db'
 import { buildPlacementCheck, type PlacementCheck } from '@/lib/schedule-placement'
 import type { LessonRecord } from '../components/LessonsTable'
+import { assertBellSchemasBelongToTimetable } from '@/lib/bell-schemes'
 import { ensureTeacherRefs, enrichTemplateSlotsWithResolvedRooms, getTermDates, syncSeriesTemplate, type SeriesTemplateSlot, type SeriesWeekParity } from '../new/actions'
 import { assertActiveLessonsInsidePeriod } from '@/lib/series-period'
 import { normalizeSeriesPlacementMode } from '@/lib/series-placement-mode'
@@ -1187,6 +1188,12 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
     if (!Number.isSafeInteger(authoritativeEducPlanId) || authoritativeEducPlanId <= 0) {
       throw new Error('У существующей серии не указан учебный план.')
     }
+
+    const bellSchemaIds = [
+      data.series.bellScheduleId,
+      ...(data.templateSlots ?? []).map((slot) => slot.bellSchemaId)
+    ].filter((value): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0)
+    await assertBellSchemasBelongToTimetable(authoritativeTimetableId, bellSchemaIds)
 
     const academicYearStart = Number(data.series.academicYearStart)
     const courseNumber = Number(data.series.kursNumber)

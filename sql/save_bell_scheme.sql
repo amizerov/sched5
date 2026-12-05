@@ -2,6 +2,7 @@ USE [msu_sched];
 GO
 
 DECLARE @bell_schema_id INT = NULL;
+DECLARE @facultet_id INT = 1;
 DECLARE @name NVARCHAR(255) = N'Вечерняя схема';
 DECLARE @description NVARCHAR(MAX) = NULL;
 DECLARE @slots_xml NVARCHAR(MAX) = N'<slots><slot paraNumId="1" start="09:00" end="10:30" /></slots>';
@@ -17,8 +18,8 @@ BEGIN TRANSACTION;
 
 IF @saved_id IS NULL
 BEGIN
-    INSERT INTO dbo.BellSchema ([Name], [Description], building_id)
-    VALUES (@name, @description, NULL);
+    INSERT INTO dbo.BellSchema ([Name], [Description], building_id, facultet_id)
+    VALUES (@name, @description, NULL, @facultet_id);
     SET @saved_id = CONVERT(INT, SCOPE_IDENTITY());
 END
 ELSE
@@ -28,7 +29,8 @@ BEGIN
 
     UPDATE dbo.BellSchema
     SET [Name] = @name,
-        [Description] = @description
+        [Description] = @description,
+        facultet_id = @facultet_id
     WHERE id = @saved_id;
 
     DELETE FROM dbo.x_BellSchema_ParaNum

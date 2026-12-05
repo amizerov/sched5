@@ -37,6 +37,12 @@ SELECT
     CONVERT(CHAR(5), schema_slot.startTime, 108) AS start_time,
     CONVERT(CHAR(5), schema_slot.endTime, 108) AS end_time
 FROM msu_sched.dbo.BellSchema AS schema_item
+INNER JOIN (
+    SELECT DISTINCT facultet.id
+    FROM dbo.Loads AS load_item
+    INNER JOIN msu_sched.dbo.Facultet AS facultet ON facultet.NFirm = load_item.faculty_id
+    WHERE load_item.load_pool_id = @effective_load_pool_id
+) AS active_faculty ON active_faculty.id = schema_item.facultet_id
 LEFT JOIN msu_sched.dbo.x_BellSchema_ParaNum AS schema_slot
     ON schema_slot.bellSchema_id = schema_item.id
 LEFT JOIN msu_sched.dbo.ParaNum AS para

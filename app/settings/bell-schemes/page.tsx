@@ -1,17 +1,19 @@
 import { Suspense } from 'react'
 import AppShell from '@/components/AppShell'
-import { authorize } from '@/lib/auth/authorization'
-import { fetchBellSchemes, fetchParaNumbers } from '@/lib/bell-schemes'
+import { fetchBellSchemeFaculties, fetchBellSchemes, fetchParaNumbers } from '@/lib/bell-schemes'
+import { authorizeBellSchemeManagement } from './actions'
 import BellSchemesClient from './BellSchemesClient'
 
 async function BellSchemesContent() {
-  await authorize({ permission: 'rules.manage' })
-  const [schemes, paraNumbers] = await Promise.all([
-    fetchBellSchemes(true),
-    fetchParaNumbers()
+  const access = await authorizeBellSchemeManagement()
+  const userFacultetId = access.userFacultetId
+  const [schemes, paraNumbers, faculties] = await Promise.all([
+    fetchBellSchemes(true, userFacultetId),
+    fetchParaNumbers(),
+    fetchBellSchemeFaculties()
   ])
 
-  return <BellSchemesClient initialSchemes={schemes} paraNumbers={paraNumbers} />
+  return <BellSchemesClient initialSchemes={schemes} paraNumbers={paraNumbers} faculties={faculties} userFacultetId={userFacultetId} />
 }
 
 export default function BellSchemesPage() {

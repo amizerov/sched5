@@ -1,5 +1,16 @@
 @import "tailwindcss";
 
+/* Компобокс фильтра схем звонков отделён от подписи «Факультет». */
+select[class*="min-w-[280px]"] {
+  margin-left: 0.5rem;
+  margin-top: 0;
+}
+
+/* Счётчик схем отображается только в нижней панели пагинации. */
+label:has(select[class*="min-w-[280px]"]) + span {
+  display: none;
+}
+
 :root {
   --background: #fbfaf3;
   --foreground: #020817;

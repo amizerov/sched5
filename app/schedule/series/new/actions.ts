@@ -15,7 +15,7 @@ import { classifyPlanLoadResolution, getPlanLoadCreationError } from '@/lib/plan
 import { checkPlacement } from '@/lib/schedule-placement-db'
 import { authorize } from '@/lib/auth/authorization'
 import { appendScheduleAuditEvent, getSeriesAuditSnapshot } from '@/lib/schedule-audit'
-import { fetchBellSchemes } from '@/lib/bell-schemes'
+import { assertBellSchemasBelongToTimetable, fetchBellSchemes } from '@/lib/bell-schemes'
 import type { BellSchedule } from '@/components/BellScheme'
 import { normalizeSeriesPlacementMode, type SeriesPlacementMode } from '@/lib/series-placement-mode'
 import { normalizeSeriesSlotIdForSave } from '@/lib/series-slot-identity'
@@ -295,8 +295,11 @@ export async function getBellSchedules(input: { timetableId: number }): Promise<
       return { success: false, message: 'Не выбрано расписание.', schedules: [] }
     }
     await authorize({ permission: 'schedule.edit', resource: { type: 'timetable', id: timetableId } })
-    const schemes = await fetchBellSchemes(false)
     const pool = await getMsuSchedDbPool()
+    const timetableResult = await pool.request().input('timetable_id', sql.Int, timetableId).query(`SELECT TOP (1) facultet_id FROM dbo.Timetable WHERE id = @timetable_id`)
+    const facultetId = Number(timetableResult.recordset?.[0]?.facultet_id)
+    if (!Number.isSafeInteger(facultetId) || facultetId <= 0) return { success: false, message: 'У расписания не определён факультет.', schedules: [] }
+    const schemes = await fetchBellSchemes(false, facultetId)
     const relationTableExists = await pool.request().query(`SELECT CASE WHEN OBJECT_ID(N'dbo.TimetableBellSchema', N'U') IS NULL THEN 0 ELSE 1 END AS configured`)
     const configured = Boolean(relationTableExists.recordset?.[0]?.configured)
     if (!configured) {
@@ -310,10 +313,15 @@ export async function getBellSchedules(input: { timetableId: number }): Promise<
         }))
       }
     }
-    const relationResult = await pool.request().input('timetable_id', sql.Int, timetableId).query(`
-      SELECT bell_schema_id, is_default, sort_order
-      FROM dbo.TimetableBellSchema
-      WHERE timetable_id = @timetable_id
+    const relationResult = await pool.request()
+      .input('timetable_id', sql.Int, timetableId)
+      .input('facultet_id', sql.Int, facultetId)
+      .query(`
+      SELECT link.bell_schema_id, link.is_default, link.sort_order
+      FROM dbo.TimetableBellSchema AS link
+      INNER JOIN dbo.BellSchema AS bs ON bs.id = link.bell_schema_id AND bs.facultet_id = @facultet_id
+      -- WHERE timetable_id = @timetable_id (qualified below to avoid ambiguity)
+      WHERE link.timetable_id = @timetable_id
       ORDER BY sort_order, bell_schema_id;
     `)
     const relations = new Map<number, { isDefault: boolean; sortOrder: number }>((relationResult.recordset ?? []).map((row: any) => [
@@ -1984,6 +1992,16 @@ export async function saveSeriesToDatabase(
       {},
       () => getDbPool()
     );
+    const bellSchemaIds = [
+      ...lessons.map((lesson) => Number((lesson as any).bellSchemaId)),
+      ...(canonicalTemplate?.slots ?? []).map((slot) => Number((slot as any).bellSchemaId))
+    ].filter((id) => Number.isSafeInteger(id) && id > 0)
+    await runSeriesSaveStage(
+      diagnosticId,
+      'sql.validateBellSchemaFaculties',
+      { timetableId, bellSchemaCount: bellSchemaIds.length },
+      () => assertBellSchemasBelongToTimetable(timetableId, bellSchemaIds)
+    )
     const metadataColumns = await runSeriesSaveStage(
       diagnosticId,
       'sql.getSeriesMetadataColumns',

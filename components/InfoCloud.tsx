@@ -63,7 +63,7 @@ export default function InfoCloud({
   type = 'info',
   onClose,
   autoClose = true,
-  autoCloseDelay = 3000
+  autoCloseDelay = 5000
 }: InfoCloudProps) {
   const styles = getNotificationStyles(type)
   const shouldAutoClose = autoClose && type !== 'error'
@@ -174,18 +174,24 @@ interface OperationMessageCloudProps {
   isVisible: boolean
   message: string
   onClose?: () => void
+  variant?: 'success' | 'error'
   autoClose?: boolean
   autoCloseDelay?: number
 }
 
+/**
+ * Единый облачный формат сообщений об операциях: успех — зелёный и закрывается
+ * автоматически через пять секунд, ошибка — красная и закрывается вручную.
+ */
 export function OperationMessageCloud({
   isVisible,
   message,
   onClose,
+  variant,
   autoClose = true,
   autoCloseDelay = 5000
 }: OperationMessageCloudProps) {
-  const isError = /ошиб|не удалось|исправьте/i.test(message)
+  const isError = variant ? variant === 'error' : /ошиб|не удалось|исправьте/i.test(message)
   const close = onClose ?? (() => undefined)
 
   useEffect(() => {
@@ -205,7 +211,8 @@ export function OperationMessageCloud({
       message={message}
       type="success"
       onClose={close}
-      autoClose={false}
+      autoClose={autoClose}
+      autoCloseDelay={autoCloseDelay}
     />
   )
 }

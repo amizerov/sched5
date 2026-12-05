@@ -1,168 +1,49 @@
 'use client'
 
-import { useMemo, useState, useTransition } from 'react'
-import { Clock3, Plus, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useState, useTransition } from 'react'
+import { Plus, Trash2 } from 'lucide-react'
 import Alert from '@/components/Alert'
-import type { BellSchemeRecord, BellSchemeSlot } from '@/lib/bell-schemes'
+import { OperationMessageCloud } from '@/components/InfoCloud'
+import { ResizeHandles, oneCFooterClassName, oneCHeaderClassName, oneCPanelClassName, oneCPrimaryButtonClassName, oneCSecondaryButtonClassName, oneCWindowClassName, useWindowChrome } from '@/components/modals/windowChrome'
+import type { BellSchemeFaculty, BellSchemeRecord, BellSchemeSlot } from '@/lib/bell-schemes'
 import { deleteBellSchemeAction, saveBellSchemeAction } from './actions'
 
-type Props = {
-  initialSchemes: BellSchemeRecord[]
-  paraNumbers: Array<{ id: number; number: number }>
+type Props = { initialSchemes: BellSchemeRecord[]; paraNumbers: Array<{ id: number; number: number }>; faculties: BellSchemeFaculty[]; userFacultetId: number | null }
+type Draft = { id: number | null; facultetId: number | null; name: string; description: string; slots: BellSchemeSlot[] }
+type SortKey = 'name' | 'faculty' | 'slots' | 'series'
+type SortDirection = 'asc' | 'desc'
+
+const DEFAULT_TIMES = [['08:30', '10:00'], ['10:15', '11:45'], ['12:00', '13:30'], ['14:15', '15:45'], ['16:00', '17:30'], ['17:45', '19:15']]
+const inputClassName = 'h-10 w-full rounded-sm border border-[#aeb8c4] bg-white px-3 text-sm text-[#111827] outline-none transition-colors focus:border-[#d8a600] focus:ring-1 focus:ring-[#f3d36b] disabled:bg-[#f1f5f9] disabled:text-[#64748b]'
+const labelClassName = 'mb-1 block text-xs font-semibold uppercase tracking-wide text-[#475569]'
+const facultyLabel = (faculty: BellSchemeFaculty) => `${faculty.nfirm}. ${faculty.name}`
+
+function draftFromScheme(scheme: BellSchemeRecord): Draft { return { id: scheme.id, facultetId: scheme.facultetId, name: scheme.name, description: scheme.description, slots: scheme.timeSlots.map((slot) => ({ ...slot })) } }
+function createDraft(paraNumbers: Array<{ id: number; number: number }>, facultetId: number | null): Draft { return { id: null, facultetId, name: '', description: '', slots: paraNumbers.map((item, index) => ({ paraNumId: item.id, number: item.number, startTime: DEFAULT_TIMES[index]?.[0] ?? '08:30', endTime: DEFAULT_TIMES[index]?.[1] ?? '10:00' })) } }
+
+function SchemeEditorDialog({ draft, faculties, userFacultetId, isPending, message, inUse, onChange, onClose, onSave, onCopy, onDelete }: { draft: Draft | null; faculties: BellSchemeFaculty[]; userFacultetId: number | null; isPending: boolean; message: { ok: boolean; text: string } | null; inUse: boolean; onChange: (draft: Draft) => void; onClose: () => void; onSave: () => void; onCopy: () => void; onDelete: () => void }) {
+  const initialWindowState = useMemo(() => ({ x: 260, y: 70, width: 820, height: 720 }), [])
+  const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({ defaultState: initialWindowState, minWidth: 680, minHeight: 560, storageKey: 'settings.bellSchemeEditorDialog' })
+  useEffect(() => { if (!draft) return; const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape' && !isPending) onClose() }; document.addEventListener('keydown', closeOnEscape); return () => document.removeEventListener('keydown', closeOnEscape) }, [draft, isPending, onClose])
+  if (!draft) return null
+  const update = <K extends keyof Draft>(field: K, value: Draft[K]) => onChange({ ...draft, [field]: value })
+  const updateSlot = (paraNumId: number, field: 'startTime' | 'endTime', value: string) => update('slots', draft.slots.map((slot) => slot.paraNumId === paraNumId ? { ...slot, [field]: value } : slot))
+  const creating = draft.id == null
+  return <div className="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/20" onMouseDown={(event) => { if (event.target === event.currentTarget && !isPending) onClose() }}><section role="dialog" aria-modal="true" aria-labelledby="bell-scheme-editor-title" className={`${oneCWindowClassName} relative flex flex-col overflow-hidden`} style={windowStyle}>
+    <header className={`${oneCHeaderClassName} flex shrink-0 items-center justify-between gap-4`} onMouseDown={handleHeaderMouseDown}><div className="min-w-0"><h2 id="bell-scheme-editor-title" className="truncate text-lg font-semibold text-[#111827]">{creating ? 'Новая схема звонков' : 'Карточка схемы звонков'}</h2><p className="mt-0.5 truncate text-xs text-[#64748b]">{creating ? 'Создание схемы' : `${draft.name} · ID ${draft.id}`}</p></div><button type="button" onClick={onClose} disabled={isPending} className="flex h-8 w-8 items-center justify-center rounded-md text-xl text-[#475569] hover:bg-[#ece7cf] disabled:opacity-50" aria-label="Закрыть">×</button></header>
+    <div className="min-h-0 flex-1 overflow-auto bg-white p-4">{message ? <div role="status" className={`mb-4 rounded-sm border px-3 py-2 text-sm ${message.ok ? 'border-green-200 bg-green-50 text-green-800' : 'border-red-200 bg-red-50 text-red-700'}`}>{message.text}</div> : null}<div className={`${oneCPanelClassName} rounded-sm p-4`}><div className="grid gap-4 md:grid-cols-2"><label><span className={labelClassName}>Название *</span><input value={draft.name} onChange={(event) => update('name', event.target.value)} maxLength={255} className={inputClassName} /></label><label><span className={labelClassName}>Факультет *</span><select value={draft.facultetId ?? ''} disabled={isPending || userFacultetId != null} onChange={(event) => update('facultetId', Number(event.target.value) || null)} className={inputClassName}><option value="">Выберите факультет</option>{faculties.map((faculty) => <option key={faculty.id} value={faculty.id}>{facultyLabel(faculty)}</option>)}</select></label></div></div><div className={`${oneCPanelClassName} mt-4 rounded-sm p-4`}><div className="grid grid-cols-[100px_1fr_24px_1fr] items-center gap-3 border-b border-[#e2e8f0] px-3 pb-2 text-xs font-semibold uppercase tracking-wide text-[#64748b]"><span>Пара</span><span>Начало</span><span /><span>Окончание</span></div>{draft.slots.map((slot) => <div key={slot.paraNumId} className="grid grid-cols-[100px_1fr_24px_1fr] items-center gap-3 border-b border-[#eef2f6] px-3 py-3"><span className="font-semibold text-[#0b2b50]">{slot.number} пара</span><input aria-label={`Начало ${slot.number}-й пары`} type="time" step={300} value={slot.startTime} onChange={(event) => updateSlot(slot.paraNumId, 'startTime', event.target.value)} className={inputClassName} /><span className="text-center text-[#64748b]">—</span><input aria-label={`Окончание ${slot.number}-й пары`} type="time" step={300} value={slot.endTime} onChange={(event) => updateSlot(slot.paraNumId, 'endTime', event.target.value)} className={inputClassName} /></div>)}</div></div>
+    <footer className={`${oneCFooterClassName} flex flex-wrap items-center justify-between gap-3 p-4`}><div className="flex gap-2">{!creating && draft.id !== 1 ? <><button type="button" onClick={onDelete} disabled={isPending || inUse} className="inline-flex h-10 items-center gap-2 rounded-sm border border-red-300 bg-white px-4 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"><Trash2 size={15} />Удалить</button><button type="button" onClick={onCopy} disabled={isPending} className={oneCSecondaryButtonClassName}>Копировать</button></> : null}</div><div className="flex gap-2"><button type="button" onClick={onClose} disabled={isPending} className={oneCSecondaryButtonClassName}>Закрыть</button><button type="button" onClick={onSave} disabled={isPending} className={oneCPrimaryButtonClassName}>{isPending ? 'Сохранение…' : 'Сохранить'}</button></div></footer><ResizeHandles onResizeMouseDown={handleResizeMouseDown} />
+  </section></div>
 }
 
-type Draft = {
-  id: number | null
-  name: string
-  description: string
-  slots: BellSchemeSlot[]
-}
-
-const DEFAULT_TIMES = [
-  ['08:30', '10:00'], ['10:15', '11:45'], ['12:00', '13:30'],
-  ['14:15', '15:45'], ['16:00', '17:30'], ['17:45', '19:15']
-]
-
-function draftFromScheme(scheme: BellSchemeRecord): Draft {
-  return {
-    id: scheme.id,
-    name: scheme.name,
-    description: scheme.description,
-    slots: scheme.timeSlots.map((slot) => ({ ...slot }))
-  }
-}
-
-export default function BellSchemesClient({ initialSchemes, paraNumbers }: Props) {
-  const [schemes, setSchemes] = useState(initialSchemes)
-  const [draft, setDraft] = useState<Draft>(() => initialSchemes[0]
-    ? draftFromScheme(initialSchemes[0])
-    : createDraft(paraNumbers))
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
-  const [isDeleteAlertOpen, setIsDeleteAlertOpen] = useState(false)
-  const [isPending, startTransition] = useTransition()
-  const selectedScheme = useMemo(() => schemes.find((scheme) => scheme.id === draft.id) ?? null, [draft.id, schemes])
-  const inUse = Boolean(selectedScheme && (selectedScheme.seriesCount > 0 || selectedScheme.slotCount > 0))
-
-  function createDraft(items: Array<{ id: number; number: number }>): Draft {
-    return {
-      id: null,
-      name: '',
-      description: '',
-      slots: items.map((item, index) => ({
-        paraNumId: item.id,
-        number: item.number,
-        startTime: DEFAULT_TIMES[index]?.[0] ?? '08:30',
-        endTime: DEFAULT_TIMES[index]?.[1] ?? '10:00'
-      }))
-    }
-  }
-
-  function selectScheme(scheme: BellSchemeRecord) {
-    setDraft(draftFromScheme(scheme))
-    setMessage(null)
-  }
-
-  function updateSlot(paraNumId: number, field: 'startTime' | 'endTime', value: string) {
-    setDraft((current) => ({
-      ...current,
-      slots: current.slots.map((slot) => slot.paraNumId === paraNumId ? { ...slot, [field]: value } : slot)
-    }))
-  }
-
-  function save() {
-    startTransition(async () => {
-      const result = await saveBellSchemeAction(draft)
-      setMessage({ ok: result.success, text: result.message })
-      if (!result.success) return
-      setSchemes(result.schemes)
-      const saved = result.schemes.find((scheme) => scheme.id === result.savedId)
-      if (saved) setDraft(draftFromScheme(saved))
-    })
-  }
-
-  function remove() {
-    if (draft.id == null) return
-    startTransition(async () => {
-      const result = await deleteBellSchemeAction(draft.id!)
-      setMessage({ ok: result.success, text: result.message })
-      if (!result.success) return
-      setIsDeleteAlertOpen(false)
-      setSchemes(result.schemes)
-      setDraft(result.schemes[0] ? draftFromScheme(result.schemes[0]) : createDraft(paraNumbers))
-    })
-  }
-
-  return (
-    <section>
-      <div className="mb-5 flex items-start justify-between gap-4">
-        <div>
-          <p className="text-sm font-semibold text-[#3b7fb3]">Настройки</p>
-          <h1 className="mt-0.5 text-2xl font-bold text-[#020817]">Схемы звонков</h1>
-          <p className="mt-1 text-sm text-[#64748b]">Настройте интервалы пар, доступные в редакторе серии занятий.</p>
-        </div>
-        <button type="button" onClick={() => { setDraft(createDraft(paraNumbers)); setMessage(null) }} className="inline-flex h-10 items-center gap-2 rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm hover:bg-[#326f9d]">
-          <Plus size={17} aria-hidden="true" /> Новая схема
-        </button>
-      </div>
-
-      <div className="grid min-h-[560px] grid-cols-[280px_minmax(0,1fr)] gap-4 max-lg:grid-cols-1">
-        <aside className="rounded-lg border border-[#dbe3ec] bg-white p-2 shadow-sm" aria-label="Список схем звонков">
-          {schemes.length === 0 ? <p className="p-3 text-sm text-[#64748b]">Схем пока нет.</p> : schemes.map((scheme) => (
-            <button key={scheme.id} type="button" onClick={() => selectScheme(scheme)} className={`mb-1 flex w-full items-start gap-3 rounded-md px-3 py-3 text-left transition-colors ${draft.id === scheme.id ? 'bg-[#eaf3fa] text-[#0b5d91]' : 'text-[#1e293b] hover:bg-[#f8fafc]'}`}>
-              <Clock3 size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
-              <span className="min-w-0">
-                <span className="block truncate text-sm font-semibold">{scheme.name}</span>
-                <span className="mt-0.5 block text-xs text-[#64748b]">{scheme.timeSlots.length} пар{scheme.seriesCount > 0 ? ` · серий: ${scheme.seriesCount}` : ''}</span>
-              </span>
-            </button>
-          ))}
-        </aside>
-
-        <div className="rounded-lg border border-[#dbe3ec] bg-white p-5 shadow-sm">
-          <div className="grid grid-cols-[minmax(240px,1fr)_minmax(280px,1.4fr)] gap-4 max-md:grid-cols-1">
-            <label className="text-sm font-semibold text-[#0b2b50]">Название
-              <input value={draft.name} onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} maxLength={255} className="mt-1 block h-10 w-full rounded-md border border-[#cbd5e1] px-3 font-normal text-[#020817] focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/20" placeholder="Например, сокращённая схема" />
-            </label>
-            <label className="text-sm font-semibold text-[#0b2b50]">Описание
-              <input value={draft.description} onChange={(event) => setDraft((current) => ({ ...current, description: event.target.value }))} className="mt-1 block h-10 w-full rounded-md border border-[#cbd5e1] px-3 font-normal text-[#020817] focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/20" placeholder="Необязательное пояснение" />
-            </label>
-          </div>
-
-          <div className="mt-6 max-w-[720px]">
-            <div className="grid grid-cols-[100px_1fr_24px_1fr] items-center gap-3 border-b border-[#e2e8f0] px-3 pb-2 text-xs font-semibold uppercase tracking-wide text-[#64748b]">
-              <span>Пара</span><span>Начало</span><span /><span>Окончание</span>
-            </div>
-            {draft.slots.map((slot) => (
-              <div key={slot.paraNumId} className="grid grid-cols-[100px_1fr_24px_1fr] items-center gap-3 border-b border-[#eef2f6] px-3 py-3">
-                <span className="font-semibold text-[#0b2b50]">{slot.number} пара</span>
-                <input aria-label={`Начало ${slot.number}-й пары`} type="time" step={300} value={slot.startTime} onChange={(event) => updateSlot(slot.paraNumId, 'startTime', event.target.value)} className="h-10 rounded-md border border-[#cbd5e1] px-3 text-sm" />
-                <span className="text-center text-[#64748b]">—</span>
-                <input aria-label={`Окончание ${slot.number}-й пары`} type="time" step={300} value={slot.endTime} onChange={(event) => updateSlot(slot.paraNumId, 'endTime', event.target.value)} className="h-10 rounded-md border border-[#cbd5e1] px-3 text-sm" />
-              </div>
-            ))}
-          </div>
-
-          {message ? <p role="status" className={`mt-4 rounded-md border px-3 py-2 text-sm ${message.ok ? 'border-green-200 bg-green-50 text-green-800' : 'border-red-200 bg-red-50 text-red-700'}`}>{message.text}</p> : null}
-
-          <div className="mt-5 flex items-center justify-between gap-3 border-t border-[#e2e8f0] pt-4">
-            <div className="text-xs text-[#64748b]">{inUse ? 'Схема используется: изменение времени повлияет на новые размещения, но не перепишет существующие занятия.' : ''}</div>
-            <div className="flex shrink-0 gap-2">
-              {draft.id != null && draft.id !== 1 ? <button type="button" disabled={isPending || inUse} onClick={() => setIsDeleteAlertOpen(true)} title={inUse ? 'Схема используется в сериях' : undefined} className="inline-flex h-10 items-center gap-2 rounded-md border border-red-200 bg-white px-4 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"><Trash2 size={16} aria-hidden="true" />Удалить</button> : null}
-              <button type="button" disabled={isPending} onClick={save} className="h-10 rounded-md bg-[#3b7fb3] px-6 text-sm font-semibold text-white shadow-sm hover:bg-[#326f9d] disabled:cursor-wait disabled:opacity-60">{isPending ? 'Сохранение…' : 'Сохранить'}</button>
-            </div>
-          </div>
-        </div>
-      </div>
-      <Alert
-        isOpen={isDeleteAlertOpen}
-        title="Удалить схему звонков?"
-        message={`Схема «${draft.name}» будет удалена без возможности восстановления.`}
-        type="danger"
-        confirmText="Удалить"
-        isPending={isPending}
-        onConfirm={remove}
-        onCancel={() => setIsDeleteAlertOpen(false)}
-      />
-    </section>
-  )
+export default function BellSchemesClient({ initialSchemes, paraNumbers, faculties, userFacultetId }: Props) {
+  const [schemes, setSchemes] = useState(initialSchemes); const [draft, setDraft] = useState<Draft | null>(null); const [facultyFilter, setFacultyFilter] = useState<number | 'all'>(userFacultetId ?? 'all'); const [sortKey, setSortKey] = useState<SortKey>('name'); const [sortDirection, setSortDirection] = useState<SortDirection>('asc'); const [pageIndex, setPageIndex] = useState(0); const [pageSize, setPageSize] = useState(10); const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null); const [deleteOpen, setDeleteOpen] = useState(false); const [isPending, startTransition] = useTransition()
+  const selectedScheme = draft?.id == null ? null : schemes.find((scheme) => scheme.id === draft.id) ?? null; const inUse = Boolean(selectedScheme && (selectedScheme.seriesCount > 0 || selectedScheme.slotCount > 0)); const filtered = useMemo(() => facultyFilter === 'all' ? schemes : schemes.filter((scheme) => scheme.facultetId === facultyFilter), [facultyFilter, schemes]); const sorted = useMemo(() => [...filtered].sort((a, b) => { const dir = sortDirection === 'asc' ? 1 : -1; const text = (value: string | null | undefined) => (value ?? '').toLocaleLowerCase('ru-RU'); let result = 0; if (sortKey === 'name') result = text(a.name).localeCompare(text(b.name), 'ru'); if (sortKey === 'faculty') result = text(a.facultyName).localeCompare(text(b.facultyName), 'ru') || (a.facultetId ?? 0) - (b.facultetId ?? 0); if (sortKey === 'slots') result = a.slotCount - b.slotCount; if (sortKey === 'series') result = a.seriesCount - b.seriesCount; return (result || a.id - b.id) * dir }), [filtered, sortDirection, sortKey]); const pageCount = Math.max(1, Math.ceil(sorted.length / pageSize)); const safePageIndex = Math.min(pageIndex, pageCount - 1); const pageItems = sorted.slice(safePageIndex * pageSize, (safePageIndex + 1) * pageSize)
+  const setSort = (key: SortKey) => { if (key === sortKey) setSortDirection((value) => value === 'asc' ? 'desc' : 'asc'); else { setSortKey(key); setSortDirection('asc') }; setPageIndex(0) }; const sortMark = (key: SortKey) => sortKey === key ? (sortDirection === 'asc' ? '↑' : '↓') : '↕'; const sortButton = (key: SortKey, label: string) => <button type="button" onClick={() => setSort(key)} className="flex w-full items-center gap-1 text-left text-xs font-bold uppercase tracking-wide text-[#475569] hover:text-[#0b2b50]"><span>{label}</span><span className="text-[11px] text-[#94a3b8]">{sortMark(key)}</span></button>
+  const openNew = () => { setDraft(createDraft(paraNumbers, userFacultetId)); setMessage(null) }; const openScheme = (scheme: BellSchemeRecord) => { setDraft(draftFromScheme(scheme)); setMessage(null) }; const save = () => { if (!draft) return; startTransition(async () => { const result = await saveBellSchemeAction({ ...draft, facultetId: draft.facultetId ?? 0 }); setMessage({ ok: result.success, text: result.message }); if (!result.success) return; setSchemes(result.schemes); const saved = result.schemes.find((scheme) => scheme.id === result.savedId); if (saved) setDraft(draftFromScheme(saved)) }) }; const remove = () => { const id = draft?.id; if (!id) return; startTransition(async () => { const result = await deleteBellSchemeAction(id); setMessage({ ok: result.success, text: result.message }); if (!result.success) return; setDeleteOpen(false); setSchemes(result.schemes); setDraft(null) }) }; const copy = () => { if (draft) { setDraft({ ...draft, id: null, name: draft.name ? `${draft.name} — копия` : '' }); setMessage(null) } }
+  return <section><div className="mb-5 flex flex-wrap items-start justify-between gap-4"><div><h1 className="text-2xl font-bold text-[#020817]">Схемы звонков</h1><p className="mt-1 text-sm text-[#64748b]">Интервалы пар, доступные в редакторе серии занятий.</p></div><button type="button" onClick={openNew} className="inline-flex h-10 items-center gap-2 rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm hover:bg-[#326f9d]"><Plus size={17} />Новая схема</button></div>
+    <div className="overflow-hidden rounded-lg border border-[#dbe3ec] bg-white shadow-sm"><div className="flex flex-wrap items-end gap-3 border-b border-[#e2e8f0] p-4"><label className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-[#64748b]">Факультет<select value={facultyFilter} onChange={(event) => { setFacultyFilter(event.target.value === 'all' ? 'all' : Number(event.target.value)); setPageIndex(0) }} className="mt-1 h-10 min-w-[280px] rounded-md border border-[#cbd5e1] bg-white px-3 text-sm font-normal normal-case tracking-normal text-[#020817]"><option value="all">Все факультеты</option>{faculties.map((faculty) => <option key={faculty.id} value={faculty.id}>{facultyLabel(faculty)}</option>)}</select></label><span className="pb-2 text-sm text-[#64748b]">Найдено: {filtered.length}</span></div><div className="overflow-x-auto"><table className="w-full min-w-[760px] border-collapse"><thead className="bg-[#f1f4f7]"><tr><th className="px-4 py-3">{sortButton('name', 'Название')}</th><th className="px-4 py-3">{sortButton('faculty', 'Факультет')}</th><th className="px-4 py-3">{sortButton('slots', 'Пар')}</th><th className="px-4 py-3">{sortButton('series', 'Серий')}</th></tr></thead><tbody>{pageItems.map((scheme) => <tr key={scheme.id} tabIndex={0} role="button" onClick={() => openScheme(scheme)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openScheme(scheme) } }} className="cursor-pointer border-t border-[#e8edf2] hover:bg-[#fafcff] focus:bg-[#f4f9fd] focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#3b7fb3]"><td className="px-4 py-3"><span className="font-semibold text-[#0b2b50]">{scheme.name}</span></td><td className="px-4 py-3 text-sm text-[#334155]">{scheme.facultetId == null ? 'Не назначен' : `${faculties.find((faculty) => faculty.id === scheme.facultetId)?.nfirm ?? '—'}. ${scheme.facultyName}`}</td><td className="px-4 py-3 text-sm text-[#334155]">{scheme.slotCount}</td><td className="px-4 py-3 text-sm text-[#334155]">{scheme.seriesCount}</td></tr>)}</tbody></table>{pageItems.length === 0 ? <div className="px-4 py-12 text-center text-sm text-[#64748b]">Схемы по выбранному факультету не найдены.</div> : null}</div></div>
+    <div className="mt-3 rounded-lg border border-[#e2e8f0] bg-white p-4 shadow-sm"><div className="flex flex-wrap items-center justify-between gap-3"><div className="flex flex-wrap items-center gap-2"><span className="text-sm text-[#64748b]">Найдено: {filtered.length} · Всего: {schemes.length}</span><button type="button" onClick={() => setPageIndex(0)} disabled={safePageIndex === 0} className="rounded-md bg-[#3b7fb3] px-3 py-1.5 text-sm font-semibold text-white disabled:bg-[#cbd5e1]">{'<<'}</button><button type="button" onClick={() => setPageIndex((value) => Math.max(0, value - 1))} disabled={safePageIndex === 0} className="rounded-md bg-[#3b7fb3] px-3 py-1.5 text-sm font-semibold text-white disabled:bg-[#cbd5e1]">Назад</button><span className="text-sm text-[#020817]">Страница {safePageIndex + 1} из {pageCount}</span><button type="button" onClick={() => setPageIndex((value) => Math.min(pageCount - 1, value + 1))} disabled={safePageIndex >= pageCount - 1} className="rounded-md bg-[#3b7fb3] px-3 py-1.5 text-sm font-semibold text-white disabled:bg-[#cbd5e1]">Далее</button><button type="button" onClick={() => setPageIndex(pageCount - 1)} disabled={safePageIndex >= pageCount - 1} className="rounded-md bg-[#3b7fb3] px-3 py-1.5 text-sm font-semibold text-white disabled:bg-[#cbd5e1]">{'>>'}</button></div><label className="flex items-center gap-2 text-sm text-[#020817]">Показать:<select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPageIndex(0) }} className="h-9 rounded-md border border-[#cbd5e1] bg-white px-2">{[5, 10, 20, 30, 50].map((size) => <option key={size} value={size}>{size}</option>)}</select> записей</label></div></div>
+    <OperationMessageCloud isVisible={Boolean(message) && !draft} message={message?.text ?? ''} variant={message?.ok ? 'success' : 'error'} onClose={() => setMessage(null)} /><SchemeEditorDialog draft={draft} faculties={faculties} userFacultetId={userFacultetId} isPending={isPending} message={message} inUse={inUse} onChange={(next) => { setDraft(next); setMessage(null) }} onClose={() => { if (!isPending) { setDraft(null); setMessage(null) } }} onSave={save} onCopy={copy} onDelete={() => setDeleteOpen(true)} /><Alert isOpen={deleteOpen} title="Удалить схему звонков?" message={`Схема «${draft?.name ?? ''}» будет удалена без возможности восстановления.`} type="danger" confirmText="Удалить" isPending={isPending} onConfirm={remove} onCancel={() => setDeleteOpen(false)} />
+  </section>
 }
