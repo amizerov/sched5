@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import type { TimetableDetails } from '../actions'
-import { deleteTimetable, loadWorkingTimetableCoverage, updateTimetable } from '../actions'
+import { deleteTimetable, loadWorkingTimetableCoverage, saveTimetableBellSchemeSettings, updateTimetable } from '../actions'
 import { EducPlansTable } from '../components/educplans'
 import TimetableEditorHelpDialog from '../components/TimetableEditorHelpDialog'
 import Alert from '@/components/Alert'
@@ -20,7 +20,7 @@ import {
   toAcademicYearString
 } from '../components/details'
 import { getTimetableCourseStorageKey, normalizeTimetableCourse, saveTimetableCourse } from '@/lib/timetable-course-context'
-import TimetableBellSchemesEditor from '../components/TimetableBellSchemesEditor'
+import TimetableBellSchemesEditor, { type TimetableBellSchemeState } from '../components/TimetableBellSchemesEditor'
 
 function computeNumTerm(kurs: number, semestr: number): number {
   const k = Number(kurs)
@@ -49,6 +49,7 @@ export default function TimetableEditorClient(props: {
   const [expectedRowVersion, setExpectedRowVersion] = useState(props.timetable.rowVersion)
   const [conflictEntity, setConflictEntity] = useState<string | null>(null)
   const [workingCoveragePercent, setWorkingCoveragePercent] = useState<number | null | undefined>(undefined)
+  const [bellSchemeState, setBellSchemeState] = useState<TimetableBellSchemeState | null>(null)
 
   const initialState = useMemo<TimetableFormState>(() => ({
     name: props.timetable.name,
@@ -74,8 +75,12 @@ export default function TimetableEditorClient(props: {
   const hasExpandedDescription = isDialog
 
   const isDirty = useMemo(() => {
-    return form.name !== initialState.name || form.description !== initialState.description || form.status !== initialState.status
-  }, [form, initialState])
+    const formDirty = form.name !== initialState.name || form.description !== initialState.description || form.status !== initialState.status
+    const bellDirty = bellSchemeState != null
+      && (bellSchemeState.schemeIds.join(',') !== bellSchemeState.initialSchemeIds.join(',')
+        || bellSchemeState.defaultSchemeId !== bellSchemeState.initialDefaultSchemeId)
+    return formDirty || bellDirty
+  }, [bellSchemeState, form, initialState])
 
   useEffect(() => {
     setExpectedRowVersion(props.timetable.rowVersion)
@@ -169,6 +174,17 @@ export default function TimetableEditorClient(props: {
       }
 
       if (res.rowVersion) setExpectedRowVersion(res.rowVersion)
+      if (bellSchemeState?.configured) {
+        const bellResult = await saveTimetableBellSchemeSettings({
+          timetableId: props.timetable.id,
+          schemeIds: bellSchemeState.schemeIds,
+          defaultSchemeId: bellSchemeState.defaultSchemeId
+        })
+        if (!bellResult.success) {
+          setMessage(`${res.message} ${bellResult.message}`)
+          return
+        }
+      }
       setMessage(res.message)
       props.onSaved?.()
       router.refresh()
@@ -204,7 +220,11 @@ export default function TimetableEditorClient(props: {
               Архивное расписание доступно только для просмотра. Его свойства и содержимое нельзя изменить.
             </div>
           ) : null}
-          <TimetableBellSchemesEditor timetableId={props.timetable.id} readOnly={isReadOnly} />
+          <TimetableBellSchemesEditor
+            timetableId={props.timetable.id}
+            readOnly={isReadOnly}
+            onChange={setBellSchemeState}
+          />
           <TimetableDetailsForm
             timetable={props.timetable}
             form={form}

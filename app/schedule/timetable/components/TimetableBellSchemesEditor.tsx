@@ -1,17 +1,28 @@
 'use client'
 
-import { useEffect, useState, useTransition } from 'react'
+import { useEffect, useState } from 'react'
 import {
   getTimetableBellSchemeSettings,
-  saveTimetableBellSchemeSettings,
   type TimetableBellSchemeSetting
 } from '../actions'
 
-export default function TimetableBellSchemesEditor({ timetableId, readOnly }: { timetableId: number; readOnly: boolean }) {
+export type TimetableBellSchemeState = {
+  configured: boolean
+  schemeIds: number[]
+  defaultSchemeId: number | null
+  initialSchemeIds: number[]
+  initialDefaultSchemeId: number | null
+}
+
+export default function TimetableBellSchemesEditor({ timetableId, readOnly, onChange }: {
+  timetableId: number
+  readOnly: boolean
+  onChange?: (state: TimetableBellSchemeState) => void
+}) {
   const [schemes, setSchemes] = useState<TimetableBellSchemeSetting[]>([])
   const [configured, setConfigured] = useState(true)
   const [message, setMessage] = useState('')
-  const [isPending, startTransition] = useTransition()
+  const [initialState, setInitialState] = useState<{ schemeIds: number[]; defaultSchemeId: number | null } | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -19,6 +30,10 @@ export default function TimetableBellSchemesEditor({ timetableId, readOnly }: { 
       if (cancelled) return
       setConfigured(result.configured)
       setSchemes(result.schemes)
+      setInitialState({
+        schemeIds: result.schemes.filter((scheme) => scheme.selected).map((scheme) => scheme.id),
+        defaultSchemeId: result.schemes.find((scheme) => scheme.isDefault)?.id ?? null
+      })
       setMessage(result.message ?? '')
     }).catch((error) => {
       if (!cancelled) setMessage(error instanceof Error ? error.message : 'Не удалось загрузить схемы звонков.')
@@ -26,21 +41,22 @@ export default function TimetableBellSchemesEditor({ timetableId, readOnly }: { 
     return () => { cancelled = true }
   }, [timetableId])
 
+  useEffect(() => {
+    if (!initialState) return
+    onChange?.({
+      configured,
+      schemeIds: schemes.filter((scheme) => scheme.selected).map((scheme) => scheme.id),
+      defaultSchemeId: schemes.find((scheme) => scheme.isDefault)?.id ?? null,
+      initialSchemeIds: initialState.schemeIds,
+      initialDefaultSchemeId: initialState.defaultSchemeId
+    })
+  }, [configured, initialState, onChange, schemes])
+
   const toggle = (id: number, selected: boolean) => {
     setSchemes((current) => current.map((scheme) => scheme.id === id
       ? { ...scheme, selected, isDefault: selected ? scheme.isDefault : false }
       : scheme))
   }
-
-  const save = () => startTransition(async () => {
-    const selected = schemes.filter((scheme) => scheme.selected)
-    const result = await saveTimetableBellSchemeSettings({
-      timetableId,
-      schemeIds: selected.map((scheme) => scheme.id),
-      defaultSchemeId: selected.find((scheme) => scheme.isDefault)?.id ?? null
-    })
-    setMessage(result.message)
-  })
 
   return (
     <section className="mb-3 rounded-lg border border-[#dbe3ec] bg-[#f8fbfe] p-3">
@@ -49,7 +65,6 @@ export default function TimetableBellSchemesEditor({ timetableId, readOnly }: { 
           <h3 className="text-sm font-bold text-[#163a5f]">Схемы звонков</h3>
           <p className="text-xs text-[#64748b]">Доступные визуальные разметки редактора серии. Они не меняют время занятий.</p>
         </div>
-        {!readOnly && configured ? <button type="button" onClick={save} disabled={isPending} className="h-8 rounded-md border border-[#7aa9c9] bg-white px-3 text-xs font-semibold text-[#245f8a] hover:bg-[#eef7fc] disabled:opacity-50">{isPending ? 'Сохранение…' : 'Сохранить схемы'}</button> : null}
       </div>
       {configured ? (
         <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2">
