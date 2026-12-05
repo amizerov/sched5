@@ -59,7 +59,8 @@ export const HELP_NAVIGATION: HelpNavigationGroup[] = [
       { id: 'authorization-and-roles', title: 'Авторизация, роли и области ответственности', navTitle: 'Авторизация и роли', file: 'architecture/authorization-and-roles.md', href: '/help/architecture/authorization-and-roles' },
       { id: 'series-template-behavior', title: 'Поведение шаблона серии и занятий', navTitle: 'Шаблон и занятия', file: 'architecture/series-template-behavior.md', href: '/help/architecture/series-template-behavior' },
       { id: 'audience-education-context', title: 'Учебный контекст состава слушателей', navTitle: 'Учебный контекст составов', file: 'architecture/audience-education-context.md', href: '/help/architecture/audience-education-context' },
-      { id: 'autoscheduling-v1', title: 'Автопланирование v1', navTitle: 'Автопланирование v1', file: 'architecture/autoscheduling-v1.md', href: '/help/architecture/autoscheduling-v1' }
+      { id: 'autoscheduling-v1', title: 'Автопланирование v1', navTitle: 'Автопланирование v1', file: 'architecture/autoscheduling-v1.md', href: '/help/architecture/autoscheduling-v1' },
+      { id: 'group-based-load-coverage', title: 'Покрытие нагрузки по учебным группам', navTitle: 'Покрытие нагрузки по группам', file: 'architecture/group-based-load-coverage.md', href: '/help/architecture/group-based-load-coverage' }
     ]
   },
   {

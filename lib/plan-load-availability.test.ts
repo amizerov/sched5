@@ -17,12 +17,12 @@ test('an uncovered schedulable load without an audience can open series creation
   })
 })
 
-test('a covered load cannot create another series', () => {
+test('a covered load can create another series while retaining its covered status', () => {
   assert.equal(getPlanLoadAvailability({
     isSchedulable: true,
     resolutionReason: null,
     coverageStatus: 'covered',
     audienceIsAmbiguous: false,
     selectedAudienceMemberCount: 10
-  }).canCreateSeriesNow, false)
+  }).canCreateSeriesNow, true)
 })

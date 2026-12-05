@@ -11,17 +11,15 @@ export function getPlanLoadAvailability(input: {
   needsAudienceSelection: boolean
   notSchedulableReason: string | null
 } {
-  const canCreateSeriesNow = input.isSchedulable && input.coverageStatus !== 'covered'
+  // Полное покрытие — предупреждение, а не запрет: дополнительные серии
+  // могут быть нужны при планировании на ещё не сформированный контингент.
+  const canCreateSeriesNow = input.isSchedulable
   const needsAudienceSelection = input.isSchedulable && (
     input.audienceIsAmbiguous
     || input.selectedAudienceMemberCount == null
     || input.selectedAudienceMemberCount <= 0
   )
-  const notSchedulableReason = !input.isSchedulable
-    ? input.resolutionReason
-    : input.coverageStatus === 'covered'
-      ? 'Нагрузка уже покрыта'
-      : null
+  const notSchedulableReason = input.isSchedulable ? null : input.resolutionReason
 
   return { canCreateSeriesNow, needsAudienceSelection, notSchedulableReason }
 }

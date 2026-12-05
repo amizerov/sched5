@@ -26,6 +26,7 @@
 | Понять связь шаблона серии и фактических занятий | [`architecture/series-template-behavior.md`](architecture/series-template-behavior.md) |
 | Разобраться в вычислениях учебного контекста состава | [`architecture/audience-education-context.md`](architecture/audience-education-context.md) |
 | Проверить границы автопланировщика v1 | [`architecture/autoscheduling-v1.md`](architecture/autoscheduling-v1.md) |
+| Проверить покрытие нагрузки по учебным группам | [`architecture/group-based-load-coverage.md`](architecture/group-based-load-coverage.md) |
 | Понять текущие и целевые интеграции | [`integrations/`](integrations/) |
 | Подготовить универсальный файл расписания | [`integrations/schedule-interchange-format.md`](integrations/schedule-interchange-format.md) |
 | Импортировать штатную XML-выгрузку учебного плана NewStud | [`integrations/newstud-work-plan-xml.md`](integrations/newstud-work-plan-xml.md) |
@@ -70,6 +71,7 @@
 | [`architecture/series-template-behavior.md`](architecture/series-template-behavior.md) | Инварианты `Series`, `SeriesSlot`, `Schedule` и ручных изменений |
 | [`architecture/audience-education-context.md`](architecture/audience-education-context.md) | Preview, нормализация, кэш и совместимость состава |
 | [`architecture/autoscheduling-v1.md`](architecture/autoscheduling-v1.md) | Ограниченный действующий механизм автоматического заполнения |
+| [`architecture/group-based-load-coverage.md`](architecture/group-based-load-coverage.md) | Модель группового покрытия нагрузки и безопасный план перехода |
 
 ## Интеграции
 

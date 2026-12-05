@@ -910,7 +910,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                                 </tbody>
                               </table>
                             ) : <div className="px-4 py-3 text-sm text-[#64748b]">Серии пока не созданы</div>}
-                            {(percent == null || percent < 100) && cluster.loads.some((load) => load.canCreateSeriesNow) ? (
+                            {cluster.loads.some((load) => load.canCreateSeriesNow) ? (
                               <div className="flex justify-end border-t border-[#e2e8f0] bg-[#f8fafc] px-4 py-2.5">
                                 <button
                                   type="button"
