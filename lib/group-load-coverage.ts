@@ -17,22 +17,41 @@ export type GroupScheduleContribution = {
 export type GroupCoverageResult = {
   groupId: number
   requiredHours: number
+  plannedHours: number
   actualHours: number | null
-  fulfilledHours: number | null
+  coveredHours: number | null
   excessHours: number | null
+  missingHours: number | null
+  actualCoveragePercent: number | null
+  completionPercent: number | null
+  /** @deprecated Use coveredHours. */
+  fulfilledHours: number | null
   status: GroupCoverageStatus
   partCoverage: Array<{
     subgroupId: number | null
     actualHours: number
-    fulfilledHours: number
+    coveredHours: number
     excessHours: number
+    missingHours: number
+    actualCoveragePercent: number | null
+    completionPercent: number | null
+    /** @deprecated Use coveredHours. */
+    fulfilledHours: number
   }>
 }
 
 export type GroupCoverageSummary = {
   requiredHours: number
-  fulfilledHours: number | null
+  plannedHours: number
+  actualHours: number | null
+  coveredHours: number | null
   excessHours: number | null
+  missingHours: number | null
+  actualCoveragePercent: number | null
+  completionPercent: number | null
+  /** @deprecated Use coveredHours. */
+  fulfilledHours: number | null
+  /** @deprecated Use completionPercent. */
   coveragePercent: number | null
   status: GroupCoverageStatus
   groups: GroupCoverageResult[]
@@ -85,7 +104,20 @@ export function calculateGroupLoadCoverage(input: {
       .reduce((sum, [, hours]) => sum + hours, 0)
 
     if (subgroupIds.length > 0 && target.subgroupsComplete === false) {
-      groups.push({ groupId, requiredHours, actualHours: null, fulfilledHours: null, excessHours: null, status: 'indeterminate', partCoverage: [] })
+      groups.push({
+        groupId,
+        requiredHours,
+        plannedHours: requiredHours,
+        actualHours: null,
+        coveredHours: null,
+        fulfilledHours: null,
+        excessHours: null,
+        missingHours: null,
+        actualCoveragePercent: null,
+        completionPercent: null,
+        status: 'indeterminate',
+        partCoverage: []
+      })
       continue
     }
 
@@ -97,30 +129,88 @@ export function calculateGroupLoadCoverage(input: {
           .filter(([key]) => key.endsWith(`:${subgroupId}`))
           .reduce((sum, [, hours]) => sum + hours, 0)
       const actualHours = commonHours + subgroupHours
-      return { subgroupId, actualHours, fulfilledHours: fulfilled(requiredHours, actualHours), excessHours: Math.max(0, actualHours - requiredHours) }
+      const coveredHours = fulfilled(requiredHours, actualHours)
+      return {
+        subgroupId,
+        actualHours,
+        coveredHours,
+        fulfilledHours: coveredHours,
+        excessHours: Math.max(0, actualHours - requiredHours),
+        missingHours: Math.max(0, requiredHours - coveredHours),
+        actualCoveragePercent: requiredHours > 0 ? Math.round((actualHours / requiredHours) * 100) : null,
+        completionPercent: requiredHours > 0 ? Math.min(100, Math.round((coveredHours / requiredHours) * 100)) : null
+      }
     })
-    const fulfilledHours = Math.min(...partCoverage.map((part) => part.fulfilledHours))
-    const actualHours = Math.min(...partCoverage.map((part) => part.actualHours))
+    const coveredHours = Math.min(...partCoverage.map((part) => part.coveredHours))
+    // For a parent with subgroups, raw actual hours are the greatest part-level
+    // delivery. This preserves visible excess without counting one common lesson
+    // once per subgroup.
+    const actualHours = Math.max(...partCoverage.map((part) => part.actualHours))
     const excessHours = Math.max(...partCoverage.map((part) => part.excessHours))
-    const status: GroupCoverageStatus = fulfilledHours <= 0 ? 'uncovered' : fulfilledHours < requiredHours ? 'partial' : 'covered'
-    groups.push({ groupId, requiredHours, actualHours, fulfilledHours, excessHours, status, partCoverage })
+    const missingHours = Math.max(0, requiredHours - coveredHours)
+    const actualCoveragePercent = requiredHours > 0 ? Math.round((actualHours / requiredHours) * 100) : null
+    const completionPercent = requiredHours > 0 ? Math.min(100, Math.round((coveredHours / requiredHours) * 100)) : null
+    const status: GroupCoverageStatus = coveredHours <= 0 ? 'uncovered' : coveredHours < requiredHours ? 'partial' : 'covered'
+    groups.push({
+      groupId,
+      requiredHours,
+      plannedHours: requiredHours,
+      actualHours,
+      coveredHours,
+      fulfilledHours: coveredHours,
+      excessHours,
+      missingHours,
+      actualCoveragePercent,
+      completionPercent,
+      status,
+      partCoverage
+    })
   }
 
   const requiredHours = groups.reduce((sum, group) => sum + group.requiredHours, 0)
   if (groups.length === 0) {
-    return { requiredHours: 0, fulfilledHours: null, excessHours: null, coveragePercent: null, status: 'indeterminate', groups }
+    return {
+      requiredHours: 0,
+      plannedHours: 0,
+      actualHours: null,
+      coveredHours: null,
+      fulfilledHours: null,
+      excessHours: null,
+      missingHours: null,
+      actualCoveragePercent: null,
+      completionPercent: null,
+      coveragePercent: null,
+      status: 'indeterminate',
+      groups
+    }
   }
   const hasIndeterminate = groups.some((group) => group.status === 'indeterminate')
-  const fulfilledHours = hasIndeterminate ? null : groups.reduce((sum, group) => sum + (group.fulfilledHours ?? 0), 0)
+  const actualHours = hasIndeterminate ? null : groups.reduce((sum, group) => sum + (group.actualHours ?? 0), 0)
+  const coveredHours = hasIndeterminate ? null : groups.reduce((sum, group) => sum + (group.coveredHours ?? 0), 0)
   const excessHours = hasIndeterminate ? null : groups.reduce((sum, group) => sum + (group.excessHours ?? 0), 0)
-  const coveragePercent = fulfilledHours == null || requiredHours <= 0 ? null : Math.round((fulfilledHours / requiredHours) * 100)
+  const missingHours = hasIndeterminate || coveredHours == null ? null : Math.max(0, requiredHours - coveredHours)
+  const actualCoveragePercent = actualHours == null || requiredHours <= 0 ? null : Math.round((actualHours / requiredHours) * 100)
+  const completionPercent = coveredHours == null || requiredHours <= 0 ? null : Math.min(100, Math.round((coveredHours / requiredHours) * 100))
   const status: GroupCoverageStatus = hasIndeterminate
     ? 'indeterminate'
-    : fulfilledHours == null || fulfilledHours <= 0
+    : coveredHours == null || coveredHours <= 0
       ? 'uncovered'
-      : fulfilledHours < requiredHours
+      : coveredHours < requiredHours
         ? 'partial'
         : 'covered'
 
-  return { requiredHours, fulfilledHours, excessHours, coveragePercent, status, groups }
+  return {
+    requiredHours,
+    plannedHours: requiredHours,
+    actualHours,
+    coveredHours,
+    fulfilledHours: coveredHours,
+    excessHours,
+    missingHours,
+    actualCoveragePercent,
+    completionPercent,
+    coveragePercent: completionPercent,
+    status,
+    groups
+  }
 }

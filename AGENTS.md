@@ -104,9 +104,24 @@ Schedule — это реальные занятия, которые могут �
 
 ## Подключение к SQL Server
 
-- Доступ к `schedule:1433` возможен только из текущего пользовательского сеанса, в котором включён пользовательский VPN.
-- При выключенном VPN SQL Server недоступен; в другом сеансе или другом экземпляре агента подключение не гарантируется.
-- Перед read-only диагностикой сначала проверить, что текущий сеанс использует включённый VPN и доступен `schedule:1433`.
+- SQL Server `schedule:1433` доступен через пользовательский VPN из локального рабочего окружения.
+- Все SQL-запросы выполнять только из текущего локального сеанса пользователя, а не из облачного или изолированного окружения агента.
+- Не выполнять предварительную сетевую проверку `schedule:1433` из Sandbox или другого изолированного окружения: DNS там может разрешаться, но TCP-доступ к VPN-сети заведомо закрыт.
+- SQL-команды сразу запускать во внешнем локальном окружении пользователя с включённым VPN; проверку доступности выполнять только там, если она нужна для диагностики.
+- Если сервер недоступен, сообщить пользователю о необходимости проверить VPN.
+- Не изменять самостоятельно настройки подключения, DNS, адрес сервера и параметры VPN.
+- Ошибку сетевого подключения не считать ошибкой SQL-запроса или приложения.
+- При диагностике использовать исключительно read-only-запросы, если пользователь явно не разрешил изменение данных.
+
+Additional SQL Server rules:
+
+- Server: `schedule`, port `1433`; connection is through the НИВЦ МГУ VPN.
+- Connection parameters are stored in the project `.env`; never print credentials or `.env` contents.
+- Do not check DNS or TCP availability from the sandbox; that network path is known to be closed.
+- Run diagnostics directly outside the sandbox in the user's local VPN-enabled environment; request the required outside-sandbox permission when necessary.
+- Do not shift SQL execution to the user when execution with additional permissions is available.
+- Use the project's existing Node.js scripts and the `mssql` package for data analysis.
+- Diagnostic `SELECT` queries are allowed; data and schema changes require explicit user approval.
 
 ## UI
 

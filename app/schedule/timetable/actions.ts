@@ -854,28 +854,6 @@ export async function updateTimetable(
 
         SELECT row_version FROM @updated;
 
-        SELECT id FROM @created;
-
-        IF OBJECT_ID(N'msu_sched.dbo.TimetableBellSchema', N'U') IS NOT NULL
-        BEGIN
-          DECLARE @bell_schemes TABLE (id int NOT NULL PRIMARY KEY, sort_order int NOT NULL);
-          DECLARE @bell_xml xml = CONVERT(xml, @bell_schemes_xml);
-          INSERT INTO @bell_schemes(id, sort_order)
-          SELECT node.value('@id', 'int'), node.value('@order', 'int')
-          FROM @bell_xml.nodes('/schemes/scheme') AS source(node);
-
-          IF EXISTS (
-            SELECT 1
-            FROM @bell_schemes AS selected
-            LEFT JOIN ${MSU_SCHED}.BellSchema AS scheme ON scheme.id = selected.id
-            WHERE scheme.id IS NULL OR scheme.facultet_id <> @facultet_id
-          ) THROW 51012, N'Выбрана схема звонков другого факультета.', 1;
-
-          INSERT INTO ${MSU_SCHED}.TimetableBellSchema(timetable_id, bell_schema_id, is_default, sort_order)
-          SELECT created.id, selected.id, CASE WHEN selected.id = @default_bell_scheme_id THEN 1 ELSE 0 END, selected.sort_order
-          FROM @created AS created
-          CROSS JOIN @bell_schemes AS selected;
-        END
         `
       )
 

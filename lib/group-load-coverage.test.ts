@@ -8,6 +8,13 @@ test('excess in one group does not cover a missing group', () => {
     contributions: [{ lessonId: 1, groupId: 101, academicHours: 72 }]
   })
   assert.equal(result.coveragePercent, 50)
+  assert.equal(result.plannedHours, 72)
+  assert.equal(result.actualHours, 72)
+  assert.equal(result.coveredHours, 36)
+  assert.equal(result.excessHours, 36)
+  assert.equal(result.missingHours, 36)
+  assert.equal(result.actualCoveragePercent, 100)
+  assert.equal(result.completionPercent, 50)
   assert.equal(result.groups[0].status, 'covered')
   assert.equal(result.groups[1].status, 'uncovered')
 })
@@ -18,6 +25,8 @@ test('common group lessons cover every complete subgroup', () => {
     contributions: [{ lessonId: 1, groupId: 101, academicHours: 36 }]
   })
   assert.equal(result.coveragePercent, 100)
+  assert.equal(result.actualCoveragePercent, 100)
+  assert.equal(result.completionPercent, 100)
   assert.equal(result.groups[0].partCoverage[0].fulfilledHours, 36)
   assert.equal(result.groups[0].partCoverage[1].fulfilledHours, 36)
 })
@@ -52,6 +61,8 @@ test('duplicate paths to one lesson do not double count its hours', () => {
     ]
   })
   assert.equal(result.groups[0].actualHours, 36)
+  assert.equal(result.groups[0].coveredHours, 36)
+  assert.equal(result.groups[0].excessHours, 0)
   assert.equal(result.coveragePercent, 100)
 })
 
