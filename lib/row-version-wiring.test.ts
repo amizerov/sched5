@@ -12,7 +12,7 @@ test('редактор расписания загружает и отправл
 
   assert.match(actions, /t\.row_version/)
   assert.match(actions, /AND row_version = @expected_row_version/)
-  assert.match(actions, /OUTPUT INSERTED\.row_version AS row_version/)
+  assert.match(actions, /OUTPUT INSERTED\.row_version INTO @updated\(row_version\)/)
   assert.match(editor, /expectedRowVersion/)
   assert.match(editor, /setExpectedRowVersion\(res\.rowVersion\)/)
 })

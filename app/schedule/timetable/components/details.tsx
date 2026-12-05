@@ -65,6 +65,7 @@ export function TimetableDetailsForm(props: {
 	form: TimetableFormState
 	setForm: React.Dispatch<React.SetStateAction<TimetableFormState>>
 	message: string
+	messageVariant?: 'success' | 'error'
 	onCloseMessage: () => void
 	isPending: boolean
 	isDirty: boolean
@@ -132,6 +133,7 @@ export function TimetableDetailsForm(props: {
 			<OperationMessageCloud
 				isVisible={!!props.message}
 				message={props.message}
+				variant={props.messageVariant}
 				onClose={props.onCloseMessage}
 				autoClose
 				autoCloseDelay={15000}

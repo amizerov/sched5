@@ -43,6 +43,7 @@ export default function TimetableEditorClient(props: {
   const { state: seriesContext, isHydrated: isSeriesContextHydrated } = useSeriesContext()
   const [isPending, startTransition] = useTransition()
   const [message, setMessage] = useState<string>('')
+  const [messageVariant, setMessageVariant] = useState<'success' | 'error'>('success')
   const [isDeleteAlertOpen, setIsDeleteAlertOpen] = useState(false)
   const [isHelpOpen, setIsHelpOpen] = useState(false)
   const [isAuditOpen, setIsAuditOpen] = useState(false)
@@ -151,6 +152,7 @@ export default function TimetableEditorClient(props: {
 
   const save = () => {
     setMessage('')
+    setMessageVariant('success')
     startTransition(async () => {
       const res = await updateTimetable(props.timetable.id, {
         name: form.name,
@@ -169,6 +171,7 @@ export default function TimetableEditorClient(props: {
           setConflictEntity(res.conflictEntity ?? 'Timetable')
           return
         }
+        setMessageVariant('error')
         setMessage(res.message || 'Ошибка сохранения')
         return
       }
@@ -181,6 +184,7 @@ export default function TimetableEditorClient(props: {
           defaultSchemeId: bellSchemeState.defaultSchemeId
         })
         if (!bellResult.success) {
+          setMessageVariant('error')
           setMessage(`${res.message} ${bellResult.message}`)
           return
         }
@@ -230,6 +234,7 @@ export default function TimetableEditorClient(props: {
             form={form}
             setForm={setForm}
             message={message}
+            messageVariant={messageVariant}
             onCloseMessage={() => setMessage('')}
             isPending={isPending}
             isDirty={isDirty}

@@ -807,6 +807,8 @@ export async function updateTimetable(
           THROW 51002, N'Рабочее расписание нельзя отправить в архив. Сначала назначьте рабочим другое расписание.', 1;
         END;
 
+        DECLARE @updated TABLE (row_version binary(8));
+
         UPDATE ${MSU_SCHED}.Timetable
         SET
           name = @name,
@@ -819,9 +821,11 @@ export async function updateTimetable(
           end_date = @end_date,
           status = @status,
           updated_at = GETDATE()
-        OUTPUT INSERTED.row_version AS row_version
+        OUTPUT INSERTED.row_version INTO @updated(row_version)
         WHERE id = @id
           AND row_version = @expected_row_version
+
+        SELECT row_version FROM @updated;
         `
       )
 

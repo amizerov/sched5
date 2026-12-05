@@ -1,6 +1,6 @@
 'use server'
 
-import { authorize } from '@/lib/auth/authorization'
+import { authorize, authorizeSectionAccess } from '@/lib/auth/authorization'
 import {
   deleteBellScheme,
   fetchBellSchemes,
@@ -30,6 +30,16 @@ export async function authorizeBellSchemeManagement() {
   if (userFacultetId == null) throw new Error('Для управления схемами звонков требуется привязка к факультету или роль системного администратора.')
   await authorize({ permission: 'rules.manage', resource: { type: 'faculty', id: userFacultetId } })
   return { userFacultetId, canManageAll: false }
+}
+
+export async function canAccessBellSchemeEditor(): Promise<boolean> {
+  try {
+    await authorizeSectionAccess('section.settings.view')
+    await authorizeBellSchemeManagement()
+    return true
+  } catch {
+    return false
+  }
 }
 
 function minutes(value: string): number {

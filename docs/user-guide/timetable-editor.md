@@ -104,13 +104,16 @@ DECLARE @name nvarchar(255) = N'БИОЛОГИЧЕСКИЙ ФАКУЛЬТЕТ 20
 DECLARE @description nvarchar(max) = N'Тестовое описание';
 DECLARE @status nvarchar(30) = N'draft';
 DECLARE @expected_row_version binary(8) = 0x0000000000000001;
+DECLARE @updated TABLE (row_version binary(8));
 
 UPDATE msu_sched.dbo.Timetable
 SET name=@name, description=@description, status=@status,
     updated_at=GETDATE()
-OUTPUT INSERTED.row_version
+OUTPUT INSERTED.row_version INTO @updated(row_version)
 WHERE id=@id
   AND row_version=@expected_row_version;
+
+SELECT row_version FROM @updated;
 ```
 
 ### Постраничная загрузка журнала

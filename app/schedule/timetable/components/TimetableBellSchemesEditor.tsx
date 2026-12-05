@@ -1,10 +1,12 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import Link from 'next/link'
 import {
   getTimetableBellSchemeSettings,
   type TimetableBellSchemeSetting
 } from '../actions'
+import { canAccessBellSchemeEditor } from '../../../settings/bell-schemes/actions'
 
 export type TimetableBellSchemeState = {
   configured: boolean
@@ -22,7 +24,16 @@ export default function TimetableBellSchemesEditor({ timetableId, readOnly, onCh
   const [schemes, setSchemes] = useState<TimetableBellSchemeSetting[]>([])
   const [configured, setConfigured] = useState(true)
   const [message, setMessage] = useState('')
+  const [canOpenBellSchemeEditor, setCanOpenBellSchemeEditor] = useState(false)
   const [initialState, setInitialState] = useState<{ schemeIds: number[]; defaultSchemeId: number | null } | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    canAccessBellSchemeEditor().then((allowed) => {
+      if (!cancelled) setCanOpenBellSchemeEditor(allowed)
+    })
+    return () => { cancelled = true }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -63,8 +74,13 @@ export default function TimetableBellSchemesEditor({ timetableId, readOnly, onCh
       <div className="flex items-center justify-between gap-3">
         <div>
           <h3 className="text-sm font-bold text-[#163a5f]">Схемы звонков</h3>
-          <p className="text-xs text-[#64748b]">Доступные визуальные разметки редактора серии. Они не меняют время занятий.</p>
         </div>
+        {canOpenBellSchemeEditor ? <Link
+          href="/settings/bell-schemes"
+          className="inline-flex h-8 items-center rounded-md border border-[#7aa9c9] bg-white px-3 text-xs font-semibold text-[#245f8a] hover:bg-[#eef7fc]"
+        >
+          Редактор схем
+        </Link> : null}
       </div>
       {configured ? (
         <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2">
