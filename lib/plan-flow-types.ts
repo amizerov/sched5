@@ -3,6 +3,7 @@ export type PlanLoadKind = 'lecture' | 'seminar' | 'laboratory' | 'practice'
 import type { PlanLoadResolutionState } from './plan-load-resolution'
 
 export type PlanFlowCoverageStatus = 'uncovered' | 'partial' | 'covered' | 'not_applicable'
+export type PlanFlowCoverageAlgorithm = 'group-based' | 'legacy'
 
 export type PlanFlowListenerGroup = {
   groupId: number
@@ -43,6 +44,9 @@ export type PlanFlowLoadCandidate = {
   plannedStudentHours: number | null
   coveredStudentHours: number | null
   coveragePercent: number | null
+  coverageAlgorithm: PlanFlowCoverageAlgorithm
+  legacyReason: string | null
+  coverageDataError: boolean
   coveredHours: number
   requiredHours: number
   remainingHours: number

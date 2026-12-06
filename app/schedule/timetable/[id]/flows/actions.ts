@@ -53,6 +53,7 @@ export async function loadPlanFlowsAction(input: {
 
     const data = await loadPlanFlows({
       timetableId,
+      timetableCreatedAt: timetable.createdAt,
       timetableName: timetable.name,
       facultyId: timetable.nFirm,
       facultyName: timetable.facultyName ?? null,

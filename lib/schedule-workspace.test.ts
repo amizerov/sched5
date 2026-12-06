@@ -59,10 +59,14 @@ test('working plan restores scroll after sorting and type filter state are ready
   assert.match(editor, /scroll=\{activePlanFlow && seriesCtx\.planFlow \? false : undefined\}/)
 })
 
-test('working plan visibly warns about coverage above one hundred percent', () => {
+test('working plan hides technical coverage details and marks unknown coverage clearly', () => {
   const source = readFileSync('app/schedule/timetable/[id]/flows/PlanFlowsClient.tsx', 'utf8')
-  assert.match(source, /<ErrorCloud[\s\S]*?title="Превышение плановой нагрузки"/)
-  assert.match(source, /overloadedLoadCount: loads\.filter\(\(load\) => \(load\.coveragePercent \?\? 0\) > 100\)\.length/)
+  assert.doesNotMatch(source, /isOvercoverageAlertVisible|overloadedLoadCount/)
+  assert.match(source, /coverageClarificationCount: loads\.filter\(\(load\) => load\.coverageAlgorithm === 'legacy'\)\.length/)
+  assert.match(source, /Не определено/)
+  assert.match(source, /Для определения покрытия/)
+  assert.match(source, /coverage-help-title/)
+  assert.match(source, /Что потребуется/)
+  assert.doesNotMatch(source, /Прежний расчёт|Добавление серий доступно|Требует уточнения|>legacy</)
   assert.match(source, /сверх плана/)
-  assert.doesNotMatch(source, /<div[\s\S]*?role="alert"[\s\S]*?превышение плановой нагрузки/)
 })

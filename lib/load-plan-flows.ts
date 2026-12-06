@@ -6,6 +6,7 @@ import sql from 'mssql'
 import { cacheLife, cacheTag } from 'next/cache'
 import { getMsuSchedDbPool } from './db'
 import { calculateStudentHourCoverage, classifyPlanLoadCoverage } from './loadCoverage'
+import { calculateGroupLoadCoverage } from './group-load-coverage'
 import { buildExactFlowCompatibilityKey, buildPlanFlowClusters } from './plan-flows'
 import { classifyPlanLoadResolution, resolutionStateToReplacementKind } from './plan-load-resolution'
 import { getPlanLoadAvailability } from './plan-load-availability'
@@ -20,6 +21,7 @@ import type {
 
 export type LoadPlanFlowsInput = {
   timetableId: number
+  timetableCreatedAt?: string | null
   timetableName: string
   facultyId: number
   facultyName: string | null
@@ -432,6 +434,19 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
     prepodsByLoadKey.set(makeLoadKey(Number(row.comp_term_id), Number(row.class_type_id)), row)
   }
 
+  const audienceGroupsBySeriesId = new Map<number, Set<number>>()
+  for (const row of existingSeriesAudienceRows) {
+    const seriesId = positiveInt(row.series_id)
+    if (!seriesId) continue
+    const groupIds = String(row.group_ids ?? '')
+      .split(',')
+      .map((id) => positiveInt(id))
+      .filter((id): id is number => id != null)
+    const groups = audienceGroupsBySeriesId.get(seriesId) ?? new Set<number>()
+    for (const groupId of groupIds) groups.add(groupId)
+    audienceGroupsBySeriesId.set(seriesId, groups)
+  }
+
   const coverageStartedAt = performance.now()
   const loads: PlanFlowLoadCandidate[] = rawLoadRows.map((row: any) => {
     const compTermId = Number(row.comp_term_id)
@@ -527,6 +542,13 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
         targetStudentIdsCount: targetStudentIds.length
       })
     }
+    const listenerGroups = Array.from(listenerGroupsBySubPlanId.get(subPlanId)?.values() ?? []).map((group) => ({
+      groupId: group.groupId,
+      groupOwner: group.groupOwner,
+      groupName: group.groupName,
+      studentIds: Array.from(group.studentIds),
+      subPlanId
+    }))
     const {
       plannedStudentHours,
       coveredStudentHours,
@@ -537,28 +559,63 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       targetStudentIds,
       series: seriesCoverage.values()
     })
-    const coveredHours = targetStudentIds.length > 0
+    const groupTargets = listenerGroups.map((group) => ({
+      groupId: group.groupId,
+      requiredHours
+    }))
+    const groupContributions = Array.from(linkedSeriesIds).flatMap((seriesId) => {
+      const groupIds = audienceGroupsBySeriesId.get(seriesId)
+      if (!groupIds?.size) return []
+      const actualHours = seriesCoverage.get(seriesId)?.actualHours ?? 0
+      return Array.from(groupIds, (groupId) => ({
+        lessonId: seriesId,
+        groupId,
+        academicHours: actualHours
+      }))
+    })
+    const allLinkedSeriesHaveGroups = linkedSeriesIds.size > 0
+      && Array.from(linkedSeriesIds).every((seriesId) => (audienceGroupsBySeriesId.get(seriesId)?.size ?? 0) > 0)
+    const groupCoverage = allLinkedSeriesHaveGroups && groupTargets.length > 0
+      ? calculateGroupLoadCoverage({ targets: groupTargets, contributions: groupContributions })
+      : null
+    const useGroupCoverage = groupCoverage != null && groupCoverage.status !== 'indeterminate'
+    const isProtectedHistoricalTimetable = input.timetableId === 2211 || input.timetableId === 2216
+    const isCurrentTimetable = input.timetableCreatedAt != null
+      && new Date(input.timetableCreatedAt).getTime() >= Date.UTC(2026, 11, 1)
+    const legacyReason = useGroupCoverage
+      ? null
+      : isProtectedHistoricalTimetable
+        ? 'protected-historical-compatibility'
+        : linkedSeriesIds.size === 0
+          ? 'no-linked-series'
+          : groupTargets.length === 0
+            ? 'missing-local-academic-groups'
+            : 'missing-group-id-on-linked-series'
+    const coverageDataError = !useGroupCoverage && isCurrentTimetable && legacyReason !== 'no-linked-series'
+    const coveredHours = useGroupCoverage
+      ? (groupCoverage.coveredHours ?? 0) / Math.max(1, groupTargets.length)
+      : targetStudentIds.length > 0
       ? coveredStudentHours / targetStudentIds.length
       : 0
-    const fulfilledHours = targetStudentIds.length > 0
+    const fulfilledHours = useGroupCoverage
+      ? (groupCoverage.coveredHours ?? 0) / Math.max(1, groupTargets.length)
+      : targetStudentIds.length > 0
       ? fulfilledStudentHours / targetStudentIds.length
       : 0
     const remainingHours = Math.max(0, requiredHours - fulfilledHours)
-    const coverageStatus = classifyPlanLoadCoverage({
+    const coverageStatus = useGroupCoverage
+      ? groupCoverage.status === 'covered'
+        ? 'covered'
+        : groupCoverage.status === 'partial'
+          ? 'partial'
+          : 'uncovered'
+      : classifyPlanLoadCoverage({
       isSchedulable: resolution.isSchedulable,
       targetStudentCount: targetStudentIds.length,
       coveredStudentHours,
       fulfilledStudentHours,
       plannedStudentHours
     })
-    const listenerGroups = Array.from(listenerGroupsBySubPlanId.get(subPlanId)?.values() ?? []).map((group) => ({
-      groupId: group.groupId,
-      groupOwner: group.groupOwner,
-      groupName: group.groupName,
-      studentIds: Array.from(group.studentIds),
-      subPlanId
-    }))
-
     const availability = getPlanLoadAvailability({
       isSchedulable: resolution.isSchedulable,
       resolutionReason: resolution.reason,
@@ -595,9 +652,12 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       targetStudentIds,
       listenerGroups,
       targetStudentCount,
-      plannedStudentHours: resolution.isSchedulable ? plannedStudentHours : null,
-      coveredStudentHours: resolution.isSchedulable ? coveredStudentHours : null,
-      coveragePercent: resolution.isSchedulable ? coveragePercent : null,
+      plannedStudentHours: resolution.isSchedulable ? (useGroupCoverage ? groupCoverage.plannedHours : plannedStudentHours) : null,
+      coveredStudentHours: resolution.isSchedulable ? (useGroupCoverage ? groupCoverage.coveredHours : coveredStudentHours) : null,
+      coveragePercent: resolution.isSchedulable ? (useGroupCoverage ? groupCoverage.completionPercent : coveragePercent) : null,
+      coverageAlgorithm: useGroupCoverage ? 'group-based' : 'legacy',
+      legacyReason,
+      coverageDataError,
       coveredHours,
       requiredHours,
       remainingHours,

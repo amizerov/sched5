@@ -3,6 +3,8 @@ export type GroupCoverageStatus = 'covered' | 'partial' | 'uncovered' | 'indeter
 export type GroupCoverageTarget = {
   groupId: number
   requiredHours: number
+  /** Optional mutable headcount metadata; it never participates in coverage. */
+  expectedCount?: number | null
   subgroupIds?: number[]
   subgroupsComplete?: boolean
 }

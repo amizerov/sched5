@@ -475,6 +475,8 @@ async function main() {
         targets: [...target.groups.values()].map((group) => ({ groupId: group.id, requiredHours })),
         contributions
       })
+      const hasGroupContributions = contributions.length > 0
+      const algorithm = hasGroupContributions ? 'group-based' : 'legacy'
       const newPercent = newer.completionPercent
       const difference = old.coveragePercent == null || newPercent == null ? null : newPercent - old.coveragePercent
       const faculty = facultyName(number(row.faculty_id))
@@ -494,17 +496,17 @@ async function main() {
           : target.students.size === 0
             ? 'Нет персонального состава студентов; новый расчёт использует целевые группы и expected_count/групповые связи.'
             : 'Различие связано с групповой агрегацией, несколькими аудиториями/нагрузками или различием состава студентов и академических групп.'
-      details.push({ faculty, row, target, requiredHours, old, newer, difference, fullyCovered, uncovered, reason })
+      details.push({ faculty, row, target, requiredHours, old, newer, difference, fullyCovered, uncovered, reason, algorithm })
     }
 
     for (const [faculty, data] of summary) {
       const ambiguous = ambiguityRows.filter((row) => facultyName(number(row.faculty_id)) === faculty).length
       lines.push(`| ${faculty} | ${data.loads} | ${data.differences} | ${data.oldOver100} | ${ambiguous} |`)
     }
-    lines.push('', '## Сравнительная таблица', '', '| Факультет | Расписание | Дисциплина | Вид занятия | Группа/поток | Плановая нагрузка | Старое покрытие | Новое покрытие | Разница | Причина |', '|---|---|---|---|---|---:|---:|---:|---:|---|')
+    lines.push('', '## Сравнительная таблица', '', '| Факультет | Расписание | Дисциплина | Вид занятия | Группа/поток | Плановая нагрузка | Старое покрытие | Новое покрытие | Алгоритм | Причина | Разница |', '|---|---|---|---|---|---:|---:|---:|---|---|---:|')
     for (const item of details) {
       const groupNames = [...item.target.groups.values()].map((group) => group.name).join(', ')
-      lines.push(`| ${md(item.faculty)} | ${md(item.row.timetable_name)} (#${item.row.timetable_id}) | ${md(item.row.discipline)} | ${md(item.row.class_type_name)} | ${md(groupNames)} | ${item.requiredHours} ч / ${item.target.groups.size} групп / ${item.target.students.size} студ. | ${item.old.coveragePercent == null ? '—' : item.old.coveragePercent + '%'} | ${item.newer.coveragePercent == null ? '—' : item.newer.coveragePercent + '%'} | ${item.difference == null ? '—' : (item.difference > 0 ? '+' : '') + item.difference + ' п.п.'} | ${md(item.reason)} |`)
+      lines.push(`| ${md(item.faculty)} | ${md(item.row.timetable_name)} (#${item.row.timetable_id}) | ${md(item.row.discipline)} | ${md(item.row.class_type_name)} | ${md(groupNames)} | ${item.requiredHours} ч / ${item.target.groups.size} групп / ${item.target.students.size} студ. | ${item.old.coveragePercent == null ? '—' : item.old.coveragePercent + '%'} | ${item.newer.completionPercent == null ? '—' : item.newer.completionPercent + '%'} | ${item.algorithm} | ${md(item.reason)} | ${item.difference == null ? '—' : (item.difference > 0 ? '+' : '') + item.difference + ' п.п.'} |`)
     }
     lines.push('', '## Метрики нового расчёта', '', '| Нагрузка | Плановые часы | Фактические часы | Зачтено | Избыток | Недостача | Фактическое покрытие | Выполнение плана | Полностью покрытые группы | Непокрытые группы |', '|---:|---:|---:|---:|---:|---:|---:|---:|---|---|')
     for (const item of details) {
@@ -514,6 +516,18 @@ async function main() {
     lines.push('', '## Состояние групп по новому расчёту', '')
     for (const item of details.filter((item) => item.difference !== 0).slice(0, 200)) {
       lines.push(`- ${item.faculty}, нагрузка #${item.row.load_id}, серия/расписание ${item.row.timetable_name}: полностью покрыты — ${item.fullyCovered.join(', ') || 'нет'}; непокрыты или частично покрыты — ${item.uncovered.join(', ') || 'нет'}; недостающие часы — ${number(item.newer.missingHours)}; избыточные часы — ${number(item.newer.excessHours)}; фактическое покрытие — ${item.newer.actualCoveragePercent == null ? '—' : item.newer.actualCoveragePercent + '%'}; выполнение плана — ${item.newer.completionPercent == null ? '—' : item.newer.completionPercent + '%'}.`)
+    }
+    lines.push('', '## ВМК #2211: случаи старого покрытия выше 100%', '', 'Старый процент считается как `coveredStudentHours / plannedStudentHours × 100`. В `coveredStudentHours` часы всех связанных серий суммируются по каждому студенту без ограничения планом; поэтому несколько серий одной нагрузки дают реальное распределённое превышение фактических часов, а не процент выполнения плана.', '', '| Нагрузка | Норматив | Плановые student-hours | Фактические student-hours | Старое покрытие | Ограниченное выполнение | Серии и часы |')
+    lines.push('|---:|---:|---:|---:|---:|---:|---|')
+    for (const item of details.filter((item) => Number(item.row.timetable_id) === 2211 && item.old.coveragePercent > 100)) {
+      const series = new Map()
+      for (const source of oldByLoad.get(String(item.row.load_id)) || []) {
+        const seriesId = number(source.series_id)
+        const hours = number(source.actual_hours)
+        if (seriesId > 0) series.set(seriesId, Math.max(series.get(seriesId) || 0, hours))
+      }
+      const seriesLabel = [...series.entries()].map(([seriesId, hours]) => `#${seriesId}: ${hours} ч`).join('; ')
+      lines.push(`| ${item.row.load_id} | ${item.requiredHours} ч | ${item.old.plannedStudentHours} | ${item.old.coveredStudentHours} | ${item.old.coveragePercent}% | ${item.old.fulfillmentPercent}% | ${md(seriesLabel)} |`)
     }
     lines.push('', '## 29 неоднозначных связей', '', '| Нагрузка | Серия | Факультет | Расписание | Дисциплина | Вид занятия | Составы серии | Группы | Причина |', '|---:|---:|---|---|---|---|---|---|---|')
     for (const row of ambiguityRows) {
