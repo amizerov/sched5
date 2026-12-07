@@ -171,6 +171,8 @@ export interface AudienceSummary {
   baseGroupId: number | null
   memberCount: number | null
   expectedCount: number | null
+  plannedMemberCount: number | null
+  childGroupCount?: number
   actualMemberCount: number | null
   effectiveMemberCount: number | null
   manualMemberCount?: number | null

@@ -824,6 +824,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
       seriesGroupIds.push(audience.id)
       seriesGroupStudentCounts.push(
         audience.effectiveMemberCount
+          ?? audience.plannedMemberCount
           ?? audience.actualMemberCount
           ?? audience.memberCount
           ?? audience.expectedCount

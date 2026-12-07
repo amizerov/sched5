@@ -107,7 +107,7 @@ function normalizeGroupId(value: number): number | null {
 }
 
 function audienceStudentCount(audience: AudienceSummary): number {
-  const value = audience.effectiveMemberCount ?? audience.actualMemberCount ?? audience.memberCount ?? audience.expectedCount ?? 0
+  const value = audience.plannedMemberCount ?? audience.effectiveMemberCount ?? audience.expectedCount ?? audience.actualMemberCount ?? audience.memberCount ?? 0
   return Math.max(0, Number(value) || 0)
 }
 
@@ -158,7 +158,7 @@ function pluralRussian(value: number, one: string, few: string, many: string): s
 function audienceCompositionLabel(audience: AudienceSummary): string {
   const groupIds = audienceSourceGroupIds(audience)
 
-  const groupCount = groupIds.size
+  const groupCount = audience.childGroupCount ?? groupIds.size
   const actualCount = audienceStudentCount(audience)
   const groupCounts = new Map(audience.groups.map((group) => [group.groupId, group.studentCount]))
   const hasCompleteGroupCounts = Array.from(groupIds).every((groupId) => {
@@ -720,6 +720,11 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   const allVisibleSelected = renderGroups.length > 0 && selectedRows.length === renderGroups.length
   const someVisibleSelected = selectedRows.length > 0 && !allVisibleSelected
   const selectedStudentCount = selectedRows.reduce((sum, group) => sum + Math.max(0, Number(group.studentCount ?? 0)), 0)
+  const selectedPlannedCount = selectedAudience?.type === 'stream'
+    && selectedRows.length > 0
+    && selectedRows.length === selectedAudience.groups.length
+    ? selectedAudience.plannedMemberCount ?? selectedAudience.effectiveMemberCount ?? selectedStudentCount
+    : selectedStudentCount
   const defaultAudienceName = selectedRows.map((group) => group.groupName).join(' + ')
   const specialityLabel = groupsSpecialityLabel(renderGroups, isLoading)
   const renderedSavedAudiences = useMemo(() => {
@@ -1504,7 +1509,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                   ) : (
                     <>
                       <div className="text-sm text-[#334155]">
-                        Выбрано: <strong>{selectedRows.length}</strong> {pluralGroups(selectedRows.length)}, <strong>{selectedStudentCount}</strong> студентов
+                          Выбрано: <strong>{selectedRows.length}</strong> {pluralGroups(selectedRows.length)}, плановая численность: <strong>{selectedPlannedCount}</strong> студентов
                       </div>
                       <button
                         type="button"
@@ -1583,7 +1588,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                 className="mt-2 h-10 w-full rounded-md border border-[#cbd5e1] px-3 text-sm text-[#020817] shadow-sm focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
               />
               <div className="mt-2 text-xs text-[#64748b]">
-                Выбрано: {selectedRows.length} {pluralGroups(selectedRows.length)}, {selectedStudentCount} студентов
+                Выбрано: {selectedRows.length} {pluralGroups(selectedRows.length)}, плановая численность: {selectedPlannedCount} студентов
               </div>
             </div>
             <div className="flex justify-end gap-2 border-t border-[#e2e8f0] px-4 py-3">

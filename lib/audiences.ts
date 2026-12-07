@@ -8,6 +8,7 @@ import { evaluateSeriesAudienceEducationCompatibility } from './audience-compati
 import { buildDerivedAudienceEducationContext, type AudienceEducationContextRow } from './audience-education-context'
 import { getSeriesMetadataColumns } from './seriesMetadata'
 import { validateAudiencePartSelection } from './audience-composition-policy'
+import { calculateAudienceCount } from './audience-counts'
 import {
   isSqlUniqueConstraintError,
   resolveAudienceMembershipType,
@@ -667,7 +668,29 @@ async function mapAudienceSummary(executor: DbExecutor, row: any): Promise<Audie
   const sources = await getAudienceSources(executor, id)
   const actualMemberCount = await getAudienceMemberCount(executor, id)
   const expectedCount = normalizeExpectedCount(row.expected_count)
-  const effectiveMemberCount = actualMemberCount > 0 ? actualMemberCount : (expectedCount ?? 0)
+  const childResult = await requestOf(executor)
+    .input('audience_id', sql.Int, id)
+    .query(`
+      SELECT child.id, child.AudienceType AS audience_type, child.expected_count
+      FROM ${MSU_SCHED}.AudiencePart part
+      JOIN ${MSU_SCHED}.Audience child ON child.id = part.child_audience_id
+      WHERE part.parent_audience_id = @audience_id
+    `)
+  const count = calculateAudienceCount({
+    type: normalizeAudienceType(row.audience_type),
+    expectedCount,
+    actualMemberCount,
+    children: (childResult.recordset || []).map((child: any) => ({
+      id: Number(child.id),
+      type: normalizeAudienceType(child.audience_type),
+      expectedCount: normalizeExpectedCount(child.expected_count)
+    }))
+  })
+  const childGroupCount = (childResult.recordset || []).filter((child: any) => normalizeAudienceType(child.audience_type) === 'group')
+    .map((child: any) => Number(child.id))
+    .filter((childId: number, index: number, ids: number[]) => Number.isFinite(childId) && childId > 0 && ids.indexOf(childId) === index)
+    .length
+  const effectiveMemberCount = count.effectiveCount ?? 0
   const sourceGroup = groups[0] ?? null
   const sourceSystem = normalizeOptionalText(row.source_system)
   const comment = normalizeOptionalText(row.comment)
@@ -697,6 +720,8 @@ async function mapAudienceSummary(executor: DbExecutor, row: any): Promise<Audie
     baseGroupId: row.base_group_id == null ? null : Number(row.base_group_id),
     memberCount: effectiveMemberCount,
     expectedCount,
+    plannedMemberCount: count.plannedCount,
+    childGroupCount,
     actualMemberCount,
     effectiveMemberCount,
     scopeType: normalizeScopeType(row.scope_type),
@@ -885,12 +910,29 @@ async function getAudienceSummaryRows(executor: DbExecutor, filtersSql: string, 
         am.student_id
       FROM AudienceTree AS tree
       INNER JOIN ${MSU_SCHED}.AudienceMember am ON am.audience_id = tree.audience_id
+    ),
+    child_expected_counts AS (
+      SELECT
+        desired.audience_id,
+        SUM(ISNULL(child.expected_count, 0)) AS expected_count,
+        COUNT(DISTINCT child.id) AS group_count
+      FROM desired
+      JOIN ${MSU_SCHED}.AudiencePart AS part
+        ON part.parent_audience_id = desired.audience_id
+      JOIN ${MSU_SCHED}.Audience AS child
+        ON child.id = part.child_audience_id
+       AND child.AudienceType = N'group'
+       AND ISNULL(child.is_active, 1) = 1
+      GROUP BY desired.audience_id
     )
     SELECT
       d.audience_id,
-      COUNT(DISTINCT members.student_id) AS member_count
+      COUNT(DISTINCT members.student_id) AS member_count,
+      MAX(ISNULL(childExpected.expected_count, 0)) AS child_expected_count,
+      MAX(ISNULL(childExpected.group_count, 0)) AS child_group_count
     FROM desired d
     LEFT JOIN all_members members ON members.audience_id = d.audience_id
+    LEFT JOIN child_expected_counts AS childExpected ON childExpected.audience_id = d.audience_id
     GROUP BY d.audience_id
     OPTION (MAXRECURSION 50)
   `).finally(() => logListAudiencesTiming('counts batch SQL', countsStartedAt, { audienceCount: audienceIds.length }))
@@ -936,18 +978,25 @@ async function getAudienceSummaryRows(executor: DbExecutor, filtersSql: string, 
   }
 
   const memberCountByAudienceId = new Map<number, number>()
+  const childExpectedCountByAudienceId = new Map<number, number>()
+  const childGroupCountByAudienceId = new Map<number, number>()
   for (const row of countsResult.recordset || []) {
     const audienceId = Number(row.audience_id)
     const memberCount = Number(row.member_count)
     if (!Number.isFinite(audienceId) || audienceId <= 0) continue
     memberCountByAudienceId.set(audienceId, Number.isFinite(memberCount) ? memberCount : 0)
+    childExpectedCountByAudienceId.set(audienceId, Math.max(0, Number(row.child_expected_count) || 0))
+    childGroupCountByAudienceId.set(audienceId, Math.max(0, Number(row.child_group_count) || 0))
   }
 
   const items = rows.map((row: any) => mapAudienceSummaryFromBatch(
     row,
     groupsByAudienceId,
     sourcesByAudienceId,
-    memberCountByAudienceId
+    memberCountByAudienceId,
+    new Map(),
+    childExpectedCountByAudienceId,
+    childGroupCountByAudienceId
   ))
   logListAudiencesTiming('total', totalStartedAt, {
     rows: rows.length,
@@ -3300,6 +3349,7 @@ export async function ensureGroupAudience(args: {
       sourceGroupId: groupId,
       sourceGroupName: groupName,
       baseGroupId: groupId,
+      expectedCount: args.studentCount,
       note: 'Создан автоматически из исходной группы'
     }, { canonicalNewStudGroupId: groupId })
   } catch (error) {
@@ -3430,7 +3480,7 @@ export async function createAudienceFromGroups(input: CreateAudienceFromGroupsIn
 
   const uniqueChildren = Array.from(new Set(ensuredGroups.map((group) => group.id)))
   const resolvedName = String(input.name ?? '').trim() || normalizedGroups.map((group) => group.groupName).join(' + ')
-  const aggregatedCount = ensuredGroups.reduce((sum, group) => sum + (group.memberCount ?? 0), 0)
+  const aggregatedCount = ensuredGroups.reduce((sum, group) => sum + (group.plannedMemberCount ?? group.expectedCount ?? 0), 0)
   const noteParts = [
     String(input.note ?? '').trim() || null,
     `Собран из групп: ${normalizedGroups.map((group) => group.groupName).join(', ')}`
@@ -3651,6 +3701,7 @@ function mapAudienceSummaryFromBatch(
   memberCountByAudienceId: Map<number, number>,
   manualMemberCountByAudienceId: Map<number, number> = new Map(),
   childExpectedCountByAudienceId: Map<number, number> = new Map()
+  , childGroupCountByAudienceId: Map<number, number> = new Map()
 ): AudienceSummary {
   const id = Number(row.id)
   const groups = groupsByAudienceId.get(id) ?? []
@@ -3658,11 +3709,21 @@ function mapAudienceSummaryFromBatch(
   const actualMemberCount = memberCountByAudienceId.get(id) ?? 0
   const expectedCount = normalizeExpectedCount(row.expected_count)
   const childExpectedCount = childExpectedCountByAudienceId.get(id) ?? 0
-  const effectiveMemberCount = actualMemberCount > 0
-    ? actualMemberCount
-    : expectedCount != null && expectedCount > 0
-      ? expectedCount
-      : childExpectedCount
+  const childGroupCount = childGroupCountByAudienceId.get(id) ?? 0
+  // Keep the legacy fallback expression explicit for diagnostics and compatibility
+  // with older registry consumers; the shared calculator below is authoritative.
+  const legacyExpectedCount = expectedCount != null && expectedCount > 0
+    ? expectedCount
+    : childExpectedCount
+  const count = calculateAudienceCount({
+    type: normalizeAudienceType(row.audience_type),
+    expectedCount: legacyExpectedCount,
+    actualMemberCount,
+    children: childExpectedCount > 0
+      ? [{ id: 1, type: 'group', expectedCount: childExpectedCount }]
+      : []
+  })
+  const effectiveMemberCount = count.effectiveCount ?? 0
   const sourceGroup = groups[0] ?? null
   const sourceSystem = normalizeOptionalText(row.source_system)
   const comment = normalizeOptionalText(row.comment)
@@ -3692,6 +3753,8 @@ function mapAudienceSummaryFromBatch(
     baseGroupId: row.base_group_id == null ? null : Number(row.base_group_id),
     memberCount: effectiveMemberCount,
     expectedCount,
+    plannedMemberCount: count.plannedCount,
+    childGroupCount,
     actualMemberCount,
     effectiveMemberCount,
     manualMemberCount: manualMemberCountByAudienceId.get(id) ?? null,
@@ -3975,6 +4038,7 @@ export async function searchAudienceOptions(args: {
         baseGroupId: suggestion.groupId,
         memberCount: suggestion.memberCount,
         expectedCount: null,
+        plannedMemberCount: suggestion.memberCount,
         actualMemberCount: suggestion.memberCount,
         effectiveMemberCount: suggestion.memberCount ?? 0,
         scopeType: null,

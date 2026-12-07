@@ -313,6 +313,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   const [loading, setLoading] = useState(false)
   const [detailLoading, setDetailLoading] = useState(false)
   const [actualMemberCount, setActualMemberCount] = useState(0)
+  const [plannedMemberCount, setPlannedMemberCount] = useState<number | null>(null)
   const [streamMemberCount, setStreamMemberCount] = useState(0)
   const [participantsOpen, setParticipantsOpen] = useState(false)
   const [participantsTab, setParticipantsTab] = useState<'groups' | 'students'>('groups')
@@ -976,10 +977,10 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       return editor.baseGroup?.studentCount ?? sourceGroupStudents.length
     }
     if (editor.type === 'stream') {
-      return streamMemberCount
+      return plannedMemberCount ?? streamMemberCount
     }
     return editor.members.length
-  }, [editor.baseGroup?.studentCount, editor.members.length, editor.type, sourceGroupStudents.length, streamMemberCount])
+  }, [editor.baseGroup?.studentCount, editor.members.length, editor.type, plannedMemberCount, sourceGroupStudents.length, streamMemberCount])
   const displayedActualMemberCount = editor.type === 'stream' && editor.partIds.length > 0
     ? totalCount
     : editor.members.length
@@ -998,9 +999,15 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   )
   const individuallySelectedMemberCount = selectedIndividualMemberIds.size
   const selectedGroupsCount = editor.type === 'stream' ? editor.partIds.length : selectedContextGroupIds.size
+  const actualCountLabel = actualMemberCount > 0
+    ? `${actualMemberCount} ${pluralCount(actualMemberCount, 'студент', 'студента', 'студентов')}`
+    : 'Не уточнена'
+  const plannedCountLabel = totalCount > 0
+    ? `${totalCount} ${pluralCount(totalCount, 'студент', 'студента', 'студентов')}`
+    : 'Не задана'
   const participantsSummary = selectedGroupsCount > 0
-    ? `${selectedGroupsCount} ${pluralCount(selectedGroupsCount, 'группа', 'группы', 'групп')} · ${individuallySelectedMemberCount} ${pluralCount(individuallySelectedMemberCount, 'индивидуальный', 'индивидуальных', 'индивидуальных')} · Всего: ${displayedActualMemberCount} ${pluralCount(displayedActualMemberCount, 'студент', 'студента', 'студентов')}`
-    : `${displayedActualMemberCount} ${pluralCount(displayedActualMemberCount, 'студент', 'студента', 'студентов')}`
+    ? `${selectedGroupsCount} ${pluralCount(selectedGroupsCount, 'группа', 'группы', 'групп')} · ${individuallySelectedMemberCount} ${pluralCount(individuallySelectedMemberCount, 'индивидуальный', 'индивидуальных', 'индивидуальных')} · Плановая: ${plannedCountLabel} · Фактическая: ${actualCountLabel}`
+    : `Плановая: ${plannedCountLabel} · Фактическая: ${actualCountLabel}`
   const visibleContextGroups = useMemo(() => {
     const search = groupQuery.trim().toLocaleLowerCase('ru')
     return contextGroups
@@ -1091,6 +1098,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       setContextGroupMemberIds(selectedGroups.memberIdsByGroup)
       setLoadedDetail(detail)
       setActualMemberCount(Math.max(0, Number(detail.actualMemberCount) || 0))
+      setPlannedMemberCount(detail.plannedMemberCount)
       if (isModal && detail.type === 'stream' && detail.facultyId) {
         listAudienceSummariesAction({ facultyId: detail.facultyId, type: 'all', query: null })
           .then(setAllItems)
@@ -1111,6 +1119,8 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
 
   const startNew = () => {
     setSelectedId(null)
+    setActualMemberCount(0)
+    setPlannedMemberCount(null)
     setEditor({
       ...emptyEditor,
       educPlanId: createContext?.educPlanId ?? null,
@@ -1422,6 +1432,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       setContextGroupMemberIds(selectedGroups.memberIdsByGroup)
       setLoadedDetail(saved)
       setActualMemberCount(Math.max(0, Number(saved.actualMemberCount) || 0))
+      setPlannedMemberCount(saved.plannedMemberCount)
       setMessage('Состав сохранен')
       if (!isModal) await loadItems()
       onSaved?.()

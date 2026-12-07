@@ -172,10 +172,21 @@ async function loadSourceOccurrences(seriesId: number): Promise<SourceOccurrence
         link.schedule_id,
         audience.id,
         COALESCE(NULLIF(LTRIM(RTRIM(audience.[Name])), N''), NULLIF(LTRIM(RTRIM(audience.ShortName)), N''), N'Состав #' + CONVERT(NVARCHAR(20), audience.id)) AS group_name,
-        audience.expected_count
+        CASE
+          WHEN audience.AudienceType = N'stream' THEN COALESCE(stream_groups.expected_count, audience.expected_count)
+          ELSE audience.expected_count
+        END AS expected_count
       FROM dbo.x_Schedule_Audience AS link
       INNER JOIN dbo.Schedule AS schedule_item ON schedule_item.id = link.schedule_id
       INNER JOIN dbo.Audience AS audience ON audience.id = link.audience_id
+      OUTER APPLY (
+        SELECT SUM(ISNULL(child.expected_count, 0)) AS expected_count
+        FROM dbo.AudiencePart AS part
+        INNER JOIN dbo.Audience AS child ON child.id = part.child_audience_id
+        WHERE part.parent_audience_id = audience.id
+          AND child.AudienceType = N'group'
+          AND ISNULL(child.is_active, 1) = 1
+      ) AS stream_groups
       WHERE schedule_item.series_id = @series_id
         AND ISNULL(schedule_item.is_cancelled, 0) = 0
       ORDER BY link.schedule_id, group_name, audience.id;

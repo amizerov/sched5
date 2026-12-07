@@ -1405,11 +1405,11 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     ?? formData.audiences[0]
     ?? null
   const displayAudienceCount = displayAudience
-    ? displayAudience.effectiveMemberCount ?? displayAudience.actualMemberCount ?? displayAudience.memberCount ?? displayAudience.expectedCount ?? totalSelectedStudents
+    ? displayAudience.plannedMemberCount ?? displayAudience.effectiveMemberCount ?? displayAudience.expectedCount ?? displayAudience.actualMemberCount ?? displayAudience.memberCount ?? totalSelectedStudents
     : totalSelectedStudents
   const displayAudienceLabel = displayAudience
     ? formData.audiences.length > 1
-      ? `${formData.audiences.length} состава (${formData.audiences.reduce((sum, audience) => sum + (audience.effectiveMemberCount ?? audience.actualMemberCount ?? audience.memberCount ?? audience.expectedCount ?? 0), 0)} чел.)`
+      ? `${formData.audiences.length} состава (${formData.audiences.reduce((sum, audience) => sum + (audience.plannedMemberCount ?? audience.effectiveMemberCount ?? audience.expectedCount ?? audience.actualMemberCount ?? audience.memberCount ?? 0), 0)} чел.)`
       : `${displayAudience.name || 'Состав слушателей'}${displayAudienceCount > 0 ? ` (${displayAudienceCount} чел.)` : ''}`
     : ''
   const expectedSubjectStudents = formData.expectedStudentCount
@@ -2631,10 +2631,11 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         .filter((audience): audience is AudienceSummary => audience != null)
       const listenerCountFallback = selectedAudienceSummaries.length === selectedAudienceIds.length
         ? selectedAudienceSummaries.reduce((sum, audience) => sum + (
-            audience.effectiveMemberCount
+            audience.plannedMemberCount
+            ?? audience.effectiveMemberCount
+            ?? audience.expectedCount
             ?? audience.actualMemberCount
             ?? audience.memberCount
-            ?? audience.expectedCount
             ?? 0
           ), 0)
         : null
@@ -3177,10 +3178,11 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
               <div className="flex gap-1">
                 <div className="flex min-h-[38px] flex-1 flex-wrap items-center gap-1 rounded-md border border-[#cbd5e1] bg-[#f8fafc] px-2 py-1.5">
                   {formData.audiences.map((audience) => {
-                    const audienceCount = audience.effectiveMemberCount
+                    const audienceCount = audience.plannedMemberCount
+                      ?? audience.effectiveMemberCount
+                      ?? audience.expectedCount
                       ?? audience.actualMemberCount
                       ?? audience.memberCount
-                      ?? audience.expectedCount
                       ?? 0
                     const audienceGroups = audience.groups
                       .map((group) => group.groupName)
@@ -3280,7 +3282,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
                 const groupsLabel = audience.groups.length > 0
                   ? audience.groups.map((group) => group.groupName).join(' + ')
                   : audience.name
-                const count = audience.effectiveMemberCount ?? audience.actualMemberCount ?? audience.memberCount ?? audience.expectedCount ?? 0
+                const count = audience.plannedMemberCount ?? audience.effectiveMemberCount ?? audience.expectedCount ?? audience.actualMemberCount ?? audience.memberCount ?? 0
                 const prefix = audience.groups.length > 1 || audience.type === 'stream' ? 'Поток' : 'Группа'
 
                 return (
@@ -3288,7 +3290,8 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
                     <div className="min-w-0">
                       <div className="truncate text-sm font-semibold text-[#020817]">{prefix}: {groupsLabel}</div>
                       <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#64748b]">
-                        <span>Всего: <strong className="text-[#020817]">{count}</strong> студентов</span>
+                        <span>Плановая численность: <strong className="text-[#020817]">{count}</strong> студентов</span>
+                        <span>Фактическая численность: <strong className="text-[#020817]">{(audience.actualMemberCount ?? 0) > 0 ? audience.actualMemberCount : 'Не уточнена'}</strong></span>
                         <span>Источник: АИС Студент</span>
                       </div>
                     </div>
@@ -3370,7 +3373,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
                   <div className="flex min-w-0 gap-1">
                     <div className="flex min-h-9 min-w-0 flex-1 flex-wrap items-center gap-1 overflow-hidden rounded-md border border-[#cbd5e1] bg-[#f8fafc] px-2 py-1">
                       {formData.audiences.length > 0 ? formData.audiences.map((audience) => {
-                        const count = audience.effectiveMemberCount ?? audience.actualMemberCount ?? audience.memberCount ?? audience.expectedCount ?? 0
+                        const count = audience.plannedMemberCount ?? audience.effectiveMemberCount ?? audience.expectedCount ?? audience.actualMemberCount ?? audience.memberCount ?? 0
                         const label = `${audience.name || `Состав #${audience.id}`}${count > 0 ? ` (${count} чел.)` : ''}`
                         return (
                           <span key={audience.id} className="inline-flex max-w-full items-center rounded-full bg-gray-100 px-2 py-0.5 text-[11px] text-gray-800" title={label}>

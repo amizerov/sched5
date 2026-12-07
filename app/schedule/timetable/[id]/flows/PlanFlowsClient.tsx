@@ -201,7 +201,15 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
   const [sort, setSort] = useState<SortState>(DEFAULT_SORT)
   const [isSortRestored, setIsSortRestored] = useState(false)
   const [isHelpOpen, setIsHelpOpen] = useState(false)
-  const [coverageHelp, setCoverageHelp] = useState<{ subjectName: string; reason: string } | null>(null)
+  const [coverageHelp, setCoverageHelp] = useState<{
+    subjectName: string
+    reason: string
+    newStudCoveragePercent: number | null
+    plannedStudentHours: number | null
+    coveredStudentHours: number | null
+    requiredHours: number
+    targetStudentCount: number
+  } | null>(null)
   const [selectedTypeNames, setSelectedTypeNames] = useState<string[] | null>(null)
   const [isTypeFilterOpen, setIsTypeFilterOpen] = useState(false)
   const [restoredTypeFilterKey, setRestoredTypeFilterKey] = useState<string | null>(null)
@@ -836,7 +844,12 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                               event.stopPropagation()
                               setCoverageHelp({
                                 subjectName: cluster.subjectName,
-                                reason: coverageUnavailableReason(coverageUnavailableLoad)
+                                reason: coverageUnavailableReason(coverageUnavailableLoad),
+                                newStudCoveragePercent: coverageUnavailableLoad.coveragePercent,
+                                plannedStudentHours: coverageUnavailableLoad.plannedStudentHours,
+                                coveredStudentHours: coverageUnavailableLoad.coveredStudentHours,
+                                requiredHours: coverageUnavailableLoad.requiredHours,
+                                targetStudentCount: coverageUnavailableLoad.targetStudentCount
                               })
                             }}
                           >
@@ -969,7 +982,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
           }}
         >
           <div
-            className="w-full max-w-lg rounded-xl border border-[#dbe7f2] bg-white p-6 shadow-2xl"
+            className="max-h-[calc(100vh-2rem)] w-full max-w-2xl overflow-y-auto rounded-xl border border-[#dbe7f2] bg-white p-6 shadow-2xl"
             role="dialog"
             aria-modal="true"
             aria-labelledby="coverage-help-title"
@@ -995,8 +1008,20 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                 <p>{coverageHelp.reason}</p>
               </div>
               <div>
+                <h3 className="font-semibold text-[#020817]">Показатели для проверки</h3>
+                <dl className="mt-2 grid grid-cols-1 gap-2 rounded-lg bg-[#f8fafc] p-3 sm:grid-cols-2">
+                  <div><dt className="text-[#64748b]">Расчёт по данным NewStud</dt><dd className="font-semibold">{coverageHelp.newStudCoveragePercent == null ? 'нет данных' : `${coverageHelp.newStudCoveragePercent}%`}</dd></div>
+                  <div><dt className="text-[#64748b]">Плановая нагрузка</dt><dd className="font-semibold">{formatHours(coverageHelp.requiredHours)} ч на группу</dd></div>
+                  <div><dt className="text-[#64748b]">Плановые студенто-часы</dt><dd className="font-semibold">{coverageHelp.plannedStudentHours == null ? 'нет данных' : formatHours(coverageHelp.plannedStudentHours)}</dd></div>
+                  <div><dt className="text-[#64748b]">Учтённые студенто-часы</dt><dd className="font-semibold">{coverageHelp.coveredStudentHours == null ? 'нет данных' : formatHours(coverageHelp.coveredStudentHours)}</dd></div>
+                  <div><dt className="text-[#64748b]">Целевых студентов</dt><dd className="font-semibold">{coverageHelp.targetStudentCount}</dd></div>
+                  <div><dt className="text-[#64748b]">Расхождение с групповым расчётом</dt><dd className="font-semibold">невозможно определить</dd></div>
+                </dl>
+                <p className="mt-2 text-xs text-[#64748b]">Показатель NewStud приведён для диагностики и не считается достоверным процентом покрытия, пока учебные группы не связаны с составами слушателей. Поэтому точное расхождение в процентах сейчас определить нельзя.</p>
+              </div>
+              <div>
                 <h3 className="font-semibold text-[#020817]">Что потребуется</h3>
-                <p>Нужно указать, какие учебные группы входят в каждый состав слушателей, и проверить эти связи при создании или изменении расписания. После этого процент покрытия можно будет рассчитать по группам.</p>
+                <p>Нужно указать, какие учебные группы входят в каждый состав слушателей, проверить их соответствие учебному плану и повторно открыть рабочий план. После этого процент покрытия можно будет рассчитать по группам и сравнить его с показателем NewStud.</p>
               </div>
               <p className="text-[#64748b]">Отсутствие процента не запрещает редактировать расписание и добавлять серии.</p>
             </div>
