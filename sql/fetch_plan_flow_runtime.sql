@@ -18,6 +18,14 @@ SET NOCOUNT ON;
         a.id AS audience_id,
         subplanLink.subplan_id,
         a.subject_id,
+        a.AudienceType AS audience_type,
+        a.parent_audience_id,
+        a.course_no,
+        a.year_enter,
+        a.num_term,
+        a.expected_count,
+        partParent.parent_audience_id AS part_parent_audience_id,
+        groupSource.group_ids,
         a.[Name] AS audience_name,
         a.updated_at
     FROM dbo.Audience AS a
@@ -28,6 +36,81 @@ SET NOCOUNT ON;
     INNER JOIN dbo.AudienceSubplan AS subplanLink
         ON subplanLink.audience_id = a.id
        AND subplanLink.nfirm = @nfirm
+    OUTER APPLY
+    (
+        SELECT MIN(part.parent_audience_id) AS parent_audience_id
+        FROM dbo.AudiencePart AS part
+        WHERE part.child_audience_id = a.id
+    ) AS partParent
+    OUTER APPLY
+    (
+        SELECT STUFF
+        (
+            (
+                SELECT N',' + CONVERT(nvarchar(20), sourceGroup.group_id)
+                FROM
+                (
+                    SELECT child.id AS group_id
+                    FROM dbo.AudiencePart AS part
+                    INNER JOIN dbo.Audience AS child
+                        ON child.id = part.child_audience_id
+                       AND child.AudienceType = N'group'
+                       AND ISNULL(child.is_active, 1) = 1
+                    WHERE part.parent_audience_id = a.id
+                      AND NOT EXISTS
+                      (
+                          SELECT 1
+                          FROM dbo.AudienceGroup AS childExternal
+                          WHERE childExternal.audience_id = child.id
+                      )
+
+                    UNION
+
+                    SELECT childExternal.group_id
+                    FROM dbo.AudiencePart AS part
+                    INNER JOIN dbo.Audience AS child
+                        ON child.id = part.child_audience_id
+                       AND child.AudienceType = N'group'
+                       AND ISNULL(child.is_active, 1) = 1
+                    INNER JOIN dbo.AudienceGroup AS childExternal
+                        ON childExternal.audience_id = child.id
+                    WHERE part.parent_audience_id = a.id
+
+                    UNION
+
+                    SELECT a.id
+                    WHERE a.AudienceType = N'group'
+                      AND NOT EXISTS
+                      (
+                          SELECT 1
+                          FROM dbo.AudienceGroup AS ownExternal
+                          WHERE ownExternal.audience_id = a.id
+                      )
+
+                    UNION
+
+                    SELECT ownExternal.group_id
+                    FROM dbo.AudienceGroup AS ownExternal
+                    WHERE ownExternal.audience_id = a.id
+                      AND NOT EXISTS
+                      (
+                          SELECT 1
+                          FROM dbo.AudiencePart AS part
+                          INNER JOIN dbo.Audience AS child
+                              ON child.id = part.child_audience_id
+                             AND child.AudienceType = N'group'
+                             AND ISNULL(child.is_active, 1) = 1
+                          WHERE part.parent_audience_id = a.id
+                      )
+                ) AS sourceGroup
+                ORDER BY sourceGroup.group_id
+                FOR XML PATH(''), TYPE
+            ).value('.', 'nvarchar(max)'),
+            1,
+            1,
+            N''
+        ) AS group_ids
+    ) AS groupSource
     WHERE a.faculty_id = @nfirm
       AND a.timetable_id = @timetable_id
       AND a.year_enter = @year_enter
@@ -58,6 +141,10 @@ SELECT
     ma.audience_id,
     ma.subplan_id,
     ma.subject_id,
+    ma.audience_type,
+    ma.group_ids,
+    ma.parent_audience_id,
+    ma.part_parent_audience_id,
     ma.audience_name,
     ast.student_id
 FROM MatchingAudiences AS ma
@@ -249,6 +336,88 @@ INNER JOIN dbo.x_Series_Audience AS audienceLink
 CREATE UNIQUE CLUSTERED INDEX IX_SeriesPlanLoadAudiences
     ON #SeriesPlanLoadAudiences(series_id, audience_id);
 
+/*
+  The local group identity is Audience.id when a group is maintained in
+  msu_sched. AudienceGroup remains a fallback for imported groups. Streams are
+  expanded through AudiencePart so their displayed group count and group ids
+  do not depend on NewStud.
+*/
+SELECT DISTINCT
+    relevant.series_id,
+    relevant.audience_id,
+    child.id AS group_id
+INTO #AudienceGroupMembers
+FROM #SeriesPlanLoadAudiences AS relevant
+INNER JOIN dbo.AudiencePart AS part
+    ON part.parent_audience_id = relevant.audience_id
+INNER JOIN dbo.Audience AS child
+    ON child.id = part.child_audience_id
+   AND child.AudienceType = N'group'
+   AND ISNULL(child.is_active, 1) = 1
+WHERE NOT EXISTS
+(
+    SELECT 1
+    FROM dbo.AudienceGroup AS childExternal
+    WHERE childExternal.audience_id = child.id
+)
+
+UNION
+
+SELECT DISTINCT
+    relevant.series_id,
+    relevant.audience_id,
+    childExternal.group_id
+FROM #SeriesPlanLoadAudiences AS relevant
+INNER JOIN dbo.AudiencePart AS part
+    ON part.parent_audience_id = relevant.audience_id
+INNER JOIN dbo.Audience AS child
+    ON child.id = part.child_audience_id
+   AND child.AudienceType = N'group'
+   AND ISNULL(child.is_active, 1) = 1
+INNER JOIN dbo.AudienceGroup AS childExternal
+    ON childExternal.audience_id = child.id
+
+UNION
+
+SELECT DISTINCT
+    relevant.series_id,
+    relevant.audience_id,
+    audience.id AS group_id
+FROM #SeriesPlanLoadAudiences AS relevant
+INNER JOIN dbo.Audience AS audience
+    ON audience.id = relevant.audience_id
+   AND audience.AudienceType = N'group'
+   AND ISNULL(audience.is_active, 1) = 1
+WHERE NOT EXISTS
+(
+    SELECT 1
+    FROM dbo.AudienceGroup AS ownExternal
+    WHERE ownExternal.audience_id = audience.id
+)
+
+UNION
+
+SELECT DISTINCT
+    relevant.series_id,
+    relevant.audience_id,
+    ownExternal.group_id
+FROM #SeriesPlanLoadAudiences AS relevant
+INNER JOIN dbo.AudienceGroup AS ownExternal
+    ON ownExternal.audience_id = relevant.audience_id
+WHERE NOT EXISTS
+(
+    SELECT 1
+    FROM dbo.AudiencePart AS part
+    INNER JOIN dbo.Audience AS child
+        ON child.id = part.child_audience_id
+       AND child.AudienceType = N'group'
+       AND ISNULL(child.is_active, 1) = 1
+    WHERE part.parent_audience_id = relevant.audience_id
+);
+
+CREATE UNIQUE CLUSTERED INDEX IX_AudienceGroupMembers
+    ON #AudienceGroupMembers(series_id, audience_id, group_id);
+
 SELECT DISTINCT
     sourceRow.series_id,
     sourceRow.audience_id,
@@ -344,14 +513,15 @@ CREATE UNIQUE CLUSTERED INDEX IX_SeriesStudentCounts
 SELECT
     relevant.series_id,
     relevant.audience_id,
-    COUNT(DISTINCT groupLink.group_id) AS group_count,
+    COUNT(DISTINCT groupMember.group_id) AS group_count,
     STUFF
     (
         (
-            SELECT N',' + CONVERT(nvarchar(20), exactGroup.group_id)
-            FROM dbo.AudienceGroup AS exactGroup
-            WHERE exactGroup.audience_id = relevant.audience_id
-            ORDER BY exactGroup.group_id
+            SELECT N',' + CONVERT(nvarchar(20), groupMemberList.group_id)
+            FROM #AudienceGroupMembers AS groupMemberList
+            WHERE groupMemberList.series_id = relevant.series_id
+              AND groupMemberList.audience_id = relevant.audience_id
+            ORDER BY groupMemberList.group_id
             FOR XML PATH(''), TYPE
         ).value('.', 'nvarchar(max)'),
         1,
@@ -360,8 +530,9 @@ SELECT
     ) AS group_ids
 INTO #AudienceGroupStats
 FROM #SeriesPlanLoadAudiences AS relevant
-LEFT JOIN dbo.AudienceGroup AS groupLink
-    ON groupLink.audience_id = relevant.audience_id
+LEFT JOIN #AudienceGroupMembers AS groupMember
+    ON groupMember.series_id = relevant.series_id
+   AND groupMember.audience_id = relevant.audience_id
 GROUP BY relevant.series_id, relevant.audience_id;
 
 CREATE UNIQUE CLUSTERED INDEX IX_AudienceGroupStats
@@ -494,9 +665,31 @@ ORDER BY
     seriesSlot.day_of_week,
     seriesSlot.slot_index;
 
+/* Конкретные занятия и их актуальные составы нужны для group-based coverage. */
+SELECT
+    scheduleRow.id AS schedule_id,
+    scheduleRow.series_id,
+    scheduleAudience.audience_id,
+    CAST(COALESCE(seriesSlot.academic_hours, CASE
+        WHEN ABS(DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt)
+            - ROUND(DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt) / 45.0, 0) * 45) <= 5
+        THEN ROUND(DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt) / 45.0, 0)
+        ELSE DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt) / 45.0
+    END) AS decimal(10, 2)) AS academic_hours,
+    ISNULL(scheduleRow.is_cancelled, 0) AS is_cancelled
+FROM dbo.Schedule AS scheduleRow
+INNER JOIN #RelevantSeriesIds AS relevantSeries
+    ON relevantSeries.series_id = scheduleRow.series_id
+LEFT JOIN dbo.SeriesSlot AS seriesSlot
+    ON seriesSlot.id = scheduleRow.series_slot_id
+LEFT JOIN dbo.x_Schedule_Audience AS scheduleAudience
+    ON scheduleAudience.schedule_id = scheduleRow.id
+ORDER BY scheduleRow.series_id, scheduleRow.id, scheduleAudience.audience_id;
+
 DROP TABLE #SeriesScheduleStats;
 DROP TABLE #SeriesAudienceNames;
 DROP TABLE #AudienceGroupStats;
+DROP TABLE #AudienceGroupMembers;
 DROP TABLE #AudienceEffectiveCounts;
 DROP TABLE #AudienceMemberCounts;
 DROP TABLE #SeriesStudentCounts;

@@ -9,7 +9,6 @@ import PrepodPicker from '@/components/modals/PrepodPicker'
 import CompatibleSeriesPicker from '@/components/modals/CompatibleSeriesPicker'
 import { autoFillScheduleV1 } from '@/lib/autosched/v1'
 import { loadFacultyFromSession, SelectedFaculty } from '@/lib/facultySession'
-import { summarizeLoadCoverage } from '@/lib/loadCoverage'
 import { formatSeriesSlotTimeRange } from '@/lib/series-slot-display'
 import { createSeriesEditorSessionKey, useSeriesContext } from '../../SeriesContext'
 import {
@@ -255,12 +254,7 @@ function isClarificationRequired(item: PlannedLoadWithSeriesItem): boolean {
   return !item.isSchedulable
 }
 
-const studentHoursFormatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
 const SMALL_AUDIENCE_LIMIT = 3
-
-function formatStudentHours(value: number): string {
-  return studentHoursFormatter.format(Math.max(0, Math.round(value)))
-}
 
 function getKursStorageKey(timetableId: number): string {
   return `sched5.timetable.${timetableId}.kurs.v1`
@@ -702,10 +696,15 @@ export default function SeriesList() {
     const coveredStudentHours = Number(item.coveredStudentHours)
     return sum + (Number.isFinite(coveredStudentHours) && coveredStudentHours > 0 ? 1 : 0)
   }, 0)
-  const coverageSummary = summarizeLoadCoverage(schedulablePlannedLoads)
-  const totalPlannedStudentHours = coverageSummary.plannedStudentHours
-  const totalCoveredStudentHours = coverageSummary.coveredStudentHours
-  const fillPercent = coverageSummary.coveragePercent
+  const totalPlannedGroupHours = schedulablePlannedLoads.reduce((sum, item) => (
+    sum + Math.max(0, Number(item.plannedStudentHours) || 0)
+  ), 0)
+  const totalCoveredGroupHours = schedulablePlannedLoads.reduce((sum, item) => (
+    sum + Math.max(0, Number(item.coveredStudentHours) || 0)
+  ), 0)
+  const fillPercent = totalPlannedGroupHours > 0
+    ? Math.round((totalCoveredGroupHours / totalPlannedGroupHours) * 100)
+    : null
   const fillBarPercent = fillPercent == null ? 0 : Math.max(0, Math.min(100, fillPercent))
   const fillLabel =
     isPageLoading
@@ -714,10 +713,11 @@ export default function SeriesList() {
         ? 'нет данных по плану'
         : `${fillPercent}%`
   const coverageTooltip = !isPageLoading && fillPercent != null
-    ? `${formatStudentHours(totalCoveredStudentHours)} из ${formatStudentHours(totalPlannedStudentHours)} студенто-часов · плановый объём: ${formatHours(totalActualHours)} / ${formatHours(totalPlanHours)} ч · позиций: ${coveredPlanItems}/${schedulablePlannedLoads.length} · серий: ${series.length}`
+    ? `${formatHours(totalCoveredGroupHours)} из ${formatHours(totalPlannedGroupHours)} группо-часов · плановый объём: ${formatHours(totalActualHours)} / ${formatHours(totalPlanHours)} ч · позиций: ${coveredPlanItems}/${schedulablePlannedLoads.length} · серий: ${series.length}`
     : isPageLoading
       ? 'Расчёт покрытия нагрузки выполняется'
       : 'Нет данных для расчёта покрытия нагрузки'
+  const incompleteLoadCount = schedulablePlannedLoads.filter((item) => item.coverageDataError).length
 
   const isTheoryStage = selectedEducStageId === 1
   const canAutoFill = Boolean(
@@ -969,6 +969,7 @@ export default function SeriesList() {
               <div className="h-2 w-full max-w-[220px] overflow-hidden rounded-full bg-[#e2e8f0]">
                 <div className="h-full rounded-full bg-[#3b7fb3]" style={{ width: `${fillBarPercent}%` }} />
               </div>
+              {incompleteLoadCount > 0 ? <span className="text-xs text-[#b54708]">оценено не полностью: {incompleteLoadCount}</span> : null}
             </div>
             {showAutoFillButton ? (
               <button

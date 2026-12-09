@@ -128,6 +128,7 @@ export type PlanFlowsPageData = {
   yearEnter: number
   numTerm: number
   clusters: PlanFlowCluster[]
+  loads: PlanFlowLoadCandidate[]
   loadCount: number
 }
 

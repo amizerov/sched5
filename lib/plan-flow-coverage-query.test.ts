@@ -40,3 +40,26 @@ test('coverage uses persisted slot workload independently of wall-clock duration
     assert.match(source, /COALESCE\(seriesSlot\.academic_hours,[\s\S]*?DATEDIFF/i, file)
   }
 })
+
+test('runtime coverage resolves local audience types and stream parts', () => {
+  const source = readFileSync('sql/fetch_plan_flow_runtime.sql', 'utf8')
+
+  assert.match(source, /a\.AudienceType AS audience_type/)
+  assert.match(source, /partParent\.parent_audience_id AS part_parent_audience_id/)
+  assert.match(source, /FROM dbo\.AudiencePart AS part/)
+  assert.match(source, /child\.id AS group_id/)
+  assert.match(source, /#AudienceGroupMembers/)
+  assert.match(source, /COUNT\(DISTINCT groupMember\.group_id\) AS group_count/)
+  assert.doesNotMatch(source, /COUNT\(DISTINCT groupLink\.group_id\) AS group_count/)
+  assert.match(readFileSync('lib/load-plan-flows.ts', 'utf8'), /resolveGroupCoverageInput/)
+  assert.match(readFileSync('lib/load-plan-flows.ts', 'utf8'), /scheduleRows/)
+})
+
+test('lightweight coverage expands local groups through AudiencePart', () => {
+  const source = readFileSync('sql/fetch_plan_flow_coverage.sql', 'utf8')
+
+  assert.match(source, /groupSource\.group_id/)
+  assert.match(source, /INNER JOIN dbo\.Audience AS child/)
+  assert.match(source, /child\.AudienceType = N'group'/)
+  assert.match(source, /SELECT audience\.id\s+WHERE audience\.AudienceType = N'group'/)
+})

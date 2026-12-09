@@ -154,6 +154,111 @@ ORDER BY
     coverageLink.series_id,
     student.student_id;
 
+/* Нормативные составы возвращаются независимо от наличия x_Series_PlanLoad. */
+SELECT DISTINCT
+    audience.id AS audience_id,
+    audience.AudienceType AS audience_type,
+    audience.parent_audience_id,
+    partParent.parent_audience_id AS part_parent_audience_id,
+    subplanLink.subplan_id,
+    audience.subject_id,
+    groupSource.group_id
+FROM dbo.Audience AS audience
+INNER JOIN dbo.AudiencePlan AS planLink
+    ON planLink.audience_id = audience.id
+   AND planLink.nfirm = @nfirm
+   AND planLink.plan_id = @educ_plan_id
+INNER JOIN dbo.AudienceSubplan AS subplanLink
+    ON subplanLink.audience_id = audience.id
+   AND subplanLink.nfirm = @nfirm
+OUTER APPLY
+(
+    SELECT MIN(part.parent_audience_id) AS parent_audience_id
+    FROM dbo.AudiencePart AS part
+    WHERE part.child_audience_id = audience.id
+) AS partParent
+OUTER APPLY
+(
+    SELECT child.id AS group_id
+    FROM dbo.AudiencePart AS part
+    INNER JOIN dbo.Audience AS child
+        ON child.id = part.child_audience_id
+       AND child.AudienceType = N'group'
+       AND ISNULL(child.is_active, 1) = 1
+    WHERE part.parent_audience_id = audience.id
+      AND NOT EXISTS
+      (
+          SELECT 1
+          FROM dbo.AudienceGroup AS childExternal
+          WHERE childExternal.audience_id = child.id
+      )
+
+    UNION
+
+    SELECT childExternal.group_id
+    FROM dbo.AudiencePart AS part
+    INNER JOIN dbo.Audience AS child
+        ON child.id = part.child_audience_id
+       AND child.AudienceType = N'group'
+       AND ISNULL(child.is_active, 1) = 1
+    INNER JOIN dbo.AudienceGroup AS childExternal
+        ON childExternal.audience_id = child.id
+    WHERE part.parent_audience_id = audience.id
+
+    UNION
+
+    SELECT audience.id
+    WHERE audience.AudienceType = N'group'
+      AND NOT EXISTS
+      (
+          SELECT 1
+          FROM dbo.AudienceGroup AS ownExternal
+          WHERE ownExternal.audience_id = audience.id
+      )
+
+    UNION
+
+    SELECT ownExternal.group_id
+    FROM dbo.AudienceGroup AS ownExternal
+    WHERE ownExternal.audience_id = audience.id
+      AND NOT EXISTS
+      (
+          SELECT 1
+          FROM dbo.AudiencePart AS part
+          INNER JOIN dbo.Audience AS child
+              ON child.id = part.child_audience_id
+             AND child.AudienceType = N'group'
+             AND ISNULL(child.is_active, 1) = 1
+          WHERE part.parent_audience_id = audience.id
+      )
+) AS groupSource
+WHERE audience.faculty_id = @nfirm
+  AND audience.timetable_id = @timetable_id
+  AND audience.year_enter = @year_enter
+  AND audience.num_term = @num_term
+  AND ISNULL(audience.is_active, 1) = 1;
+
+/* Вкладом являются конкретные Schedule, включая их индивидуальные составы. */
+SELECT
+    scheduleRow.id AS schedule_id,
+    scheduleRow.series_id,
+    scheduleAudience.audience_id,
+    CAST(COALESCE(seriesSlot.academic_hours, CASE
+        WHEN ABS(DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt)
+            - ROUND(DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt) / 45.0, 0) * 45) <= 5
+        THEN ROUND(DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt) / 45.0, 0)
+        ELSE DATEDIFF(MINUTE, scheduleRow.startDt, scheduleRow.endDt) / 45.0
+    END) AS decimal(10, 2)) AS academic_hours,
+    ISNULL(scheduleRow.is_cancelled, 0) AS is_cancelled
+FROM dbo.Schedule AS scheduleRow
+INNER JOIN (SELECT DISTINCT series_id FROM #CoverageLinks) AS relevantSeries
+    ON relevantSeries.series_id = scheduleRow.series_id
+LEFT JOIN dbo.SeriesSlot AS seriesSlot
+    ON seriesSlot.id = scheduleRow.series_slot_id
+LEFT JOIN dbo.x_Schedule_Audience AS scheduleAudience
+    ON scheduleAudience.schedule_id = scheduleRow.id
+ORDER BY scheduleRow.series_id, scheduleRow.id, scheduleAudience.audience_id;
+
 DROP TABLE #CoverageStudents;
 DROP TABLE #CoverageAudienceCounts;
 DROP TABLE #CoverageSeriesHours;

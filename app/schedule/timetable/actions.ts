@@ -504,6 +504,7 @@ export interface EducPlanCoverageRow {
   plannedStudentHours: number
   coveredStudentHours: number
   coveragePercent: number | null
+  coverageReason: string | null
 }
 
 export interface WorkingTimetableCoverage {
@@ -511,6 +512,7 @@ export interface WorkingTimetableCoverage {
   plannedStudentHours: number
   coveredStudentHours: number
   coveragePercent: number | null
+  coverageReason: string | null
 }
 
 export async function setWorkingTimetable(input: {
@@ -1094,7 +1096,8 @@ export async function loadEducPlanCoveragesForTimetable(params: {
           educPlanId,
           plannedStudentHours: 0,
           coveredStudentHours: 0,
-          coveragePercent: null
+          coveragePercent: null,
+          coverageReason: 'coverage-load-failed'
         }
       }
     }
@@ -1133,6 +1136,7 @@ export async function loadWorkingTimetableCoverage(
 
   let plannedStudentHours = 0
   let coveredStudentHours = 0
+  let coverageReason: string | null = null
   let hasFailedPlan = false
   let cursor = 0
   const workerCount = Math.min(2, jobs.length)
@@ -1153,6 +1157,7 @@ export async function loadWorkingTimetableCoverage(
         })
         plannedStudentHours += summary.plannedStudentHours
         coveredStudentHours += summary.coveredStudentHours
+        if (coverageReason == null && summary.coverageReason != null) coverageReason = summary.coverageReason
       } catch (error) {
         hasFailedPlan = true
         console.error('Failed to load working timetable coverage', { timetableId, ...job, error })
@@ -1166,7 +1171,8 @@ export async function loadWorkingTimetableCoverage(
     coveredStudentHours,
     coveragePercent: !hasFailedPlan && plannedStudentHours > 0
       ? Math.round((coveredStudentHours / plannedStudentHours) * 100)
-      : null
+      : null,
+    coverageReason
   }
 }
 

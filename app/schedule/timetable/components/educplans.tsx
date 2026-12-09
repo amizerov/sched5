@@ -21,7 +21,7 @@ function CoverageCell({ coverage }: { coverage: SubplanLoadCoverage | undefined 
 
 	const percent = Math.max(0, Math.min(100, coverage.coveragePercent))
 	return (
-		<div className="flex min-w-28 items-center gap-2">
+		<div className="flex min-w-28 items-center gap-2" title={coverage.coverageReason ? `Оценка неполная: ${coverage.coverageReason}` : 'Полная оценка по групповым часам'}>
 			<span className="w-9 text-sm font-semibold text-[#020817]">{percent}%</span>
 			<div className="h-1.5 w-20 overflow-hidden rounded-full bg-[#dbe5ef]">
 				<div className="h-full rounded-full bg-[#3b82b6]" style={{ width: `${percent}%` }} />

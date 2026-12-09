@@ -153,10 +153,10 @@ function subPlanSummary(cluster: PlanFlowCluster): { label: string; title: strin
 }
 
 function coveragePercent(cluster: PlanFlowCluster): number | null {
-  if (cluster.loads.some((load) => load.coverageAlgorithm === 'legacy' || load.coverageDataError)) return null
-  const planned = cluster.loads.reduce((sum, load) => sum + Math.max(0, load.plannedStudentHours ?? 0), 0)
+  const determinateLoads = cluster.loads.filter((load) => load.coverageAlgorithm !== 'legacy' && !load.coverageDataError)
+  const planned = determinateLoads.reduce((sum, load) => sum + Math.max(0, load.plannedStudentHours ?? 0), 0)
   if (planned <= 0) return null
-  const covered = cluster.loads.reduce((sum, load) => sum + Math.max(0, load.coveredStudentHours ?? 0), 0)
+  const covered = determinateLoads.reduce((sum, load) => sum + Math.max(0, load.coveredStudentHours ?? 0), 0)
   return Math.round((covered / planned) * 100)
 }
 
@@ -339,7 +339,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
     return {
       studentCount: studentIds.size,
       coveragePercent: determinatePlanned > 0 ? Math.round((covered / determinatePlanned) * 100) : null,
-      coverageClarificationCount: loads.filter((load) => load.coverageAlgorithm === 'legacy').length
+      coverageClarificationCount: loads.filter((load) => load.coverageAlgorithm === 'legacy' || load.coverageDataError).length
     }
   }, [data.clusters])
 
@@ -1012,8 +1012,8 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                 <dl className="mt-2 grid grid-cols-1 gap-2 rounded-lg bg-[#f8fafc] p-3 sm:grid-cols-2">
                   <div><dt className="text-[#64748b]">Расчёт по данным NewStud</dt><dd className="font-semibold">{coverageHelp.newStudCoveragePercent == null ? 'нет данных' : `${coverageHelp.newStudCoveragePercent}%`}</dd></div>
                   <div><dt className="text-[#64748b]">Плановая нагрузка</dt><dd className="font-semibold">{formatHours(coverageHelp.requiredHours)} ч на группу</dd></div>
-                  <div><dt className="text-[#64748b]">Плановые студенто-часы</dt><dd className="font-semibold">{coverageHelp.plannedStudentHours == null ? 'нет данных' : formatHours(coverageHelp.plannedStudentHours)}</dd></div>
-                  <div><dt className="text-[#64748b]">Учтённые студенто-часы</dt><dd className="font-semibold">{coverageHelp.coveredStudentHours == null ? 'нет данных' : formatHours(coverageHelp.coveredStudentHours)}</dd></div>
+                  <div><dt className="text-[#64748b]">Плановые группо-часы</dt><dd className="font-semibold">{coverageHelp.plannedStudentHours == null ? 'нет данных' : formatHours(coverageHelp.plannedStudentHours)}</dd></div>
+                  <div><dt className="text-[#64748b]">Учтённые группо-часы</dt><dd className="font-semibold">{coverageHelp.coveredStudentHours == null ? 'нет данных' : formatHours(coverageHelp.coveredStudentHours)}</dd></div>
                   <div><dt className="text-[#64748b]">Целевых студентов</dt><dd className="font-semibold">{coverageHelp.targetStudentCount}</dd></div>
                   <div><dt className="text-[#64748b]">Расхождение с групповым расчётом</dt><dd className="font-semibold">невозможно определить</dd></div>
                 </dl>
