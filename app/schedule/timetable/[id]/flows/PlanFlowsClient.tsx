@@ -7,7 +7,9 @@ import { loadPlanFlowsAction } from './actions'
 import PlanFlowsHelpDialog from './PlanFlowsHelpDialog'
 import { createSeriesEditorSessionKey, useSeriesContext } from '@/app/schedule/SeriesContext'
 import { ErrorCloud } from '@/components/InfoCloud'
-import type { PlanFlowCluster, PlanFlowsPageData } from '@/lib/plan-flow-types'
+import CoverageExplanationDialog from '@/app/schedule/components/CoverageExplanationDialog'
+import { loadEducPlanCoverageExplanation } from '@/app/schedule/timetable/actions'
+import type { EducPlanCoverageExplanation, PlanFlowCluster, PlanFlowCoverageExplanation, PlanFlowsPageData } from '@/lib/plan-flow-types'
 import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
 import { formatSeriesSlotTimeRange } from '@/lib/series-slot-display'
 
@@ -154,10 +156,10 @@ function subPlanSummary(cluster: PlanFlowCluster): { label: string; title: strin
 
 function coveragePercent(cluster: PlanFlowCluster): number | null {
   const determinateLoads = cluster.loads.filter((load) => load.coverageAlgorithm !== 'legacy' && !load.coverageDataError)
-  const planned = determinateLoads.reduce((sum, load) => sum + Math.max(0, load.plannedStudentHours ?? 0), 0)
+  const planned = determinateLoads.reduce((sum, load) => sum + Math.max(0, load.plannedGroupHours ?? 0), 0)
   if (planned <= 0) return null
-  const covered = determinateLoads.reduce((sum, load) => sum + Math.max(0, load.coveredStudentHours ?? 0), 0)
-  return Math.round((covered / planned) * 100)
+  const covered = determinateLoads.reduce((sum, load) => sum + Math.max(0, load.coveredGroupHours ?? 0), 0)
+  return Math.round((covered / planned) * 10000) / 100
 }
 
 function coverageUnavailableReason(load: PlanFlowCluster['loads'][number]): string {
@@ -210,6 +212,12 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
     requiredHours: number
     targetStudentCount: number
   } | null>(null)
+  const [coverageDialog, setCoverageDialog] = useState<{
+    load: PlanFlowCoverageExplanation | null
+    loads: PlanFlowCoverageExplanation[]
+    plan: EducPlanCoverageExplanation | null
+  } | null>(null)
+  const [isCoverageDialogLoading, setIsCoverageDialogLoading] = useState(false)
   const [selectedTypeNames, setSelectedTypeNames] = useState<string[] | null>(null)
   const [isTypeFilterOpen, setIsTypeFilterOpen] = useState(false)
   const [restoredTypeFilterKey, setRestoredTypeFilterKey] = useState<string | null>(null)
@@ -334,14 +342,36 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
     const loads = data.clusters.flatMap((cluster) => cluster.loads)
     const studentIds = new Set(loads.flatMap((load) => load.groupStudentIds))
     const determinateLoads = loads.filter((load) => load.coverageAlgorithm !== 'legacy' && !load.coverageDataError)
-    const determinatePlanned = determinateLoads.reduce((sum, load) => sum + Math.max(0, load.plannedStudentHours ?? 0), 0)
-    const covered = determinateLoads.reduce((sum, load) => sum + Math.max(0, load.coveredStudentHours ?? 0), 0)
+    const determinatePlanned = determinateLoads.reduce((sum, load) => sum + Math.max(0, load.plannedGroupHours ?? 0), 0)
+    const covered = determinateLoads.reduce((sum, load) => sum + Math.max(0, load.coveredGroupHours ?? 0), 0)
     return {
       studentCount: studentIds.size,
-      coveragePercent: determinatePlanned > 0 ? Math.round((covered / determinatePlanned) * 100) : null,
+      coveragePercent: determinatePlanned > 0 ? Math.round((covered / determinatePlanned) * 10000) / 100 : null,
       coverageClarificationCount: loads.filter((load) => load.coverageAlgorithm === 'legacy' || load.coverageDataError).length
     }
   }, [data.clusters])
+
+  const openPlanCoverage = async () => {
+    setIsCoverageDialogLoading(true)
+    try {
+      const explanation = await loadEducPlanCoverageExplanation({
+        timetableId: data.timetableId,
+        educPlanId: data.educPlanId,
+        academicYearStart: data.academicYearStart,
+        kurs: data.kurs,
+        semestr: data.semestr as 1 | 2
+      })
+      if (explanation) setCoverageDialog({ load: null, loads: [], plan: explanation })
+    } finally {
+      setIsCoverageDialogLoading(false)
+    }
+  }
+
+  const openLoadCoverage = (loads: PlanFlowCoverageExplanation[]) => {
+    if (loads.length === 0) return
+    if (loads.length === 1) setCoverageDialog({ load: loads[0], loads: [], plan: null })
+    else setCoverageDialog({ load: null, loads, plan: null })
+  }
 
   const typeOptions = useMemo(() => Array.from(new Set(
     data.clusters.map((cluster) => cluster.classTypeName)
@@ -663,7 +693,9 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
         <div className="mt-3 flex items-center gap-3 border-t border-[#e2e8f0] pt-3">
           <div>
             <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Покрытие нагрузок всего уч. плана</span>
-            <span className={`text-sm font-semibold ${(planSummary.coveragePercent ?? 0) > 100 ? 'text-[#b54708]' : 'text-[#020817]'}`}>{planSummary.coveragePercent == null ? '—' : `${planSummary.coveragePercent}%`}</span>
+            <button type="button" className={`text-sm font-semibold underline decoration-dotted underline-offset-2 hover:text-[#315f85] ${(planSummary.coveragePercent ?? 0) > 100 ? 'text-[#b54708]' : 'text-[#020817]'}`} onClick={openPlanCoverage} disabled={isCoverageDialogLoading}>
+              {isCoverageDialogLoading ? '…' : planSummary.coveragePercent == null ? 'Не определено' : `${planSummary.coveragePercent}%`}
+            </button>
           </div>
           <div className="h-2 w-full max-w-[220px] overflow-hidden rounded-full bg-[#e2e8f0]">
             <div className={`h-full rounded-full ${(planSummary.coveragePercent ?? 0) > 100 ? 'bg-[#f79009]' : 'bg-[#3b7fb3]'}`} style={{ width: `${Math.min(100, planSummary.coveragePercent ?? 0)}%` }} />
@@ -693,7 +725,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                   <button type="button" onClick={() => changeSort('discipline')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]">Дисциплина <span aria-hidden>{sortArrow('discipline')}</span></button>
                 </th>
                 <th aria-sort={sort.column === 'students' ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'} className="whitespace-nowrap px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">
-                  <button type="button" onClick={() => changeSort('students')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]">Студенты <span aria-hidden>{sortArrow('students')}</span></button>
+                  <button type="button" onClick={() => changeSort('students')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]" title="Группы участвуют в покрытии; студенты показаны отдельно для статистики">Группы / студенты <span aria-hidden>{sortArrow('students')}</span></button>
                 </th>
                 <th aria-sort={sort.column === 'type' ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'} className="whitespace-nowrap px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">
                   <div className="flex items-center gap-1">
@@ -836,7 +868,18 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                         <div className="text-[#475569]">{cluster.weeksCount} нед</div>
                       </td>
                       <td className="whitespace-nowrap px-4 py-4 text-sm text-[#020817]">
-                        {coverageUnavailableLoad ? (
+                        {cluster.loads.some((load) => load.coverageExplanation != null) ? (
+                          <button
+                            type="button"
+                            className="font-semibold text-[#315f85] underline decoration-dotted underline-offset-2 hover:text-[#1f4f73]"
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              openLoadCoverage(cluster.loads.map((load) => load.coverageExplanation).filter((item): item is PlanFlowCoverageExplanation => item != null))
+                            }}
+                          >
+                            {percent == null ? 'Не определено' : `${percent}%`}
+                          </button>
+                        ) : coverageUnavailableLoad ? (
                           <button
                             type="button"
                             className="font-semibold text-[#64748b] underline decoration-dotted underline-offset-2 hover:text-[#315f85]"
@@ -973,6 +1016,15 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
           </table>
         </div>
       </div>
+      {coverageDialog ? (
+        <CoverageExplanationDialog
+          open
+          onClose={() => setCoverageDialog(null)}
+          load={coverageDialog.load}
+          loads={coverageDialog.loads}
+          plan={coverageDialog.plan}
+        />
+      ) : null}
       {coverageHelp ? (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#0f172a]/35 px-4"

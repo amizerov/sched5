@@ -46,6 +46,7 @@ export type CoverageScheduleRow = {
 export type ResolvedCoverageInput = {
   targets: GroupCoverageTarget[]
   contributions: GroupScheduleContribution[]
+  audienceGroups: Array<{ audienceId: number; groupIds: number[] }>
   completeness: CoverageCompleteness
   diagnostics: CoverageDiagnostic[]
 }
@@ -176,6 +177,32 @@ export function resolveGroupCoverageInput(input: {
     }
   }
 
+  const audienceGroupsById = new Map<number, number[]>()
+  const resolveAudienceGroups = (audienceId: number, seen = new Set<number>()): number[] => {
+    if (seen.has(audienceId)) return []
+    seen.add(audienceId)
+    const audience = audienceById.get(audienceId)
+    if (!audience) return []
+    const type = String(audience.audienceType).toLowerCase()
+    if (type === 'virtual') return []
+    if (type === 'group') return resolvedGroupIds(audience)
+    if (type === 'subgroup') {
+      const parentId = id(audience.parentAudienceId)
+      const parent = parentId == null ? null : audienceById.get(parentId)
+      return parent ? resolvedGroupIds(parent) : []
+    }
+    if (type !== 'stream') return []
+
+    return Array.from(new Set(
+      (childrenByParent.get(audienceId) ?? []).flatMap((childId) => resolveAudienceGroups(childId, new Set(seen)))
+    ))
+  }
+
+  const audienceGroups = Array.from(audienceById.keys()).map((audienceId) => ({
+    audienceId,
+    groupIds: resolveAudienceGroups(audienceId)
+  }))
+
   for (const audience of input.audiences) {
     const type = String(audience.audienceType).toLowerCase()
     if (type === 'virtual') continue
@@ -204,6 +231,7 @@ export function resolveGroupCoverageInput(input: {
   }
 
   const contributions: GroupScheduleContribution[] = []
+  const contributionsByKey = new Map<string, GroupScheduleContribution>()
   for (const schedule of input.schedules) {
     const scheduleId = id(schedule.scheduleId)
     const seriesId = id(schedule.seriesId)
@@ -214,7 +242,6 @@ export function resolveGroupCoverageInput(input: {
     const audienceIds = schedule.audienceIds != null
       ? schedule.audienceIds
       : seriesById.get(seriesId) ?? []
-    const emitted = new Set<string>()
     for (const audienceId of audienceIds) {
       const audience = audienceById.get(audienceId)
       if (!audience || String(audience.audienceType).toLowerCase() === 'virtual') continue
@@ -243,14 +270,22 @@ export function resolveGroupCoverageInput(input: {
       for (const [groupId, subgroupId] of subgroupIds) {
         if (!targetIds.has(groupId)) continue
         const key = `${scheduleId}:${groupId}:${subgroupId ?? 'group'}`
-        if (emitted.has(key)) continue
-        emitted.add(key)
-        contributions.push({
+        const existingContribution = contributionsByKey.get(key)
+        if (existingContribution) {
+          existingContribution.audienceIds = Array.from(new Set([...(existingContribution.audienceIds ?? []), audienceId]))
+          continue
+        }
+        const contribution = {
           lessonId: scheduleId,
           groupId,
           subgroupId,
-          academicHours: positiveHours(schedule.academicHours)
-        })
+          academicHours: positiveHours(schedule.academicHours),
+          seriesId,
+          audienceId,
+          audienceIds: [audienceId]
+        }
+        contributionsByKey.set(key, contribution)
+        contributions.push(contribution)
       }
     }
   }
@@ -258,5 +293,5 @@ export function resolveGroupCoverageInput(input: {
   const completeness: CoverageCompleteness = diagnostics.some((item) => item.kind === 'data-error')
     ? 'invalid'
     : diagnostics.length > 0 ? 'incomplete' : 'complete'
-  return { targets: targetGroups, contributions, completeness, diagnostics }
+  return { targets: targetGroups, contributions, audienceGroups, completeness, diagnostics }
 }

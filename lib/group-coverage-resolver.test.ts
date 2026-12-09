@@ -49,6 +49,7 @@ test('resolver expands a stream and deduplicates a schedule reached through two 
   })
   assert.deepEqual(resolved.targets.map((item) => item.groupId).sort(), [101, 102])
   assert.equal(resolved.contributions.length, 2)
+  assert.deepEqual(resolved.contributions[0]?.audienceIds, [1, 2, 4])
   assert.equal(result.completionPercent, 100)
 })
 
@@ -66,6 +67,9 @@ test('resolver uses groupIds consistently for targets and schedule contributions
 
   assert.deepEqual(resolved.targets.map((item) => item.groupId).sort((a, b) => a - b), [398, 399])
   assert.deepEqual(resolved.contributions.map((item) => item.groupId).sort((a, b) => a - b), [399])
+  assert.deepEqual(resolved.audienceGroups.find((item) => item.audienceId === 2)?.groupIds, [399])
+  assert.equal(resolved.contributions[0]?.seriesId, 11)
+  assert.equal(resolved.contributions[0]?.audienceId, 2)
 })
 
 test('resolver reports invalid subgroup parent instead of silently falling back', () => {

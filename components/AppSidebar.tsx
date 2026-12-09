@@ -35,7 +35,7 @@ type NavigationItem = {
 const navigation: NavigationItem[] = [
   { href: '/', label: 'Главная', icon: Home },
   { href: '/schedule/timetable', label: 'Расписание', icon: CalendarDays, permission: 'section.schedule.view' },
-  { href: '/schedule/board', label: 'Доска', icon: LayoutGrid, permission: 'section.schedule.view' },
+  { href: '/schedule/board', label: 'Схема расписания', icon: LayoutGrid, permission: 'section.schedule.view' },
   { href: '/educplans', label: 'Учебные планы', icon: BookOpen, permission: 'section.educplans.view' },
   { href: '/groups', label: 'Группы', icon: Users, permission: 'section.groups.view' },
   { href: '/audfond', label: 'Аудиторный фонд', icon: Building2, permission: 'section.audfond.view' },

@@ -45,7 +45,11 @@ test('runtime coverage resolves local audience types and stream parts', () => {
   const source = readFileSync('sql/fetch_plan_flow_runtime.sql', 'utf8')
 
   assert.match(source, /a\.AudienceType AS audience_type/)
+  assert.match(source, /a\.\[Name\] AS audience_name/)
+  assert.match(source, /sourceGroup\.group_name/)
+  assert.match(source, /group_names/)
   assert.match(source, /partParent\.parent_audience_id AS part_parent_audience_id/)
+  assert.match(source, /groupSource\.group_names/)
   assert.match(source, /FROM dbo\.AudiencePart AS part/)
   assert.match(source, /child\.id AS group_id/)
   assert.match(source, /#AudienceGroupMembers/)

@@ -16,7 +16,8 @@ import {
   appendScheduleAuditEvent,
   getTimetableAuditSnapshot
 } from '@/lib/schedule-audit'
-import { loadPlanFlowCoverageSummary } from '@/lib/load-plan-flows'
+import { buildEducPlanCoverageExplanation, loadPlanFlowCoverageSummary, loadPlanFlows } from '@/lib/load-plan-flows'
+import type { EducPlanCoverageExplanation } from '@/lib/plan-flow-types'
 import { isoDateOnly } from '@/lib/date-only'
 import { fetchBellSchemes } from '@/lib/bell-schemes'
 
@@ -503,6 +504,8 @@ export interface EducPlanCoverageRow {
   educPlanId: number
   plannedStudentHours: number
   coveredStudentHours: number
+  plannedGroupHours: number
+  coveredGroupHours: number
   coveragePercent: number | null
   coverageReason: string | null
 }
@@ -1096,6 +1099,8 @@ export async function loadEducPlanCoveragesForTimetable(params: {
           educPlanId,
           plannedStudentHours: 0,
           coveredStudentHours: 0,
+          plannedGroupHours: 0,
+          coveredGroupHours: 0,
           coveragePercent: null,
           coverageReason: 'coverage-load-failed'
         }
@@ -1104,6 +1109,45 @@ export async function loadEducPlanCoveragesForTimetable(params: {
   }))
 
   return results
+}
+
+export async function loadEducPlanCoverageExplanation(params: {
+  timetableId: number
+  educPlanId: number
+  subPlanId?: number | null
+  academicYearStart: number
+  kurs: number
+  semestr: Semestr
+}): Promise<EducPlanCoverageExplanation | null> {
+  const timetableId = Number(params.timetableId)
+  const educPlanId = Number(params.educPlanId)
+  const academicYearStart = Number(params.academicYearStart)
+  const kurs = Number(params.kurs)
+  const semestr = Number(params.semestr)
+  const subPlanId = params.subPlanId == null ? null : Number(params.subPlanId)
+
+  if (!Number.isInteger(timetableId) || timetableId <= 0) return null
+  if (!Number.isInteger(educPlanId) || educPlanId <= 0) return null
+  if (!Number.isInteger(academicYearStart) || academicYearStart < 1900) return null
+  if (!Number.isInteger(kurs) || kurs <= 0) return null
+  if (semestr !== 1 && semestr !== 2) return null
+  if (subPlanId != null && (!Number.isInteger(subPlanId) || subPlanId <= 0)) return null
+
+  const timetable = await getTimetableById(timetableId)
+  if (!timetable?.nFirm) return null
+
+  const data = await loadPlanFlows({
+    timetableId,
+    timetableCreatedAt: timetable.createdAt,
+    timetableName: timetable.name,
+    facultyId: timetable.nFirm,
+    facultyName: timetable.facultyName ?? null,
+    educPlanId,
+    academicYearStart,
+    kurs,
+    semestr
+  })
+  return buildEducPlanCoverageExplanation(data, subPlanId)
 }
 
 export async function loadWorkingTimetableCoverage(

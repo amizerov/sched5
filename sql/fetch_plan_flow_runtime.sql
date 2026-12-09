@@ -26,6 +26,7 @@ SET NOCOUNT ON;
         a.expected_count,
         partParent.parent_audience_id AS part_parent_audience_id,
         groupSource.group_ids,
+        groupSource.group_names,
         a.[Name] AS audience_name,
         a.updated_at
     FROM dbo.Audience AS a
@@ -110,6 +111,72 @@ SET NOCOUNT ON;
             1,
             N''
         ) AS group_ids
+        , STUFF
+        (
+            (
+                SELECT N',' + REPLACE(REPLACE(LTRIM(RTRIM(sourceGroup.group_name)), N',', N' '), N'|', N' ')
+                FROM
+                (
+                    SELECT child.id AS group_id, child.[Name] AS group_name
+                    FROM dbo.AudiencePart AS part
+                    INNER JOIN dbo.Audience AS child
+                        ON child.id = part.child_audience_id
+                       AND child.AudienceType = N'group'
+                       AND ISNULL(child.is_active, 1) = 1
+                    WHERE part.parent_audience_id = a.id
+                      AND NOT EXISTS
+                      (
+                          SELECT 1
+                          FROM dbo.AudienceGroup AS childExternal
+                          WHERE childExternal.audience_id = child.id
+                      )
+
+                    UNION
+
+                    SELECT childExternal.group_id, child.[Name]
+                    FROM dbo.AudiencePart AS part
+                    INNER JOIN dbo.Audience AS child
+                        ON child.id = part.child_audience_id
+                       AND child.AudienceType = N'group'
+                       AND ISNULL(child.is_active, 1) = 1
+                    INNER JOIN dbo.AudienceGroup AS childExternal
+                        ON childExternal.audience_id = child.id
+                    WHERE part.parent_audience_id = a.id
+
+                    UNION
+
+                    SELECT a.id, a.[Name]
+                    WHERE a.AudienceType = N'group'
+                      AND NOT EXISTS
+                      (
+                          SELECT 1
+                          FROM dbo.AudienceGroup AS ownExternal
+                          WHERE ownExternal.audience_id = a.id
+                      )
+
+                    UNION
+
+                    SELECT ownExternal.group_id, a.[Name]
+                    FROM dbo.AudienceGroup AS ownExternal
+                    WHERE ownExternal.audience_id = a.id
+                      AND NOT EXISTS
+                      (
+                          SELECT 1
+                          FROM dbo.AudiencePart AS part
+                          INNER JOIN dbo.Audience AS child
+                              ON child.id = part.child_audience_id
+                             AND child.AudienceType = N'group'
+                             AND ISNULL(child.is_active, 1) = 1
+                          WHERE part.parent_audience_id = a.id
+                      )
+                ) AS sourceGroup
+                ORDER BY sourceGroup.group_id
+                FOR XML PATH(''), TYPE
+            ).value('.', 'nvarchar(max)'),
+            1,
+            1,
+            N''
+        ) AS group_names
     ) AS groupSource
     WHERE a.faculty_id = @nfirm
       AND a.timetable_id = @timetable_id
@@ -143,6 +210,7 @@ SELECT
     ma.subject_id,
     ma.audience_type,
     ma.group_ids,
+    ma.group_names,
     ma.parent_audience_id,
     ma.part_parent_audience_id,
     ma.audience_name,

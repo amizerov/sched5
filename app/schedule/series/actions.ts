@@ -240,6 +240,8 @@ export interface SubplanLoadCoverage {
   subPlanId: number
   plannedStudentHours: number
   coveredStudentHours: number
+  plannedGroupHours: number
+  coveredGroupHours: number
   coveragePercent: number | null
   coverageReason: string | null
 }
@@ -2272,8 +2274,10 @@ export async function loadSubplanCoverage(
   return {
     plannedStudentHours,
     coveredStudentHours,
+    plannedGroupHours: plannedStudentHours,
+    coveredGroupHours: coveredStudentHours,
     coveragePercent: plannedStudentHours > 0
-      ? Math.round((coveredStudentHours / plannedStudentHours) * 100)
+      ? Math.round((coveredStudentHours / plannedStudentHours) * 10000) / 100
       : null,
     coverageReason
   }
@@ -2308,6 +2312,8 @@ export async function loadSubplanCoverages(
           subPlanId,
           plannedStudentHours: 0,
           coveredStudentHours: 0,
+          plannedGroupHours: 0,
+          coveredGroupHours: 0,
           coveragePercent: null,
           coverageReason: 'coverage-load-failed'
         }

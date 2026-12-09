@@ -7,8 +7,11 @@ import { fetchEducPlanDictionaries, fetchSchedulableSubplans, type EducPlanDicti
 import { loadFacultyFromSession } from '@/lib/facultySession'
 import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import { loadSubplanCoverages, type SubplanLoadCoverage } from '@/app/schedule/series/actions'
+import CoverageExplanationDialog from '@/app/schedule/components/CoverageExplanationDialog'
 import type { EducPlanCoverageRow, EducPlanListRow, Semestr } from '../actions'
 import { listEducPlansForTimetable, loadEducPlanCoveragesForTimetable } from '../actions'
+import { loadEducPlanCoverageExplanation } from '../actions'
+import type { EducPlanCoverageExplanation } from '@/lib/plan-flow-types'
 
 const FILTERS_STORAGE_KEY = 'sched5.educPlans.filters.v2'
 const PLAN_SORT_STORAGE_KEY = 'sched5.educPlans.sort.v1'
@@ -16,13 +19,17 @@ const PLAN_SORT_STORAGE_KEY = 'sched5.educPlans.sort.v1'
 const fieldClassName = 'h-10 rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-sm text-[#020817] shadow-sm transition-colors focus:border-[#3b82b6] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25 disabled:cursor-not-allowed disabled:bg-gray-100'
 const primaryButtonClassName = 'inline-flex h-10 cursor-pointer items-center justify-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2'
 
-function CoverageCell({ coverage }: { coverage: SubplanLoadCoverage | undefined }) {
-	if (coverage?.coveragePercent == null) return <span className="text-[#64748b]">—</span>
+function CoverageCell({ coverage, onClick }: { coverage: SubplanLoadCoverage | undefined; onClick?: () => void }) {
+	if (coverage?.coveragePercent == null) {
+		return onClick
+			? <button type="button" className="text-sm font-semibold text-[#64748b] underline decoration-dotted underline-offset-2" onClick={(event) => { event.stopPropagation(); onClick() }}>Не определено</button>
+			: <span className="text-[#64748b]">—</span>
+	}
 
 	const percent = Math.max(0, Math.min(100, coverage.coveragePercent))
 	return (
 		<div className="flex min-w-28 items-center gap-2" title={coverage.coverageReason ? `Оценка неполная: ${coverage.coverageReason}` : 'Полная оценка по групповым часам'}>
-			<span className="w-9 text-sm font-semibold text-[#020817]">{percent}%</span>
+			<button type="button" className="w-9 text-left text-sm font-semibold text-[#020817] underline decoration-dotted underline-offset-2 hover:text-[#315f85]" onClick={(event) => { event.stopPropagation(); onClick?.() }}>{percent}%</button>
 			<div className="h-1.5 w-20 overflow-hidden rounded-full bg-[#dbe5ef]">
 				<div className="h-full rounded-full bg-[#3b82b6]" style={{ width: `${percent}%` }} />
 			</div>
@@ -146,6 +153,8 @@ export function EducPlansTable(props: {
 	const [subplans, setSubplans] = useState<SubPlanRow[]>([])
 	const [coverageBySubplanId, setCoverageBySubplanId] = useState<Map<number, SubplanLoadCoverage>>(new Map())
 	const [coverageByPlanId, setCoverageByPlanId] = useState<Map<number, EducPlanCoverageRow>>(new Map())
+	const [coverageExplanation, setCoverageExplanation] = useState<EducPlanCoverageExplanation | null>(null)
+	const [isCoverageExplanationLoading, setIsCoverageExplanationLoading] = useState(false)
 	const [isPlanCoverageLoading, setIsPlanCoverageLoading] = useState(false)
 	const [isSubplansLoading, setIsSubplansLoading] = useState(false)
 	const [subplansError, setSubplansError] = useState<string>('')
@@ -509,6 +518,24 @@ export function EducPlansTable(props: {
 		router.push(`/schedule/timetable/${props.timetableId}/flows`)
 	}
 
+	const openCoverageExplanation = async (planId: number, subPlanId: number | null = null) => {
+		if (props.timetableId == null) return
+		setIsCoverageExplanationLoading(true)
+		try {
+			const explanation = await loadEducPlanCoverageExplanation({
+				timetableId: props.timetableId,
+				educPlanId: planId,
+				subPlanId,
+				academicYearStart: props.academicYearStart,
+				kurs: props.kurs,
+				semestr: props.semestr
+			})
+			if (explanation) setCoverageExplanation(explanation)
+		} finally {
+			setIsCoverageExplanationLoading(false)
+		}
+	}
+
 	const goToSeriesList = (plan: EducPlanListRow, subplan: SubPlanRow | null) => {
 		if (!setPlanNavigationContext(plan, subplan)) return
 		router.push('/schedule/series')
@@ -664,7 +691,7 @@ export function EducPlansTable(props: {
 								<button type="button" onClick={() => changePlanSort('standard')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]">Стандарт <span aria-hidden>{planSortArrow('standard')}</span></button>
 							</th>
 							<th aria-sort={planSort.column === 'students' ? (planSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'} className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">
-								<button type="button" onClick={() => changePlanSort('students')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]">Студенты <span aria-hidden>{planSortArrow('students')}</span></button>
+												<button type="button" onClick={() => changePlanSort('students')} className="inline-flex items-center gap-1 hover:text-[#2f6f9f]" title="Численность из внешней учебной системы; не участвует в проценте покрытия">Студенты (внешние) <span aria-hidden>{planSortArrow('students')}</span></button>
 							</th>
 						</tr>
 					</thead>
@@ -730,10 +757,10 @@ export function EducPlansTable(props: {
 											) : null}
 										</td>
 										<td className="px-4 py-3">
-											<div className="text-sm font-semibold text-[#020817]">{p.name}</div>
-											<div className="text-xs text-[#64748b]">
-												ID: {p.id} · Заполнено: <span className="font-semibold text-[#315f85]">{planCoverageLabel}</span>
-											</div>
+										<div className="text-sm font-semibold text-[#020817]">{p.name}</div>
+										<div className="text-xs text-[#64748b]">
+											ID: {p.id} · Заполнено: <button type="button" className="font-semibold text-[#315f85] underline decoration-dotted underline-offset-2" disabled={isCoverageExplanationLoading || planCoverage == null} onClick={(event) => { event.stopPropagation(); void openCoverageExplanation(p.id) }}>{isCoverageExplanationLoading && planCoverage == null ? '…' : planCoverageLabel}</button>
+										</div>
 										</td>
 										<td className="px-4 py-3">
 											<div className="text-sm text-[#020817]">{p.typeName ?? '—'}</div>
@@ -771,7 +798,7 @@ export function EducPlansTable(props: {
 																	<tr>
 																		<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Номер</th>
 																		<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Название подплана</th>
-																		<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Студенты</th>
+																					<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Студенты (внешние)</th>
 																		<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Предметы</th>
 																						<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Покрытие</th>
 																	</tr>
@@ -797,7 +824,7 @@ export function EducPlansTable(props: {
 														<td className="px-4 py-2 text-sm"><SubplanStudentsCell subplan={subplan} activeStudents={activeStudents} /></td>
 																				<td className="px-4 py-2 text-sm">{subplan.subjectCount ?? 0}</td>
 																						<td className="px-4 py-2 text-sm">
-																							<CoverageCell coverage={coverageBySubplanId.get(subplan.subPlanId)} />
+																						<CoverageCell coverage={coverageBySubplanId.get(subplan.subPlanId)} onClick={() => void openCoverageExplanation(currentActivePlan.id, subplan.subPlanId)} />
 																						</td>
 																			</tr>
 																		)
@@ -853,7 +880,7 @@ export function EducPlansTable(props: {
 										<tr>
 											<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Номер</th>
 											<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Название подплана</th>
-											<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Студенты</th>
+															<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Студенты (внешние)</th>
 											<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Предметы</th>
 											<th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Покрытие</th>
 										</tr>
@@ -879,7 +906,7 @@ export function EducPlansTable(props: {
 											<td className="px-4 py-2 text-sm"><SubplanStudentsCell subplan={subplan} activeStudents={activeStudents} /></td>
 													<td className="px-4 py-2 text-sm">{subplan.subjectCount ?? 0}</td>
 											<td className="px-4 py-2 text-sm">
-												<CoverageCell coverage={coverageBySubplanId.get(subplan.subPlanId)} />
+														<CoverageCell coverage={coverageBySubplanId.get(subplan.subPlanId)} onClick={() => void openCoverageExplanation(activePlanForLegacyBlock.id, subplan.subPlanId)} />
 											</td>
 												</tr>
 											)
@@ -890,6 +917,9 @@ export function EducPlansTable(props: {
 						)}
 					</div>
 				</div>
+			) : null}
+			{coverageExplanation ? (
+				<CoverageExplanationDialog open onClose={() => setCoverageExplanation(null)} plan={coverageExplanation} />
 			) : null}
 		</div>
 	)

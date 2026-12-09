@@ -25,6 +25,9 @@ export type GroupScheduleContribution = {
   subgroupId?: number | null
   academicHours: number
   cancelled?: boolean
+  seriesId?: number | null
+  audienceId?: number | null
+  audienceIds?: number[]
 }
 
 export type GroupCoverageResult = {

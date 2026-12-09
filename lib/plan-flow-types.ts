@@ -1,9 +1,80 @@
 export type PlanLoadKind = 'lecture' | 'seminar' | 'laboratory' | 'practice'
 
 import type { PlanLoadResolutionState } from './plan-load-resolution'
+import type { CoverageCompleteness, CoverageDiagnostic, GroupCoverageStatus } from './group-load-coverage'
 
 export type PlanFlowCoverageStatus = 'uncovered' | 'partial' | 'covered' | 'not_applicable'
 export type PlanFlowCoverageAlgorithm = 'group-based' | 'legacy'
+
+export type PlanFlowCoverageGroupDetail = {
+  groupId: number
+  groupName: string
+  groupOwner: string
+  requiredHours: number
+  actualHours: number | null
+  coveredHours: number | null
+  excessHours: number | null
+  missingHours: number | null
+  coveragePercent: number | null
+  status: GroupCoverageStatus
+}
+
+export type PlanFlowCoverageAudienceDetail = {
+  seriesId: number | null
+  audienceIds: number[]
+  audienceNames: string[]
+  groupIds: number[]
+  requiredHours: number
+  actualHours: number | null
+  coveredHours: number | null
+  coveragePercent: number | null
+  status: GroupCoverageStatus
+  groups: PlanFlowCoverageGroupDetail[]
+}
+
+export type PlanFlowCoverageExplanation = {
+  subjectName: string
+  classTypeName: string
+  subPlanId: number
+  subPlanName: string
+  course: number
+  requiredHours: number
+  requiredGroupHours: number
+  actualGroupHours: number | null
+  coveredGroupHours: number | null
+  missingGroupHours: number | null
+  excessGroupHours: number | null
+  coveragePercent: number | null
+  targetGroupCount: number
+  fullyCoveredGroupCount: number
+  partiallyCoveredGroupCount: number
+  uncoveredGroupCount: number
+  indeterminateGroupCount: number
+  completeness: CoverageCompleteness
+  diagnostics: CoverageDiagnostic[]
+  recommendations: string[]
+  groups: PlanFlowCoverageGroupDetail[]
+  audiences: PlanFlowCoverageAudienceDetail[]
+}
+
+export type EducPlanCoverageExplanation = {
+  educPlanId: number
+  educPlanName: string
+  subPlanId: number | null
+  coveragePercent: number | null
+  requiredGroupHours: number
+  actualGroupHours: number | null
+  coveredGroupHours: number | null
+  missingGroupHours: number | null
+  excessGroupHours: number | null
+  loadCount: number
+  fullyCoveredLoadCount: number
+  partiallyCoveredLoadCount: number
+  uncoveredLoadCount: number
+  indeterminateLoadCount: number
+  recommendations: string[]
+  loads: PlanFlowCoverageExplanation[]
+}
 
 export type PlanFlowListenerGroup = {
   groupId: number
@@ -43,6 +114,8 @@ export type PlanFlowLoadCandidate = {
   targetStudentCount: number
   plannedStudentHours: number | null
   coveredStudentHours: number | null
+  plannedGroupHours: number | null
+  coveredGroupHours: number | null
   coveragePercent: number | null
   coverageAlgorithm: PlanFlowCoverageAlgorithm
   legacyReason: string | null
@@ -66,6 +139,7 @@ export type PlanFlowLoadCandidate = {
   canCreateSeriesNow: boolean
   needsAudienceSelection: boolean
   notSchedulableReason: string | null
+  coverageExplanation: PlanFlowCoverageExplanation | null
 }
 
 export type PlanFlowExistingSeries = {

@@ -5,15 +5,19 @@ import path from 'path'
 import sql from 'mssql'
 import { cacheLife, cacheTag } from 'next/cache'
 import { getMsuSchedDbPool } from './db'
-import { calculateGroupLoadCoverage } from './group-load-coverage'
+import { calculateGroupLoadCoverage, type GroupCoverageSummary } from './group-load-coverage'
 import { resolveGroupCoverageInput } from './group-coverage-resolver'
 import { buildExactFlowCompatibilityKey, buildPlanFlowClusters } from './plan-flows'
 import { classifyPlanLoadResolution, resolutionStateToReplacementKind } from './plan-load-resolution'
 import { getPlanLoadAvailability } from './plan-load-availability'
 import { fetchPlanDisciplineRows } from './fetch-plan-disciplines'
 import { fetchPlanFlowListeners } from './fetch-plan-flow-listeners'
+export { buildEducPlanCoverageExplanation } from './plan-flow-coverage-explanation'
 import type {
   PlanFlowExistingSeries,
+  PlanFlowCoverageAudienceDetail,
+  PlanFlowCoverageExplanation,
+  PlanFlowCoverageGroupDetail,
   PlanFlowLoadCandidate,
   PlanFlowsPageData,
   PlanLoadKind
@@ -42,6 +46,65 @@ type AudienceBucket = {
   partParentAudienceId: number | null
   studentIds: Set<number>
   groupIds: number[]
+  groupNames: string[]
+}
+
+function groupCoverageDetails(
+  summary: GroupCoverageSummary,
+  listenerGroupsById: Map<number, { groupName: string; groupOwner: string }>,
+  audienceGroupNamesById: Map<number, string>
+): PlanFlowCoverageGroupDetail[] {
+  return summary.groups.map((group) => {
+    const listenerGroup = listenerGroupsById.get(group.groupId)
+    const audienceGroupName = audienceGroupNamesById.get(group.groupId)
+    const listenerGroupName = listenerGroup?.groupName?.trim() ?? ''
+    const hasTechnicalListenerName = !listenerGroupName
+      || listenerGroupName === String(group.groupId)
+      || new RegExp(`^(Группа|Состав)\\s*#?\\s*${group.groupId}$`, 'i').test(listenerGroupName)
+    return {
+      groupId: group.groupId,
+      groupName: audienceGroupName || (!hasTechnicalListenerName ? listenerGroupName : '') || 'Учебная группа без названия',
+      groupOwner: listenerGroup?.groupOwner ?? '',
+      requiredHours: group.requiredHours,
+      actualHours: group.actualHours,
+      coveredHours: group.coveredHours,
+      excessHours: group.excessHours,
+      missingHours: group.missingHours,
+      coveragePercent: group.completionPercent,
+      status: group.status
+    }
+  })
+}
+
+function parseAudienceGroupNames(value: unknown): string[] {
+  return String(value ?? '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+function coverageRecommendations(summary: GroupCoverageSummary, groups: PlanFlowCoverageGroupDetail[]): string[] {
+  const recommendations: string[] = []
+  const uncoveredCount = groups.filter((group) => group.status === 'uncovered').length
+  const partialCount = groups.filter((group) => group.status === 'partial').length
+  const indeterminateCount = groups.filter((group) => group.status === 'indeterminate').length
+
+  if (uncoveredCount > 0) {
+    recommendations.push(`Для ${uncoveredCount} ${uncoveredCount === 1 ? 'группы' : 'групп'} занятия не найдены.`)
+  }
+  if (partialCount > 0) {
+    recommendations.push(`Для ${partialCount} ${partialCount === 1 ? 'группы' : 'групп'} размещено меньше нормативного количества часов.`)
+  }
+  if (indeterminateCount > 0) {
+    recommendations.push('Для части групп невозможно достоверно определить целевой состав или принадлежность подгруппы.')
+  }
+  if (summary.excessHours != null && summary.excessHours > 0) {
+    recommendations.push(`Фактическая нагрузка превышает норматив на ${summary.excessHours} группо-ч.`)
+  }
+  for (const diagnostic of summary.diagnostics) {
+    if (!recommendations.includes(diagnostic.message)) recommendations.push(diagnostic.message)
+  }
+  return recommendations
 }
 
 type NewStudPlanFlowData = {
@@ -206,6 +269,8 @@ async function loadNewStudPlanFlowData(
 export type PlanFlowCoverageSummary = {
   plannedStudentHours: number
   coveredStudentHours: number
+  plannedGroupHours: number
+  coveredGroupHours: number
   coveragePercent: number | null
   coverageReason: string | null
 }
@@ -325,8 +390,10 @@ export async function loadPlanFlowCoverageSummary(
   const summary = {
     plannedStudentHours,
     coveredStudentHours,
+    plannedGroupHours: plannedStudentHours,
+    coveredGroupHours: coveredStudentHours,
     coveragePercent: plannedStudentHours > 0
-      ? Math.round((coveredStudentHours / plannedStudentHours) * 100)
+      ? Math.round((coveredStudentHours / plannedStudentHours) * 10000) / 100
       : null,
     coverageReason
   }
@@ -433,7 +500,8 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       parentAudienceId: positiveInt(row.parent_audience_id),
       partParentAudienceId: positiveInt(row.part_parent_audience_id),
       studentIds: new Set<number>(),
-      groupIds: String(row.group_ids ?? '').split(',').map(Number).filter((id) => Number.isInteger(id) && id > 0)
+      groupIds: String(row.group_ids ?? '').split(',').map(Number).filter((id) => Number.isInteger(id) && id > 0),
+      groupNames: parseAudienceGroupNames(row.group_names)
     }
     const studentId = positiveInt(row.student_id)
     if (studentId) bucket.studentIds.add(studentId)
@@ -467,6 +535,40 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
   const prepodsByLoadKey = new Map<string, any>()
   for (const row of prepodRows) {
     prepodsByLoadKey.set(makeLoadKey(Number(row.comp_term_id), Number(row.class_type_id)), row)
+  }
+
+  const listenerGroupDetailsById = new Map<number, { groupName: string; groupOwner: string }>()
+  for (const groups of listenerGroupsBySubPlanId.values()) {
+    for (const group of groups.values()) {
+      if (!listenerGroupDetailsById.has(group.groupId)) {
+        listenerGroupDetailsById.set(group.groupId, {
+          groupName: group.groupName,
+          groupOwner: group.groupOwner
+        })
+      }
+    }
+  }
+  const audienceById = new Map<number, AudienceBucket>()
+  for (const audience of audienceBuckets) {
+    if (!audienceById.has(audience.id)) audienceById.set(audience.id, audience)
+  }
+  const audienceGroupNamesById = new Map<number, string>()
+  for (const audience of audienceBuckets) {
+    const directAudienceName = audience.name.trim()
+    if (audience.audienceType.toLowerCase() === 'group'
+      && directAudienceName
+      && !/^Состав\s*#?\d+$/i.test(directAudienceName)) {
+      audienceGroupNamesById.set(audience.id, directAudienceName)
+    }
+    if (audience.audienceType.toLowerCase() !== 'group') continue
+    for (const [index, groupId] of audience.groupIds.entries()) {
+      const groupName = audience.groupNames[index]?.trim() || (audience.groupIds.length === 1 ? directAudienceName : '')
+      if (!groupName || /^Состав\s*#?\d+$/i.test(groupName)) continue
+      const currentName = audienceGroupNamesById.get(groupId)
+      if (!currentName || /^Состав\s*#?\d+$/i.test(currentName)) {
+        audienceGroupNamesById.set(groupId, groupName)
+      }
+    }
   }
 
   const coverageStartedAt = performance.now()
@@ -571,6 +673,66 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       contributions: resolvedCoverage.contributions,
       targetResolution: { completeness: resolvedCoverage.completeness, diagnostics: resolvedCoverage.diagnostics }
     })
+    const groups = groupCoverageDetails(groupCoverage, listenerGroupDetailsById, audienceGroupNamesById)
+    const audienceGroupsById = new Map(
+      resolvedCoverage.audienceGroups.map((item) => [item.audienceId, item.groupIds])
+    )
+    const audienceDetails: PlanFlowCoverageAudienceDetail[] = Array.from(linkedSeriesIds).flatMap((seriesId) => {
+      const audienceIds = coverageSeriesAudiences
+        .filter((item) => item.seriesId === seriesId)
+        .map((item) => item.audienceId)
+      const groupIds = Array.from(new Set(audienceIds.flatMap((audienceId) => audienceGroupsById.get(audienceId) ?? [])))
+      const targetIds = new Set(groupIds)
+      const flowCoverage = calculateGroupLoadCoverage({
+        targets: resolvedCoverage.targets.filter((target) => targetIds.has(target.groupId)),
+        contributions: resolvedCoverage.contributions.filter((contribution) => (
+          contribution.seriesId === seriesId
+          && targetIds.has(contribution.groupId)
+          && (contribution.audienceIds?.some((audienceId) => audienceIds.includes(audienceId)) ?? true)
+        )),
+        targetResolution: { completeness: resolvedCoverage.completeness, diagnostics: resolvedCoverage.diagnostics }
+      })
+      const flowGroups = groupCoverageDetails(flowCoverage, listenerGroupDetailsById, audienceGroupNamesById)
+      const names = audienceIds
+        .map((audienceId) => audienceById.get(audienceId)?.name)
+        .filter((name): name is string => Boolean(name))
+      return [{
+        seriesId,
+        audienceIds,
+        audienceNames: Array.from(new Set(names)),
+        groupIds,
+        requiredHours: flowCoverage.requiredHours,
+        actualHours: flowCoverage.actualHours,
+        coveredHours: flowCoverage.coveredHours,
+        coveragePercent: flowCoverage.completionPercent,
+        status: flowCoverage.status,
+        groups: flowGroups
+      }]
+    })
+    const coverageExplanation: PlanFlowCoverageExplanation = {
+      subjectName: String(row.subject_name ?? '').trim(),
+      classTypeName: String(row.class_type_name ?? '').trim(),
+      subPlanId,
+      subPlanName: String(row.sub_plan_name ?? '').trim(),
+      course: input.kurs,
+      requiredHours,
+      requiredGroupHours: groupCoverage.requiredHours,
+      actualGroupHours: groupCoverage.actualHours,
+      coveredGroupHours: groupCoverage.coveredHours,
+      missingGroupHours: groupCoverage.missingHours,
+      excessGroupHours: groupCoverage.excessHours,
+      coveragePercent: groupCoverage.completionPercent,
+      targetGroupCount: groups.length,
+      fullyCoveredGroupCount: groups.filter((group) => group.status === 'covered').length,
+      partiallyCoveredGroupCount: groups.filter((group) => group.status === 'partial').length,
+      uncoveredGroupCount: groups.filter((group) => group.status === 'uncovered').length,
+      indeterminateGroupCount: groups.filter((group) => group.status === 'indeterminate').length,
+      completeness: groupCoverage.completeness,
+      diagnostics: groupCoverage.diagnostics,
+      recommendations: coverageRecommendations(groupCoverage, groups),
+      groups,
+      audiences: audienceDetails
+    }
     const legacyReason = groupCoverage.status === 'indeterminate'
       ? (groupCoverage.diagnostics[0]?.code ?? 'coverage-indeterminate')
       : null
@@ -623,6 +785,8 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       targetStudentCount,
       plannedStudentHours: resolution.isSchedulable ? groupCoverage.plannedHours : null,
       coveredStudentHours: resolution.isSchedulable ? groupCoverage.coveredHours : null,
+      plannedGroupHours: resolution.isSchedulable ? groupCoverage.plannedHours : null,
+      coveredGroupHours: resolution.isSchedulable ? groupCoverage.coveredHours : null,
       coveragePercent: resolution.isSchedulable ? groupCoverage.completionPercent : null,
       coverageAlgorithm: 'group-based',
       legacyReason,
@@ -642,7 +806,8 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       isSchedulable: resolution.isSchedulable,
       canCreateSeriesNow: availability.canCreateSeriesNow,
       needsAudienceSelection: availability.needsAudienceSelection,
-      notSchedulableReason: availability.notSchedulableReason
+      notSchedulableReason: availability.notSchedulableReason,
+      coverageExplanation: resolution.isSchedulable ? coverageExplanation : null
     }
   })
   if (process.env.NODE_ENV === 'development') {
