@@ -227,8 +227,8 @@ const replacementLabels: Record<Exclude<PlannedLoadWithSeriesItem['replacementKi
 }
 
 function replacementCreateHint(item: PlannedLoadWithSeriesItem): string {
-  if (item.replacementKind === 'MFK_CHOICE') return 'Серия создаётся для конкретного МФК'
-  if (item.replacementKind === 'STUDENT_CHOICE') return 'Серия создаётся для выбранной дисциплины'
+  if (item.replacementKind === 'MFK_CHOICE') return 'Занятие создаётся для конкретного МФК'
+  if (item.replacementKind === 'STUDENT_CHOICE') return 'Занятие создаётся для выбранной дисциплины'
   return 'Сначала требуется конкретизация'
 }
 
@@ -241,12 +241,12 @@ function formatSeriesCount(value: number): string {
   const mod100 = normalized % 100
   const mod10 = normalized % 10
   const label = mod100 >= 11 && mod100 <= 14
-    ? 'серий'
+    ? 'занятий'
     : mod10 === 1
-      ? 'серия'
+      ? 'занятие'
       : mod10 >= 2 && mod10 <= 4
-        ? 'серии'
-        : 'серий'
+        ? 'занятия'
+        : 'занятий'
   return `${normalized} ${label}`
 }
 
@@ -624,7 +624,7 @@ export default function SeriesList() {
           <section className="app-card w-full max-w-[448px] px-6 py-6 text-center">
             <div className="text-6xl mb-4">🏛️</div>
             <h2 className="mb-4 text-2xl font-bold text-black">Факультет не выбран</h2>
-            <p className="mb-6 text-sm leading-5 text-[#64748b]">Для работы с сериями занятий необходимо сначала выбрать факультет</p>
+            <p className="mb-6 text-sm leading-5 text-[#64748b]">Для работы со списком занятий необходимо сначала выбрать факультет</p>
             <Link
               href="/schedule"
               className={primaryButtonClassName}
@@ -713,7 +713,7 @@ export default function SeriesList() {
         ? 'нет данных по плану'
         : `${fillPercent}%`
   const coverageTooltip = !isPageLoading && fillPercent != null
-    ? `${formatHours(totalCoveredGroupHours)} из ${formatHours(totalPlannedGroupHours)} группо-часов · плановый объём: ${formatHours(totalActualHours)} / ${formatHours(totalPlanHours)} ч · позиций: ${coveredPlanItems}/${schedulablePlannedLoads.length} · серий: ${series.length}`
+    ? `${formatHours(totalCoveredGroupHours)} из ${formatHours(totalPlannedGroupHours)} группо-часов · плановый объём: ${formatHours(totalActualHours)} / ${formatHours(totalPlanHours)} ч · позиций: ${coveredPlanItems}/${schedulablePlannedLoads.length} · занятий: ${series.length}`
     : isPageLoading
       ? 'Расчёт покрытия нагрузки выполняется'
       : 'Нет данных для расчёта покрытия нагрузки'
@@ -849,7 +849,7 @@ export default function SeriesList() {
     if (!input) {
       setAutoFillFeedback({
         kind: 'error',
-        message: `Невозможно подобрать общую серию для CompTerm ID ${load.compTermId ?? '—'}: не заполнен контекст плана, подплана, курса, семестра или нагрузки.`
+        message: `Невозможно подобрать общее занятие для CompTerm ID ${load.compTermId ?? '—'}: не заполнен контекст плана, подплана, курса, семестра или нагрузки.`
       })
       return
     }
@@ -947,7 +947,7 @@ export default function SeriesList() {
                   value={selectedEducStageId}
                   onChange={(event) => setSelectedEducStageId(Number(event.target.value))}
                   className="max-w-[230px] cursor-pointer bg-transparent text-sm font-semibold text-[#020817] outline-none"
-                  title="Информационный выбор стадии учебного процесса. Сейчас не влияет на список серий."
+                  title="Информационный выбор стадии учебного процесса. Сейчас не влияет на список занятий."
                 >
                   {educStages.map((stage) => (
                     <option key={stage.id} value={stage.id}>{stage.name}</option>
@@ -977,7 +977,7 @@ export default function SeriesList() {
                 onClick={handleAutoFill}
                 disabled={isAutoFilling}
                 className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-md border border-[#2f6f9f] bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#326f9d] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2 disabled:cursor-not-allowed disabled:border-[#94b9d2] disabled:bg-[#9fc5dc]"
-                title="Автоматически создать серии для незаполненных нагрузок"
+                title="Автоматически создать занятия для незаполненных нагрузок"
               >
                 <WandSparkles
                   aria-hidden="true"
@@ -1004,7 +1004,7 @@ export default function SeriesList() {
 
         {!seriesCtx.educPlanId ? (
           <div className="mb-6 rounded-lg border border-[#e2e8f0] bg-[#f8fafc] px-6 py-4 text-sm text-[#475569]">
-            Учебный план не выбран. Это нормально для неплановых серий (например, концерты и другие мероприятия).
+            Учебный план не выбран. Это нормально для неплановых занятий (например, концерты и другие мероприятия).
           </div>
         ) : null}
 
@@ -1027,7 +1027,7 @@ export default function SeriesList() {
               <div className="text-6xl mb-4">🗓️</div>
               <h3 className="mb-2 text-xl font-semibold text-black">Нет доступных расписаний</h3>
               <p className="text-[#64748b]">
-                Для факультета "{selectedFaculty.name}" не найдено расписаний. Добавьте расписание, чтобы продолжить работу с сериями.
+                Для факультета "{selectedFaculty.name}" не найдено расписаний. Добавьте расписание, чтобы продолжить работу с занятиями.
               </p>
             </div>
           ) : plannedLoads.length === 0 ? (
@@ -1062,7 +1062,7 @@ export default function SeriesList() {
                     const canExpand = !isUnresolved
                     const coveragePercent = Number(item.coveragePercent)
                     const isFullyCovered = Number.isFinite(coveragePercent) && coveragePercent >= 100
-                    const seriesActionLabel = item.seriesCount > 0 ? 'Добавить серию' : 'Создать серию'
+                    const seriesActionLabel = 'Добавить занятие'
                     const canCreateSeries = !item.sharedSeriesId && !(isFullyCovered && item.seriesCount > 0)
                     const clarificationReason = item.resolutionReason ?? replacementCreateHint(item)
                     const firstSeriesTeacherName = String(item.series[0]?.teacherName ?? '').trim()
@@ -1093,7 +1093,7 @@ export default function SeriesList() {
                       tabIndex={canExpand ? 0 : undefined}
                       role={canExpand ? 'button' : undefined}
                       aria-expanded={canExpand ? isExpanded : undefined}
-                      title={isUnresolved ? clarificationReason : isExpanded ? 'Свернуть серии' : 'Показать серии'}
+                      title={isUnresolved ? clarificationReason : isExpanded ? 'Свернуть занятия' : 'Показать занятия'}
                     >
                       <td className="px-4 py-4">
                         <div className="flex items-center gap-2">
@@ -1108,7 +1108,7 @@ export default function SeriesList() {
                               <span className="shrink-0">CompTerm ID: {item.compTermId}</span>
                               {item.sharedSeriesId ? (
                                 <span className="inline-flex shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-700">
-                                  общая серия
+                                  общее занятие
                                 </span>
                               ) : null}
                               {isUnresolved ? (
@@ -1142,7 +1142,7 @@ export default function SeriesList() {
                                     openCompatibleSeriesPicker(item)
                                   }}
                                   className="inline-flex h-7 items-center justify-center rounded-md border border-[#9db8ce] bg-white px-2.5 text-[11px] font-semibold text-[#2f6f9f] shadow-sm transition-colors hover:border-[#3b7fb3] hover:bg-[#f4f9fd] focus:outline-none focus:ring-2 focus:ring-[#3b82b6]/25"
-                                  title="Выбрать подходящую существующую серию"
+                                  title="Выбрать подходящее существующее занятие"
                                 >
                                   Выбрать похожую из {item.compatibleSeriesCount}
                                 </button>
@@ -1171,7 +1171,7 @@ export default function SeriesList() {
                               <table className="w-full">
                                 <thead className="border-b border-[#e2e8f0] bg-[#f8fafc]">
                                   <tr>
-                                    <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Серия</th>
+                                    <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Занятие</th>
                                     <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Преподаватель</th>
                                     <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Группы</th>
                                     <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Нагрузка</th>
@@ -1192,7 +1192,7 @@ export default function SeriesList() {
                                       }}
                                       tabIndex={0}
                                       role="button"
-                                      title="Открыть редактор серии"
+                                      title="Открыть занятие"
                                     >
                                       <td className="px-4 py-3 text-sm text-[#020817]">
                                         <div className="space-y-0.5 leading-5 text-[#475569]">
@@ -1229,13 +1229,13 @@ export default function SeriesList() {
                                 </tbody>
                               </table>
                             ) : (
-                              <div className="px-4 py-3 text-sm text-[#64748b]">Серии пока не созданы</div>
+                              <div className="px-4 py-3 text-sm text-[#64748b]">Занятия пока не добавлены</div>
                             )}
                             {canCreateSeries ? (
                               <div className="flex justify-end border-t border-[#e2e8f0] bg-[#f8fafc] px-4 py-2.5">
                                 <button
                                   type="button"
-                                  title={item.compatibleSeriesCount > 0 ? 'Создать отдельную серию' : seriesActionLabel}
+                                  title={item.compatibleSeriesCount > 0 ? 'Добавить отдельное занятие' : seriesActionLabel}
                                   onClick={(event) => {
                                     event.stopPropagation()
                                     openSeriesEditorForLoad(item)

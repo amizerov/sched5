@@ -116,13 +116,13 @@ async function loadSourceContext(seriesId: number): Promise<SourceContext> {
       WHERE series_item.id = @series_id;
     `)
   const row = result.recordset[0]
-  if (!row) throw new Error('Серия занятий не найдена.')
+  if (!row) throw new Error('Занятие не найдено.')
   const period = parsePeriod(row.academic_year, row.period_name)
   const facultyId = positiveInteger(row.faculty_id)
   const bellSchemaId = positiveInteger(row.bellSchema_id)
   const subjectId = positiveInteger(row.subject_id)
   if (!facultyId || !bellSchemaId || !subjectId) {
-    throw new Error('Для серии не удалось определить факультет, дисциплину или схему звонков.')
+    throw new Error('Для занятия не удалось определить факультет, дисциплину или схему звонков.')
   }
   return {
     seriesId,
@@ -221,7 +221,7 @@ async function loadSourceOccurrences(seriesId: number): Promise<SourceOccurrence
     const endTime = hhmm(row.endDt)
     const roomId = positiveInteger(row.room_id)
     if (!Number.isSafeInteger(id) || id <= 0 || !date || !startTime || !endTime || !roomId) {
-      throw new Error(`У занятия серии ID ${row.id ?? '—'} не указана корректная дата, время или аудитория.`)
+      throw new Error(`У проведения занятия ID ${row.id ?? '—'} не указана корректная дата, время или аудитория.`)
     }
     const linkedTeachers = teachers.get(id) ?? []
     const mainTeacherId = positiveInteger(row.prepod_id)
@@ -350,7 +350,7 @@ async function loadPoolsByIds(poolIds: number[]): Promise<SeriesRoomOccupancyPoo
 export async function loadSeriesRoomOccupancyOptions(seriesIdValue: number): Promise<SeriesRoomOccupancyOptionsResult> {
   try {
     const seriesId = positiveInteger(seriesIdValue)
-    if (!seriesId) return { success: false, message: 'Некорректный идентификатор серии.' }
+    if (!seriesId) return { success: false, message: 'Некорректный идентификатор занятия.' }
     await authorizeSeries(seriesId)
     const context = await loadSourceContext(seriesId)
     const occurrences = await loadSourceOccurrences(seriesId)
@@ -445,7 +445,7 @@ async function deleteSeriesProjection(seriesId: number, loadPoolId: number): Pro
 export async function syncSeriesWithRoomOccupancy(seriesIdValue: number, loadPoolIdValue: number): Promise<SeriesRoomOccupancyActionResult> {
   const seriesId = positiveInteger(seriesIdValue)
   const loadPoolId = positiveInteger(loadPoolIdValue)
-  if (!seriesId || !loadPoolId) return { success: false, message: 'Некорректная серия или пул загрузки.' }
+  if (!seriesId || !loadPoolId) return { success: false, message: 'Некорректное занятие или пул загрузки.' }
   try {
     await authorizeSeries(seriesId)
     if (!(await migrationInstalled())) {
@@ -456,20 +456,20 @@ export async function syncSeriesWithRoomOccupancy(seriesIdValue: number, loadPoo
     if (!occurrences.length) {
       const selectedPool = await loadActivePeriodPool(context, loadPoolId)
       if (!selectedPool) {
-        return { success: false, message: 'Выбранный активный пул не соответствует учебному году и семестру серии.' }
+        return { success: false, message: 'Выбранный активный пул не соответствует учебному году и семестру занятия.' }
       }
       const removed = await deleteSeriesProjection(seriesId, loadPoolId)
       return {
         success: true,
         message: removed
-          ? 'В серии нет действующих занятий. Ранее переданная занятость удалена из выбранного пула.'
-          : 'В серии нет действующих занятий; переданная занятость в выбранном пуле отсутствует.'
+          ? 'У занятия нет действующих проведений. Ранее переданная занятость удалена из выбранного пула.'
+          : 'У занятия нет действующих проведений; переданная занятость в выбранном пуле отсутствует.'
       }
     }
     const matchingPools = await loadMatchingPools(context, occurrences)
     const selectedPool = matchingPools.find((item) => item.id === loadPoolId)
     if (!selectedPool) {
-      return { success: false, message: 'Выбранный активный пул не соответствует учебному году, семестру или диапазону фактических дат серии.' }
+      return { success: false, message: 'Выбранный активный пул не соответствует учебному году, семестру или диапазону дат проведения занятия.' }
     }
     const uniqueRoomIds = [...new Set(occurrences.map((item) => item.roomId))]
     const roomDetails = await loadRoomDetails(uniqueRoomIds)
@@ -535,7 +535,7 @@ export async function syncSeriesWithRoomOccupancy(seriesIdValue: number, loadPoo
           `)
         loadId = positiveInteger(inserted.recordset[0]?.id)
       }
-      if (!loadId) throw new Error('Не удалось создать загрузку серии.')
+      if (!loadId) throw new Error('Не удалось создать загрузку занятия.')
 
       for (const occurrence of occurrences) {
         const room = roomDetails.get(occurrence.roomId)!
@@ -578,7 +578,7 @@ export async function syncSeriesWithRoomOccupancy(seriesIdValue: number, loadPoo
             );
           `)
         const lessonId = positiveInteger(insertedLesson.recordset[0]?.id)
-        if (!lessonId) throw new Error('Не удалось сохранить занятие серии.')
+        if (!lessonId) throw new Error('Не удалось сохранить проведение занятия.')
         for (const group of occurrence.groups) {
           await new sql.Request(transaction)
             .input('lesson_id', sql.BigInt, lessonId)
@@ -592,28 +592,28 @@ export async function syncSeriesWithRoomOccupancy(seriesIdValue: number, loadPoo
         }
       }
       await transaction.commit()
-      return { success: true, message: `Передано занятий: ${occurrences.length}. Ранее переданная версия этой серии в пуле заменена.` }
+      return { success: true, message: `Передано проведений: ${occurrences.length}. Ранее переданная версия этого занятия в пуле заменена.` }
     } catch (error) {
       await transaction.rollback()
       throw error
     }
   } catch (error) {
     console.error('syncSeriesWithRoomOccupancy error:', error)
-    return { success: false, message: error instanceof Error ? error.message : 'Не удалось синхронизировать серию.' }
+    return { success: false, message: error instanceof Error ? error.message : 'Не удалось синхронизировать занятие.' }
   }
 }
 
 export async function removeSeriesFromRoomOccupancy(seriesIdValue: number, loadPoolIdValue: number): Promise<SeriesRoomOccupancyActionResult> {
   const seriesId = positiveInteger(seriesIdValue)
   const loadPoolId = positiveInteger(loadPoolIdValue)
-  if (!seriesId || !loadPoolId) return { success: false, message: 'Некорректная серия или пул загрузки.' }
+  if (!seriesId || !loadPoolId) return { success: false, message: 'Некорректное занятие или пул загрузки.' }
   try {
     await authorizeSeries(seriesId)
     if (!(await migrationInstalled())) return { success: false, message: 'Миграция ручной синхронизации ещё не применена.' }
     const removed = await deleteSeriesProjection(seriesId, loadPoolId)
-    return { success: true, message: removed ? 'Серия удалена из выбранного пула аудиторного фонда.' : 'В выбранном пуле синхронизированная серия отсутствует.' }
+    return { success: true, message: removed ? 'Занятие удалено из выбранного пула аудиторного фонда.' : 'В выбранном пуле синхронизированное занятие отсутствует.' }
   } catch (error) {
     console.error('removeSeriesFromRoomOccupancy error:', error)
-    return { success: false, message: error instanceof Error ? error.message : 'Не удалось убрать серию из аудиторного фонда.' }
+    return { success: false, message: error instanceof Error ? error.message : 'Не удалось убрать занятие из аудиторного фонда.' }
   }
 }

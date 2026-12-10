@@ -92,7 +92,7 @@ export async function validatePlanLoadsForScheduling(
       return 'Одна из плановых нагрузок заполнена не полностью.'
     }
     const identity = planLoadIdentity(load)
-    if (identities.has(identity)) return 'В составе серии одна плановая нагрузка указана несколько раз.'
+    if (identities.has(identity)) return 'В составе занятия одна плановая нагрузка указана несколько раз.'
     identities.add(identity)
   }
 
@@ -223,7 +223,7 @@ export async function validatePlanLoadsForScheduling(
     if (Number(row.actual_num_term) !== Number(row.num_term)
       || Number(row.actual_beg_act) > Number(row.year_enter)
       || (Number(row.actual_end_act) !== 0 && Number(row.actual_end_act) < Number(row.year_enter))) {
-      return `Период действия компоненты ${componentId} не соответствует серии.`
+      return `Период действия компоненты ${componentId} не соответствует занятию.`
     }
     if (!sameNumber(row.actual_hours_per_week, row.hours_per_week)
       || Number(row.actual_weeks_count ?? 0) !== Number(row.weeks_count)) {
@@ -357,7 +357,7 @@ export async function validatePlanLoadAudienceAssignments(
           invalidStudentIds: String(row.invalid_student_ids ?? '').split(',').filter(Boolean).map(Number)
         })
       }
-      return `Состав «${audienceName}» содержит ${Number(row.invalid_count)} участник(а/ов), не относящихся к подпланам этой серии.`
+      return `Состав «${audienceName}» содержит ${Number(row.invalid_count)} участник(а/ов), не относящихся к подпланам этого занятия.`
     }
   }
 

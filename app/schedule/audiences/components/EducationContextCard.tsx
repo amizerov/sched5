@@ -231,7 +231,7 @@ export default function EducationContextCard({
           <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
             <span><span className="font-semibold text-[#0b2d55]">Планов:</span> {structureCalculated ? planCount : '—'}</span>
             <span><span className="font-semibold text-[#0b2d55]">Подпланов:</span> {structureCalculated ? subplanCount : '—'}</span>
-            <span><span className="font-semibold text-[#0b2d55]">Серий:</span> {seriesLabel}</span>
+            <span><span className="font-semibold text-[#0b2d55]">Занятий:</span> {seriesLabel}</span>
             <span><span className="font-semibold text-[#0b2d55]">Пересечений:</span> {overlapsLabel}</span>
           </div>
           <button
@@ -270,7 +270,7 @@ export default function EducationContextCard({
                   Учебный контекст состава
                 </h3>
                 <div className="mt-1 text-xs text-[#6b7d95]">
-                  Планов: {structureCalculated ? planCount : '—'} · Подпланов: {structureCalculated ? subplanCount : '—'} · Серий: {seriesLabel} · Пересечений: {overlapsLabel}
+                  Планов: {structureCalculated ? planCount : '—'} · Подпланов: {structureCalculated ? subplanCount : '—'} · Занятий: {seriesLabel} · Пересечений: {overlapsLabel}
                 </div>
               </div>
               <button
@@ -354,7 +354,7 @@ export default function EducationContextCard({
               <section className="mt-4">
                 <div className="flex items-center justify-between gap-3">
                   <h4 className="text-sm font-semibold text-[#0b2d55]">
-                    Используется в сериях: {effectiveRelations ? effectiveRelations.series.length : '—'}
+                    Используется в занятиях: {effectiveRelations ? effectiveRelations.series.length : '—'}
                   </h4>
                   {effectiveRelations && effectiveRelations.series.length > 5 ? (
                     <button
@@ -369,7 +369,7 @@ export default function EducationContextCard({
 
                 {effectiveRelations && effectiveRelations.series.length === 0 ? (
                   <div className="mt-2 rounded-md border border-[#dbe7f3] bg-[#f8fbff] px-3 py-2 text-[#52657d]">
-                    Состав пока не используется в сериях.
+                    Состав пока не используется в занятиях.
                   </div>
                 ) : null}
 

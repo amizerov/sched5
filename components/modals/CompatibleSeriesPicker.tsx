@@ -47,7 +47,7 @@ export default function CompatibleSeriesPicker({ open, input, onClose, onAttache
       .catch((reason) => {
         if (!cancelled) {
           setItems([])
-          setError(reason instanceof Error ? reason.message : 'Не удалось загрузить совместимые серии')
+          setError(reason instanceof Error ? reason.message : 'Не удалось загрузить совместимые занятия')
         }
       })
       .finally(() => { if (!cancelled) setLoading(false) })
@@ -82,7 +82,7 @@ export default function CompatibleSeriesPicker({ open, input, onClose, onAttache
       }
       onAttached(candidate.seriesId)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Не удалось присоединить нагрузку к серии')
+      setError(reason instanceof Error ? reason.message : 'Не удалось присоединить нагрузку к занятию')
     } finally {
       setAttachingId(null)
     }
@@ -108,7 +108,7 @@ export default function CompatibleSeriesPicker({ open, input, onClose, onAttache
           onMouseDown={handleHeaderMouseDown}
         >
           <div>
-            <h2 id="compatible-series-title" className="text-lg font-bold text-[#0b2b50]">Совместимые серии</h2>
+            <h2 id="compatible-series-title" className="text-lg font-bold text-[#0b2b50]">Совместимые занятия</h2>
             <p className="mt-0.5 text-xs text-[#64748b]">{input.subjectName} · {input.hoursPerWeek} ч/нед · {input.weeksCount} нед.</p>
           </div>
           <button type="button" onClick={onClose} disabled={attachingId != null} aria-label="Закрыть" className="flex h-9 w-9 items-center justify-center rounded-md text-xl text-[#64748b] hover:bg-white">×</button>
@@ -116,10 +116,10 @@ export default function CompatibleSeriesPicker({ open, input, onClose, onAttache
 
         <div className="min-h-0 flex-1 overflow-y-auto bg-[#f8fafc] p-4">
           {loading ? (
-            <div className="flex h-full items-center justify-center text-sm text-[#64748b]">Загрузка совместимых серий…</div>
+            <div className="flex h-full items-center justify-center text-sm text-[#64748b]">Загрузка совместимых занятий…</div>
           ) : items.length === 0 ? (
             <div className="flex h-full items-center justify-center text-center text-sm text-[#64748b]">
-              Совместимых серий не найдено. Можно создать отдельную серию.
+              Совместимых занятий не найдено. Можно добавить отдельное занятие.
             </div>
           ) : (
             <div className="space-y-3">
@@ -128,13 +128,13 @@ export default function CompatibleSeriesPicker({ open, input, onClose, onAttache
                   <div className="flex items-start justify-between gap-4">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="font-semibold text-[#0b2b50]">{candidate.seriesName || `Серия №${candidate.seriesId}`}</h3>
+                        <h3 className="font-semibold text-[#0b2b50]">{candidate.seriesName || `Занятие №${candidate.seriesId}`}</h3>
                         <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${candidate.compatibility === 'full' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
                           {candidate.compatibility === 'full' ? 'полностью совместима' : 'требует проверки'}
                         </span>
                       </div>
                       <div className="mt-2 grid gap-x-5 gap-y-1 text-sm text-[#475569] sm:grid-cols-2">
-                        <span>Подплан: {candidate.subPlanName || candidate.subPlanId || 'общая серия'}</span>
+                        <span>Подплан: {candidate.subPlanName || candidate.subPlanId || 'общее занятие'}</span>
                         <span>Преподаватель: {candidate.prepodName || 'не назначен'}</span>
                         <span>Слушателей: {candidate.currentStudentCount} → {candidate.studentCountAfterAttach}</span>
                         <span>Аудитория: {candidate.roomNames || 'не назначена'}{candidate.roomCapacity ? ` · ${candidate.roomCapacity} мест` : ''}</span>

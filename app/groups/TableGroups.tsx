@@ -153,7 +153,7 @@ export default function TableGroups({ groups, totalCount, loading, selectedFac, 
                 <th className="w-[12%] px-3 py-2.5">{sortButton('form', 'Форма обуч.')}</th>
                 <th className="w-[11%] px-3 py-2.5">{sortButton('plans', 'Планы/пп', 'right')}</th>
                 <th className="w-[14%] px-3 py-2.5">{sortButton('students', 'Студенты', 'right')}</th>
-                <th className="w-[9%] px-3 py-2.5">{sortButton('series', 'Серии', 'right')}</th>
+                <th className="w-[9%] px-3 py-2.5">{sortButton('series', 'Занятия', 'right')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#edf0f4]">

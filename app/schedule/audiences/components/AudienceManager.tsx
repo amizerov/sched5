@@ -1354,7 +1354,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       return
     }
     if (editor.type !== 'stream' && structurePreview && !structurePreview.isCompatible) {
-      setError(structurePreview.incompatibilityReason ?? 'Планы участников несовместимы с текущим учебным планом серии')
+      setError(structurePreview.incompatibilityReason ?? 'Планы участников несовместимы с текущим учебным планом занятия')
       return
     }
 
@@ -2095,7 +2095,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         <Alert
           isOpen={deleteConfirmOpen}
           title="Удаление состава"
-          message={`Удалить состав «${editor.name || 'Без названия'}»? Если состав используется в сериях, удаление будет запрещено.`}
+          message={`Удалить состав «${editor.name || 'Без названия'}»? Если состав используется в занятиях, удаление будет запрещено.`}
           type="danger"
           confirmText="Удалить"
           cancelText="Отмена"

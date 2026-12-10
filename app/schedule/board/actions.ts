@@ -1152,7 +1152,7 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
 
   try {
     const beforeJson = await getSeriesAuditSnapshot(tx, seriesId)
-    if (!beforeJson) throw new Error(`Серия ID ${seriesId} не найдена.`)
+    if (!beforeJson) throw new Error(`Занятие ID ${seriesId} не найдено.`)
 
     const refsXml = idsXml(scheduleRefs)
     const currentResult = await tx.request()
@@ -1370,7 +1370,7 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
         END;
 
         IF @slot_index IS NULL
-          THROW 51041, N'На выбранный день уже размещено 6 занятий серии.', 1;
+          THROW 51041, N'На выбранный день уже размещено 6 проведений занятия.', 1;
 
         DECLARE @para_num_id INT;
         SELECT TOP (1) @para_num_id = id
@@ -1417,7 +1417,7 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
         SELECT @affected AS affected;
       `)
     if (Number(slotUpdate.recordset?.[0]?.affected ?? 0) !== 1) {
-      throw new Error('Регулярное положение серии больше не найдено. Обновите шахматку.')
+      throw new Error('Периодичность занятия больше не найдена. Обновите схему расписания.')
     }
 
     for (const prepared of preparedRows) {
@@ -1460,8 +1460,8 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
       entityId: seriesId,
       operation: 'UPDATE',
       reason: input.view === 'rooms'
-        ? 'Пакетный перенос регулярного положения серии с изменением аудитории'
-        : 'Пакетный перенос регулярного положения серии',
+        ? 'Пакетный перенос периодичности занятия с изменением аудитории'
+        : 'Пакетный перенос периодичности занятия',
       beforeJson,
       afterJson
     })
@@ -1469,7 +1469,7 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
     await tx.commit()
     return {
       success: true,
-      message: `Перенесено регулярное положение серии. Обновлено занятий: ${rows.length}.`
+      message: `Перенесена периодичность занятия. Обновлено проведений: ${rows.length}.`
     }
   } catch (error) {
     await tx.rollback()
@@ -1499,7 +1499,7 @@ function unassignedSeriesTargetIssue(
   input: BoardPlaceUnassignedSeriesInput,
   context: UnplacedSeriesPlacementContext
 ): string | null {
-  if (!context.audienceIds.length) return 'В серии не выбран состав слушателей.'
+  if (!context.audienceIds.length) return 'У занятия не выбран состав слушателей.'
 
   if (input.view === 'rooms') {
     return positiveInteger(input.target.roomId) || String(input.target.roomName ?? '').trim()
@@ -1511,14 +1511,14 @@ function unassignedSeriesTargetIssue(
     const audienceId = positiveInteger(input.target.audienceId)
     return audienceId && context.audienceIds.includes(audienceId)
       ? null
-      : 'Перетащите серию в колонку одного из её составов слушателей.'
+      : 'Перетащите занятие в колонку одного из его составов слушателей.'
   }
 
   if (input.view === 'teachers') {
     const teacherId = positiveInteger(input.target.teacherId)
     return teacherId && context.teacherIds.includes(teacherId)
       ? null
-      : 'Перетащите серию в колонку одного из её преподавателей.'
+      : 'Перетащите занятие в колонку одного из его преподавателей.'
   }
 
   return 'Не удалось определить разрез шахматки.'
@@ -1616,7 +1616,7 @@ export async function previewScheduleBoardUnassignedSeries(
 ): Promise<ScheduleBoardMovePreview> {
   const input = normalizedUnassignedPlacementInput(rawInput)
   if (!input) {
-    return { allowed: false, message: 'Не удалось определить серию или целевую ячейку.', alternatives: [] }
+    return { allowed: false, message: 'Не удалось определить занятие или целевую ячейку.', alternatives: [] }
   }
 
   try {
@@ -1629,7 +1629,7 @@ export async function previewScheduleBoardUnassignedSeries(
     if (!context) {
       return {
         allowed: false,
-        message: 'Серия уже размещена, изменилась или не содержит календарных параметров. Обновите шахматку.',
+        message: 'Занятие уже размещено, изменилось или не содержит календарных параметров. Обновите схему расписания.',
         alternatives: []
       }
     }
@@ -1640,7 +1640,7 @@ export async function previewScheduleBoardUnassignedSeries(
     if (!occurrences.length) {
       return {
         allowed: false,
-        message: 'Календарный шаблон серии не создаёт занятий для выбранной ячейки.',
+        message: 'Календарный шаблон занятия не создаёт проведений для выбранной ячейки.',
         alternatives: []
       }
     }
@@ -1652,7 +1652,7 @@ export async function previewScheduleBoardUnassignedSeries(
       message: messages.length
         ? previewMessage(messages)
         : roomSelected
-          ? `Можно разместить серию. Будет создано занятий: ${occurrences.length}.`
+          ? `Можно разместить занятие. Будет создано проведений: ${occurrences.length}.`
           : `Время свободно. После отпускания карточки выберите аудиторию. Будет создано занятий: ${occurrences.length}.`,
       alternatives: []
     }
@@ -1660,7 +1660,7 @@ export async function previewScheduleBoardUnassignedSeries(
     console.error('previewScheduleBoardUnassignedSeries error:', error)
     return {
       allowed: false,
-      message: error instanceof Error ? error.message : 'Не удалось проверить размещение серии.',
+      message: error instanceof Error ? error.message : 'Не удалось проверить размещение занятия.',
       alternatives: []
     }
   }
@@ -1671,7 +1671,7 @@ export async function placeScheduleBoardUnassignedSeries(
 ): Promise<{ success: boolean; message: string }> {
   const input = normalizedUnassignedPlacementInput(rawInput)
   if (!input) {
-    return { success: false, message: 'Не удалось определить серию или целевую ячейку.' }
+    return { success: false, message: 'Не удалось определить занятие или целевую ячейку.' }
   }
 
   let actor: Awaited<ReturnType<typeof authorize>>
@@ -1683,7 +1683,7 @@ export async function placeScheduleBoardUnassignedSeries(
   } catch (error) {
     return {
       success: false,
-      message: error instanceof Error ? error.message : 'Недостаточно прав для размещения серии.'
+      message: error instanceof Error ? error.message : 'Недостаточно прав для размещения занятия.'
     }
   }
 
@@ -1709,12 +1709,12 @@ export async function placeScheduleBoardUnassignedSeries(
         WHERE series.id = @series_id;
       `)
     if (!lockResult.recordset?.length) {
-      throw new Error('Серия не относится к выбранному рабочему расписанию.')
+      throw new Error('Занятие не относится к выбранному рабочему расписанию.')
     }
 
     const context = await loadUnplacedSeriesPlacementContext(tx, input)
     if (!context) {
-      throw new Error('Серия уже размещена, изменилась или не содержит календарных параметров. Обновите шахматку.')
+      throw new Error('Занятие уже размещено, изменилось или не содержит календарных параметров. Обновите схему расписания.')
     }
     const targetIssue = unassignedSeriesTargetIssue(input, context)
     if (targetIssue) throw new Error(targetIssue)
@@ -1723,18 +1723,18 @@ export async function placeScheduleBoardUnassignedSeries(
       ? String(input.target.roomName ?? '').trim() || null
       : context.defaultRoomName
     if (!selectedRoomId) {
-      throw new Error('Перед размещением серии выберите аудиторию.')
+      throw new Error('Перед размещением занятия выберите аудиторию.')
     }
 
     const occurrences = buildUnassignedSeriesTargetOccurrences(input, context)
     if (!occurrences.length) {
-      throw new Error('Календарный шаблон серии не создаёт занятий для выбранной ячейки.')
+      throw new Error('Календарный шаблон занятия не создаёт проведений для выбранной ячейки.')
     }
     const messages = await checkUnassignedSeriesOccurrences(tx, input, context, occurrences)
     if (messages.length) throw new Error(messages.join('\n'))
 
     const beforeJson = await getSeriesAuditSnapshot(tx, context.seriesId)
-    if (!beforeJson) throw new Error(`Серия ID ${context.seriesId} не найдена.`)
+    if (!beforeJson) throw new Error(`Занятие ID ${context.seriesId} не найдено.`)
 
     const expectedSeriesRowVersion = requireExpectedRowVersion(context.seriesRowVersion, 'Series')
     const placementResult = await tx.request()
@@ -1764,7 +1764,7 @@ export async function placeScheduleBoardUnassignedSeries(
 
     const createdCount = Number(placementResult.recordset?.[0]?.created_schedule_count ?? 0)
     if (createdCount !== occurrences.length) {
-      throw new Error('Не удалось создать полный набор занятий серии.')
+      throw new Error('Не удалось создать полный набор проведений занятия.')
     }
 
     const afterJson = await getSeriesAuditSnapshot(tx, context.seriesId)
@@ -1774,7 +1774,7 @@ export async function placeScheduleBoardUnassignedSeries(
       entityType: 'Series',
       entityId: context.seriesId,
       operation: 'UPDATE',
-      reason: 'Первичное размещение серии в шахматке',
+      reason: 'Первичное размещение занятия в схеме расписания',
       beforeJson,
       afterJson
     })
@@ -1782,7 +1782,7 @@ export async function placeScheduleBoardUnassignedSeries(
     await tx.commit()
     return {
       success: true,
-      message: `Серия размещена. Создано занятий: ${createdCount}.`
+      message: `Занятие размещено. Создано проведений: ${createdCount}.`
     }
   } catch (error) {
     try {
@@ -1798,7 +1798,7 @@ export async function placeScheduleBoardUnassignedSeries(
     console.error('placeScheduleBoardUnassignedSeries error:', error)
     return {
       success: false,
-      message: error instanceof Error ? error.message : 'Не удалось разместить серию.'
+      message: error instanceof Error ? error.message : 'Не удалось разместить занятие.'
     }
   }
 }

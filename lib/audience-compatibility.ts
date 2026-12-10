@@ -55,14 +55,14 @@ export function evaluateSeriesAudienceEducationCompatibility(
   input: SeriesAudienceEducationCompatibilityInput
 ): SeriesAudienceEducationCompatibility {
   const reasons = [
-    compareDimension(input.seriesLevel, input.audienceLevel, 'серия', 'уровень не определён или смешанный'),
-    compareDimension(input.seriesForm, input.audienceForm, 'форма серии', 'форма не определена или смешанная')
+    compareDimension(input.seriesLevel, input.audienceLevel, 'занятие', 'уровень не определён или смешанный'),
+    compareDimension(input.seriesForm, input.audienceForm, 'форма занятия', 'форма не определена или смешанная')
   ].filter((reason): reason is string => Boolean(reason))
 
   if (reasons.length === 0) {
     return {
       compatible: true,
-      label: input.isSelected ? 'текущий выбранный состав' : 'совместим с текущей серией',
+      label: input.isSelected ? 'текущий выбранный состав' : 'совместим с текущим занятием',
       reasons: []
     }
   }

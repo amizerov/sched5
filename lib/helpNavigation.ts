@@ -35,7 +35,7 @@ export const HELP_NAVIGATION: HelpNavigationGroup[] = [
       { id: 'timetable-editor', title: 'Учебные планы и свойства расписания', navTitle: 'Учебные планы', file: 'user-guide/timetable-editor.md', href: '/help/user-guide/timetable-editor', apiSlug: 'timetable-editor' },
       { id: 'educplans', title: 'Учебные планы факультета', navTitle: 'Учебные планы', file: 'user-guide/educplans.md', href: '/help/user-guide/educplans' },
       { id: 'plan-flows', title: 'Рабочий план: плановые нагрузки учебного плана', navTitle: 'Плановые нагрузки', file: 'user-guide/plan-flows.md', href: '/help/user-guide/plan-flows', apiSlug: 'plan-flows' },
-      { id: 'series-editor', title: 'Создание и редактирование серии занятий', navTitle: 'Редактор серии', file: 'user-guide/series-editor.md', href: '/help/user-guide/series-editor', apiSlug: 'series-editor' },
+      { id: 'series-editor', title: 'Создание и редактирование занятия', navTitle: 'Редактор занятия', file: 'user-guide/series-editor.md', href: '/help/user-guide/series-editor', apiSlug: 'series-editor' },
       { id: 'bell-schemes', title: 'Справочник схем звонков', navTitle: 'Схемы звонков', file: 'user-guide/bell-schemes.md', href: '/help/user-guide/bell-schemes', apiSlug: 'bell-schemes' },
       { id: 'lesson-editor', title: 'Добавление и редактирование отдельного занятия', navTitle: 'Редактор занятия', file: 'user-guide/lesson-editor.md', href: '/help/user-guide/lesson-editor', apiSlug: 'lesson-editor' },
       { id: 'schedule-board', title: 'Доска фактического расписания', navTitle: 'Доска', file: 'user-guide/schedule-board.md', href: '/help/user-guide/schedule-board', apiSlug: 'schedule-board' },
@@ -57,7 +57,7 @@ export const HELP_NAVIGATION: HelpNavigationGroup[] = [
     documents: [
       { id: 'architecture', title: 'Архитектурная документация', navTitle: 'Обзор раздела', file: 'architecture/index.md', href: '/help/architecture' },
       { id: 'authorization-and-roles', title: 'Авторизация, роли и области ответственности', navTitle: 'Авторизация и роли', file: 'architecture/authorization-and-roles.md', href: '/help/architecture/authorization-and-roles' },
-      { id: 'series-template-behavior', title: 'Поведение шаблона серии и занятий', navTitle: 'Шаблон и занятия', file: 'architecture/series-template-behavior.md', href: '/help/architecture/series-template-behavior' },
+      { id: 'series-template-behavior', title: 'Поведение шаблона занятия и проведений', navTitle: 'Шаблон и проведения', file: 'architecture/series-template-behavior.md', href: '/help/architecture/series-template-behavior' },
       { id: 'audience-education-context', title: 'Учебный контекст состава слушателей', navTitle: 'Учебный контекст составов', file: 'architecture/audience-education-context.md', href: '/help/architecture/audience-education-context' },
       { id: 'autoscheduling-v1', title: 'Автопланирование v1', navTitle: 'Автопланирование v1', file: 'architecture/autoscheduling-v1.md', href: '/help/architecture/autoscheduling-v1' },
       { id: 'group-based-load-coverage', title: 'Покрытие нагрузки по учебным группам', navTitle: 'Покрытие нагрузки по группам', file: 'architecture/group-based-load-coverage.md', href: '/help/architecture/group-based-load-coverage' }

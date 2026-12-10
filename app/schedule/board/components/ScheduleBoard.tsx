@@ -483,7 +483,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
       await refresh(faculty, workingTimetable, week, bellSchemaId)
     } catch (placeError) {
       console.error('Failed to place unassigned series', placeError)
-      setError(placeError instanceof Error ? placeError.message : 'Не удалось разместить серию в шахматке')
+      setError(placeError instanceof Error ? placeError.message : 'Не удалось разместить занятие в схеме расписания')
     } finally {
       setMoving(false)
     }

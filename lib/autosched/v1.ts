@@ -1090,7 +1090,7 @@ async function createSeriesInTransaction(args: {
 
   const seriesId = positiveInt(createResult.recordset?.[0]?.series_id)
   if (!seriesId) {
-    throw new Error(`Не удалось создать серию для нагрузки «${load.subjectName}»`)
+    throw new Error(`Не удалось создать занятие для нагрузки «${load.subjectName}»`)
   }
 
   await args.transaction.request()
@@ -1199,7 +1199,7 @@ async function createSeriesInTransaction(args: {
 
       const scheduleId = positiveInt(scheduleResult.recordset?.[0]?.schedule_id)
       if (!scheduleId) {
-        throw new Error(`Не удалось создать занятие серии #${seriesId}`)
+        throw new Error(`Не удалось создать проведение занятия #${seriesId}`)
       }
 
       await args.transaction.request()
@@ -1329,7 +1329,7 @@ async function executeAutoScheduleV1(input: AutoScheduleV1Input): Promise<AutoSc
     // Важное правило v1: если у нагрузки есть хотя бы одна серия, она полностью исключается
     // из автоматического заполнения. Частичные и ручные серии не редактируются и не дополняются.
     if (load.seriesCount > 0) {
-      skippedExisting.push(skipped(load, `У нагрузки уже есть серий: ${load.seriesCount}`))
+      skippedExisting.push(skipped(load, `У нагрузки уже есть занятий: ${load.seriesCount}`))
       continue
     }
 
@@ -1339,7 +1339,7 @@ async function executeAutoScheduleV1(input: AutoScheduleV1Input): Promise<AutoSc
     if ((load.studentCount ?? 0) <= 3 && load.compatibleSeriesCount > 0) {
       skippedUnsupported.push(skipped(
         load,
-        `Найдены совместимые общие серии: ${load.compatibleSeriesCount}. Сначала выберите общую серию в строке нагрузки`
+        `Найдены совместимые общие занятия: ${load.compatibleSeriesCount}. Сначала выберите общее занятие в строке нагрузки`
       ))
       continue
     }
@@ -1400,7 +1400,7 @@ async function executeAutoScheduleV1(input: AutoScheduleV1Input): Promise<AutoSc
 
   if (!seriesPlans.length) {
     return {
-      ...emptyResult('Нет незаполненных нагрузок, пригодных для автоматического создания серий'),
+      ...emptyResult('Нет незаполненных нагрузок, пригодных для автоматического создания занятий'),
       skippedExisting,
       skippedMissingPrepodId,
       skippedUnsupported
@@ -1627,7 +1627,7 @@ async function executeAutoScheduleV1(input: AutoScheduleV1Input): Promise<AutoSc
   return {
     success: true,
     message: [
-      `Создано серий: ${created.length}`,
+      `Создано занятий: ${created.length}`,
       `создано занятий: ${created.reduce((sum, item) => sum + item.lessonsCount, 0)}`,
       skippedCount ? `пропущено нагрузок: ${skippedCount}` : null,
       skippedMissingPrepodId.length

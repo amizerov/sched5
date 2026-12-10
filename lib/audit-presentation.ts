@@ -212,7 +212,7 @@ function displayValue(value: unknown): string {
 }
 
 function entityName(event: ScheduleAuditEvent): string {
-  return event.entityType === 'Timetable' ? 'расписания' : 'серии'
+  return event.entityType === 'Timetable' ? 'расписания' : 'занятия'
 }
 
 function entityTitle(event: ScheduleAuditEvent): string {
@@ -225,7 +225,7 @@ function entityTitle(event: ScheduleAuditEvent): string {
         : event.operation === 'SET_WORKING'
           ? 'Назначение рабочего'
           : 'Изменение'
-  const entity = event.entityType === 'Timetable' ? 'расписания' : 'серии'
+  const entity = event.entityType === 'Timetable' ? 'расписания' : 'занятия'
   return `${operation} ${entity}${event.entityId == null ? '' : ` №${event.entityId}`}`
 }
 

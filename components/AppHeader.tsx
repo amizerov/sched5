@@ -203,7 +203,7 @@ function ScheduleHeaderSteps({
       { href: '/schedule/timetable', title: 'Расписания', subtitle: 'список' },
       { href: timetableId ? `/schedule/timetable/${timetableId}` : undefined, title: 'Учебные', subtitle: 'планы' },
       { href: planLoadsHref, title: 'Плановые', subtitle: 'нагрузки' },
-      { href: undefined, title: 'Серия', subtitle: 'редактор' }
+      { href: undefined, title: 'Занятие', subtitle: 'редактор' }
     ]
 
     return (

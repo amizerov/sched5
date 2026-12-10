@@ -661,7 +661,7 @@ export async function getSeriesConflictContext(input: {
       context: {
         seriesId: Number(row.series_id),
         sourceSlotId: Number(row.source_slot_id),
-        subjectName: String(row.series_name ?? '').trim() || `Серия #${seriesId}`,
+        subjectName: String(row.series_name ?? '').trim() || `Занятие #${seriesId}`,
         lessonType: String(row.class_type_name ?? '').trim() || null,
         courseNumber: row.kurs_number == null ? null : Number(row.kurs_number),
         educPlanName: String(row.educ_plan_name ?? '').trim() || null,
@@ -1715,7 +1715,7 @@ export async function syncSeriesTemplate(
             IF @existing_slot_id IS NULL
             BEGIN
               RAISERROR(
-                N'Размещение %d не принадлежит редактируемой серии или больше не существует.',
+                N'Размещение %d не принадлежит редактируемому занятию или больше не существует.',
                 16,
                 1,
                 @requested_slot_id
@@ -1933,7 +1933,7 @@ export async function saveSeriesToDatabase(
   try {
     const timetableId = Number(seriesData.timetableId)
     if (!Number.isInteger(timetableId) || timetableId <= 0) {
-      return { success: false, message: 'Не выбрано рабочее расписание для создаваемой серии.' }
+      return { success: false, message: 'Не выбрано рабочее расписание для создаваемого занятия.' }
     }
     const actor = await runSeriesSaveStage(
       diagnosticId,
@@ -2033,10 +2033,10 @@ export async function saveSeriesToDatabase(
           })
         )
         if (!planLoadsForSave.length) {
-          throw new Error('В серии не осталось ни одной плановой нагрузки.')
+          throw new Error('В занятии не осталось ни одной плановой нагрузки.')
         }
         if (!isUnplacedDraft && !hasAssignedPlanLoadComposition(planLoadsForSave)) {
-          throw new Error('Выбранный состав не содержит студентов ни одной из плановых нагрузок серии.')
+          throw new Error('Выбранный состав не содержит студентов ни одной из плановых нагрузок занятия.')
         }
         const planLoadsValidationError = await runSeriesSaveStage(
           diagnosticId,
@@ -2531,8 +2531,8 @@ export async function saveSeriesToDatabase(
           entityId: seriesId,
           operation: 'CREATE',
           reason: lessons.length
-            ? 'Создание серии и фактических занятий'
-            : 'Создание серии без размещения',
+            ? 'Создание занятия и его проведений'
+            : 'Создание занятия без размещения',
           beforeJson: null,
           afterJson
         })
@@ -2555,8 +2555,8 @@ export async function saveSeriesToDatabase(
       return {
         success: true,
         message: lessons.length
-          ? `Серия "${seriesData.subject} - ${seriesData.lessonType}" успешно сохранена с ID ${seriesId}. Создано ${lessons.length} занятий.`
-          : `Серия "${seriesData.subject} - ${seriesData.lessonType}" успешно сохранена с ID ${seriesId} без размещения.`,
+          ? `Занятие "${seriesData.subject} - ${seriesData.lessonType}" успешно сохранено с ID ${seriesId}. Создано ${lessons.length} проведений.`
+          : `Занятие "${seriesData.subject} - ${seriesData.lessonType}" успешно сохранено с ID ${seriesId} без размещения.`,
         seriesId: seriesId
       };
 
@@ -2580,7 +2580,7 @@ export async function saveSeriesToDatabase(
     });
     return {
       success: false,
-      message: `Ошибка сохранения серии: ${error instanceof Error ? error.message : 'Неизвестная ошибка'}`
+      message: `Ошибка сохранения занятия: ${error instanceof Error ? error.message : 'Неизвестная ошибка'}`
     };
   }
 }
@@ -2621,12 +2621,12 @@ export async function createScheduleSeries(
     
     return { 
       success: true, 
-      message: `Успешно создано ${seriesLessons.length} серий занятий`,
+      message: `Успешно создано ${seriesLessons.length} занятий`,
       seriesCount: seriesLessons.length
     }
   } catch (error) {
     console.error('Ошибка создания серий:', error)
-    return { success: false, message: 'Ошибка при создании серий занятий' }
+    return { success: false, message: 'Ошибка при создании занятий' }
   }
 }
 

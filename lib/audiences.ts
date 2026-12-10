@@ -381,7 +381,7 @@ export async function getAudienceRelations(audienceId: number, timetableId: numb
     const mapStartedAt = Date.now()
     const series: AudienceSeriesUsageSummary[] = seriesRows.map((row: any) => ({
       seriesId: Number(row.series_id),
-      name: String(row.series_name ?? `Серия #${row.series_id}`).trim() || `Серия #${row.series_id}`,
+      name: String(row.series_name ?? `Занятие #${row.series_id}`).trim() || `Занятие #${row.series_id}`,
       subjectName: typeof row.subject_name === 'string' && row.subject_name.trim() ? row.subject_name.trim() : null,
       lessonType: String(row.lesson_type ?? 'Занятие').trim() || 'Занятие',
       timetableId: Number.isFinite(Number(row.timetable_id)) ? Number(row.timetable_id) : null,
@@ -479,7 +479,7 @@ async function previewAudienceStructureFromExecutor(
   const timetableId = normalizeOptionalId(input.timetableId)
   const educPlanId = normalizeOptionalId(input.educPlanId)
   if (!facultyId || !timetableId || !educPlanId) {
-    throw new Error('Не удалось определить текущий учебный план серии')
+    throw new Error('Не удалось определить текущий учебный план занятия')
   }
 
   const result = await requestOf(executor)
@@ -493,7 +493,7 @@ async function previewAudienceStructureFromExecutor(
 
   const recordsets = Array.isArray(result.recordsets) ? result.recordsets : []
   const canonicalRow = recordsets[0]?.[0]
-  if (!canonicalRow) throw new Error('Текущий учебный план серии не найден')
+  if (!canonicalRow) throw new Error('Текущий учебный план занятия не найден')
   const canonicalPlanName = String(canonicalRow.plan_name ?? `план ID ${educPlanId}`).trim()
   const canonicalFormId = normalizeOptionalId(canonicalRow.form_id)
   const canonicalLevelId = normalizeOptionalId(canonicalRow.level_id)
@@ -557,9 +557,9 @@ async function previewAudienceStructureFromExecutor(
   const relations: AudienceRelationsSummary = {
     series: seriesRows.map((row: any) => ({
       seriesId: Number(row.series_id),
-      name: String(row.series_name ?? `Серия #${row.series_id}`).trim() || `Серия #${row.series_id}`,
+      name: String(row.series_name ?? `Занятие #${row.series_id}`).trim() || `Занятие #${row.series_id}`,
       subjectName: null,
-      lessonType: 'Регулярная серия',
+      lessonType: 'Регулярное занятие',
       timetableId,
       timetableName: null,
       commonMemberCount: Number(row.common_student_count) || 0
@@ -3046,7 +3046,7 @@ export async function saveAudienceResult(
     let structure: AudienceStructurePreview | null = null
     if (lockEducationToPlan) {
       if (!normalizedFacultyId || !timetableId || !educPlanId || !lockedEducationFormId || !lockedEducationLevelId) {
-        throw new AudienceValidationError('Не удалось определить уровень и форму обучения по текущему учебному плану серии')
+        throw new AudienceValidationError('Не удалось определить уровень и форму обучения по текущему учебному плану занятия')
       }
       structure = await previewAudienceStructureFromExecutor(transaction, {
         audienceId: normalizedAudienceId,
@@ -3061,7 +3061,7 @@ export async function saveAudienceResult(
         partAudienceIds
       })
       if (!structure.isCompatible) {
-        throw new AudienceValidationError(structure.incompatibilityReason ?? 'Планы участников несовместимы с текущим учебным планом серии')
+        throw new AudienceValidationError(structure.incompatibilityReason ?? 'Планы участников несовместимы с текущим учебным планом занятия')
       }
       educationFormIdForWrite = normalizeOptionalId(structure.educationContext.educationFormId)
       educationLevelIdForWrite = normalizeOptionalId(structure.educationContext.educationLevelId)
@@ -3290,7 +3290,7 @@ export async function deleteAudience(audienceId: number): Promise<void> {
       `)
     const usageCount = Number(usageResult.recordset?.[0]?.usage_count) || 0
     if (usageCount > 0) {
-      throw new Error(`Состав используется в ${usageCount} сериях занятий и не может быть удалён`)
+      throw new Error(`Состав используется в ${usageCount} занятиях и не может быть удалён`)
     }
 
     await transaction.request()

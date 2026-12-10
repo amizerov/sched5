@@ -817,7 +817,7 @@ export function EducPlansTable(props: {
 																					? isSelectedSubPlan ? 'cursor-pointer bg-[#3b7fb3]/10' : 'cursor-pointer transition-colors hover:bg-[#f8fafc]'
 																					: 'cursor-not-allowed bg-[#f8fafc] text-[#94a3b8] opacity-75'}
 																				onClick={() => handleSubplanClick(currentActivePlan, subplan)}
-																				title={canSchedule ? 'Открыть серии по подплану' : subplan.reason ?? 'Подплан недоступен для создания серий'}
+																				title={canSchedule ? 'Открыть занятия по подплану' : subplan.reason ?? 'Подплан недоступен для создания занятий'}
 																			>
 																				<td className="px-4 py-2 text-sm">{subplan.subPlanNumber || '—'}</td>
 																				<td className="px-4 py-2 text-sm font-semibold">{subplan.subPlanName}</td>
@@ -870,7 +870,7 @@ export function EducPlansTable(props: {
 									onClick={() => goToSeriesList(activePlanForLegacyBlock, null)}
 									className={`${primaryButtonClassName} mt-3`}
 								>
-									Открыть серии общего плана
+									Открыть занятия общего плана
 								</button>
 							</div>
 						) : (
@@ -899,7 +899,7 @@ export function EducPlansTable(props: {
 														? isSelectedSubPlan ? 'cursor-pointer bg-[#3b7fb3]/10' : 'cursor-pointer transition-colors hover:bg-[#f8fafc]'
 														: 'cursor-not-allowed bg-[#f8fafc] text-[#94a3b8] opacity-75'}
 													onClick={() => handleSubplanClick(activePlanForLegacyBlock, subplan)}
-													title={canSchedule ? 'Открыть серии по подплану' : subplan.reason ?? 'Подплан недоступен для создания серий'}
+													title={canSchedule ? 'Открыть занятия по подплану' : subplan.reason ?? 'Подплан недоступен для создания занятий'}
 												>
 													<td className="px-4 py-2 text-sm">{subplan.subPlanNumber || '—'}</td>
 													<td className="px-4 py-2 text-sm font-semibold">{subplan.subPlanName}</td>

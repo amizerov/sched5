@@ -14,11 +14,11 @@ function entityLabel(entity: string | null | undefined): string {
     case 'Timetable':
       return 'Параметры этого расписания'
     case 'Series':
-      return 'Эта серия занятий'
+      return 'Это занятие'
     case 'Schedule':
     case 'ScheduleCollection':
     case 'ScheduleSnapshot':
-      return 'Одно или несколько занятий этой серии'
+      return 'Одно или несколько проведений этого занятия'
     default:
       return 'Эти данные'
   }

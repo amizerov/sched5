@@ -195,7 +195,7 @@ function getAudienceCompatibility(
         ? 'Контингент не распределён'
         : isSelected
           ? 'текущий выбранный состав'
-          : (audience.seriesCompatibilityReason || 'совместим с текущей серией'),
+          : (audience.seriesCompatibilityReason || 'совместим с текущим занятием'),
       warning
     }
   }
@@ -399,7 +399,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
         specialityCount: null,
         specializationName: null,
         specializationCount: null,
-        sourceLabel: 'Текущий состав серии'
+        sourceLabel: 'Текущий состав занятия'
       })
     }
 
@@ -1453,7 +1453,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                               <div className={`shrink-0 rounded-full px-2 py-1 text-xs font-semibold ${unavailable ? 'bg-[#dfe5ec] text-[#64748b]' : compatibility.warning ? 'bg-[#fef3c7] text-[#b45309]' : compatibility.compatible ? 'bg-[#e7f1fb] text-[#2f6f9f]' : 'bg-[#fee2e2] text-[#b91c1c]'}`}>
                                 {unavailable
                                   ? unavailableAudienceIdSet.has(audience.id)
-                                    ? `уже используется${subjectName ? `: ${subjectName}` : ' в серии'}`
+                                    ? `уже используется${subjectName ? `: ${subjectName}` : ' в занятии'}`
                                     : 'содержит уже распределённые группы'
                                   : compatibility.label}
                               </div>

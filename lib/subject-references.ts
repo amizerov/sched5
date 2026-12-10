@@ -25,7 +25,7 @@ export function assertSeriesSubjectConsistency(
 ): number {
   const normalizedSeriesSubjectId = Number(seriesSubjectId)
   if (!Number.isInteger(normalizedSeriesSubjectId) || normalizedSeriesSubjectId <= 0) {
-    throw new Error(`Некорректный канонический ID дисциплины серии: ${String(seriesSubjectId)}.`)
+    throw new Error(`Некорректный канонический ID дисциплины занятия: ${String(seriesSubjectId)}.`)
   }
 
   const normalizedPlanLoadSubjectIds = planLoadSubjectIds.map((subjectId) => Number(subjectId))
@@ -45,7 +45,7 @@ export function assertSeriesSubjectConsistency(
   const canonicalPlanLoadSubjectId = canonicalPlanLoadSubjectIds[0]
   if (canonicalPlanLoadSubjectId != null && normalizedSeriesSubjectId !== canonicalPlanLoadSubjectId) {
     throw new Error(
-      `Несогласованный или устаревший контекст дисциплины: seriesData.subjectId=${normalizedSeriesSubjectId}, planLoad.subjectId=${canonicalPlanLoadSubjectId}. Обновите страницу и повторите создание серии.`
+      `Несогласованный или устаревший контекст дисциплины: seriesData.subjectId=${normalizedSeriesSubjectId}, planLoad.subjectId=${canonicalPlanLoadSubjectId}. Обновите страницу и повторите создание занятия.`
     )
   }
 

@@ -1004,7 +1004,7 @@ export async function attachPlanLoadToExistingSeries(
   const startedAt = performance.now()
   const input = validateCompatibleSeriesInput(rawInput)
   const seriesId = Number(rawInput.seriesId)
-  if (!Number.isFinite(seriesId) || seriesId <= 0) return { success: false, message: 'Серия не выбрана' }
+  if (!Number.isFinite(seriesId) || seriesId <= 0) return { success: false, message: 'Занятие не выбрано' }
 
   try {
     await authorize({
@@ -1038,7 +1038,7 @@ export async function attachPlanLoadToExistingSeries(
       ))
       return {
         success: true,
-        message: 'Нагрузка уже присоединена к этой серии',
+        message: 'Нагрузка уже присоединена к этому занятию',
         seriesId,
         coveragePercent: load?.coveragePercent ?? null
       }
@@ -1047,7 +1047,7 @@ export async function attachPlanLoadToExistingSeries(
     const candidates = await listCompatibleSeriesForPlanLoad(input)
     const candidate = candidates.find((item) => item.seriesId === seriesId)
     if (!candidate?.canAttach) {
-      return { success: false, message: candidate?.warning || 'Серия больше не совместима с выбранной нагрузкой' }
+      return { success: false, message: candidate?.warning || 'Занятие больше не совместимо с выбранной нагрузкой' }
     }
 
     const yearEnter = input.academicYearStart - input.kurs + 1
@@ -1113,7 +1113,7 @@ export async function attachPlanLoadToExistingSeries(
       ))
       const response = {
         success: true,
-        message: 'Слушатели присоединены к общей серии',
+        message: 'Слушатели присоединены к общему занятию',
         seriesId,
         attachedStudentCount: Number(row?.attached_student_count) || candidate.targetStudentCount,
         coveragePercent: refreshedLoad?.coveragePercent ?? null
@@ -1126,7 +1126,7 @@ export async function attachPlanLoadToExistingSeries(
     }
   } catch (error) {
     console.error('[attachPlanLoadToExistingSeries] error', error)
-    return { success: false, message: error instanceof Error ? error.message : 'Не удалось присоединить нагрузку к серии' }
+    return { success: false, message: error instanceof Error ? error.message : 'Не удалось присоединить нагрузку к занятию' }
   }
 }
 

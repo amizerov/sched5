@@ -308,7 +308,7 @@ export default function LessonPicker({
           onMouseDown={handleHeaderMouseDown}
         >
           <h3 className="text-lg font-semibold text-[#111827]">
-            {editingLesson ? 'Редактировать занятие' : 'Добавить занятие'}
+            {editingLesson ? 'Изменить проведение' : 'Добавить проведение'}
           </h3>
           <div className="flex shrink-0 items-center gap-1">
             <button
@@ -342,7 +342,7 @@ export default function LessonPicker({
                 role="alert"
                 aria-live="assertive"
               >
-                <div className="mb-1 font-semibold">Занятие нельзя сохранить</div>
+                <div className="mb-1 font-semibold">Проведение нельзя сохранить</div>
                 <ul className="list-disc space-y-1 pl-5">
                   {submissionErrors.map((message, index) => (
                     <li key={`${index}-${message}`}>{message}</li>
@@ -351,11 +351,11 @@ export default function LessonPicker({
               </div>
             ) : null}
 
-            {/* Дата и время занятия */}
+            {/* Дата и время проведения */}
             <div className="grid grid-cols-3 gap-3">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Дата занятия
+                  Дата проведения
                 </label>
                 <input
                   type="date"
@@ -398,7 +398,7 @@ export default function LessonPicker({
                   Предмет
                 </label>
                 <div className={`${oneCPanelClassName} w-full rounded-sm px-3 py-2 text-gray-700`}>
-                  {formData.subject || 'Предмет серии не задан'}
+                  {formData.subject || 'Предмет занятия не задан'}
                 </div>
               </div>
               <div className="col-span-2">
@@ -406,7 +406,7 @@ export default function LessonPicker({
                   Тип занятия
                 </label>
                 <div className={`${oneCPanelClassName} w-full rounded-sm px-3 py-2 text-gray-700`}>
-                  {formData.lessonType || 'Тип занятия серии не задан'}
+                  {formData.lessonType || 'Тип занятия не задан'}
                 </div>
               </div>
             </div>
@@ -632,8 +632,8 @@ export default function LessonPicker({
       {/* Alert для подтверждения удаления */}
       <Alert
         isOpen={deleteAlert}
-        title="Удаление занятия"
-        message={`Вы действительно хотите удалить занятие "${formData.subject}" (${new Date(formData.date).toLocaleDateString('ru-RU')}, ${formData.startTime})? Это действие нельзя отменить.`}
+        title="Удаление проведения"
+        message={`Вы действительно хотите удалить проведение занятия "${formData.subject}" (${new Date(formData.date).toLocaleDateString('ru-RU')}, ${formData.startTime})? Это действие нельзя отменить.`}
         type="danger"
         confirmText="Удалить"
         cancelText="Отмена"

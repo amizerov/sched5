@@ -58,5 +58,5 @@ export function resolutionStateToReplacementKind(state: PlanLoadResolutionState)
 
 export function getPlanLoadCreationError(resolution: PlanLoadResolution): string | null {
   if (resolution.isSchedulable) return null
-  return `Нельзя создать серию: ${resolution.reason?.toLocaleLowerCase('ru-RU') ?? 'компонента не предназначена для создания серии'}`
+  return `Нельзя создать занятие: ${resolution.reason?.toLocaleLowerCase('ru-RU') ?? 'компонента не предназначена для создания занятия'}`
 }

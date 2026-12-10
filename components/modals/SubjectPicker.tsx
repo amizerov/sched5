@@ -178,7 +178,7 @@ export default function SubjectPicker({
         id: index,
         label: subject,
         value: subject,
-        subtitle: subject === normalizedSelectedValue ? 'Текущий предмет серии' : ''
+        subtitle: subject === normalizedSelectedValue ? 'Текущий предмет занятия' : ''
       }))
     }
 

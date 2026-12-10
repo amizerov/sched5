@@ -110,7 +110,7 @@ export function buildScheduleBoardUnassignedItems(
     return [{
       key: `series:${seriesId}`,
       seriesId,
-      subjectName: String(row.subject_name ?? row.series_name ?? '').trim() || `Серия #${seriesId}`,
+      subjectName: String(row.subject_name ?? row.series_name ?? '').trim() || `Занятие #${seriesId}`,
       lessonType: String(row.lesson_type ?? '').trim() || 'Занятие',
       subPlanName: String(row.subplan_name ?? '').trim() || 'Подплан не указан',
       audienceName: firstText(audienceNames),

@@ -46,8 +46,8 @@ const FALLBACK_TIMES: ScheduleBoardTimeSlot[] = [
 
 const EMPTY_TITLES: Record<ScheduleBoardView, { title: string; description: string }> = {
   audiences: {
-    title: 'Нет серий с учебными группами',
-    description: 'Для рабочего расписания не найдены размещённые серии, связанные с учебными группами.'
+    title: 'Нет занятий с учебными группами',
+    description: 'Для рабочего расписания не найдены размещённые занятия, связанные с учебными группами.'
   },
   rooms: {
     title: 'Нет занятий с аудиториями',
@@ -345,7 +345,7 @@ export default function ScheduleBoardGrid({
     if (presentation) return 'В режиме просмотра перенос отключён.'
     if (source.kind === 'unassigned') {
       if (source.item.status === 'blocked') {
-        return source.item.reason || 'Сначала заполните обязательные данные серии.'
+        return source.item.reason || 'Сначала заполните обязательные данные занятия.'
       }
       if (view === 'rooms') {
         return column.missing ? 'Выберите колонку конкретной аудитории.' : null
@@ -353,14 +353,14 @@ export default function ScheduleBoardGrid({
       if (view === 'audiences') {
         return column.audienceIds?.some((audienceId) => source.item.audienceIds.includes(audienceId))
           ? null
-          : 'Перетащите серию в колонку одной из её учебных групп.'
+          : 'Перетащите занятие в колонку одной из его учебных групп.'
       }
       if (!source.item.teacherIds.length) {
-        return 'Серия без преподавателя не отображается в разрезе преподавателей. Разместите её в разрезе групп или аудиторий.'
+        return 'Занятие без преподавателя не отображается в разрезе преподавателей. Разместите его в разрезе групп или аудиторий.'
       }
       return column.teacherId && source.item.teacherIds.includes(column.teacherId)
         ? null
-        : 'Перетащите серию в колонку одного из её преподавателей.'
+        : 'Перетащите занятие в колонку одного из его преподавателей.'
     }
 
     const event = source.event
@@ -458,7 +458,7 @@ export default function ScheduleBoardGrid({
           } else {
             result = onPreviewPlaceSeries
               ? await onPreviewPlaceSeries(source.item, resolvedTarget)
-              : { allowed: false, message: 'Размещение серии недоступно.', alternatives: [] }
+              : { allowed: false, message: 'Размещение занятия недоступно.', alternatives: [] }
           }
         } catch (error) {
           result = {

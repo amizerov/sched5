@@ -1273,7 +1273,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         })
 
         if (data.loadError) {
-          setOperationMessage(`Часть данных серии не удалось загрузить: ${data.loadError}`)
+          setOperationMessage(`Часть данных занятия не удалось загрузить: ${data.loadError}`)
         }
 
         setIsEditSeriesLoaded(true)
@@ -1281,7 +1281,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       .catch((error) => {
         if (cancelled) return
         setOperationMessage(
-          `Ошибка загрузки шаблона серии: ${error instanceof Error ? error.message : 'Неизвестная ошибка'}`
+          `Ошибка загрузки шаблона занятия: ${error instanceof Error ? error.message : 'Неизвестная ошибка'}`
         )
         setIsEditSeriesLoaded(true)
       })
@@ -2284,7 +2284,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     if (!contextCourseLabel) {
       setValidationState({
         isValid: false,
-        errors: ['В рабочем контексте не задан курс. Вернитесь в плановые нагрузки и заново откройте серию.']
+        errors: ['В рабочем контексте не задан курс. Вернитесь в плановые нагрузки и заново откройте занятие.']
       })
       return 'failed'
     }
@@ -2313,7 +2313,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       })) {
         setValidationState({
           isValid: false,
-          errors: ['Чтобы разместить серию и создать занятия, выберите состав слушателей.']
+          errors: ['Чтобы разместить занятие и создать его проведения, выберите состав слушателей.']
         })
         return 'failed'
       }
@@ -2440,7 +2440,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       }
       return 'saved'
     } catch (error) {
-      setOperationMessage('Ошибка при сохранении серии: ' + (error instanceof Error ? error.message : 'Неизвестная ошибка'))
+      setOperationMessage('Ошибка при сохранении занятия: ' + (error instanceof Error ? error.message : 'Неизвестная ошибка'))
       return 'failed'
     }
   }
@@ -2538,7 +2538,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       })) {
         setValidationState({
           isValid: false,
-          errors: ['Чтобы разместить серию и создать занятия, выберите состав слушателей.']
+          errors: ['Чтобы разместить занятие и создать его проведения, выберите состав слушателей.']
         })
         return
       }
@@ -2563,8 +2563,8 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         goToList: true,
         reloadAfterEdit: true,
         successMessage: records.length
-          ? `Серия сохранена. Создано ${records.length} занятий по шаблону.`
-          : 'Серия сохранена без размещения. Слоты и фактические занятия не созданы.'
+          ? `Занятие сохранено. Создано ${records.length} проведений занятия по шаблону.`
+          : 'Занятие сохранено без размещения. Периодичность и фактические проведения не созданы.'
       })
       if (saved === 'saved') closeTemplateSaveDialog()
     })
@@ -2620,7 +2620,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       plannedSlotIndex: null,
       isCancelled: false
     }
-    persistLessonList([...lessonRecords, newRecord], 'Занятие добавлено', [newRecord.id])
+    persistLessonList([...lessonRecords, newRecord], 'Проведение добавлено', [newRecord.id])
   }
 
   const handleAddLessonSubmit = async (lessonData: LessonData) => {
@@ -2715,7 +2715,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
           }
         : item
     )
-    persistLessonList(nextRecords, 'Занятие обновлено', [id])
+    persistLessonList(nextRecords, 'Проведение обновлено', [id])
     setEditingLesson(null)
   }
 
@@ -2725,7 +2725,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     const isPlannedOccurrence = lesson.seriesSlotId != null
       || (lesson.plannedDayOfWeek != null && lesson.occurrenceNo != null)
     if (!isPlannedOccurrence) {
-      persistLessonList(lessonRecords.filter(item => item.id !== id), 'Дополнительное занятие удалено')
+      persistLessonList(lessonRecords.filter(item => item.id !== id), 'Дополнительное проведение удалено')
       return
     }
     const nextRecords = lessonRecords.map((item) => item.id === id
@@ -2737,7 +2737,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
           manualOverrideAt: new Date().toISOString()
         }
       : item)
-    persistLessonList(nextRecords, 'Плановое занятие отменено')
+    persistLessonList(nextRecords, 'Плановое проведение отменено')
   }
 
   // Функция преобразования ScheduleFormData в SeriesData
@@ -2915,7 +2915,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       }
 
       setIsDeleteSeriesAlertOpen(false)
-      setOperationMessage('Серия удалена')
+      setOperationMessage('Занятие удалено')
       if (planFlowReturnHref) {
         setSeriesCtx((current) => current.planFlow
           ? {
@@ -3009,7 +3009,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     : []
   const seriesContextCard = (
     <div className={`${cardClassName} p-3`}>
-      <h2 className="mb-3 text-sm font-bold text-[#163a5f]">Контекст серии</h2>
+      <h2 className="mb-3 text-sm font-bold text-[#163a5f]">Контекст занятия</h2>
       <dl className="space-y-2 text-xs">
         {[
           ['Учебный год', formatAcademicYear(yearStudy)],
@@ -3065,6 +3065,12 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   const headerSubjectId = Number(formData.subjectId ?? seriesCtx.subjectId)
   const displayedHeaderEducPlanId = Number.isInteger(headerEducPlanId) && headerEducPlanId > 0 ? headerEducPlanId : null
   const displayedHeaderSubjectId = Number.isInteger(headerSubjectId) && headerSubjectId > 0 ? headerSubjectId : null
+  const isLikelySingleOccurrence = roomOccupancyOptions?.success ? roomOccupancyOptions.isSingleOccurrence
+    ?? (placements.length === 0 && lessonRecords.length <= 1)
+    : placements.length === 0 && lessonRecords.length <= 1
+  const deleteSeriesMessage = isLikelySingleOccurrence
+    ? `Занятие "${formData.subject || 'Без названия'} - ${formData.lessonType || 'тип занятия'}" будет удалено. Это действие нельзя отменить.`
+    : `Занятие "${formData.subject || 'Без названия'} - ${formData.lessonType || 'тип занятия'}" и все его проведения будут удалены. Это действие нельзя отменить.`
 
   return (
     <>
@@ -3079,7 +3085,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-5 gap-y-1">
               <h1 className="text-2xl font-bold leading-8 text-black">
-                {isEditMode ? 'Редактор серии' : 'Создание серии занятий'}
+                {isEditMode ? 'Редактор занятия' : 'Создание занятия'}
               </h1>
               <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-5 gap-y-1 text-sm text-[#64748b]">
                 <span
@@ -3344,7 +3350,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
           <aside className="min-h-0 space-y-2 overflow-hidden">
             {seriesContextCard}
             <div className={`${cardClassName} p-3`}>
-              <h2 className="mb-2 text-sm font-bold text-[#163a5f]">Ресурсы серии</h2>
+              <h2 className="mb-2 text-sm font-bold text-[#163a5f]">Ресурсы занятия</h2>
               <div className="space-y-2.5">
                 <div>
                   <div className="mb-1 text-xs font-semibold text-[#234f79]">Преподаватели</div>
@@ -3417,7 +3423,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
             <div className={`${cardClassName} p-3 text-xs text-[#64748b]`}>
               <h2 className="mb-2 text-sm font-bold text-[#163a5f]">Обозначения</h2>
               <div className="space-y-2">
-                <div className="flex items-center gap-2"><span className="h-4 w-6 rounded border border-[#6aa5dc] bg-[#eef7ff]" /> Слот серии</div>
+                <div className="flex items-center gap-2"><span className="h-4 w-6 rounded border border-[#6aa5dc] bg-[#eef7ff]" /> Периодичность занятия</div>
                 <div className="flex items-center gap-2"><span className="h-4 w-6 rounded border border-[#efaaa3] bg-[#fff0ee]" /> Преподаватель занят</div>
                 <div className="flex items-center gap-2"><span className="h-4 w-6 rounded border border-[#efbf73] bg-[#fff7e7]" /> Аудитория занята</div>
                 <div className="flex items-center gap-2"><span className="h-4 w-6 rounded border border-[#b9a8df] bg-[#f6f2ff]" /> Студенты заняты</div>
@@ -3449,7 +3455,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
                     onClick={goToLessonsList}
                     className={`${secondaryButtonClassName} min-w-[148px]`}
                   >
-                    Список занятий
+                    Список проведений
                   </button>
                 ) : null}
                 {isEditMode ? (
@@ -3536,7 +3542,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
           </div>
           </div>
         ) : (
-          // Список занятий для редактирования
+          // Список проведений для редактирования
           <div className="grid min-h-0 flex-1 grid-cols-1 items-stretch gap-2 lg:grid-cols-[300px_minmax(0,1fr)]">
             <aside className="min-h-0 overflow-hidden">
               {seriesContextCard}
@@ -3625,7 +3631,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
                 onMouseDown={templateSaveWindow.handleHeaderMouseDown}
               >
                 <h2 className="truncate text-lg font-semibold text-[#111827]">
-                  {templateSaveDialog.confirmOverwrite ? 'Перезаписать занятия шаблоном?' : 'Сохранить изменения в серии?'}
+                  {templateSaveDialog.confirmOverwrite ? 'Перезаписать проведения шаблоном?' : 'Сохранить изменения в занятии?'}
                 </h2>
                 <button
                   type="button"
@@ -3663,20 +3669,20 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
                   <div className="text-[14px] leading-6 text-[#475569]">
                     {templateSaveDialog.confirmOverwrite ? (
                       <p>
-                        Фактические занятия будут приведены в точное соответствие шаблону: индивидуальные изменения
-                        сбросятся, отменённые появления восстановятся, а дополнительные занятия сверх шаблона удалятся.
+                        Проведения занятия будут приведены в точное соответствие шаблону: индивидуальные изменения
+                        сбросятся, отменённые проведения восстановятся, а дополнительные проведения сверх шаблона удалятся.
                       </p>
                     ) : (
                       <div className="space-y-2">
-                        <p>В фактической серии обнаружены исключения:</p>
+                        <p>В проведениях занятия обнаружены исключения:</p>
                         <ul className="list-disc pl-5">
                           <li>индивидуально изменено — <strong className="text-[#111827]">{templateSaveDialog.manualCount}</strong>;</li>
                           <li>отменено плановых появлений — <strong className="text-[#111827]">{templateSaveDialog.cancelledCount}</strong>;</li>
                           <li>добавлено сверх шаблона — <strong className="text-[#111827]">{templateSaveDialog.additionalCount}</strong>.</li>
                         </ul>
                         <p>
-                          Безопасное сохранение обновит шаблон и обычные появления, но не создаст замену
-                          индивидуальным и отменённым занятиям.
+                          Безопасное сохранение обновит занятие и обычные проведения, но не заменит
+                          индивидуальные и отменённые проведения.
                         </p>
                       </div>
                     )}
@@ -3748,7 +3754,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
                 className={`${oneCHeaderClassName} flex items-center justify-between`}
                 onMouseDown={placementWindow.handleHeaderMouseDown}
               >
-                <h2 className="text-lg font-semibold text-[#020817]">Занятие в расписании</h2>
+                <h2 className="text-lg font-semibold text-[#020817]">Проведение занятия</h2>
                 <button type="button" onClick={closePlacementModal} className="flex h-7 w-7 cursor-pointer items-center justify-center text-xl font-bold text-[#475569] hover:bg-[#ece7cf] hover:text-[#111827]">×</button>
               </div>
               <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
@@ -3999,7 +4005,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
                     <div><strong>Учебный год:</strong> {roomOccupancyOptions.academicYear}/{roomOccupancyOptions.academicYear + 1}</div>
                     <div><strong>Семестр:</strong> {roomOccupancyOptions.semester}</div>
                     <div><strong>Фактических занятий:</strong> {roomOccupancyOptions.occurrenceCount}</div>
-                    <div><strong>Вид:</strong> {roomOccupancyOptions.isSingleOccurrence ? 'разовое занятие' : 'регулярная серия'}</div>
+                    <div><strong>Вид:</strong> {roomOccupancyOptions.isSingleOccurrence ? 'разовое занятие' : 'регулярное занятие'}</div>
                   </div>
                   {!roomOccupancyOptions.migrationInstalled ? (
                     <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-amber-800">
@@ -4023,7 +4029,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
                     </select>
                   </label>
                   <p className="text-xs text-[#64748b]">
-                    Повторная синхронизация заменяет только ранее переданные занятия этой серии в выбранном пуле. Импортированные занятия и другие серии не изменяются.
+                    Повторная синхронизация заменяет только ранее переданные проведения этого занятия в выбранном пуле. Импортированные проведения и другие занятия не изменяются.
                   </p>
                 </>
               )}
@@ -4052,10 +4058,10 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
 
       <Alert
         isOpen={isDeleteSeriesAlertOpen}
-        title="Удалить серию?"
-        message={`Серия "${formData.subject || 'Без названия'} - ${formData.lessonType || 'тип занятия'}" и все связанные занятия будут удалены. Это действие нельзя отменить.`}
+        title="Удалить занятие?"
+        message={deleteSeriesMessage}
         type="danger"
-        confirmText="Удалить серию"
+        confirmText="Удалить занятие"
         cancelText="Отмена"
         isPending={isDeletePending}
         onConfirm={confirmDeleteSeries}

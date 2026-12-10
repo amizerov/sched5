@@ -68,7 +68,7 @@ test('series editor uses one absolute timeline and bell schemes only as guides',
   assert.match(editor, /label === 'Группы' && contextGroupNamesLabel/)
   assert.match(editor, /col-span-2 break-words/)
   assert.match(editor, /lg:grid-cols-\[300px_minmax\(0,1fr\)\]/)
-  assert.match(editor, /Контекст серии[\s\S]*Ресурсы серии[\s\S]*Преподаватели[\s\S]*Составы слушателей[\s\S]*Аудитория[\s\S]*Обозначения/)
+  assert.match(editor, /Контекст занятия[\s\S]*Ресурсы занятия[\s\S]*Преподаватели[\s\S]*Составы слушателей[\s\S]*Аудитория[\s\S]*Обозначения/)
   assert.match(editor, /md:grid-cols-\[140px_210px\][\s\S]*День[\s\S]*Время занятия/)
   assert.match(editor, /md:grid-cols-\[190px_minmax\(220px,1fr\)\][\s\S]*Недели[\s\S]*Периодичность/)
   assert.match(grid, /flex h-full min-h-0 select-none flex-col overflow-hidden/)

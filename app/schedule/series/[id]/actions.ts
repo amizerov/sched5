@@ -1043,7 +1043,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
       },
       lessons: [],
       templateSlots: [],
-      loadError: error instanceof Error ? error.message : 'Не удалось загрузить серию из базы данных'
+      loadError: error instanceof Error ? error.message : 'Не удалось загрузить занятие из базы данных'
     }
   } finally {
     console.log(
@@ -1063,7 +1063,7 @@ export async function checkLessonPlacementAction(
       violations: [{
         ruleCode: 'INVALID_INTERVAL',
         severity: 'hard',
-        message: 'Некорректный ID серии.',
+        message: 'Некорректный ID занятия.',
         resourceIds: [],
         conflictingScheduleIds: [],
         penalty: 0
@@ -1147,7 +1147,7 @@ export async function checkLessonPlacementAction(
 export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) {
   const idNum = parseId(seriesId)
   if (!Number.isFinite(idNum)) {
-    return { success: false, message: 'Некорректный ID серии' }
+    return { success: false, message: 'Некорректный ID занятия' }
   }
 
   let actor: Awaited<ReturnType<typeof authorize>>
@@ -1159,7 +1159,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
   } catch (error) {
     return {
       success: false,
-      message: error instanceof Error ? error.message : 'Недостаточно прав для изменения серии.'
+      message: error instanceof Error ? error.message : 'Недостаточно прав для изменения занятия.'
     }
   }
 
@@ -1170,7 +1170,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
   try {
     const beforeJson = await getSeriesAuditSnapshot(tx, idNum)
     if (!beforeJson) {
-      throw new Error(`Серия ID ${idNum} не найдена.`)
+      throw new Error(`Занятие ID ${idNum} не найдено.`)
     }
     const beforeSnapshot = JSON.parse(beforeJson) as { timetable_id?: number | null }
     const auditTimetableId = Number(beforeSnapshot.timetable_id)
@@ -1184,10 +1184,10 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
     const authoritativeTimetableId = Number(persistedSeriesContextResult.recordset?.[0]?.timetable_id)
     const authoritativeEducPlanId = Number(persistedSeriesContextResult.recordset?.[0]?.educplan_id)
     if (!Number.isSafeInteger(authoritativeTimetableId) || authoritativeTimetableId <= 0) {
-      throw new Error('У существующей серии не указано расписание.')
+      throw new Error('У существующего занятия не указано расписание.')
     }
     if (!Number.isSafeInteger(authoritativeEducPlanId) || authoritativeEducPlanId <= 0) {
-      throw new Error('У существующей серии не указан учебный план.')
+      throw new Error('У существующего занятия не указан учебный план.')
     }
 
     const bellSchemaIds = [
@@ -1261,7 +1261,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         planLoads: data.series.planLoads
       })
       if (!planLoadsForSave.length) {
-        throw new Error('В серии не осталось ни одной плановой нагрузки.')
+        throw new Error('В занятии не осталось ни одной плановой нагрузки.')
       }
       const planLoadsToValidate = selectPlanLoadsRequiringValidation(planLoadsForSave, existingLinks)
       const planLoadsValidationError = await validatePlanLoadsForScheduling(tx, {
@@ -1983,13 +1983,13 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         ? 'Полная перезапись занятий шаблоном'
         : data.templateApplyMode === 'template-safe'
           ? 'Сохранение шаблона с сохранением ручных изменений'
-          : 'Редактирование серии и фактических занятий',
+          : 'Редактирование занятия и его проведений',
       beforeJson,
       afterJson
     })
 
     await tx.commit()
-    return { success: true, message: 'Серия сохранена' }
+    return { success: true, message: 'Занятие сохранено' }
   } catch (error) {
     await tx.rollback()
     console.error('saveSeriesEdits error:', error)
@@ -1999,17 +1999,17 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
         success: false,
         code: ROW_VERSION_CONFLICT,
         conflictEntity: rowVersionFailure.entity,
-        message: 'Серия или её занятия были изменены после открытия страницы.'
+        message: 'Занятие или его проведения были изменены после открытия страницы.'
       }
     }
-    return { success: false, message: error instanceof Error ? error.message : 'Ошибка сохранения серии' }
+    return { success: false, message: error instanceof Error ? error.message : 'Ошибка сохранения занятия' }
   }
 }
 
 export async function deleteSeries(seriesId: string): Promise<{ success: boolean; message: string }> {
   const idNum = parseId(seriesId)
   if (!Number.isFinite(idNum)) {
-    return { success: false, message: 'Некорректный ID серии' }
+    return { success: false, message: 'Некорректный ID занятия' }
   }
 
   let actor: Awaited<ReturnType<typeof authorize>>
@@ -2021,7 +2021,7 @@ export async function deleteSeries(seriesId: string): Promise<{ success: boolean
   } catch (error) {
     return {
       success: false,
-      message: error instanceof Error ? error.message : 'Недостаточно прав для удаления серии.'
+      message: error instanceof Error ? error.message : 'Недостаточно прав для удаления занятия.'
     }
   }
 
@@ -2037,7 +2037,7 @@ export async function deleteSeries(seriesId: string): Promise<{ success: boolean
       if (linkedLoad.recordset.length) {
         return {
           success: false,
-          message: 'Серия передана в аудиторный фонд. Сначала уберите её из всех связанных пулов в окне синхронизации, затем повторите удаление.'
+          message: 'Занятие передано в аудиторный фонд. Сначала уберите его из всех связанных пулов в окне синхронизации, затем повторите удаление.'
         }
       }
     }
@@ -2045,7 +2045,7 @@ export async function deleteSeries(seriesId: string): Promise<{ success: boolean
     console.error('deleteSeries occupancy link check error:', error)
     return {
       success: false,
-      message: 'Не удалось проверить связь серии с аудиторным фондом. Удаление остановлено, чтобы не оставить устаревшую занятость.'
+      message: 'Не удалось проверить связь занятия с аудиторным фондом. Удаление остановлено, чтобы не оставить устаревшую занятость.'
     }
   }
 
@@ -2056,7 +2056,7 @@ export async function deleteSeries(seriesId: string): Promise<{ success: boolean
   try {
     const beforeJson = await getSeriesAuditSnapshot(tx, idNum)
     if (!beforeJson) {
-      throw new Error(`Серия ID ${idNum} не найдена.`)
+      throw new Error(`Занятие ID ${idNum} не найдено.`)
     }
     const beforeSnapshot = JSON.parse(beforeJson) as { timetable_id?: number | null }
 
@@ -2141,16 +2141,16 @@ export async function deleteSeries(seriesId: string): Promise<{ success: boolean
       entityType: 'Series',
       entityId: idNum,
       operation: 'DELETE',
-      reason: 'Удаление серии и её фактических занятий',
+      reason: 'Удаление занятия и его проведений',
       beforeJson,
       afterJson: null
     })
 
     await tx.commit()
-    return { success: true, message: 'Серия удалена' }
+    return { success: true, message: 'Занятие удалено' }
   } catch (error) {
     await tx.rollback()
     console.error('deleteSeries error:', error)
-    return { success: false, message: error instanceof Error ? error.message : 'Ошибка удаления серии' }
+    return { success: false, message: error instanceof Error ? error.message : 'Ошибка удаления занятия' }
   }
 }

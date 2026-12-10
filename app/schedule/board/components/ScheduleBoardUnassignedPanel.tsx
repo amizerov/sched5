@@ -47,7 +47,7 @@ export default function ScheduleBoardUnassignedPanel({
           <div>
             <h2 className="text-sm font-bold text-[#0b2b50]">Нераспределённые</h2>
             <p className="mt-0.5 text-xs leading-4 text-[#64748b]">
-              Подготовленные серии без размещения в шахматке
+              Подготовленные занятия без размещения в схеме расписания
             </p>
             <p className="mt-1 text-[11px] leading-4 text-[#64748b]">
               Перетащите карточку в подходящую ячейку
@@ -68,15 +68,15 @@ export default function ScheduleBoardUnassignedPanel({
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {!contextAvailable ? (
           <div className="rounded-lg border border-[#d7e0e9] bg-white p-3 text-sm leading-5 text-[#64748b]">
-            Назначьте рабочее расписание для выбранного факультета. После этого здесь появится очередь серий.
+            Назначьте рабочее расписание для выбранного факультета. После этого здесь появится очередь занятий.
           </div>
         ) : error ? (
           <div className="rounded-lg border border-[#efb0b0] bg-[#fff6f6] p-3 text-sm leading-5 text-[#b42318]">
-            Не удалось загрузить нераспределённые серии: {error}
+            Не удалось загрузить нераспределённые занятия: {error}
           </div>
         ) : !items.length ? (
           <div className="rounded-lg border border-[#b9dbc7] bg-[#f2fbf5] p-3 text-sm leading-5 text-[#237a45]">
-            Все подготовленные серии рабочего расписания уже размещены или имеют фактические занятия.
+            Все подготовленные занятия рабочего расписания уже размещены или имеют фактические проведения.
           </div>
         ) : !visibleItems.length ? (
           <div className="p-4 text-center text-sm text-[#64748b]">Поиск не дал результатов.</div>
@@ -134,7 +134,7 @@ export default function ScheduleBoardUnassignedPanel({
                   draggable={false}
                   className="mt-2 inline-flex h-8 items-center rounded-md border border-[#9ebdd5] px-2.5 text-xs font-semibold text-[#2f6f9f] hover:bg-[#eef6fb]"
                 >
-                  Открыть серию
+                  Открыть занятие
                 </Link>
               </article>
             ))}

@@ -21,7 +21,7 @@ export function assertActiveLessonsInsidePeriod(
   endDate: string | null | undefined
 ): void {
   if (!startDate || !endDate || startDate > endDate) {
-    throw new Error('Не удалось определить корректный допустимый период занятий серии.')
+    throw new Error('Не удалось определить корректный допустимый период занятия.')
   }
   const invalid = activeLessonsOutsidePeriod(lessons, startDate, endDate)
   if (!invalid.length) return

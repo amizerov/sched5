@@ -12,7 +12,7 @@ test('магистратура + бакалавриат блокируется',
   })
 
   assert.equal(result.compatible, false)
-  assert.match(result.label, /серия — магистратура, состав — бакалавриат/)
+  assert.match(result.label, /занятие — магистратура, состав — бакалавриат/)
 })
 
 test('одинаковые уровень и форма разрешены', () => {
@@ -24,7 +24,7 @@ test('одинаковые уровень и форма разрешены', () 
   })
 
   assert.equal(result.compatible, true)
-  assert.equal(result.label, 'совместим с текущей серией')
+  assert.equal(result.label, 'совместим с текущим занятием')
 })
 
 test('несовместимый уже выбранный состав отображается как ошибка', () => {

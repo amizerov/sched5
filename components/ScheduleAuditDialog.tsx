@@ -547,7 +547,7 @@ export default function ScheduleAuditDialog(props: {
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
                   className="min-w-0 flex-1 border-0 bg-transparent text-sm outline-none placeholder:text-[#94a3b8]"
-                  placeholder="Автор, серия, причина…"
+                  placeholder="Автор, занятие, причина…"
                   aria-label="Поиск по загруженной истории"
                 />
                 <Filter className="h-4 w-4 text-[#94a3b8]" aria-hidden="true" />

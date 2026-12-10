@@ -13,7 +13,7 @@ test('classifies functional replacement', () => assert.equal(classify({ substitu
 test('classifies replacement row', () => assert.equal(classify({ subjectOrderSubst: 1 }).state, 'replacement'))
 test('classifies technical placeholder first', () => assert.equal(classify({ substitute: 1, supProperty: 55 }).state, 'technical_placeholder'))
 test('classifies a concrete discipline as schedulable', () => assert.deepEqual(classify(), { state: 'schedulable', requiresClarification: false, isSchedulable: true, reason: null }))
-test('server creation error blocks unresolved load', () => assert.match(getPlanLoadCreationError(classify({ substitute: 1 })) ?? '', /^Нельзя создать серию:/))
+test('server creation error blocks unresolved load', () => assert.match(getPlanLoadCreationError(classify({ substitute: 1 })) ?? '', /^Нельзя создать занятие:/))
 test('real MFK flag combination requires student choice', () => {
   const resolution = classify({
     substitute: 1,

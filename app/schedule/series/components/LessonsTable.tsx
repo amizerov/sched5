@@ -124,7 +124,7 @@ export default function LessonsTable({
     <div className="flex h-full min-h-0 min-w-0 flex-col rounded-lg bg-white p-3 shadow-md">
       <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-3">
         <div className="whitespace-nowrap text-sm font-medium text-[#020817]">
-          {lessons.length} занятий, {Math.round(actualHours)} часов{hasPlannedHours ? `, по плану ${plannedHoursNumber}` : ''}
+          {lessons.length} проведений, {Math.round(actualHours)} часов{hasPlannedHours ? `, по плану ${plannedHoursNumber}` : ''}
         </div>
         <div className="flex justify-end gap-2">
           <button
@@ -137,7 +137,7 @@ export default function LessonsTable({
             onClick={onAdd}
             className="px-3 py-1.5 bg-gray-600 text-white font-medium rounded-md hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-500 text-sm cursor-pointer"
           >
-            Добавить занятие
+            Добавить проведение
           </button>
         </div>
       </div>
@@ -292,7 +292,7 @@ export default function LessonsTable({
       ) : (
         <div className="text-center py-8">
           <p className="text-gray-500 mb-4">
-            Список занятий пуст. Добавьте занятия вручную или вернитесь к шаблону.
+            Список проведений пуст. Добавьте проведение вручную или вернитесь к шаблону.
           </p>
         </div>
       )}
@@ -300,8 +300,8 @@ export default function LessonsTable({
       {/* Alert для подтверждения удаления */}
       <Alert
         isOpen={deleteAlert.isOpen}
-        title="Удаление занятия"
-        message={`Вы действительно хотите удалить занятие "${deleteAlert.lessonTitle}"? Это действие нельзя отменить.`}
+        title="Удаление проведения"
+        message={`Вы действительно хотите удалить проведение занятия "${deleteAlert.lessonTitle}"? Это действие нельзя отменить.`}
         type="danger"
         confirmText="Удалить"
         cancelText="Отмена"

@@ -89,13 +89,13 @@ export async function createCommonSeriesAction(input: CreateCommonSeriesInput): 
   const planLoads = Array.isArray(input.planLoads) ? input.planLoads : []
 
   if (!timetableId || !educPlanId || !subjectId || !classTypeId || !academicYearStart || !kurs || !weeksCount) {
-    return { success: false, message: 'Контекст общей серии заполнен не полностью.' }
+    return { success: false, message: 'Контекст общего занятия заполнен не полностью.' }
   }
   if (!Number.isFinite(hoursPerWeek) || hoursPerWeek <= 0) {
     return { success: false, message: 'Некорректная недельная нагрузка.' }
   }
   if (planLoads.length < 2) {
-    return { success: false, message: 'Для общей серии выберите минимум две нагрузки.' }
+    return { success: false, message: 'Для общего занятия выберите минимум две нагрузки.' }
   }
 
   try {
@@ -106,7 +106,7 @@ export async function createCommonSeriesAction(input: CreateCommonSeriesInput): 
   } catch (error) {
     return {
       success: false,
-      message: error instanceof Error ? error.message : 'Недостаточно прав для создания общей серии.'
+      message: error instanceof Error ? error.message : 'Недостаточно прав для создания общего занятия.'
     }
   }
 
@@ -207,19 +207,19 @@ export async function createCommonSeriesAction(input: CreateCommonSeriesInput): 
     const query = createCommonSeriesSql.replace('/*PLAN_LOAD_VALUES*/', valueRows.join(',\n'))
     const result = await request.query(query)
     const seriesId = positiveInt(result.recordset?.[0]?.series_id)
-    if (!seriesId) throw new Error('База не вернула ID созданной серии.')
+    if (!seriesId) throw new Error('База не вернула ID созданного занятия.')
 
     await syncSeriesAudiencesFromPlanLoads(transaction, seriesId)
     await transaction.commit()
     revalidatePath('/schedule/series')
     revalidatePath(`/schedule/timetable/${timetableId}/flows`)
-    return { success: true, message: 'Общая серия создана.', seriesId }
+    return { success: true, message: 'Общее занятие создано.', seriesId }
   } catch (error) {
     await transaction.rollback()
     console.error('createCommonSeriesAction error:', error)
     return {
       success: false,
-      message: error instanceof Error ? error.message : 'Не удалось создать общую серию.'
+      message: error instanceof Error ? error.message : 'Не удалось создать общее занятие.'
     }
   }
 }

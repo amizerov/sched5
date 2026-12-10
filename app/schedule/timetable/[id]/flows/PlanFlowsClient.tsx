@@ -103,9 +103,9 @@ function hasUnassignedSubplanContingent(cluster: PlanFlowCluster): boolean {
 function seriesLabel(value: number): string {
   const mod10 = value % 10
   const mod100 = value % 100
-  if (mod10 === 1 && mod100 !== 11) return `${value} серия`
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${value} серии`
-  return `${value} серий`
+  if (mod10 === 1 && mod100 !== 11) return `${value} занятие`
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${value} занятия`
+  return `${value} занятий`
 }
 
 function formatHours(value: number): string {
@@ -120,11 +120,11 @@ function seriesExcessHours(actualHours: number, requiredHours: number): number {
 
 function seriesRowTitle(actualHours: number, requiredHours: number): string {
   const excessHours = seriesExcessHours(actualHours, requiredHours)
-  if (excessHours <= 0) return 'Открыть редактор серии'
+  if (excessHours <= 0) return 'Открыть занятие'
   return [
-    `Превышение нагрузки: в серии ${formatHours(actualHours)} ч при плане ${formatHours(requiredHours)} ч.`,
+    `Превышение нагрузки: в занятии ${formatHours(actualHours)} ч при плане ${formatHours(requiredHours)} ч.`,
     `Лишние ${formatHours(excessHours)} ч.`,
-    'Нажмите, чтобы открыть редактор серии.'
+    'Нажмите, чтобы открыть занятие.'
   ].join(' ')
 }
 
@@ -167,7 +167,7 @@ function coverageUnavailableReason(load: PlanFlowCluster['loads'][number]): stri
     return 'Для нагрузки не определены учебные группы.'
   }
   if (load.legacyReason === 'missing-group-id-on-linked-series') {
-    return 'Для связанных серий не указаны учебные группы.'
+    return 'Для связанных занятий не указаны учебные группы.'
   }
   if (load.legacyReason === 'protected-historical-compatibility') {
     return 'Для этого расписания не удалось достоверно установить связи учебных групп и составов слушателей.'
@@ -817,7 +817,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                       tabIndex={isUnresolved ? undefined : 0}
                       role={isUnresolved ? undefined : 'button'}
                       aria-expanded={isUnresolved ? undefined : isExpanded}
-                      title={isUnresolved ? unresolvedLoad.resolutionReason ?? 'Компонента требует уточнения' : isExpanded ? 'Свернуть серии' : 'Показать серии'}
+                      title={isUnresolved ? unresolvedLoad.resolutionReason ?? 'Компонента требует уточнения' : isExpanded ? 'Свернуть занятия' : 'Показать занятия'}
                     >
                       <td className="px-4 py-4">
                         <div className="flex items-center gap-2">
@@ -912,7 +912,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                               <table className="w-full">
                                 <thead className="border-b border-[#e2e8f0] bg-[#f8fafc]">
                                   <tr>
-                                    <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Серия</th>
+                                    <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Занятие</th>
                                     <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Преподаватель</th>
                                     <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Состав сл.</th>
                                     <th className="px-4 py-2 text-left text-xs font-semibold uppercase tracking-wider text-[#64748b]">Покрытие</th>
@@ -983,7 +983,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                                   })}
                                 </tbody>
                               </table>
-                            ) : <div className="px-4 py-3 text-sm text-[#64748b]">Серии пока не созданы</div>}
+                            ) : <div className="px-4 py-3 text-sm text-[#64748b]">Занятия пока не добавлены</div>}
                             {cluster.loads.some((load) => load.canCreateSeriesNow) ? (
                               <div className="flex justify-end border-t border-[#e2e8f0] bg-[#f8fafc] px-4 py-2.5">
                                 <button
@@ -994,7 +994,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                                   }}
                                   className="rounded-md border border-[#9db8ce] bg-white px-3 py-1.5 text-xs font-semibold text-[#2f6f9f] hover:bg-[#f4f9fd]"
                                 >
-                                  {cluster.existingSeries.length ? 'Добавить серию' : 'Создать серию'}
+                                  Добавить занятие
                                 </button>
                               </div>
                             ) : null}
@@ -1075,7 +1075,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
                 <h3 className="font-semibold text-[#020817]">Что потребуется</h3>
                 <p>Нужно указать, какие учебные группы входят в каждый состав слушателей, проверить их соответствие учебному плану и повторно открыть рабочий план. После этого процент покрытия можно будет рассчитать по группам и сравнить его с показателем NewStud.</p>
               </div>
-              <p className="text-[#64748b]">Отсутствие процента не запрещает редактировать расписание и добавлять серии.</p>
+              <p className="text-[#64748b]">Отсутствие процента не запрещает редактировать расписание и добавлять занятия.</p>
             </div>
             <div className="mt-6 flex justify-end">
               <button

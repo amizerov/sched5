@@ -3,7 +3,7 @@ export function normalizeSeriesSlotIdForSave(value: unknown): number | null {
 
   const id = Number(value)
   if (!Number.isSafeInteger(id) || id <= 0) {
-    throw new Error('Некорректный идентификатор размещения серии')
+    throw new Error('Некорректный идентификатор периодичности занятия')
   }
 
   return id

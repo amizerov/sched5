@@ -295,7 +295,7 @@ export default function TimetableListPage() {
                     />
                   </div>
                 </div>
-                <p className="mt-2 text-xs leading-5 text-[#64748b]">Его открывают шахматка, редактор нагрузок и создание серий.</p>
+                <p className="mt-2 text-xs leading-5 text-[#64748b]">Его открывают схема расписания, редактор нагрузок и создание занятий.</p>
               </Link>
               <button
                 type="button"
