@@ -64,7 +64,7 @@ import {
 import { normalizeSeriesPlacementMode, type SeriesPlacementMode } from '@/lib/series-placement-mode'
 import { buildSelectedPlacements } from '@/lib/series-placement-projection'
 import { buildSeriesOccurrenceDates } from '@/lib/series-occurrence-dates'
-import { activeLessonsOutsidePeriod } from '@/lib/series-period'
+import { activeLessonsOutsidePeriod, calculatePeriodWeeks } from '@/lib/series-period'
 import {
   assignStorageSlotIndexes,
   allocateStorageSlotIndex,
@@ -478,6 +478,20 @@ function formatSkipWeeksLabel(skipWeeks: number): string {
   return 'каждую неделю'
 }
 
+function normalizePeriodInputDate(value: unknown): string {
+  if (typeof value === 'string') {
+    const raw = value.trim()
+    const isoMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})/)
+    if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`
+    const russianMatch = raw.match(/^(\d{2})\.(\d{2})\.(\d{4})$/)
+    if (russianMatch) return `${russianMatch[3]}-${russianMatch[2]}-${russianMatch[1]}`
+  }
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`
+  }
+  return ''
+}
+
 function inferWeekPatternFromLessons(
   lessons: LessonRecord[],
   weeksCount: number,
@@ -637,6 +651,8 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   }, [])
 
   const [termDates, setTermDates] = useState<TermDatesResult | null>(null)
+  const [periodDraft, setPeriodDraft] = useState<{ startDate: string; endDate: string }>({ startDate: '', endDate: '' })
+  const periodTouchedRef = useRef(false)
   const [teachingChairs, setTeachingChairs] = useState<TeachingChairsResult>({
     source: null,
     chairNames: [],
@@ -698,7 +714,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     course: '1-ый',
     year: '2025-2026',
     semester: 'Осенний',
-    weeks: 18, // По умолчанию 18 недель
+    weeks: 1, // Безопасное временное значение до загрузки учебного периода
     componentWeeksCount: null,
     startWeek: 1,
     skipWeeks: 0,
@@ -711,6 +727,32 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     prepodIds: [],
     hoursData: { ...EMPTY_HOURS_DATA }
   })
+
+  const applyPeriodDraft = (nextPeriod: { startDate: string; endDate: string }, markAsTouched = false) => {
+    if (markAsTouched) periodTouchedRef.current = true
+    setPeriodDraft(nextPeriod)
+
+    const nextWeeks = calculatePeriodWeeks(nextPeriod.startDate, nextPeriod.endDate)
+    if (!nextWeeks || nextWeeks <= 0) return
+
+    setFormData((previous) => {
+      const currentWeeks = Number(previous.weeks)
+      const storedTotalHours = Number(previous.totalHours)
+      const totalHours = Number.isFinite(storedTotalHours) && storedTotalHours > 0
+        ? storedTotalHours
+        : Number(previous.hours) > 0 && currentWeeks > 0
+          ? Number(previous.hours) * currentWeeks
+          : 0
+      const nextHours = totalHours > 0 ? totalHours / nextWeeks : Number(previous.hours)
+      return {
+        ...previous,
+        weeks: nextWeeks,
+        startWeek: normalizeStartWeek(previous.startWeek, nextWeeks),
+        hours: Number.isFinite(nextHours) && nextHours > 0 ? formatHoursValue(nextHours) : previous.hours,
+        totalHours: totalHours > 0 ? formatHoursValue(totalHours) : previous.totalHours
+      }
+    })
+  }
 
   const [isSubjectPickerOpen, setIsSubjectPickerOpen] = useState(false)
   const [isLessonTypeDropdownOpen, setIsLessonTypeDropdownOpen] = useState(false)
@@ -1144,11 +1186,39 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         )
         const loadedWeeks = data.series.weeksCount ?? deriveWeeksFromLessons(loadedLessons)
         const nextBellScheduleId = data.series.bellScheduleId || 1
+        const ownStartDate = normalizePeriodInputDate(data.series.startDate)
+        const ownEndDate = normalizePeriodInputDate(data.series.endDate)
+        if (!periodTouchedRef.current) {
+          applyPeriodDraft({
+            startDate: ownStartDate || periodDraft.startDate,
+            endDate: ownEndDate || periodDraft.endDate
+          })
+        }
+        if (!ownStartDate || !ownEndDate) {
+          const fallbackPlanId = data.series.educPlanId ?? planId
+          const fallbackYearStudy = data.series.academicYearStart ?? yearStudy
+          const fallbackTerm = data.series.semestr != null && data.series.kursNumber != null
+            ? (Number(data.series.kursNumber) - 1) * 2 + Number(data.series.semestr)
+            : term
+          if (fallbackPlanId && fallbackYearStudy && fallbackTerm) {
+            getTermDates({
+              planId: Number(fallbackPlanId),
+              yearStudy: Number(fallbackYearStudy),
+              term: Number(fallbackTerm)
+            }).then((stageDates) => {
+              if (cancelled || !stageDates.success || periodTouchedRef.current) return
+              applyPeriodDraft({
+                startDate: ownStartDate || normalizePeriodInputDate(stageDates.startDate),
+                endDate: ownEndDate || normalizePeriodInputDate(stageDates.endDate)
+              })
+            })
+          }
+        }
         setPersistedSeriesBellScheduleId(data.series.bellScheduleId ?? null)
         const inferredWeekPattern = inferWeekPatternFromLessons(
           loadedLessons,
           loadedWeeks,
-          data.series.startDate,
+          ownStartDate,
           data.series.year || formData.year,
           data.series.semester || formData.semester
         )
@@ -1416,7 +1486,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
 
   const formatAcademicYear = (start: number | null): string => {
     if (!start) return '—'
-    return `${start}-${start + 1}`
+    return `${start}–${start + 1}`
   }
 
   const formatSemestr = (s: number | null): string => {
@@ -1446,7 +1516,15 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     setIsTermDatesLoading(true)
     getTermDates({ planId, yearStudy, term })
       .then((res) => {
-        if (!cancelled) setTermDates(res)
+        if (!cancelled) {
+          setTermDates(res)
+          if (res.success && !isEditMode && !periodTouchedRef.current && !periodDraft.startDate && !periodDraft.endDate) {
+            applyPeriodDraft({
+              startDate: normalizePeriodInputDate(res.startDate),
+              endDate: normalizePeriodInputDate(res.endDate)
+            })
+          }
+        }
       })
       .finally(() => {
         if (!cancelled) setIsTermDatesLoading(false)
@@ -1457,9 +1535,11 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     }
   }, [planId, yearStudy, term])
 
-  // Количество недель берём из am_GetTermDates.DurationWeeks
+  // Для нового занятия учебный календарь задаёт начальный период.
+  // У существующей серии приоритет имеют её собственные даты и weeks_count.
   useEffect(() => {
     if (!termDates?.success) return
+    if (isEditMode) return
     const w = termDates.durationWeeks
     if (w == null) return
     const weeks = Number(w)
@@ -1470,7 +1550,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       if (prev.weeks === weeks && prev.startWeek === nextStartWeek) return prev
       return { ...prev, weeks, startWeek: nextStartWeek }
     })
-  }, [termDates])
+  }, [isEditMode, termDates])
 
   const [teacherBusySlots, setTeacherBusySlots] = useState<TeacherRegularBusySlot[]>([])
   const [roomBusySlots, setRoomBusySlots] = useState<RoomRegularBusySlot[]>([])
@@ -1687,8 +1767,8 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     const fallbackStart = `${fallbackYear}-${String(fallbackMonth + 1).padStart(2, '0')}-01`
 
     return buildSeriesOccurrenceDates({
-      startDate: termDates?.success ? termDates.startDate : fallbackStart,
-      endDate: termDates?.success ? termDates.endDate : null,
+      startDate: periodDraft.startDate || fallbackStart,
+      endDate: periodDraft.endDate || null,
       dayOfWeek,
       weeksCount,
       startWeek,
@@ -2295,6 +2375,15 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       : recordsToSave
     const templatePayload = buildTemplatePayload()
 
+    if (!periodWeeks || templatePayload.weeksCount !== periodWeeks) {
+      setValidationState({
+        isValid: false,
+        errors: ['Проверьте даты периода: дата окончания должна быть не раньше даты начала, а число недель должно соответствовать диапазону.']
+      })
+      setOperationMessage('Период занятия не прошёл проверку')
+      return 'failed'
+    }
+
     const isUnplacedTemplateSave = templatePayload.slots.length === 0 && lessonRecords.length === 0
     if (recordsForSave.length === 0 && !isUnplacedTemplateSave && (!isEditMode || options.applyTemplateFields)) {
       setOperationMessage('Нет занятий для сохранения')
@@ -2691,6 +2780,20 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     return { success: true }
   }
 
+  const formatHoursValue = (value: number): string => {
+    if (!Number.isFinite(value) || value <= 0) return '0'
+    return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')
+  }
+
+  const formatHoursForDisplay = (value: number): string => {
+    return formatHoursValue(value).replace('.', ',')
+  }
+
+  const handlePeriodDateChange = (field: 'startDate' | 'endDate', value: string) => {
+    const nextPeriod = { ...periodDraft, [field]: value }
+    applyPeriodDraft(nextPeriod, true)
+  }
+
   const updateLessonRecord = (id: string, record: Omit<LessonRecord, 'id'>) => {
     const previousRecord = lessonRecords.find((item) => item.id === id)
     const changedMask = getManualOverrideMask(previousRecord, record)
@@ -2834,8 +2937,8 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
 
     return {
       weeksCount: formData.weeks,
-      startDate: termDates?.success ? termDates.startDate : null,
-      endDate: termDates?.success ? termDates.endDate : null,
+      startDate: periodDraft.startDate || null,
+      endDate: periodDraft.endDate || null,
       bellScheduleId: isEditMode ? persistedSeriesBellScheduleId : selectedBellSchedule,
       defaultRoomId: formData.auditoriyaRoomId,
       defaultRoomName: formData.auditoriya,
@@ -2974,8 +3077,8 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     formData.weeks,
     formData.startWeek,
     formData.skipWeeks,
-    termDates?.success ? termDates.startDate : null,
-    termDates?.success ? termDates.endDate : null
+    periodDraft.startDate || null,
+    periodDraft.endDate || null
   ).toFixed(2))
   const contextGroupNames = activePlanFlow && seriesCtx.planFlow
     ? Array.from(new Set(seriesCtx.planFlow.groups.map((group) => group.groupName.trim()).filter(Boolean)))
@@ -3003,26 +3106,28 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   const visibleTeachingChairs = historicalOtherChairs.length > 0
     ? `${teachingChairs.chairNames[0]} и др.`
     : teachingChairs.chairNames.join(', ')
-  const outOfPeriodLessonDates = termDates?.success
-    ? activeLessonsOutsidePeriod(lessonRecords, termDates.startDate, termDates.endDate)
+  const outOfPeriodLessonDates = periodDraft.startDate && periodDraft.endDate
+    ? activeLessonsOutsidePeriod(lessonRecords, periodDraft.startDate, periodDraft.endDate)
         .map((lesson) => lesson.date)
     : []
+  const periodWeeks = calculatePeriodWeeks(periodDraft.startDate, periodDraft.endDate)
+  const periodValidationMessage = periodTouchedRef.current && (!periodDraft.startDate || !periodDraft.endDate)
+    ? 'Укажите обе даты периода.'
+    : periodTouchedRef.current && !periodWeeks
+      ? 'Дата окончания должна быть не раньше даты начала.'
+      : null
   const seriesContextCard = (
-    <div className={`${cardClassName} p-3`}>
+    <div className={`${cardClassName} flex min-h-0 flex-1 flex-col p-3`}>
       <h2 className="mb-3 text-sm font-bold text-[#163a5f]">Контекст занятия</h2>
+      <div className="min-h-0 flex-1 overflow-y-auto pr-1">
       <dl className="space-y-2 text-xs">
         {[
-          ['Учебный год', formatAcademicYear(yearStudy)],
-          ['Семестр', formatSemestr(seriesCtx.semestr)],
           ['Курс', courseLabelFromContext(seriesCtx.kurs) ?? '—'],
           ['Уровень', formatTypeBusiness()],
           ['Форма обучения', formatFormEduc()],
           ['Стадия', 'Теоретическое обучение'],
-          ['Начало стадии', termDates?.success ? termDates.startDate : '—'],
-          ['Окончание стадии', termDates?.success ? termDates.endDate : '—'],
-          ['Длительность', termDates?.success && termDates.durationWeeks != null ? `${termDates.durationWeeks} нед.` : '—'],
           ['Тип занятия', formData.lessonType || '—'],
-          ['Нагрузка', `${formData.hours || '0'} ч/нед × ${formData.weeks} нед = ${plannedSemesterHours} ч`],
+          ['Нагрузка', `${formatHoursForDisplay(Number(formData.hours))} ч/нед × ${formData.weeks} нед = ${plannedSemesterHours} ч`],
           activePlanFlow && seriesCtx.planFlow
             ? ['Группы', contextGroupsLabel]
             : ['Подплан', `${seriesCtx.subPlanName ?? '—'}${subPlanNumber != null ? ` №${subPlanNumber}` : ''}${seriesCtx.subPlanId != null ? ` (ID: ${seriesCtx.subPlanId})` : ''}`],
@@ -3058,6 +3163,28 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
           ) : null}
         </div>
       ) : null}
+      </div>
+    </div>
+  )
+
+  const periodCard = (
+    <div className={`${cardClassName} shrink-0 p-3`}>
+      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 text-xs">
+        <label className="min-w-0 font-semibold text-[#475569]">
+          Период
+          <input type="date" value={periodDraft.startDate} onChange={(event) => handlePeriodDateChange('startDate', event.target.value)} aria-label="Начало периода" className="mt-1 h-8 w-full min-w-0 rounded-md border border-[#cbd5e1] bg-white px-2 font-normal text-[#1e293b]" />
+        </label>
+        <span className="mt-5 text-[#94a3b8]">по</span>
+        <label className="min-w-0 font-semibold text-[#475569]">
+          &nbsp;
+          <input type="date" value={periodDraft.endDate} onChange={(event) => handlePeriodDateChange('endDate', event.target.value)} aria-label="Окончание периода" className="mt-1 h-8 w-full min-w-0 rounded-md border border-[#cbd5e1] bg-white px-2 font-normal text-[#1e293b]" />
+        </label>
+      </div>
+      <div className="mt-2 flex items-center justify-between border-t border-[#edf1f5] pt-2 text-xs">
+        <span className="text-[#71849a]">Длительность</span>
+        <strong className="text-[#1e293b]">{periodWeeks != null ? `${periodWeeks} недель` : '—'}</strong>
+      </div>
+      {periodValidationMessage ? <div className="mt-2 rounded border border-[#efaaa3] bg-[#fff0ee] px-2 py-1 text-xs text-[#9f3028]">{periodValidationMessage}</div> : null}
     </div>
   )
 
@@ -3081,13 +3208,10 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         showFooter={false}
       >
         {/* Навигация */}
-        <div className="mb-2 flex shrink-0 items-start justify-between gap-4 py-1">
-          <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 flex-wrap items-baseline gap-x-5 gap-y-1">
-              <h1 className="text-2xl font-bold leading-8 text-black">
-                {isEditMode ? 'Редактор занятия' : 'Создание занятия'}
-              </h1>
-              <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-5 gap-y-1 text-sm text-[#64748b]">
+        <div className="mb-2 flex shrink-0 items-end justify-between gap-4 border-b border-[#e5ebf1] pb-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-8 gap-y-1 text-sm text-[#64748b]">
+            <span className="shrink-0 text-lg text-[#64748b]">{formatAcademicYear(yearStudy)} · {formatSemestr(seriesCtx.semestr)} семестр</span>
+            <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-7 gap-y-1">
                 <span
                   className="min-w-0 truncate"
                   title={`${seriesCtx.educPlanName ?? '—'}${displayedHeaderEducPlanId != null ? ` (ID: ${displayedHeaderEducPlanId})` : ''}`}
@@ -3102,7 +3226,6 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
                   Предмет: <strong className="text-[#1e293b]">{formData.subject || '—'}</strong>
                   {displayedHeaderSubjectId != null ? <span> (ID: {displayedHeaderSubjectId})</span> : null}
                 </span>
-              </div>
             </div>
           </div>
           <div className="flex flex-col items-end gap-1">
@@ -3347,8 +3470,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         </div>
 
           <div className="grid min-h-0 flex-1 grid-cols-1 items-stretch gap-2 lg:grid-cols-[300px_minmax(0,1fr)]">
-          <aside className="min-h-0 space-y-2 overflow-hidden">
-            {seriesContextCard}
+          <aside className="flex min-h-0 flex-col gap-2 overflow-hidden">
             <div className={`${cardClassName} p-3`}>
               <h2 className="mb-2 text-sm font-bold text-[#163a5f]">Ресурсы занятия</h2>
               <div className="space-y-2.5">
@@ -3420,7 +3542,9 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
                 </div>
               </div>
             </div>
-            <div className={`${cardClassName} p-3 text-xs text-[#64748b]`}>
+            {periodCard}
+            {seriesContextCard}
+            <div className={`${cardClassName} shrink-0 p-3 text-xs text-[#64748b]`}>
               <h2 className="mb-2 text-sm font-bold text-[#163a5f]">Обозначения</h2>
               <div className="space-y-2">
                 <div className="flex items-center gap-2"><span className="h-4 w-6 rounded border border-[#6aa5dc] bg-[#eef7ff]" /> Периодичность занятия</div>
@@ -3544,7 +3668,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         ) : (
           // Список проведений для редактирования
           <div className="grid min-h-0 flex-1 grid-cols-1 items-stretch gap-2 lg:grid-cols-[300px_minmax(0,1fr)]">
-            <aside className="min-h-0 overflow-hidden">
+            <aside className="flex min-h-0 flex-col overflow-hidden">
               {seriesContextCard}
             </aside>
             <LessonsTable

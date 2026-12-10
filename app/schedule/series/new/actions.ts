@@ -24,7 +24,7 @@ import { assertSeriesSubjectConsistency, ensureLocalSubjectFromNewStud } from '@
 import { durationToAcademicHours } from '@/lib/academic-hours'
 import { hasAssignedPlanLoadComposition, isUnplacedSeriesDraft } from '@/lib/series-draft-readiness'
 import { isoDateOnly } from '@/lib/date-only'
-import { assertActiveLessonsInsidePeriod } from '@/lib/series-period'
+import { assertActiveLessonsInsidePeriod, calculatePeriodWeeks, findTemplateSlotOutsidePeriod } from '@/lib/series-period'
 
 let getTermDatesSql: string | null = null
 let checkCompTermVariableDisciplineSql: string | null = null
@@ -1956,9 +1956,23 @@ export async function saveSeriesToDatabase(
     if (!termDates.success) {
       return { success: false, message: `Не удалось определить учебный период: ${termDates.message}` }
     }
-    assertActiveLessonsInsidePeriod(lessons, termDates.startDate, termDates.endDate)
+    const startDate = template?.startDate || termDates.startDate
+    const endDate = template?.endDate || termDates.endDate
+    const calculatedWeeks = calculatePeriodWeeks(startDate, endDate)
+    const weeksCount = template?.weeksCount == null ? (calculatedWeeks ?? 0) : Number(template.weeksCount)
+    if (!calculatedWeeks || !Number.isInteger(weeksCount) || weeksCount <= 0 || weeksCount !== calculatedWeeks) {
+      return { success: false, message: 'Период занятия должен содержать корректные даты и согласованное количество недель.' }
+    }
+    const outsideSlot = findTemplateSlotOutsidePeriod(template?.slots, weeksCount)
+    if (outsideSlot) {
+      return {
+        success: false,
+        message: `Размещение серии №${outsideSlot.index + 1} выходит за новый период: недели ${outsideSlot.startWeek}–${outsideSlot.endWeek}, доступно ${weeksCount}. Сначала измените или удалите это размещение.`
+      }
+    }
+    assertActiveLessonsInsidePeriod(lessons, startDate, endDate)
     const canonicalTemplate = template
-      ? { ...template, startDate: termDates.startDate, endDate: termDates.endDate }
+      ? { ...template, weeksCount, startDate, endDate }
       : template
 
     const componentValidation = seriesData.planLoads?.length

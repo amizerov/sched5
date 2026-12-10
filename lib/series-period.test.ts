@@ -3,11 +3,19 @@ import test from 'node:test'
 
 import { isoDateOnly } from './date-only.ts'
 import { buildSeriesOccurrenceDates } from './series-occurrence-dates.ts'
-import { activeLessonsOutsidePeriod, assertActiveLessonsInsidePeriod } from './series-period.ts'
+import { activeLessonsOutsidePeriod, assertActiveLessonsInsidePeriod, calculatePeriodWeeks } from './series-period.ts'
 
 test('SQL date-only values keep their local calendar date', () => {
   assert.equal(isoDateOnly(new Date(2026, 8, 1)), '2026-09-01')
   assert.equal(isoDateOnly('2026-09-01T00:00:00'), '2026-09-01')
+})
+
+test('period weeks use the inclusive calendar range', () => {
+  assert.equal(calculatePeriodWeeks('2026-09-01', '2027-01-04'), 18)
+  assert.equal(calculatePeriodWeeks('2026-09-01', '2026-12-21'), 16)
+  assert.equal(calculatePeriodWeeks('2026-09-01', '2026-11-23'), 12)
+  assert.equal(calculatePeriodWeeks('2026-09-02', '2026-09-01'), null)
+  assert.equal(calculatePeriodWeeks('2026-02-30', '2026-03-01'), null)
 })
 
 test('a Monday series starts after a Tuesday period boundary', () => {

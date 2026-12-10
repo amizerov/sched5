@@ -14,7 +14,7 @@ import { buildPlacementCheck, type PlacementCheck } from '@/lib/schedule-placeme
 import type { LessonRecord } from '../components/LessonsTable'
 import { assertBellSchemasBelongToTimetable } from '@/lib/bell-schemes'
 import { ensureTeacherRefs, enrichTemplateSlotsWithResolvedRooms, getTermDates, syncSeriesTemplate, type SeriesTemplateSlot, type SeriesWeekParity } from '../new/actions'
-import { assertActiveLessonsInsidePeriod } from '@/lib/series-period'
+import { assertActiveLessonsInsidePeriod, calculatePeriodWeeks, findTemplateSlotOutsidePeriod } from '@/lib/series-period'
 import { normalizeSeriesPlacementMode } from '@/lib/series-placement-mode'
 import sql from 'mssql'
 import { authorize } from '@/lib/auth/authorization'
@@ -1207,7 +1207,18 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
     if (!termDates.success) {
       throw new Error(`Не удалось определить учебный период: ${termDates.message}`)
     }
-    assertActiveLessonsInsidePeriod(data.lessons, termDates.startDate, termDates.endDate)
+    const startDate = data.series.startDate || termDates.startDate
+    const endDate = data.series.endDate || termDates.endDate
+    const calculatedWeeks = calculatePeriodWeeks(startDate, endDate)
+    const weeksCount = data.series.weeksCount == null ? (calculatedWeeks ?? 0) : Number(data.series.weeksCount)
+    if (!calculatedWeeks || !Number.isInteger(weeksCount) || weeksCount <= 0 || weeksCount !== calculatedWeeks) {
+      throw new Error('Период занятия должен содержать корректные даты и согласованное количество недель.')
+    }
+    const outsideSlot = findTemplateSlotOutsidePeriod(data.templateSlots, weeksCount)
+    if (outsideSlot) {
+      throw new Error(`Размещение серии №${outsideSlot.index + 1} выходит за новый период: недели ${outsideSlot.startWeek}–${outsideSlot.endWeek}, доступно ${weeksCount}. Сначала измените или удалите это размещение.`)
+    }
+    assertActiveLessonsInsidePeriod(data.lessons, startDate, endDate)
 
     const expectedSeriesRowVersion = requireExpectedRowVersion(data.series.rowVersion, 'Series')
     const expectedLessonVersions = (data.expectedLessonVersions ?? []).map((entry) => ({
@@ -1289,7 +1300,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
 
     const metadataColumns = await getSeriesMetadataColumns()
 
-    // 1) Обновляем Series (минимально: Name, hoursLoad, classType_id)
+    // 1) Обновляем Series. Плановый объём и hoursLoad не меняем при редактировании периода.
     const templateApplyMode = data.templateApplyMode ?? 'manual-list'
     const shouldDeleteMissing = true
     const classTypeId = getClassTypeId(data.series.lessonType)
@@ -1314,7 +1325,6 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       .request()
       .input('id', sql.Int, idNum)
       .input('Name', sql.NVarChar(200), nextSeriesName)
-      .input('hoursLoad', sql.Int, Number.parseInt(data.series.hours || '0', 10) || 0)
       .input('classType_id', sql.Int, classTypeId)
       .input('subject_id', sql.Int, data.series.subjectId ?? null)
       .input('prepod_id', sql.Int, mainSeriesTeacherId)
@@ -1353,7 +1363,6 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       `
         UPDATE ${MSU_SCHED}.Series
         SET Name = @Name,
-            hoursLoad = @hoursLoad,
             classType_id = COALESCE(@classType_id, classType_id),
             subject_id = COALESCE(@subject_id, subject_id),
             prepod_id = @prepod_id,
@@ -1397,9 +1406,9 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       seriesId: idNum,
       template: data.templateSlots || data.series.groups || data.series.weeksCount || data.series.startDate || data.series.endDate || data.series.bellScheduleId || data.series.defaultRoomId != null || data.series.defaultRoomName || data.series.startWeek != null || data.series.skipWeeks != null
         ? {
-            weeksCount: data.series.weeksCount ?? data.lessons.length,
-            startDate: termDates.startDate,
-            endDate: termDates.endDate,
+            weeksCount,
+            startDate,
+            endDate,
             bellScheduleId: data.series.bellScheduleId ?? null,
             defaultRoomId: data.series.defaultRoomId ?? null,
             defaultRoomName: data.series.defaultRoomName ?? null,
