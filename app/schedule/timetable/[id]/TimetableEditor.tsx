@@ -5,7 +5,8 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import type { TimetableDetails } from '../actions'
-import { deleteTimetable, loadWorkingTimetableCoverage, saveTimetableBellSchemeSettings, updateTimetable } from '../actions'
+import { deleteTimetable, saveTimetableBellSchemeSettings, updateTimetable } from '../actions'
+import { useWorkingTimetableCoverage } from '../useWorkingTimetableCoverage'
 import { EducPlansTable } from '../components/educplans'
 import TimetableEditorHelpDialog from '../components/TimetableEditorHelpDialog'
 import Alert from '@/components/Alert'
@@ -49,7 +50,6 @@ export default function TimetableEditorClient(props: {
   const [isAuditOpen, setIsAuditOpen] = useState(false)
   const [expectedRowVersion, setExpectedRowVersion] = useState(props.timetable.rowVersion)
   const [conflictEntity, setConflictEntity] = useState<string | null>(null)
-  const [workingCoveragePercent, setWorkingCoveragePercent] = useState<number | null | undefined>(undefined)
   const [bellSchemeState, setBellSchemeState] = useState<TimetableBellSchemeState | null>(null)
 
   const initialState = useMemo<TimetableFormState>(() => ({
@@ -72,6 +72,7 @@ export default function TimetableEditorClient(props: {
   const semestr = useMemo(() => form.semestr, [form.semestr])
   const nFirm = props.timetable.nFirm ?? null
   const isDialog = props.mode === 'dialog'
+  const workingCoverage = useWorkingTimetableCoverage(isDialog && props.timetable.isWorking ? props.timetable : null)
   const isReadOnly = props.timetable.status === 'archived'
   const hasExpandedDescription = isDialog
 
@@ -86,29 +87,6 @@ export default function TimetableEditorClient(props: {
   useEffect(() => {
     setExpectedRowVersion(props.timetable.rowVersion)
   }, [props.timetable.rowVersion])
-
-  useEffect(() => {
-    let cancelled = false
-    if (!isDialog || !props.timetable.isWorking) {
-      setWorkingCoveragePercent(null)
-      return
-    }
-
-    setWorkingCoveragePercent(undefined)
-    loadWorkingTimetableCoverage(props.timetable.id)
-      .then((coverage) => {
-        if (!cancelled) setWorkingCoveragePercent(coverage?.coveragePercent ?? null)
-      })
-      .catch((error) => {
-        if (cancelled) return
-        console.error('Failed to load working timetable coverage', error)
-        setWorkingCoveragePercent(null)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [isDialog, props.timetable.id, props.timetable.isWorking])
 
   useEffect(() => {
     if (typeof window === 'undefined' || !isSeriesContextHydrated) return
@@ -244,7 +222,7 @@ export default function TimetableEditorClient(props: {
             onMakeWorking={props.onMakeWorking}
             isMakingWorking={props.isMakingWorking}
             onOpenHistory={() => setIsAuditOpen(true)}
-            coveragePercent={props.timetable.isWorking ? workingCoveragePercent : null}
+            coverage={props.timetable.isWorking ? workingCoverage : null}
             showHeader={false}
             readOnly={isReadOnly}
             inlineDescription={hasExpandedDescription}

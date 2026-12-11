@@ -415,4 +415,4 @@ ORDER BY lesson.start_week, lesson.day_of_week, lesson.start_time;
 ## Связанные документы
 
 - [Аудиторный фонд](audfond.md)
-- [Шахматка расписания](schedule-board.md)
+- [Сетка расписания](schedule-board.md)

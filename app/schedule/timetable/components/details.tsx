@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { OperationMessageCloud } from '@/components/InfoCloud'
-import type { Semestr, TimetableDetails, TimetableStatus } from '../actions'
+import type { Semestr, TimetableDetails, TimetableStatus, WorkingTimetableCoverage } from '../actions'
 
 export function parseAcademicYearStart(academicYear: string): number | null {
 	const m = String(academicYear || '').trim().match(/^(\d{4})\s*-/)
@@ -75,13 +75,14 @@ export function TimetableDetailsForm(props: {
 	onMakeWorking?: () => void
 	isMakingWorking?: boolean
 	onOpenHistory: () => void
-	coveragePercent: number | null | undefined
+	coverage: WorkingTimetableCoverage | null | undefined
 	showHeader?: boolean
 	readOnly?: boolean
 	inlineDescription?: boolean
 	fillAvailableHeight?: boolean
 }) {
 	const [isDescriptionOpen, setIsDescriptionOpen] = useState(false)
+	const coveragePercent = props.coverage?.coveragePercent ?? null
 	const [descriptionDraft, setDescriptionDraft] = useState('')
 	const currentSemesterLabel = SEMESTR_OPTIONS.find((option) => option.value === props.form.semestr)?.label ?? '—'
 
@@ -182,7 +183,11 @@ export function TimetableDetailsForm(props: {
 				<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-1 rounded-md border border-[#e2e8f0] bg-[#f8fafc] px-3 py-2 text-sm text-[#020817]">
 					<span><span className="mr-1 text-xs font-semibold uppercase tracking-wider text-[#64748b]">Учебный год</span><span className="font-semibold">{toAcademicYearString(props.form.yearStart)}</span></span>
 					<span><span className="mr-1 text-xs font-semibold uppercase tracking-wider text-[#64748b]">Семестр</span><span className="font-semibold">{currentSemesterLabel}</span></span>
-					<span><span className="mr-1 text-xs font-semibold uppercase tracking-wider text-[#64748b]">Заполненность</span><span className="font-semibold">{props.coveragePercent === undefined ? 'рассчитывается…' : props.coveragePercent == null ? '—' : `${props.coveragePercent}%`}</span></span>
+					<span>
+						<span className="mr-1 text-xs font-semibold uppercase tracking-wider text-[#64748b]">Заполненность</span>
+						<span className="font-semibold">{props.coverage === undefined ? 'рассчитывается…' : coveragePercent == null ? '—' : `${coveragePercent}%`}</span>
+						{coveragePercent != null && props.coverage?.coverageReason ? ' · неполная оценка' : null}
+					</span>
 				</div>
 				{props.onMakeWorking ? (
 					<button

@@ -7,6 +7,9 @@ export type CoverageDiagnostic = {
   kind: CoverageDiagnosticKind
   message: string
   groupId?: number | null
+  audienceId?: number | null
+  audienceName?: string | null
+  audienceType?: string | null
 }
 
 export type GroupCoverageTarget = {
@@ -92,10 +95,35 @@ function fulfilled(requiredHours: number, actualHours: number): number {
   return Math.min(requiredHours, actualHours)
 }
 
-function incompleteSummary(diagnostics: CoverageDiagnostic[]): GroupCoverageSummary {
+function incompleteSummary(
+  diagnostics: CoverageDiagnostic[],
+  targets: Iterable<GroupCoverageTarget> = []
+): GroupCoverageSummary {
+  const uniqueTargets = new Map<number, GroupCoverageTarget>()
+  for (const target of targets) {
+    const groupId = Math.trunc(Number(target.groupId))
+    if (groupId <= 0 || uniqueTargets.has(groupId)) continue
+    uniqueTargets.set(groupId, target)
+  }
+  const groups = Array.from(uniqueTargets.values()).map((target) => ({
+    groupId: Math.trunc(Number(target.groupId)),
+    requiredHours: positiveHours(Number(target.requiredHours)),
+    plannedHours: positiveHours(Number(target.requiredHours)),
+    actualHours: null,
+    coveredHours: null,
+    fulfilledHours: null,
+    excessHours: null,
+    missingHours: null,
+    actualCoveragePercent: null,
+    completionPercent: null,
+    status: 'indeterminate' as const,
+    diagnostics: [],
+    partCoverage: []
+  }))
+  const requiredHours = groups.reduce((sum, group) => sum + group.requiredHours, 0)
   return {
-    requiredHours: 0,
-    plannedHours: 0,
+    requiredHours,
+    plannedHours: requiredHours,
     actualHours: null,
     coveredHours: null,
     fulfilledHours: null,
@@ -107,7 +135,7 @@ function incompleteSummary(diagnostics: CoverageDiagnostic[]): GroupCoverageSumm
     status: 'indeterminate',
     completeness: 'incomplete',
     diagnostics,
-    groups: []
+    groups
   }
 }
 
@@ -128,11 +156,11 @@ export function calculateGroupLoadCoverage(input: {
   const resolutionDiagnostics = resolution?.diagnostics ?? []
   if (resolution?.completeness === 'invalid') {
     return {
-      ...incompleteSummary(resolutionDiagnostics),
+      ...incompleteSummary(resolutionDiagnostics, input.targets),
       completeness: 'invalid'
     }
   }
-  if (resolution?.completeness === 'incomplete') return incompleteSummary(resolutionDiagnostics)
+  if (resolution?.completeness === 'incomplete') return incompleteSummary(resolutionDiagnostics, input.targets)
 
   const contributionsByGroup = new Map<number, Map<string, number>>()
   for (const contribution of input.contributions) {

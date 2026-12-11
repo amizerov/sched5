@@ -14,7 +14,6 @@ import { loadFacultyFromSession, saveFacultyToSession, type SelectedFaculty } fr
 import { useFacultySelection } from '@/lib/useFacultySelection'
 import {
   listTimetablesByFaculty,
-  loadWorkingTimetableCoverage,
   archiveTimetable,
   setWorkingTimetable,
   type Semestr,
@@ -25,6 +24,8 @@ import {
 import TimetableHelpDialog from './components/TimetableHelpDialog'
 import TimetableEditorDialog from './components/TimetableEditorDialog'
 import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
+import CoverageExplanationDialog from '@/app/schedule/components/CoverageExplanationDialog'
+import { useWorkingTimetableCoverage } from './useWorkingTimetableCoverage'
 
 const SEMESTER_OPTIONS = ['Осенний', 'Весенний'] as const
 
@@ -57,7 +58,7 @@ export default function TimetableListPage() {
   const [archiveCandidate, setArchiveCandidate] = useState<TimetableRow | null>(null)
   const [isArchiving, setIsArchiving] = useState(false)
   const [operationMessage, setOperationMessage] = useState('')
-  const [workingCoveragePercent, setWorkingCoveragePercent] = useState<number | null | undefined>(undefined)
+  const [isCoverageOpen, setIsCoverageOpen] = useState(false)
 
   const [yearFilter, setYearFilter] = useState<string>('')
   const [semesterFilter, setSemesterFilter] = useState<'' | Semestr>('')
@@ -120,29 +121,12 @@ export default function TimetableListPage() {
   }, [rows, showArchived, yearFilter, semesterFilter])
   const workingTimetable = useMemo(() => rows.find((row) => row.isWorking) ?? null, [rows])
   const activeTimetables = useMemo(() => rows.filter((row) => row.status === 'active'), [rows])
+  const workingCoverage = useWorkingTimetableCoverage(workingTimetable)
+  const workingCoveragePercent = workingCoverage?.coveragePercent ?? null
 
   useEffect(() => {
-    let cancelled = false
-    if (!workingTimetable) {
-      setWorkingCoveragePercent(undefined)
-      return
-    }
-
-    setWorkingCoveragePercent(undefined)
-    loadWorkingTimetableCoverage(workingTimetable.id)
-      .then((coverage) => {
-        if (!cancelled) setWorkingCoveragePercent(coverage?.coveragePercent ?? null)
-      })
-      .catch((error) => {
-        if (cancelled) return
-        console.error('Failed to load working timetable coverage', error)
-        setWorkingCoveragePercent(null)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [workingTimetable])
+    setIsCoverageOpen(false)
+  }, [workingTimetable?.id])
 
   const openTimetable = (timetable: TimetableRow) => {
     if (!timetable.isWorking) return
@@ -273,10 +257,10 @@ export default function TimetableListPage() {
 
         <section className="mb-6 grid gap-4 lg:grid-cols-2">
           {workingTimetable ? (
-            <div className="relative rounded-lg border border-[#b9d5e8] bg-[#f4f9fc] shadow-sm transition-colors hover:border-[#7aa9c9] hover:bg-[#eef7fc]">
+            <div className="relative rounded-lg border border-[#b9d5e8] bg-[#f4f9fc] px-5 py-4 pr-16 shadow-sm transition-colors hover:border-[#7aa9c9] hover:bg-[#eef7fc]">
               <Link
                 href={`/schedule/timetable/${workingTimetable.id}`}
-                className="block cursor-pointer rounded-lg px-5 py-4 pr-16 text-left focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
+                className="block cursor-pointer text-left after:absolute after:inset-0 after:rounded-lg focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-[#3b82b6]"
                 title="Открыть учебные планы рабочего расписания"
               >
                 <div className="text-xs font-semibold uppercase tracking-[0.08em] text-[#2f78a8]">Рабочее расписание</div>
@@ -284,23 +268,31 @@ export default function TimetableListPage() {
                 <div className="mt-1 text-sm text-[#475569]">
                   {workingTimetable.academicYear} · {semestrLabel(workingTimetable.semestr)} · ID {workingTimetable.id}
                 </div>
-                <div className="mt-3 flex items-center gap-3 text-sm text-[#315f85]">
-                  <span className="font-semibold">
-                    Заполненность: {workingCoveragePercent === undefined ? 'рассчитывается…' : workingCoveragePercent == null ? '—' : `${workingCoveragePercent}%`}
-                  </span>
-                  <div className="h-1.5 w-28 overflow-hidden rounded-full bg-[#dbe5ef]">
-                    <div
-                      className="h-full rounded-full bg-[#3b82b6]"
-                      style={{ width: `${workingCoveragePercent ?? 0}%` }}
-                    />
-                  </div>
-                </div>
-                <p className="mt-2 text-xs leading-5 text-[#64748b]">Его открывают схема расписания, редактор нагрузок и создание занятий.</p>
               </Link>
+              <div className="mt-3 flex items-center gap-3 text-sm text-[#315f85]">
+                <span className="font-semibold">
+                  Заполненность:{' '}
+                  {workingCoverage ? (
+                    <button
+                      type="button"
+                      className="relative z-10 cursor-pointer underline decoration-dotted underline-offset-2 hover:text-[#020817]"
+                      aria-haspopup="dialog"
+                      aria-label={workingCoveragePercent == null ? 'Почему заполненность не определена' : `Как рассчитана заполненность ${workingCoveragePercent}%`}
+                      onClick={() => setIsCoverageOpen(true)}
+                    >
+                      {workingCoveragePercent == null ? '—' : `${workingCoveragePercent}%`}
+                    </button>
+                  ) : workingCoverage === undefined ? 'рассчитывается…' : '—'}
+                </span>
+                <div className="h-1.5 w-28 overflow-hidden rounded-full bg-[#dbe5ef]" aria-hidden="true">
+                  <div className="h-full rounded-full bg-[#3b82b6]" style={{ width: `${workingCoveragePercent ?? 0}%` }} />
+                </div>
+              </div>
+              <p className="mt-2 text-xs leading-5 text-[#64748b]">Его открывают сетка расписания, редактор нагрузок и создание занятий.</p>
               <button
                 type="button"
                 onClick={() => setEditorTimetableId(workingTimetable.id)}
-                className="absolute bottom-4 right-4 inline-flex h-9 w-9 items-center justify-center rounded-md border border-[#7aa9c9] bg-white text-[#245f8a] shadow-sm transition-colors hover:bg-[#eef7fc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
+                className="absolute bottom-4 right-4 z-10 inline-flex h-9 w-9 items-center justify-center rounded-md border border-[#7aa9c9] bg-white text-[#245f8a] shadow-sm transition-colors hover:bg-[#eef7fc] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
                 title="Редактировать"
                 aria-label="Редактировать рабочее расписание"
               >
@@ -507,6 +499,20 @@ export default function TimetableListPage() {
         allowSelection={canSelectAnyFaculty}
       />
       {isHelpOpen ? <TimetableHelpDialog open onClose={() => setIsHelpOpen(false)} /> : null}
+      {isCoverageOpen && workingCoverage && workingTimetable?.id === workingCoverage.timetableId ? (
+        <CoverageExplanationDialog
+          open
+          onClose={() => setIsCoverageOpen(false)}
+          summary={{
+            title: 'Заполненность расписания',
+            name: workingTimetable.name,
+            coveragePercent: workingCoverage.coveragePercent,
+            plannedGroupHours: workingCoverage.plannedStudentHours,
+            coveredGroupHours: workingCoverage.coveredStudentHours,
+            coverageReason: workingCoverage.coverageReason
+          }}
+        />
+      ) : null}
       <TimetableEditorDialog
         open={editorTimetableId != null}
         timetableId={editorTimetableId}

@@ -16,7 +16,7 @@ export default function ScheduleBoardHelpDialog({
       title="Справка: доска расписания"
       summary="Рабочий контекст, разрезы, конфликты и SQL экрана"
       slug="schedule-board"
-      frameTitle="Справка по доске расписания"
+      frameTitle="Справка по сетке расписания"
     />
   )
 }

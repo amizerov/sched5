@@ -38,7 +38,7 @@ export const HELP_NAVIGATION: HelpNavigationGroup[] = [
       { id: 'series-editor', title: 'Создание и редактирование занятия', navTitle: 'Редактор занятия', file: 'user-guide/series-editor.md', href: '/help/user-guide/series-editor', apiSlug: 'series-editor' },
       { id: 'bell-schemes', title: 'Справочник схем звонков', navTitle: 'Схемы звонков', file: 'user-guide/bell-schemes.md', href: '/help/user-guide/bell-schemes', apiSlug: 'bell-schemes' },
       { id: 'lesson-editor', title: 'Добавление и редактирование отдельного занятия', navTitle: 'Редактор занятия', file: 'user-guide/lesson-editor.md', href: '/help/user-guide/lesson-editor', apiSlug: 'lesson-editor' },
-      { id: 'schedule-board', title: 'Доска фактического расписания', navTitle: 'Доска', file: 'user-guide/schedule-board.md', href: '/help/user-guide/schedule-board', apiSlug: 'schedule-board' },
+      { id: 'schedule-board', title: 'Сетка расписания', navTitle: 'Сетка расписания', file: 'user-guide/schedule-board.md', href: '/help/user-guide/schedule-board', apiSlug: 'schedule-board' },
       { id: 'reports', title: 'Печатная форма расписания', navTitle: 'Печатная форма', file: 'user-guide/reports.md', href: '/help/user-guide/reports', apiSlug: 'reports' },
       { id: 'room-occupancy-report', title: 'Загруженность аудиторий', navTitle: 'Загруженность аудиторий', file: 'user-guide/room-occupancy-report.md', href: '/help/user-guide/room-occupancy-report', apiSlug: 'room-occupancy-report' },
       { id: 'free-room-search', title: 'Поиск свободной аудитории', navTitle: 'Поиск аудитории', file: 'user-guide/free-room-search.md', href: '/help/user-guide/free-room-search', apiSlug: 'free-room-search' },

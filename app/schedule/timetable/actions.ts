@@ -566,7 +566,7 @@ export async function setWorkingTimetable(input: {
 
     return {
       success: true,
-      message: 'Рабочее расписание изменено. Шахматка и редакторы будут открывать его.'
+      message: 'Рабочее расписание изменено. Сетка расписания и редакторы будут открывать его.'
     }
   } catch (error) {
     console.error('setWorkingTimetable DB error:', error)
@@ -990,58 +990,64 @@ export async function listActiveStudyPlans(params: {
   }
 }
 
-export async function listEducPlansForTimetable(params: {
+type EducPlansForTimetableParams = {
   nFirm: number
   yearStudy: number
   numTerm: number
   fkFormEduc?: number | null
   fkType?: number | null
   educLevelId?: number | null
-}): Promise<EducPlanListRow[]> {
+}
+
+export async function listEducPlansForTimetable(params: EducPlansForTimetableParams): Promise<EducPlanListRow[]> {
   try {
-    if (!Number.isFinite(params.nFirm) || params.nFirm <= 0) return []
-    if (!Number.isFinite(params.yearStudy) || params.yearStudy <= 1900) return []
-    if (!Number.isFinite(params.numTerm) || params.numTerm <= 0) return []
-
-    const pool = await getDbPool()
-    const req = pool
-      .request()
-      .input('Nfirm', sql.Int, params.nFirm)
-      .input('Year_Study', sql.Int, params.yearStudy)
-      .input('Num_Term', sql.Int, params.numTerm)
-      // Процедура использует 0 для фильтра "любой", а не NULL
-      .input('Fk_Form_Educ', sql.Int, params.fkFormEduc ?? 0)
-      .input('Educ_Level', sql.Int, params.educLevelId ?? params.fkType ?? 0)
-
-    const res = await req.query(await getFetchActiveEducPlansSql())
-
-    return (res.recordset || [])
-      .map((row: any) => {
-        const id = Number(row.Plan_ID)
-        if (!Number.isFinite(id) || id <= 0) return null
-        const educLevelId = row.Educ_Level_ID == null ? null : Number(row.Educ_Level_ID)
-        return {
-          id,
-          name: String(row.Plan_Name ?? '').trim(),
-          educationLevelId: educLevelId,
-          educationLevelName: row.Sched_Educ_Level_Name == null ? null : String(row.Sched_Educ_Level_Name).trim(),
-          typeId: educLevelId,
-          typeName: row.Sched_Educ_Level_Name == null ? null : String(row.Sched_Educ_Level_Name).trim(),
-          typeShortName: row.Sched_Educ_Level_Short_Name == null ? null : String(row.Sched_Educ_Level_Short_Name).trim(),
-          formId: row.Fk_Form_Educ == null ? null : Number(row.Fk_Form_Educ),
-          formName: row.Sched_Form_Name == null ? null : String(row.Sched_Form_Name).trim(),
-          formShortName: row.Sched_Form_Short_Name == null ? null : String(row.Sched_Form_Short_Name).trim(),
-          standartGeneration: row.Standart_Generation == null ? null : Number(row.Standart_Generation),
-          standartName: row.Standart_Name == null ? null : String(row.Standart_Name),
-          standartNameShort: row.Standart_Name_Short == null ? null : String(row.Standart_Name_Short).trim(),
-          activeStudentsCnt: row.ActiveStudentsCnt == null ? 0 : Number(row.ActiveStudentsCnt)
-        } satisfies EducPlanListRow
-      })
-      .filter(Boolean) as EducPlanListRow[]
+    return await fetchEducPlansForTimetable(params)
   } catch (error) {
     console.error('listEducPlansForTimetable DB error:', error)
     return []
   }
+}
+
+async function fetchEducPlansForTimetable(params: EducPlansForTimetableParams): Promise<EducPlanListRow[]> {
+  if (!Number.isFinite(params.nFirm) || params.nFirm <= 0) return []
+  if (!Number.isFinite(params.yearStudy) || params.yearStudy <= 1900) return []
+  if (!Number.isFinite(params.numTerm) || params.numTerm <= 0) return []
+
+  const pool = await getDbPool()
+  const req = pool
+    .request()
+    .input('Nfirm', sql.Int, params.nFirm)
+    .input('Year_Study', sql.Int, params.yearStudy)
+    .input('Num_Term', sql.Int, params.numTerm)
+    // Процедура использует 0 для фильтра "любой", а не NULL
+    .input('Fk_Form_Educ', sql.Int, params.fkFormEduc ?? 0)
+    .input('Educ_Level', sql.Int, params.educLevelId ?? params.fkType ?? 0)
+
+  const res = await req.query(await getFetchActiveEducPlansSql())
+
+  return (res.recordset || [])
+    .map((row: any) => {
+      const id = Number(row.Plan_ID)
+      if (!Number.isFinite(id) || id <= 0) return null
+      const educLevelId = row.Educ_Level_ID == null ? null : Number(row.Educ_Level_ID)
+      return {
+        id,
+        name: String(row.Plan_Name ?? '').trim(),
+        educationLevelId: educLevelId,
+        educationLevelName: row.Sched_Educ_Level_Name == null ? null : String(row.Sched_Educ_Level_Name).trim(),
+        typeId: educLevelId,
+        typeName: row.Sched_Educ_Level_Name == null ? null : String(row.Sched_Educ_Level_Name).trim(),
+        typeShortName: row.Sched_Educ_Level_Short_Name == null ? null : String(row.Sched_Educ_Level_Short_Name).trim(),
+        formId: row.Fk_Form_Educ == null ? null : Number(row.Fk_Form_Educ),
+        formName: row.Sched_Form_Name == null ? null : String(row.Sched_Form_Name).trim(),
+        formShortName: row.Sched_Form_Short_Name == null ? null : String(row.Sched_Form_Short_Name).trim(),
+        standartGeneration: row.Standart_Generation == null ? null : Number(row.Standart_Generation),
+        standartName: row.Standart_Name == null ? null : String(row.Standart_Name),
+        standartNameShort: row.Standart_Name_Short == null ? null : String(row.Standart_Name_Short).trim(),
+        activeStudentsCnt: row.ActiveStudentsCnt == null ? 0 : Number(row.ActiveStudentsCnt)
+      } satisfies EducPlanListRow
+    })
+    .filter(Boolean) as EducPlanListRow[]
 }
 
 export async function loadEducPlanCoveragesForTimetable(params: {
@@ -1165,7 +1171,7 @@ export async function loadWorkingTimetableCoverage(
   const courses = [1, 2, 3, 4, 5, 6]
   const plansByCourse = await Promise.all(courses.map(async (kurs) => ({
     kurs,
-    plans: await listEducPlansForTimetable({
+    plans: await fetchEducPlansForTimetable({
       nFirm: timetable.nFirm as number,
       yearStudy: academicYearStart,
       numTerm: (kurs - 1) * 2 + timetable.semestr,
@@ -1199,9 +1205,9 @@ export async function loadWorkingTimetableCoverage(
           kurs: job.kurs,
           semestr: timetable.semestr
         })
-        plannedStudentHours += summary.plannedStudentHours
-        coveredStudentHours += summary.coveredStudentHours
-        if (coverageReason == null && summary.coverageReason != null) coverageReason = summary.coverageReason
+        plannedStudentHours += summary.plannedGroupHours
+        coveredStudentHours += summary.coveredGroupHours
+        coverageReason ??= summary.coverageReason
       } catch (error) {
         hasFailedPlan = true
         console.error('Failed to load working timetable coverage', { timetableId, ...job, error })
@@ -1216,7 +1222,7 @@ export async function loadWorkingTimetableCoverage(
     coveragePercent: !hasFailedPlan && plannedStudentHours > 0
       ? Math.round((coveredStudentHours / plannedStudentHours) * 100)
       : null,
-    coverageReason
+    coverageReason: hasFailedPlan ? 'coverage-load-failed' : coverageReason
   }
 }
 

@@ -24,10 +24,10 @@ SET NOCOUNT ON;
         a.year_enter,
         a.num_term,
         a.expected_count,
-        partParent.parent_audience_id AS part_parent_audience_id,
+        CAST(NULL AS int) AS part_parent_audience_id,
         groupSource.group_ids,
         groupSource.group_names,
-        a.[Name] AS audience_name,
+        COALESCE(NULLIF(LTRIM(RTRIM(a.[Name])), N''), NULLIF(LTRIM(RTRIM(a.[ShortName])), N''), N'') AS audience_name,
         a.updated_at
     FROM dbo.Audience AS a
     INNER JOIN dbo.AudiencePlan AS planLink
@@ -37,12 +37,6 @@ SET NOCOUNT ON;
     INNER JOIN dbo.AudienceSubplan AS subplanLink
         ON subplanLink.audience_id = a.id
        AND subplanLink.nfirm = @nfirm
-    OUTER APPLY
-    (
-        SELECT MIN(part.parent_audience_id) AS parent_audience_id
-        FROM dbo.AudiencePart AS part
-        WHERE part.child_audience_id = a.id
-    ) AS partParent
     OUTER APPLY
     (
         SELECT STUFF
@@ -753,6 +747,33 @@ LEFT JOIN dbo.SeriesSlot AS seriesSlot
 LEFT JOIN dbo.x_Schedule_Audience AS scheduleAudience
     ON scheduleAudience.schedule_id = scheduleRow.id
 ORDER BY scheduleRow.series_id, scheduleRow.id, scheduleAudience.audience_id;
+
+/* Все связи AudiencePart нужны resolver-у: одна группа может входить в несколько потоков. */
+SELECT DISTINCT
+    part.parent_audience_id,
+    part.child_audience_id
+FROM dbo.AudiencePart AS part
+INNER JOIN dbo.Audience AS parentAudience
+    ON parentAudience.id = part.parent_audience_id
+   AND parentAudience.faculty_id = @nfirm
+   AND parentAudience.timetable_id = @timetable_id
+   AND parentAudience.year_enter = @year_enter
+   AND parentAudience.num_term = @num_term
+   AND ISNULL(parentAudience.is_active, 1) = 1
+INNER JOIN dbo.Audience AS childAudience
+    ON childAudience.id = part.child_audience_id
+   AND childAudience.faculty_id = @nfirm
+   AND childAudience.timetable_id = @timetable_id
+   AND childAudience.year_enter = @year_enter
+   AND childAudience.num_term = @num_term
+   AND ISNULL(childAudience.is_active, 1) = 1
+INNER JOIN dbo.AudiencePlan AS parentPlanLink
+    ON parentPlanLink.audience_id = parentAudience.id
+   AND parentPlanLink.nfirm = @nfirm
+   AND parentPlanLink.plan_id = @educ_plan_id
+INNER JOIN dbo.AudienceSubplan AS parentSubplanLink
+    ON parentSubplanLink.audience_id = parentAudience.id
+   AND parentSubplanLink.nfirm = @nfirm
 
 DROP TABLE #SeriesScheduleStats;
 DROP TABLE #SeriesAudienceNames;

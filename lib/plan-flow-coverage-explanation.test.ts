@@ -11,6 +11,7 @@ function explanation(overrides: Partial<PlanFlowCoverageExplanation> = {}): Plan
     subPlanName: 'Основной',
     course: 1,
     requiredHours: 72,
+    lessonCount: 1,
     requiredGroupHours: 720,
     actualGroupHours: 648,
     coveredGroupHours: 648,

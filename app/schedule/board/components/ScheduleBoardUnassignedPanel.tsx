@@ -47,7 +47,7 @@ export default function ScheduleBoardUnassignedPanel({
           <div>
             <h2 className="text-sm font-bold text-[#0b2b50]">Нераспределённые</h2>
             <p className="mt-0.5 text-xs leading-4 text-[#64748b]">
-              Подготовленные занятия без размещения в схеме расписания
+              Подготовленные занятия без размещения в сетке расписания
             </p>
             <p className="mt-1 text-[11px] leading-4 text-[#64748b]">
               Перетащите карточку в подходящую ячейку

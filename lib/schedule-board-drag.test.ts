@@ -98,7 +98,7 @@ test('unassigned series placement validates every occurrence and writes one temp
   assert.match(actions, /buildScheduleBoardUnassignedOccurrences/)
   assert.match(actions, /checkUnassignedSeriesOccurrences/)
   assert.match(actions, /checkPlacement\(/)
-  assert.match(actions, /Первичное размещение занятия в схеме расписания/)
+  assert.match(actions, /Первичное размещение занятия в сетке расписания/)
   assert.match(contextSql, /series\.row_version/i)
   assert.match(contextSql, /NOT EXISTS[\s\S]*SeriesSlot/i)
   assert.match(contextSql, /NOT EXISTS[\s\S]*Schedule/i)

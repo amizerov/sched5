@@ -259,9 +259,9 @@ async function loadAudienceContexts(
 
 export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<ScheduleBoardData> {
   const facultyId = positiveInteger(filters.facultyId)
-  if (!facultyId) throw new Error('Для загрузки шахматки необходимо выбрать факультет')
+  if (!facultyId) throw new Error('Для загрузки сетки расписания необходимо выбрать факультет')
   const timetableId = positiveInteger(filters.timetableId)
-  if (!timetableId) throw new Error('Для загрузки шахматки необходимо выбрать расписание')
+  if (!timetableId) throw new Error('Для загрузки сетки расписания необходимо выбрать расписание')
 
   const week = filters.week == null ? null : positiveInteger(filters.week)
   const bellSchemaId = filters.bellSchemaId == null ? null : positiveInteger(filters.bellSchemaId)
@@ -695,7 +695,7 @@ function rowVersionConflictResponse() {
   return {
     success: false,
     code: ROW_VERSION_CONFLICT,
-    message: 'Занятие уже изменили в другой вкладке или другим пользователем. Обновите шахматку и повторите перенос.'
+    message: 'Занятие уже изменили в другой вкладке или другим пользователем. Обновите сетку расписания и повторите перенос.'
   }
 }
 
@@ -963,7 +963,7 @@ export async function previewScheduleBoardMove(input: BoardMoveInput): Promise<S
     return { allowed: false, message: 'Не удалось определить занятие или целевую ячейку.', alternatives: [] }
   }
   if (!scheduleRefs.length) {
-    return { allowed: false, message: 'Обновите шахматку: в карточке нет актуальных версий занятий.', alternatives: [] }
+    return { allowed: false, message: 'Обновите сетку расписания: в карточке нет актуальных версий занятий.', alternatives: [] }
   }
 
   try {
@@ -996,7 +996,7 @@ export async function previewScheduleBoardMove(input: BoardMoveInput): Promise<S
       rows.length !== scheduleRefs.length
       || Number(rows[0]?.linked_regular_count ?? 0) !== scheduleRefs.length
     ) {
-      return { allowed: false, message: 'Занятия уже изменились. Обновите шахматку перед переносом.', alternatives: [] }
+      return { allowed: false, message: 'Занятия уже изменились. Обновите сетку расписания перед переносом.', alternatives: [] }
     }
     if (rows.some((row) => Number(row.lock_mask) > 0)) {
       return { allowed: false, message: 'Размещение закреплено. Сначала снимите закрепление в редакторе занятия.', alternatives: [] }
@@ -1120,16 +1120,16 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
   const scheduleRefs = normalizedMoveScheduleRefs(input)
 
   if (!facultyId || !timetableId || !seriesId || !seriesSlotId || targetDayOfWeek == null || !targetPairNumber || !targetStartTime || !targetEndTime) {
-    return { success: false, message: 'Не удалось определить занятие или целевую ячейку шахматки.' }
+    return { success: false, message: 'Не удалось определить занятие или целевую ячейку сетки расписания.' }
   }
   if (!scheduleRefs.length) {
-    return { success: false, message: 'В карточке нет версий занятий для безопасного переноса. Обновите шахматку.' }
+    return { success: false, message: 'В карточке нет версий занятий для безопасного переноса. Обновите сетку расписания.' }
   }
   for (const ref of scheduleRefs) {
     try {
       requireExpectedRowVersion(ref.rowVersion, 'Schedule')
     } catch {
-      return { success: false, message: 'В карточке нет корректной версии занятия. Обновите шахматку.' }
+      return { success: false, message: 'В карточке нет корректной версии занятия. Обновите сетку расписания.' }
     }
   }
 
@@ -1142,7 +1142,7 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
   } catch (error) {
     return {
       success: false,
-      message: error instanceof Error ? error.message : 'Недостаточно прав для изменения шахматки.'
+      message: error instanceof Error ? error.message : 'Недостаточно прав для изменения сетки расписания.'
     }
   }
 
@@ -1417,7 +1417,7 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
         SELECT @affected AS affected;
       `)
     if (Number(slotUpdate.recordset?.[0]?.affected ?? 0) !== 1) {
-      throw new Error('Периодичность занятия больше не найдена. Обновите схему расписания.')
+      throw new Error('Периодичность занятия больше не найдена. Обновите сетку расписания.')
     }
 
     for (const prepared of preparedRows) {
@@ -1480,7 +1480,7 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
     }
     return {
       success: false,
-      message: error instanceof Error ? error.message : 'Не удалось перенести занятие в шахматке.'
+      message: error instanceof Error ? error.message : 'Не удалось перенести занятие в сетке расписания.'
     }
   }
 }
@@ -1521,7 +1521,7 @@ function unassignedSeriesTargetIssue(
       : 'Перетащите занятие в колонку одного из его преподавателей.'
   }
 
-  return 'Не удалось определить разрез шахматки.'
+  return 'Не удалось определить разрез сетки расписания.'
 }
 
 function buildUnassignedSeriesTargetOccurrences(
@@ -1629,7 +1629,7 @@ export async function previewScheduleBoardUnassignedSeries(
     if (!context) {
       return {
         allowed: false,
-        message: 'Занятие уже размещено, изменилось или не содержит календарных параметров. Обновите схему расписания.',
+        message: 'Занятие уже размещено, изменилось или не содержит календарных параметров. Обновите сетку расписания.',
         alternatives: []
       }
     }
@@ -1714,7 +1714,7 @@ export async function placeScheduleBoardUnassignedSeries(
 
     const context = await loadUnplacedSeriesPlacementContext(tx, input)
     if (!context) {
-      throw new Error('Занятие уже размещено, изменилось или не содержит календарных параметров. Обновите схему расписания.')
+      throw new Error('Занятие уже размещено, изменилось или не содержит календарных параметров. Обновите сетку расписания.')
     }
     const targetIssue = unassignedSeriesTargetIssue(input, context)
     if (targetIssue) throw new Error(targetIssue)
@@ -1774,7 +1774,7 @@ export async function placeScheduleBoardUnassignedSeries(
       entityType: 'Series',
       entityId: context.seriesId,
       operation: 'UPDATE',
-      reason: 'Первичное размещение занятия в схеме расписания',
+      reason: 'Первичное размещение занятия в сетке расписания',
       beforeJson,
       afterJson
     })

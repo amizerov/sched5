@@ -216,7 +216,7 @@ export default function TimetableEditorDialog({
         isOpen={isWorkingAlertOpen}
         title="Сменить рабочее расписание?"
         message={timetable
-          ? `Шахматка и все редакторы переключатся на «${timetable.name}» (${timetable.academicYear}, ${timetable.semestr === 1 ? 'Осенний' : 'Весенний'}). Действующее расписание и его занятия не изменятся.`
+          ? `Сетка расписания и все редакторы переключатся на «${timetable.name}» (${timetable.academicYear}, ${timetable.semestr === 1 ? 'Осенний' : 'Весенний'}). Действующее расписание и его занятия не изменятся.`
           : ''}
         confirmText="Сделать рабочим"
         type="info"

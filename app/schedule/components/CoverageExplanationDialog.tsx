@@ -1,11 +1,20 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import type {
   EducPlanCoverageExplanation,
   PlanFlowCoverageExplanation,
   PlanFlowCoverageGroupDetail
 } from '@/lib/plan-flow-types'
+
+export type CoverageSummary = {
+  title: string
+  name: string
+  coveragePercent: number | null
+  plannedGroupHours: number
+  coveredGroupHours: number
+  coverageReason: string | null
+}
 
 type Props = {
   open: boolean
@@ -13,6 +22,8 @@ type Props = {
   load?: PlanFlowCoverageExplanation | null
   loads?: PlanFlowCoverageExplanation[]
   plan?: EducPlanCoverageExplanation | null
+  summary?: CoverageSummary | null
+  isPlanLoading?: boolean
 }
 
 function formatHours(value: number | null): string {
@@ -22,6 +33,48 @@ function formatHours(value: number | null): string {
 
 function formatPercent(value: number | null): string {
   return value == null || !Number.isFinite(value) ? 'Не определено' : `${value}%`
+}
+
+function CoverageSummaryContent({ summary }: { summary: CoverageSummary }) {
+  const { coveragePercent, coverageReason, coveredGroupHours, plannedGroupHours } = summary
+  const groupsNotDefined = coverageReason === 'target-groups-not-defined'
+  const unavailableMessage = coverageReason === 'coverage-load-failed'
+    ? 'Не удалось загрузить данные для расчёта.'
+    : groupsNotDefined
+      ? 'Не удалось определить учебные группы для расчёта.'
+      : 'Пока нет данных, чтобы рассчитать процент.'
+  return (
+    <div className="space-y-3">
+      <div>
+        <h2 className="text-lg font-semibold text-[#020817]">{summary.title}</h2>
+        <p className="mt-1 text-sm text-[#64748b]">{summary.name}</p>
+      </div>
+      {coveragePercent != null ? (
+        <div className="rounded-lg bg-[#edf4fb] p-3">
+          <div className="text-xl font-bold text-[#2f6f9f]">{formatPercent(coveragePercent)}</div>
+          <p className="mt-1 text-sm text-[#334155]">Покрыто {formatHours(coveredGroupHours)} из {formatHours(plannedGroupHours)} группо-часов.</p>
+        </div>
+      ) : (
+        <p className="text-sm text-[#334155]">{unavailableMessage}</p>
+      )}
+      {coveragePercent != null && coverageReason ? (
+        <p className="text-sm text-[#475569]">{groupsNotDefined
+          ? 'По части нагрузок учебные группы пока не определены. Эти нагрузки не вошли в расчёт.'
+          : 'Для части нагрузок покрытие пока не определено. Эти нагрузки не вошли в расчёт.'}</p>
+      ) : null}
+    </div>
+  )
+}
+
+function audienceSummary(audience: PlanFlowCoverageExplanation['audiences'][number]): {
+  groups: string
+  hours: string
+} {
+  const unresolved = audience.status === 'indeterminate' && audience.groupIds.length === 0
+  return {
+    groups: unresolved ? '—' : `${audience.groupIds.length}`,
+    hours: unresolved ? '— / — ч.' : `${formatHours(audience.coveredHours)} / ${formatHours(audience.requiredHours)} ч.`
+  }
 }
 
 function statusLabel(status: PlanFlowCoverageGroupDetail['status']): string {
@@ -81,6 +134,10 @@ function LoadExplanation({ explanation }: { explanation: PlanFlowCoverageExplana
         <div className="rounded-lg bg-[#f8fafc] p-3"><div className="text-xs text-[#64748b]">Частично / нет</div><div className="mt-1 text-xl font-bold text-[#020817]">{explanation.partiallyCoveredGroupCount} / {explanation.uncoveredGroupCount}</div></div>
       </div>
 
+      {explanation.lessonCount === 0 && explanation.coveragePercent === 0 ? (
+        <div className="rounded-lg border border-[#dbe7f2] bg-[#f8fafc] p-3 text-sm text-[#475569]">Занятия ещё не созданы. Покрытие — 0%.</div>
+      ) : null}
+
       {explanation.recommendations.length > 0 ? (
         <div className="rounded-lg border border-[#f1d6a5] bg-[#fffaf0] p-3 text-sm text-[#6b4f1d]">
           <h3 className="font-semibold">Что проверить</h3>
@@ -96,7 +153,7 @@ function LoadExplanation({ explanation }: { explanation: PlanFlowCoverageExplana
               <details key={`${audience.seriesId ?? 'no-series'}-${index}`} className="rounded-lg border border-[#e2e8f0] bg-white">
                 <summary className="cursor-pointer list-none px-3 py-2 text-sm">
                   <span className="font-medium">{audience.audienceNames.join(', ') || 'Состав не указан'}</span>
-                  <span className="ml-2 text-[#64748b]">{audience.groupIds.length} гр. · {formatHours(audience.coveredHours)} / {formatHours(audience.requiredHours)} ч. · {formatPercent(audience.coveragePercent)}</span>
+                  <span className="ml-2 text-[#64748b]">{audienceSummary(audience).groups} гр. · {audienceSummary(audience).hours} · {formatPercent(audience.coveragePercent)}</span>
                 </summary>
                 <div className="border-t border-[#e2e8f0] p-3"><GroupRows groups={audience.groups} /></div>
               </details>
@@ -133,7 +190,7 @@ function PlanExplanation({ explanation }: { explanation: EducPlanCoverageExplana
         <div className="rounded-lg bg-[#f8fafc] p-3"><div className="text-xs text-[#64748b]">Частично / нет</div><div className="mt-1 text-xl font-bold text-[#020817]">{explanation.partiallyCoveredLoadCount} / {explanation.uncoveredLoadCount}</div></div>
       </div>
       <div className="rounded-lg border border-[#dbe7f2] bg-[#f8fafc] p-3 text-sm text-[#334155]">
-        Покрытие агрегируется по нагрузкам как сумма покрытых группо-часов, делённая на сумму нормативных группо-часов. В расчёт включены {explanation.loadCount} определённых нагрузок; отдельно не определены: {explanation.indeterminateLoadCount}.
+        В расчёт вошло нагрузок: {explanation.loadCount - explanation.indeterminateLoadCount} из {explanation.loadCount}. Покрытие не определено для {explanation.indeterminateLoadCount}.
       </div>
       <div className="overflow-x-auto rounded-lg border border-[#e2e8f0]">
         <table className="w-full min-w-[620px] text-sm">
@@ -146,29 +203,58 @@ function PlanExplanation({ explanation }: { explanation: EducPlanCoverageExplana
   )
 }
 
-export default function CoverageExplanationDialog({ open, onClose, load, loads = [], plan }: Props) {
-  useEffect(() => {
-    if (!open) return
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    document.addEventListener('keydown', handleKeyDown)
-    return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [open, onClose])
+export default function CoverageExplanationDialog({ open, onClose, load, loads = [], plan, summary, isPlanLoading }: Props) {
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const visible = open && Boolean(load || loads.length > 0 || plan || summary)
 
-  if (!open || (!load && loads.length === 0 && !plan)) return null
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!visible || !dialog) return
+    dialog.showModal()
+    return () => dialog.close()
+  }, [visible])
+
+  const closeDialog = () => {
+    dialogRef.current?.close()
+    onClose()
+  }
+
+  if (!visible) return null
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0f172a]/35 px-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-      <div className="flex max-h-[calc(100vh-2rem)] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-[#dbe7f2] bg-white shadow-2xl" role="dialog" aria-modal="true" aria-label="Пояснение покрытия">
+    <dialog
+      ref={dialogRef}
+      className={`m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-hidden rounded-xl border border-[#dbe7f2] bg-white p-0 shadow-2xl backdrop:bg-[#0f172a]/35 ${summary ? 'max-w-lg has-[details[open]]:max-w-5xl' : 'max-w-5xl'}`}
+      aria-label="Пояснение покрытия"
+      onCancel={(event) => { event.preventDefault(); closeDialog() }}
+      onMouseDown={(event) => {
+        if (event.target !== event.currentTarget) return
+        event.preventDefault()
+        closeDialog()
+      }}
+    >
+      <div className="flex max-h-[calc(100dvh-2rem)] flex-col">
         <div className="flex shrink-0 items-center justify-between border-b border-[#e2e8f0] bg-white px-6 py-3">
           <span className="text-sm font-semibold text-[#334155]">Пояснение покрытия</span>
-          <button type="button" className="inline-flex h-9 w-9 items-center justify-center rounded-md text-2xl leading-none text-[#64748b] hover:bg-[#f1f5f9] hover:text-[#020817]" onClick={onClose} aria-label="Закрыть" title="Закрыть">×</button>
+          <button type="button" className="inline-flex h-9 w-9 items-center justify-center rounded-md text-2xl leading-none text-[#64748b] hover:bg-[#f1f5f9] hover:text-[#020817]" onClick={closeDialog} aria-label="Закрыть" title="Закрыть">×</button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-          {load ? <LoadExplanation explanation={load} /> : loads.length > 0 ? <div className="space-y-8">{loads.map((item, index) => <LoadExplanation key={`${item.subjectName}-${item.subPlanId}-${index}`} explanation={item} />)}</div> : plan ? <PlanExplanation explanation={plan} /> : null}
+          {summary ? (
+            <div className="space-y-4">
+              <CoverageSummaryContent summary={summary} />
+              {isPlanLoading ? <p className="text-sm text-[#64748b]" role="status">Загрузка нагрузок…</p> : null}
+              {plan ? (
+                <details className="rounded-lg border border-[#dbe7f2]">
+                  <summary className="cursor-pointer px-3 py-2 text-sm font-semibold text-[#315f85]">Нагрузки учебного плана</summary>
+                  <div className="p-3"><PlanExplanation explanation={plan} /></div>
+                </details>
+              ) : isPlanLoading === false ? (
+                <p className="text-sm text-[#64748b]">Подробности по нагрузкам недоступны.</p>
+              ) : null}
+            </div>
+          ) : load ? <LoadExplanation explanation={load} /> : loads.length > 0 ? <div className="space-y-8">{loads.map((item, index) => <LoadExplanation key={`${item.subjectName}-${item.subPlanId}-${index}`} explanation={item} />)}</div> : plan ? <PlanExplanation explanation={plan} /> : null}
         </div>
-        <div className="flex shrink-0 justify-end border-t border-[#e2e8f0] bg-white px-6 py-3"><button type="button" className="rounded-md bg-[#3b7fb3] px-4 py-2 text-sm font-semibold text-white hover:bg-[#315f85]" onClick={onClose}>Закрыть</button></div>
+        <div className="flex shrink-0 justify-end border-t border-[#e2e8f0] bg-white px-6 py-3"><button type="button" className="rounded-md bg-[#3b7fb3] px-4 py-2 text-sm font-semibold text-white hover:bg-[#315f85]" onClick={closeDialog}>Закрыть</button></div>
       </div>
-    </div>
+    </dialog>
   )
 }

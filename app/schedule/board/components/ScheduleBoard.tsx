@@ -109,7 +109,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
     } catch (loadError) {
       console.error('Failed to load schedule board', loadError)
       setData(EMPTY_DATA)
-      setError(loadError instanceof Error ? loadError.message : 'Не удалось загрузить шахматку')
+      setError(loadError instanceof Error ? loadError.message : 'Не удалось загрузить сетку расписания')
     } finally {
       setLoading(false)
     }
@@ -370,7 +370,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
       await refresh(faculty, workingTimetable, week, bellSchemaId)
     } catch (moveError) {
       console.error('Failed to move schedule board event', moveError)
-      setError(moveError instanceof Error ? moveError.message : 'Не удалось перенести занятие в шахматке')
+      setError(moveError instanceof Error ? moveError.message : 'Не удалось перенести занятие в сетке расписания')
     } finally {
       setMoving(false)
     }
@@ -483,7 +483,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
       await refresh(faculty, workingTimetable, week, bellSchemaId)
     } catch (placeError) {
       console.error('Failed to place unassigned series', placeError)
-      setError(placeError instanceof Error ? placeError.message : 'Не удалось разместить занятие в схеме расписания')
+      setError(placeError instanceof Error ? placeError.message : 'Не удалось разместить занятие в сетке расписания')
     } finally {
       setMoving(false)
     }
@@ -559,7 +559,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
           <div className="flex min-h-0 flex-1 items-center justify-center p-8 text-center text-[#64748b]">
             <div>
               <div className="font-semibold text-[#334155]">Рабочее расписание не назначено</div>
-              <div className="mt-1">Назначьте его в разделе «Расписания». Год и семестр шахматка возьмёт из самого расписания.</div>
+              <div className="mt-1">Назначьте его в разделе «Расписания». Год и семестр сетка расписания возьмёт из самого расписания.</div>
             </div>
           </div>
         ) : (
@@ -583,7 +583,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
       {loading || moving ? (
         <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center bg-white/55 backdrop-blur-[1px]">
           <div className="rounded-lg border border-[#d7e0e9] bg-white px-5 py-3 text-sm font-medium text-[#334155] shadow-lg">
-            {moving ? 'Перенос занятия…' : 'Загрузка шахматки…'}
+            {moving ? 'Перенос занятия…' : 'Загрузка сетки расписания…'}
           </div>
         </div>
       ) : null}

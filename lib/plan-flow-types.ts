@@ -39,6 +39,7 @@ export type PlanFlowCoverageExplanation = {
   subPlanName: string
   course: number
   requiredHours: number
+  lessonCount: number
   requiredGroupHours: number
   actualGroupHours: number | null
   coveredGroupHours: number | null

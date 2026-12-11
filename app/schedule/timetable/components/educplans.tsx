@@ -7,7 +7,7 @@ import { fetchEducPlanDictionaries, fetchSchedulableSubplans, type EducPlanDicti
 import { loadFacultyFromSession } from '@/lib/facultySession'
 import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import { loadSubplanCoverages, type SubplanLoadCoverage } from '@/app/schedule/series/actions'
-import CoverageExplanationDialog from '@/app/schedule/components/CoverageExplanationDialog'
+import CoverageExplanationDialog, { type CoverageSummary } from '@/app/schedule/components/CoverageExplanationDialog'
 import type { EducPlanCoverageRow, EducPlanListRow, Semestr } from '../actions'
 import { listEducPlansForTimetable, loadEducPlanCoveragesForTimetable } from '../actions'
 import { loadEducPlanCoverageExplanation } from '../actions'
@@ -153,8 +153,11 @@ export function EducPlansTable(props: {
 	const [subplans, setSubplans] = useState<SubPlanRow[]>([])
 	const [coverageBySubplanId, setCoverageBySubplanId] = useState<Map<number, SubplanLoadCoverage>>(new Map())
 	const [coverageByPlanId, setCoverageByPlanId] = useState<Map<number, EducPlanCoverageRow>>(new Map())
-	const [coverageExplanation, setCoverageExplanation] = useState<EducPlanCoverageExplanation | null>(null)
-	const [isCoverageExplanationLoading, setIsCoverageExplanationLoading] = useState(false)
+	const [coverageExplanation, setCoverageExplanation] = useState<{
+		summary?: CoverageSummary
+		plan: EducPlanCoverageExplanation | null
+		loading: boolean
+	} | null>(null)
 	const [isPlanCoverageLoading, setIsPlanCoverageLoading] = useState(false)
 	const [isSubplansLoading, setIsSubplansLoading] = useState(false)
 	const [subplansError, setSubplansError] = useState<string>('')
@@ -518,11 +521,13 @@ export function EducPlansTable(props: {
 		router.push(`/schedule/timetable/${props.timetableId}/flows`)
 	}
 
-	const openCoverageExplanation = async (planId: number, subPlanId: number | null = null) => {
+	const openCoverageExplanation = async (planId: number, subPlanId: number | null = null, summary?: CoverageSummary) => {
 		if (props.timetableId == null) return
-		setIsCoverageExplanationLoading(true)
+		const request = { summary, plan: null, loading: true }
+		setCoverageExplanation(request)
+		let plan: EducPlanCoverageExplanation | null = null
 		try {
-			const explanation = await loadEducPlanCoverageExplanation({
+			plan = await loadEducPlanCoverageExplanation({
 				timetableId: props.timetableId,
 				educPlanId: planId,
 				subPlanId,
@@ -530,10 +535,10 @@ export function EducPlansTable(props: {
 				kurs: props.kurs,
 				semestr: props.semestr
 			})
-			if (explanation) setCoverageExplanation(explanation)
-		} finally {
-			setIsCoverageExplanationLoading(false)
+		} catch (error) {
+			console.error('Failed to load education plan coverage explanation', error)
 		}
+		setCoverageExplanation((current) => current === request ? { summary, plan, loading: false } : current)
 	}
 
 	const goToSeriesList = (plan: EducPlanListRow, subplan: SubPlanRow | null) => {
@@ -759,7 +764,23 @@ export function EducPlansTable(props: {
 										<td className="px-4 py-3">
 										<div className="text-sm font-semibold text-[#020817]">{p.name}</div>
 										<div className="text-xs text-[#64748b]">
-											ID: {p.id} · Заполнено: <button type="button" className="font-semibold text-[#315f85] underline decoration-dotted underline-offset-2" disabled={isCoverageExplanationLoading || planCoverage == null} onClick={(event) => { event.stopPropagation(); void openCoverageExplanation(p.id) }}>{isCoverageExplanationLoading && planCoverage == null ? '…' : planCoverageLabel}</button>
+											ID: {p.id} · Заполнено:{' '}
+											{planCoverage ? (
+												<button
+													type="button"
+													className="cursor-pointer font-semibold text-[#315f85] underline decoration-dotted underline-offset-2 hover:text-[#020817]"
+													aria-haspopup="dialog"
+													aria-label={`Пояснение покрытия плана ${p.name}: ${planCoverage.coveragePercent == null ? 'не определено' : planCoverageLabel}`}
+													onClick={(event) => {
+														event.stopPropagation()
+														void openCoverageExplanation(p.id, null, {
+															...planCoverage,
+															title: 'Покрытие учебного плана',
+															name: p.name
+														})
+													}}
+												>{planCoverageLabel}</button>
+											) : planCoverageLabel}
 										</div>
 										</td>
 										<td className="px-4 py-3">
@@ -919,7 +940,13 @@ export function EducPlansTable(props: {
 				</div>
 			) : null}
 			{coverageExplanation ? (
-				<CoverageExplanationDialog open onClose={() => setCoverageExplanation(null)} plan={coverageExplanation} />
+				<CoverageExplanationDialog
+					open
+					onClose={() => setCoverageExplanation(null)}
+					plan={coverageExplanation.plan}
+					summary={coverageExplanation.summary}
+					isPlanLoading={coverageExplanation.loading}
+				/>
 			) : null}
 		</div>
 	)

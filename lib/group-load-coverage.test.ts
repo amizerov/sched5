@@ -178,6 +178,26 @@ test('unresolved target groups are incomplete, not zero coverage', () => {
   assert.equal(result.diagnostics[0].code, 'target-groups-pending')
 })
 
+test('known targets remain visible when composition resolution is incomplete', () => {
+  const result = calculateGroupLoadCoverage({
+    targets: [
+      { groupId: 101, requiredHours: 72 },
+      { groupId: 101, requiredHours: 72 },
+      { groupId: 102, requiredHours: 72 }
+    ],
+    contributions: [],
+    targetResolution: {
+      completeness: 'incomplete',
+      diagnostics: [{ code: 'audience-relations-not-loaded', kind: 'incomplete-schedule', message: 'Состав не загружен' }]
+    }
+  })
+  assert.deepEqual(result.groups.map((group) => group.groupId), [101, 102])
+  assert.equal(result.requiredHours, 144)
+  assert.equal(result.groups[0].requiredHours, 72)
+  assert.equal(result.groups[0].actualHours, null)
+  assert.equal(result.coveragePercent, null)
+})
+
 test('structural audience violations are data errors, not incomplete coverage', () => {
   const result = calculateGroupLoadCoverage({
     targets: [],
