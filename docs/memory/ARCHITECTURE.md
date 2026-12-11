@@ -1,0 +1,16 @@
+# Архитектура
+
+Next.js App Router, React, TypeScript, Tailwind CSS, Node.js 24. Клиентские формы держат черновик и показывают результаты проверок. Загрузка данных, авторизация и изменения выполняются серверными страницами, Server Actions и route handlers. Версии и сценарии запуска определяет [package.json](../../package.json).
+
+| Поток | Точки входа и реализация |
+|---|---|
+| Выбор плана → рабочий план → покрытие | [Страница планов](../../app/educplans/page.tsx), [маршрут рабочего плана](../../app/schedule/timetable/%5Bid%5D/flows/page.tsx), [серверная сборка](../../lib/load-plan-flows.ts), [API сводки](../../app/api/timetable-coverage/route.ts), [клиентское чтение сводки](../../app/schedule/timetable/useWorkingTimetableCoverage.ts). |
+| Создание и редактирование серии | [Редактор](../../app/schedule/series/components/seriesEditor.tsx), [создание](../../app/schedule/series/new/actions.ts), [редактирование](../../app/schedule/series/%5Bid%5D/actions.ts). Создание вызывает `SaveSeriesTemplate` для базовой серии. Синхронизация слотов, явные факты и ресурсные связи входят в серверный поток сохранения. |
+| Сетка → предварительная проверка → запись | [Действия сетки](../../app/schedule/board/actions.ts), [серверная проверка](../../lib/schedule-placement-db.ts), [классификация нарушений](../../lib/schedule-placement.ts), [SQL пересечений](../../sql/check_schedule_placement.sql). Первичное размещение и перенос слота проверяют все применимые появления, включая повторную проверку при записи. |
+| Группы, совместимость и численность | [Сервис составов](../../lib/audiences.ts), [сохранение и состав](../../lib/audience-save-policy.ts), [численность](../../lib/audience-counts.ts), [SQL совместимости](../../sql/fetch_series_audience_compatibility.sql). |
+| Подбор преподавателя и назначение | [Справочник преподавателей](../user-guide/teacher-picker.md) использует [историю преподавания и сопоставление дисциплин](../../sql/fetch_teachers_for_discipline.sql). [Назначение на компоненту рабочего плана](../../sql/save_plan_load_prepod.sql) и преподаватели серии или фактического проведения сохраняются отдельными путями. |
+| Роли и встроенная справка | [Серверная авторизация](../../lib/auth/authorization.ts), [дерево справки](../../lib/helpNavigation.ts), [загрузчик справки](../../lib/helpDocumentLoader.ts). |
+
+Собственные данные хранятся в `msu_sched`. [Подключение SQL Server](../../lib/db.ts) используется для рабочих данных, NewStud и `nagruzka`. [Подключение MySQL](../../lib/mysql.ts) и [справочник помещений](../../lib/rooms.ts) участвуют в чтении аудиторного фонда. Отправка серии в отчёт аудиторного фонда — отдельный пользовательский сценарий. [Интеграции](../integrations/index.md), [синхронизация серии](../user-guide/series-editor.md#81-ручная-передача-серии-в-аудиторный-фонд).
+
+Для NewStud есть [экспорт XML](../../scripts/export-work-plan-xml.js), [SQL выборки](../../sql/export_work_plan_full.sql) и локальная схема. Обмен расписанием описан [форматом interchange](../integrations/schedule-interchange-format.md). Транспортный реестр, staging, preview, повторное применение и откат описаны как целевой контур в [принципах импорта](../integrations/import-principles.md). Рабочий план в текущем коде читает NewStud.
