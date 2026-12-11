@@ -1,5 +1,7 @@
 'use server'
 
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
 import { getDbPool, getSchedTmpDbPool } from '@/lib/db'
 import { getSeriesAudienceSelections, syncSeriesAudiences } from '@/lib/audiences'
 import { resolveRoomLabelById } from '@/lib/rooms'
@@ -27,6 +29,7 @@ import {
 } from '@/lib/row-version'
 import { appendScheduleAuditEvent, getSeriesAuditSnapshot } from '@/lib/schedule-audit'
 import { resolveSeriesEducationLevel } from '@/lib/education-level-server'
+import { getSubPlanSummaryById } from '../actions'
 
 type Semestr = 1 | 2
 
@@ -49,12 +52,17 @@ export interface SeriesEditorData {
     timetableId?: number | null
     timetableName?: string | null
     educPlanId?: number | null
+    educPlanName?: string | null
     subPlanId?: number | null
+    contextSubPlanId?: number | null
     subPlanName?: string | null
+    subPlanNumber?: string | null
+    studentCount?: number | null
     typeBusinessId?: number | null
     educationLevelId?: number | null
     educationLevelName?: string | null
     formEducId?: number | null
+    formEducName?: string | null
     facultetId?: number | null
     kursNumber?: number | null
     academicYearStart?: number | null
@@ -87,6 +95,7 @@ export interface SeriesEditorData {
 }
 
 const MSU_SCHED = 'msu_sched.dbo'
+let academicContextSql: string | null = null
 
 function escapeXmlAttribute(value: unknown): string {
   return String(value ?? '')
@@ -520,7 +529,6 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
     }
 
     const row: any = seriesRes.recordset[0]
-    const educationLevelResolution = await resolveSeriesEducationLevel(idNum)
     const metaRow: any = templateMetaRes.recordset?.[0] ?? {}
     const parsedWeekParity = parseWeekParity(metaRow?.week_parity)
     const legacyWeekPattern = deriveWeekPatternFromLegacyWeekParity(parsedWeekParity)
@@ -533,29 +541,10 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
     const timetableId = row.timetable_id == null ? null : Number(row.timetable_id)
     const educPlanId = row.educplan_id == null ? null : Number(row.educplan_id)
     const subPlanId = row.subplan_id == null ? null : Number(row.subplan_id)
-    const kursNumber = row.kurs_number == null ? null : Number(row.kurs_number)
+    const storedCourse = Number(row.kurs_number) > 0 ? Number(row.kurs_number) : null
     const typeBusinessId = row.type_business_id == null ? null : Number(row.type_business_id)
-    const formEducId = row.form_educ_id == null ? null : Number(row.form_educ_id)
+    const storedFormId = Number(row.form_educ_id) > 0 ? Number(row.form_educ_id) : null
     const academicYearStartFromSeries = row.educ_year_start == null ? null : Number(row.educ_year_start)
-
-    let subPlanName: string | null = null
-    if (Number.isFinite(subPlanId as number) && (subPlanId as number) > 0) {
-      try {
-        const subPlanRes = await pool
-          .request()
-          .input('subplan_id', sql.Int, subPlanId as number)
-          .query(`
-            SELECT TOP 1 Sub_Plan_Name AS subplan_name
-            FROM dbo.Sub_Plan
-            WHERE PrK_Sub_Plan = @subplan_id
-          `)
-
-        const rawSubPlanName = subPlanRes.recordset?.[0]?.subplan_name
-        subPlanName = typeof rawSubPlanName === 'string' && rawSubPlanName.trim() ? rawSubPlanName.trim() : null
-      } catch (subPlanError) {
-        console.error('Failed to load subplan summary', subPlanError)
-      }
-    }
 
     const academicYearRaw = row.academic_year == null ? '' : String(row.academic_year).trim()
     const yearStartFromTimetable = parseAcademicYearStart(academicYearRaw)
@@ -564,6 +553,41 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
 
     const semesterLabel = semestrLabelFromPeriodName(row.period_name)
     const semestr = parseSemestrFromPeriodName(row.period_name)
+    const [educationLevelResolution, academicContext] = await Promise.all([
+      resolveSeriesEducationLevel(idNum),
+      (async () => {
+        try {
+          academicContextSql ??= await readFile(path.join(process.cwd(), 'sql', 'fetch_series_editor_academic_context.sql'), 'utf8')
+          const result = await pool.request()
+            .input('series_id', sql.Int, idNum)
+            .input('stored_subplan_id', sql.Int, subPlanId)
+            .input('stored_course', sql.Int, storedCourse)
+            .input('stored_form_id', sql.Int, storedFormId)
+            .query<{
+              faculty_nfirm: number | null
+              plan_name: string | null
+              subplan_id: number | null
+              subplan_name: string | null
+              course_number: number | null
+              form_id: number | null
+              form_name: string | null
+            }>(academicContextSql)
+          return result.recordset[0] ?? null
+        } catch (error) {
+          console.error('Failed to load series academic context', error)
+          return null
+        }
+      })()
+    ])
+    const kursNumber = academicContext?.course_number ?? storedCourse
+    const contextSubPlanId = academicContext ? academicContext.subplan_id : subPlanId
+    const subPlanSummary = await getSubPlanSummaryById({
+      facultyId: academicContext?.faculty_nfirm,
+      planId: educPlanId,
+      subPlanId: contextSubPlanId,
+      academicYearStart,
+      kurs: kursNumber
+    })
   const lessonTypeLabel = classTypeLabel(classTypeId) || ''
     const seriesName = String(row.series_name ?? '').trim()
   const subjectName = extractSubjectFromSeriesName(seriesName, lessonTypeLabel)
@@ -962,8 +986,12 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         timetableId: Number.isFinite(timetableId as number) ? (timetableId as number) : null,
         timetableName: typeof row.timetable_name === 'string' && row.timetable_name.trim() ? row.timetable_name.trim() : null,
         educPlanId: Number.isFinite(educPlanId as number) ? (educPlanId as number) : null,
+        educPlanName: academicContext?.plan_name ?? null,
         subPlanId: Number.isFinite(subPlanId as number) ? (subPlanId as number) : null,
-        subPlanName,
+        contextSubPlanId,
+        subPlanName: subPlanSummary?.subPlanName ?? academicContext?.subplan_name ?? null,
+        subPlanNumber: subPlanSummary?.subPlanNumber ?? null,
+        studentCount: subPlanSummary?.studentCount ?? null,
         typeBusinessId: Number.isFinite(typeBusinessId as number) ? (typeBusinessId as number) : null,
         educationLevelId: educationLevelResolution.status === 'resolved'
           ? educationLevelResolution.educationLevelId
@@ -971,7 +999,8 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         educationLevelName: educationLevelResolution.status === 'resolved'
           ? educationLevelResolution.educationLevelName
           : null,
-        formEducId: Number.isFinite(formEducId as number) ? (formEducId as number) : null,
+        formEducId: academicContext?.form_id ?? storedFormId,
+        formEducName: academicContext?.form_name?.trim() || null,
         facultetId: facultyId,
         kursNumber: Number.isFinite(kursNumber as number) ? (kursNumber as number) : null,
         academicYearStart,
@@ -1337,16 +1366,6 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
     if (metadataColumns.kurs) {
       updateSeriesReq.input('kurs', sql.Int, data.series.kursNumber ?? null)
       optionalAssignments.push('kurs = COALESCE(@kurs, kurs)')
-    }
-
-    if (metadataColumns.subPlanId) {
-      updateSeriesReq.input('subplan_id', sql.Int, data.series.subPlanId ?? null)
-      optionalAssignments.push('subplan_id = COALESCE(@subplan_id, subplan_id)')
-    }
-
-    if (metadataColumns.typeBusinessId) {
-      updateSeriesReq.input('type_business_id', sql.Int, data.series.typeBusinessId ?? null)
-      optionalAssignments.push('type_business_id = COALESCE(@type_business_id, type_business_id)')
     }
 
     if (metadataColumns.formEducId) {

@@ -48,17 +48,19 @@ async function loadEducationLevelNames(): Promise<Partial<Record<CanonicalEducat
 
 type SeriesEducationalPlanSource = 'plan_load' | 'series_plan'
 
-function selectSeriesEducationalPlanSet(planLoadIds: number[], fallbackPlanId: number | null): {
+type EducationPlanKey = { id: number; nfirm: number | null }
+
+function selectSeriesEducationalPlanSet(planLoads: EducationPlanKey[], fallbackPlan: EducationPlanKey | null): {
   source: SeriesEducationalPlanSource | null
-  planIds: number[]
+  plans: EducationPlanKey[]
 } {
-  if (planLoadIds.length > 0) return { source: 'plan_load', planIds: planLoadIds }
-  return fallbackPlanId == null
-    ? { source: null, planIds: [] }
-    : { source: 'series_plan', planIds: [fallbackPlanId] }
+  if (planLoads.length > 0) return { source: 'plan_load', plans: planLoads }
+  return fallbackPlan == null
+    ? { source: null, plans: [] }
+    : { source: 'series_plan', plans: [fallbackPlan] }
 }
 
-async function resolveEducPlanLevel(educPlanId: number): Promise<EducationLevelResolution> {
+async function resolveEducPlanLevel(educPlanId: number, facultyNfirm: number | null = null): Promise<EducationLevelResolution> {
   const normalizedEducPlanId = positiveInt(educPlanId)
   if (!normalizedEducPlanId) {
     return { status: 'unresolved', educationLevelId: null, educationLevelName: null, reason: 'plan_not_found' }
@@ -66,7 +68,10 @@ async function resolveEducPlanLevel(educPlanId: number): Promise<EducationLevelR
 
   const pool = await getDbPool()
   const [evidenceResult, names] = await Promise.all([
-    pool.request().input('educ_plan_id', sql.Int, normalizedEducPlanId).query(await getEducPlanSql()),
+    pool.request()
+      .input('educ_plan_id', sql.Int, normalizedEducPlanId)
+      .input('faculty_nfirm', sql.Int, facultyNfirm)
+      .query(await getEducPlanSql()),
     loadEducationLevelNames()
   ])
   const rows = evidenceResult.recordset ?? []
@@ -90,12 +95,12 @@ export async function resolveEducationLevelForEducPlan(educPlanId: number): Prom
 export type SeriesEducationalPlansResolution = {
   seriesFound: boolean
   source: SeriesEducationalPlanSource | null
-  planIds: number[]
+  plans: EducationPlanKey[]
 }
 
 export async function resolveSeriesEducationalPlans(seriesId: number): Promise<SeriesEducationalPlansResolution> {
   const empty: SeriesEducationalPlansResolution = {
-    seriesFound: false, source: null, planIds: []
+    seriesFound: false, source: null, plans: []
   }
   const normalizedSeriesId = positiveInt(seriesId)
   if (!normalizedSeriesId) return empty
@@ -105,22 +110,31 @@ export async function resolveSeriesEducationalPlans(seriesId: number): Promise<S
   const rows = result.recordset ?? []
   if (rows.length === 0) return empty
 
-  const planLoadIds = Array.from(new Set(rows
-    .map((row: any) => positiveInt(row.plan_load_educ_plan_id))
-    .filter((id: number | null): id is number => id != null))).sort((a, b) => a - b)
+  const planLoads = new Map<string, EducationPlanKey>()
+  for (const row of rows) {
+    const id = positiveInt(row.plan_load_educ_plan_id)
+    if (id == null) continue
+    const nfirm = positiveInt(row.plan_load_nfirm)
+    planLoads.set(`${nfirm}:${id}`, { id, nfirm })
+  }
   const fallbackPlanId = positiveInt(rows[0]?.fallback_educ_plan_id)
-  const selectedPlans = selectSeriesEducationalPlanSet(planLoadIds, fallbackPlanId)
+  const fallbackPlan = fallbackPlanId == null ? null : { id: fallbackPlanId, nfirm: positiveInt(rows[0]?.fallback_nfirm) }
+  const selectedPlans = selectSeriesEducationalPlanSet(Array.from(planLoads.values()), fallbackPlan)
 
   return {
     seriesFound: true,
     source: selectedPlans.source,
-    planIds: selectedPlans.planIds
+    plans: selectedPlans.plans
   }
 }
 
 export async function resolveSeriesEducationLevel(seriesId: number): Promise<SeriesEducationLevelResolution> {
   const planSet = await resolveSeriesEducationalPlans(seriesId)
-  const resolutions = await Promise.all(planSet.planIds.map(resolveEducPlanLevel))
+  const resolutions = await Promise.all(planSet.plans.map(({ id, nfirm }): Promise<EducationLevelResolution> => (
+    nfirm == null
+      ? Promise.resolve({ status: 'unresolved', educationLevelId: null, educationLevelName: null, reason: 'plan_not_found' })
+      : resolveEducPlanLevel(id, nfirm)
+  )))
   return resolveSeriesLevelFromPlanResolutions({
     seriesFound: planSet.seriesFound,
     planLoadResolutions: planSet.source === 'plan_load' ? resolutions : [],

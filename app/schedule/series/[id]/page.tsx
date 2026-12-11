@@ -11,7 +11,7 @@ export default async function EditSeriesPage({
   searchParams
 }: {
   params: Promise<{ id: string }>
-  searchParams?: Promise<{ view?: string }>
+  searchParams?: Promise<{ view?: string; from?: string }>
 }) {
   const { id } = await params
   const query = searchParams ? await searchParams : {}
@@ -22,5 +22,6 @@ export default async function EditSeriesPage({
     notFound()
   }
 
-  return <SeriesEditor mode="edit" seriesId={seriesId} initialStep={query.view === 'list' ? 'list' : 'template'} />
+  const origin = query.from === 'board' || query.from === 'plan-flow' ? query.from : undefined
+  return <SeriesEditor mode="edit" seriesId={seriesId} initialStep={query.view === 'list' ? 'list' : 'template'} origin={origin} />
 }

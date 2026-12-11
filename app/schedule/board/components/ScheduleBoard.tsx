@@ -8,6 +8,8 @@ import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import { listTimetablesByFaculty, type TimetableRow } from '@/app/schedule/timetable/actions'
 import { FACULTY_CHANGED_EVENT, loadFacultyFromSession, type SelectedFaculty } from '@/lib/facultySession'
 import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
+import { loadScheduleBoardDisplay, saveScheduleBoardDisplay } from '@/lib/schedule-board-display'
+import { scheduleBoardEventKey } from '@/lib/schedule-board-view'
 import {
   deriveScheduleBoardContextOptions,
   EMPTY_SCHEDULE_BOARD_CONTEXT_FILTER,
@@ -23,11 +25,13 @@ import {
 } from '../actions'
 import type {
   ScheduleBoardData,
+  ScheduleBoardEvent,
   ScheduleBoardMovePreview,
   ScheduleBoardView
 } from '../types'
 import ScheduleBoardGrid from './ScheduleBoardGrid'
 import ScheduleBoardHelpDialog from './ScheduleBoardHelpDialog'
+import ScheduleBoardLessonDetails from './ScheduleBoardLessonDetails'
 import ScheduleBoardToolbar from './ScheduleBoardToolbar'
 
 const EMPTY_DATA: ScheduleBoardData = {
@@ -75,6 +79,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
   const [moving, setMoving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [isHelpOpen, setIsHelpOpen] = useState(false)
+  const [detailEvent, setDetailEvent] = useState<ScheduleBoardEvent | null>(null)
   const [draggedUnassignedItem, setDraggedUnassignedItem] = useState<
     ScheduleBoardData['unassignedItems'][number] | null
   >(null)
@@ -92,6 +97,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
   ) => {
     setLoading(true)
     setError(null)
+    setDetailEvent(null)
     try {
       const result = await loadScheduleBoard({
         facultyId: selectedFaculty.id,
@@ -220,6 +226,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
       setFaculty(selectedFaculty)
       setWorkingTimetable(null)
       setData(EMPTY_DATA)
+      setDetailEvent(null)
 
       if (selectedFaculty) {
         setLoading(true)
@@ -278,7 +285,9 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
               timetableName: selectedWorkingTimetable.name
             })
           }
-          await refresh(selectedFaculty, selectedWorkingTimetable, null, null)
+          const display = presentation ? null : loadScheduleBoardDisplay(selectedWorkingTimetable.id)
+          setView(display?.view ?? 'audiences')
+          await refresh(selectedFaculty, selectedWorkingTimetable, display?.week ?? null, display?.bellSchemaId ?? null)
         } else {
           setLoading(false)
         }
@@ -299,6 +308,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
     }
   }, [
     isSeriesContextHydrated,
+    presentation,
     refresh,
     seriesContext.academicYearStart,
     seriesContext.semestr,
@@ -307,15 +317,28 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
     setSeriesContext
   ])
 
+  const changeView = (nextView: ScheduleBoardView) => {
+    setView(nextView)
+    if (workingTimetable && !presentation) {
+      saveScheduleBoardDisplay(workingTimetable.id, { view: nextView, week, bellSchemaId })
+    }
+  }
+
   const changeWeek = (nextWeek: number | null) => {
     if (!faculty || !workingTimetable) return
     setWeek(nextWeek)
+    if (!presentation) {
+      saveScheduleBoardDisplay(workingTimetable.id, { view, week: nextWeek, bellSchemaId })
+    }
     void refresh(faculty, workingTimetable, nextWeek, bellSchemaId)
   }
 
   const changeBellSchema = (nextBellSchemaId: number) => {
     if (!faculty || !workingTimetable) return
     setBellSchemaId(nextBellSchemaId)
+    if (!presentation) {
+      saveScheduleBoardDisplay(workingTimetable.id, { view, week, bellSchemaId: nextBellSchemaId })
+    }
     void refresh(faculty, workingTimetable, week, nextBellSchemaId)
   }
 
@@ -543,7 +566,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
         loading={loading}
         contextFilter={contextFilter}
         contextOptions={contextOptions}
-        onViewChange={setView}
+        onViewChange={changeView}
         onWeekChange={changeWeek}
         onBellSchemaChange={changeBellSchema}
         onEducationLevelChange={changeEducationLevel}
@@ -572,6 +595,12 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
             timeSlots={data.timeSlots}
             view={view}
             presentation={presentation}
+            onOpenDetails={(event) => {
+              if (loading || moving) return
+              const eventKey = scheduleBoardEventKey(event)
+              const fullEvent = data.events.find((item) => scheduleBoardEventKey(item) === eventKey)
+              setDetailEvent(fullEvent ?? null)
+            }}
             onPreviewMove={handlePreviewMove}
             onMoveEvent={handleMoveEvent}
             onPreviewPlaceSeries={handlePreviewPlaceSeries}
@@ -587,6 +616,9 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
           </div>
         </div>
       ) : null}
+      {detailEvent && !presentation && (
+        <ScheduleBoardLessonDetails event={detailEvent} onClose={() => setDetailEvent(null)} />
+      )}
       <ScheduleBoardHelpDialog open={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
       <RoomPicker
         isOpen={Boolean(pendingRoomPlacement)}

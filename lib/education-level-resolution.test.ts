@@ -88,6 +88,9 @@ test('M-N: server resolver path does not read Series.type_business_id or browser
   const seriesSql = readFileSync('sql/resolve_education_level_for_series.sql', 'utf8')
   assert.doesNotMatch(server, /typeBusinessId|SeriesContext|sessionStorage|localStorage/)
   assert.doesNotMatch(seriesSql, /type_business_id/i)
+  assert.match(seriesSql, /plan_load\.nfirm AS plan_load_nfirm/)
+  assert.match(server, /resolveEducPlanLevel\(id, nfirm\)/)
+  assert.match(readFileSync('sql/resolve_education_level_for_educ_plan.sql', 'utf8'), /ep\.NFirm = @faculty_nfirm/)
 })
 
 test('O: draft reports mismatch against the canonical plan level', () => {

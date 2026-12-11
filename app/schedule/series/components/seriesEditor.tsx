@@ -36,7 +36,7 @@ import LessonsTable, { LessonRecord } from './LessonsTable'
 import ScheduleGrid, { TimeSlot, type ScheduleGridConflictReference } from './ScheduleGrid'
 import BellScheme, { DEFAULT_BELL_SCHEDULES, getTimeSlotsByScheduleId, type BellSchedule } from '@/components/BellScheme'
 import type { AudienceSummary } from '../../../../lib/audienceTypes'
-import { useSeriesContext } from '../../SeriesContext'
+import { useSeriesContext, type SeriesContextState } from '../../SeriesContext'
 import {
   attachCreatedSeriesToPlanFlowLoads,
   initialPlanLoadAssignment,
@@ -560,6 +560,7 @@ type SeriesEditorProps = {
   mode: 'create' | 'edit'
   seriesId?: string | null
   initialStep?: 'template' | 'list'
+  origin?: 'board' | 'plan-flow'
 }
 
 type SaveSeriesRecordsResult = 'saved' | 'conflict' | 'failed'
@@ -607,24 +608,32 @@ const cardClassName = 'rounded-lg border border-[#e2e8f0] bg-white shadow-[0_1px
 export default function SeriesEditor(props: SeriesEditorProps) {
   const { state: seriesCtx, isHydrated } = useSeriesContext()
   const editorKey = props.mode === 'edit'
-    ? `edit:${props.seriesId ?? ''}`
+    ? `edit:${props.seriesId ?? ''}:${props.origin ?? 'direct'}`
     : `create:${isHydrated ? seriesCtx.editorSessionKey ?? 'direct' : 'hydrating'}`
 
   return <SeriesEditorInstance key={editorKey} {...props} />
 }
 
-function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' }: SeriesEditorProps) {
+function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template', origin }: SeriesEditorProps) {
   const router = useRouter()
   const editSeriesId = mode === 'edit' ? seriesId : null
   const isEditMode = Boolean(editSeriesId)
   const {
-    state: seriesCtx,
+    state: navigationCtx,
     isHydrated: isSeriesContextHydrated,
     setState: setSeriesCtx
   } = useSeriesContext()
-  const activePlanFlow = seriesCtx.source === 'plan-flow'
-    && seriesCtx.planFlow != null
-    && (!isEditMode || seriesCtx.planFlow.seriesId === Number(editSeriesId))
+  const [editContext, setEditContext] = useState<Partial<SeriesContextState> | null>(null)
+  const [loadedTimetableId, setLoadedTimetableId] = useState<number | null>(null)
+  const planFlowRequested = navigationCtx.source === 'plan-flow'
+    && navigationCtx.planFlow != null
+    && (!isEditMode || (origin === 'plan-flow' && !editContext && navigationCtx.planFlow.seriesId === Number(editSeriesId)))
+  const activePlanFlow = planFlowRequested && (!isEditMode || (loadedTimetableId != null && loadedTimetableId === navigationCtx.timetableId))
+  const isLocalEditContext = isEditMode && !activePlanFlow
+  const seriesCtx = useMemo(() => editContext ? { ...navigationCtx, ...editContext } : navigationCtx, [navigationCtx, editContext])
+  const editorReturnHref = activePlanFlow && seriesCtx.planFlow
+    ? seriesCtx.planFlow.originHref
+    : origin === 'board' ? '/schedule/board' : '/schedule/series'
   const [isPending, startTransition] = useTransition()
   const [isDeletePending, startDeleteTransition] = useTransition()
   const [isRoomOccupancyPending, startRoomOccupancyTransition] = useTransition()
@@ -832,17 +841,17 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         facultet: savedFaculty,
         facultetId: parseInt(savedFacultyId)
       }))
-      setIsLoading(false)
+      if (!isEditMode) setIsLoading(false)
     } else {
       // Если факультет не выбран, перенаправляем на главную страницу
       window.location.href = '/schedule'
     }
-  }, [])
+  }, [isEditMode])
 
   // Однократно применяем параметры из глобального контекста серии (если они есть)
   useEffect(() => {
     if (!isSeriesContextHydrated) return
-    if (isContextApplied) return
+    if (isContextApplied || isEditMode) return
 
     const patch: Partial<ScheduleFormData> = {}
 
@@ -1019,6 +1028,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   ])
 
   useEffect(() => {
+    if (isEditMode) return
     const typeBusinessId = Number(seriesCtx.typeBusinessId)
     if (!Number.isFinite(typeBusinessId) || typeBusinessId <= 0) return
 
@@ -1027,7 +1037,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         ? prev
         : { ...prev, typeBusiness: typeBusinessId }
     ))
-  }, [seriesCtx.typeBusinessId])
+  }, [isEditMode, seriesCtx.typeBusinessId])
 
   useEffect(() => {
     const facultyId = Number(formData.facultetId)
@@ -1070,6 +1080,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   ])
 
   useEffect(() => {
+    if (isEditMode || activePlanFlow) return
     const cachedSubPlanId = Number(seriesCtx.subPlanId)
     const hasCachedSubPlanSummary = Number.isFinite(cachedSubPlanId)
       && cachedSubPlanId > 0
@@ -1134,6 +1145,8 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     }
   }, [
     formData.facultetId,
+    isEditMode,
+    activePlanFlow,
     seriesCtx.educPlanId,
     seriesCtx.subPlanId,
     seriesCtx.academicYearStart,
@@ -1171,7 +1184,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
   }, [seriesCtx.timetableId])
 
   useEffect(() => {
-    if (!editSeriesId || isEditSeriesLoaded || !formData.facultetId) return
+    if (!isSeriesContextHydrated || !editSeriesId || isEditSeriesLoaded || !formData.facultetId) return
 
     let cancelled = false
     setIsLoading(true)
@@ -1180,6 +1193,8 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       .then((data) => {
         if (cancelled) return
 
+        const isReturningToPlanFlow = planFlowRequested && data.series.timetableId != null && data.series.timetableId === navigationCtx.timetableId
+        setLoadedTimetableId(data.series.timetableId ?? null)
         const loadedLessons = applyInheritedAudiences(
           normalizeLoadedLessons(data.lessons || []),
           data.series.audiences
@@ -1258,6 +1273,9 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
               : prev.totalHours,
           year: data.series.year || prev.year,
           semester: data.series.semester || prev.semester,
+          course: (isReturningToPlanFlow ? courseLabelFromContext(navigationCtx.kurs) : null) ?? data.series.course,
+          componentId: isReturningToPlanFlow ? navigationCtx.compTermId ?? undefined : undefined,
+          expectedStudentCount: isReturningToPlanFlow ? navigationCtx.studentCount : null,
           weeks: data.series.componentWeeksCount ?? loadedWeeks,
           componentWeeksCount: data.series.componentWeeksCount ?? null,
           startWeek: normalizeStartWeek(
@@ -1281,7 +1299,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         }))
 
         setPersistedPlanLoads(data.series.planLoads ?? [])
-        if (activePlanFlow && data.series.planLoads?.length) {
+        if (isReturningToPlanFlow && data.series.planLoads?.length) {
           setPlanLoadAssignments((current) => {
             const next = { ...current }
             for (const load of data.series.planLoads ?? []) {
@@ -1303,44 +1321,38 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         setCurrentStep(initialStep)
         setTimetableName(data.series.timetableName ?? seriesCtx.timetableName ?? null)
 
-        setSeriesCtx((prev) => {
-          const isReturningToPlanFlow = prev.source === 'plan-flow'
-            && prev.planFlow != null
-            && prev.planFlow.seriesId === Number(editSeriesId)
-
+        if (isReturningToPlanFlow) {
           // Контекст потока является адресом возврата. Данные загруженной серии
           // не должны подменять в нём учебный план или курс.
-          if (isReturningToPlanFlow) {
-            return {
-              timetableId: prev.timetableId ?? data.series.timetableId ?? null,
-              timetableName: prev.timetableName ?? data.series.timetableName ?? null,
-              educPlanId: prev.educPlanId ?? data.series.educPlanId ?? null,
-              subPlanId: prev.subPlanId ?? data.series.subPlanId ?? null
-            }
-          }
-
-          return {
-            faculty: prev.faculty,
-            timetableId: data.series.timetableId ?? prev.timetableId ?? null,
-            timetableName: data.series.timetableName ?? prev.timetableName ?? null,
-            educPlanId: data.series.educPlanId ?? prev.educPlanId ?? null,
-            educPlanName: prev.educPlanName ?? null,
-            subPlanId: data.series.subPlanId,
-            subPlanName: data.series.subPlanId == null ? null : (data.series.subPlanName ?? prev.subPlanName ?? null),
-            typeBusinessId: data.series.typeBusinessId ?? prev.typeBusinessId ?? null,
-            typeBusinessName: prev.typeBusinessName ?? null,
+          setSeriesCtx((prev) => ({
+            timetableId: prev.timetableId ?? data.series.timetableId ?? null,
+            timetableName: prev.timetableName ?? data.series.timetableName ?? null,
+            educPlanId: prev.educPlanId ?? data.series.educPlanId ?? null
+          }))
+        } else {
+          setEditContext({
+            timetableId: data.series.timetableId ?? null,
+            timetableName: data.series.timetableName ?? null,
+            educPlanId: data.series.educPlanId ?? null,
+            educPlanName: data.series.educPlanName ?? null,
+            subPlanId: data.series.contextSubPlanId ?? null,
+            subPlanName: data.series.subPlanName ?? null,
+            subPlanNumber: data.series.subPlanNumber ?? null,
+            studentCount: data.series.studentCount ?? null,
+            typeBusinessId: data.series.typeBusinessId ?? null,
             educationLevelId: data.series.educationLevelId ?? null,
             educationLevelName: data.series.educationLevelName ?? null,
-            formEducId: data.series.formEducId ?? prev.formEducId ?? null,
-            formEducName: prev.formEducName ?? null,
-            academicYearStart: data.series.academicYearStart ?? prev.academicYearStart ?? null,
-            semestr: data.series.semestr ?? prev.semestr ?? null,
-            subjectId: data.series.subjectId ?? prev.subjectId ?? null,
-            subjectName: data.series.subject || prev.subjectName || null,
-            lessonTypeId: data.series.classTypeId ?? prev.lessonTypeId ?? null,
-            lessonTypeName: data.series.lessonType || prev.lessonTypeName || null
-          }
-        })
+            formEducId: data.series.formEducId ?? null,
+            formEducName: data.series.formEducName ?? null,
+            academicYearStart: data.series.academicYearStart ?? null,
+            semestr: data.series.semestr ?? null,
+            kurs: data.series.kursNumber ?? null,
+            subjectId: data.series.subjectId ?? null,
+            subjectName: data.series.subject || null,
+            lessonTypeId: data.series.classTypeId ?? null,
+            lessonTypeName: data.series.lessonType || null
+          })
+        }
 
         if (data.loadError) {
           setOperationMessage(`Часть данных занятия не удалось загрузить: ${data.loadError}`)
@@ -1362,7 +1374,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     return () => {
       cancelled = true
     }
-  }, [editSeriesId, formData.facultetId, initialStep, isEditSeriesLoaded, setSeriesCtx])
+  }, [editSeriesId, formData.facultetId, initialStep, isEditSeriesLoaded, isSeriesContextHydrated, navigationCtx.compTermId, navigationCtx.kurs, navigationCtx.studentCount, navigationCtx.timetableId, planFlowRequested, setSeriesCtx])
 
   useEffect(() => {
     // The selected picker row is the sole source of load and lesson type.
@@ -1493,16 +1505,6 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     if (s === 1) return 'Осенний'
     if (s === 2) return 'Весенний'
     return '—'
-  }
-
-  const formatTypeBusiness = (): string => {
-    const s = (seriesCtx as any)?.typeBusinessName
-    return typeof s === 'string' && s.trim() ? s.trim() : '—'
-  }
-
-  const formatFormEduc = (): string => {
-    const s = (seriesCtx as any)?.formEducName
-    return typeof s === 'string' && s.trim() ? s.trim() : '—'
   }
 
   // Подтягиваем даты начала/окончания серии (терма) строго из SeriesContextState
@@ -2421,9 +2423,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
             hours: formData.hours,
             timetableId: seriesCtx.timetableId ?? null,
             educPlanId: formData.educPlanId ?? null,
-            subPlanId: seriesCtx.subPlanId ?? null,
             facultetId: formData.facultetId,
-            typeBusinessId: formData.typeBusiness,
             formEducId: seriesCtx.formEducId ?? null,
             kursNumber: Number(seriesCtx.kurs),
             academicYearStart: Number.parseInt(formData.year.split('-')[0], 10) || null,
@@ -3040,7 +3040,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
         if (planFlowReturnHref) {
           router.push(planFlowReturnHref, { scroll: false })
         } else {
-          router.push('/schedule/series')
+          router.push(editorReturnHref)
         }
       }, 600)
     })
@@ -3087,6 +3087,8 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
     ? Math.max(0, Number(seriesCtx.planFlow.groupCount) || 0)
     : 0
   const contextGroupsLabel = contextGroupCount > 0 ? String(contextGroupCount) : '—'
+  const displayedSubPlanNumber = isLocalEditContext ? seriesCtx.subPlanNumber : subPlanNumber
+  const displayedStudentCount = activePlanFlow || isLocalEditContext ? seriesCtx.studentCount : subPlanStudentCount
   const contextGroupNamesLabel = contextGroupCount > 0 && contextGroupCount <= 2
     ? contextGroupNames.slice(0, 2).join(', ')
     : ''
@@ -3123,15 +3125,15 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
       <dl className="space-y-2 text-xs">
         {[
           ['Курс', courseLabelFromContext(seriesCtx.kurs) ?? '—'],
-          ['Уровень', formatTypeBusiness()],
-          ['Форма обучения', formatFormEduc()],
+          ['Уровень', seriesCtx.educationLevelName?.trim() || '—'],
+          ['Форма обучения', seriesCtx.formEducName?.trim() || '—'],
           ['Стадия', 'Теоретическое обучение'],
           ['Тип занятия', formData.lessonType || '—'],
           ['Нагрузка', `${formatHoursForDisplay(Number(formData.hours))} ч/нед × ${formData.weeks} нед = ${plannedSemesterHours} ч`],
           activePlanFlow && seriesCtx.planFlow
             ? ['Группы', contextGroupsLabel]
-            : ['Подплан', `${seriesCtx.subPlanName ?? '—'}${subPlanNumber != null ? ` №${subPlanNumber}` : ''}${seriesCtx.subPlanId != null ? ` (ID: ${seriesCtx.subPlanId})` : ''}`],
-          ['Студенты', String((activePlanFlow ? seriesCtx.studentCount : subPlanStudentCount) ?? '—')]
+            : ['Подплан', `${seriesCtx.subPlanName ?? '—'}${displayedSubPlanNumber != null ? ` №${displayedSubPlanNumber}` : ''}${seriesCtx.subPlanId != null ? ` (ID: ${seriesCtx.subPlanId})` : ''}`],
+          ['Студенты', String(displayedStudentCount ?? '—')]
         ].map(([label, value]) => (
           <div key={label} className="grid grid-cols-[88px_minmax(0,1fr)] gap-2">
             <dt className="text-[#71849a]">{label}</dt>
@@ -3230,9 +3232,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template' 
           </div>
           <div className="flex flex-col items-end gap-1">
             <Link
-              href={activePlanFlow && seriesCtx.planFlow
-                ? seriesCtx.planFlow.originHref
-                : '/schedule/series'}
+              href={editorReturnHref}
               scroll={activePlanFlow && seriesCtx.planFlow ? false : undefined}
               className="inline-flex items-center rounded-md text-sm font-semibold text-[#475569] transition-colors hover:text-[#020817] focus:outline-none focus:ring-2 focus:ring-[#3b82b6] focus:ring-offset-2"
             >

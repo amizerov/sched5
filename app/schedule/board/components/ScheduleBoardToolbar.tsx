@@ -3,6 +3,7 @@
 import type { ScheduleBoardBellSchema, ScheduleBoardView } from '../types'
 import type { ScheduleBoardContextFilter } from '../types'
 import type { ScheduleBoardContextOptions } from '@/lib/schedule-board-context'
+import { SCHEDULE_BOARD_WEEK_COUNT } from '@/lib/schedule-board-display'
 import FullscreenButton from './FullscreenButton'
 
 type Props = {
@@ -74,7 +75,7 @@ export default function ScheduleBoardToolbar({
           className="h-9 min-w-[150px] rounded-md border border-[#cbd5e1] bg-white px-2 text-sm"
         >
           <option value="">Все регулярные</option>
-          {Array.from({ length: 24 }, (_, index) => index + 1).map((value) => (
+          {Array.from({ length: SCHEDULE_BOARD_WEEK_COUNT }, (_, index) => index + 1).map((value) => (
             <option key={value} value={value}>{value}</option>
           ))}
         </select>

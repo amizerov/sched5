@@ -6,6 +6,26 @@ import type {
 } from '@/app/schedule/board/types'
 import type { ScheduleBoardUnassignedItem } from '@/lib/schedule-board-unassigned'
 
+export const SCHEDULE_BOARD_DAY_NAMES = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота']
+
+export function scheduleBoardEventKey(event: Pick<ScheduleBoardEvent,
+  'seriesId' | 'seriesSlotId' | 'dayOfWeek' | 'pairNumber' | 'startTime' | 'endTime' |
+  'roomId' | 'roomName' | 'startWeek' | 'endWeek' | 'skipWeeks'
+>): string {
+  return [
+    event.seriesId,
+    event.seriesSlotId ?? '',
+    event.dayOfWeek,
+    event.pairNumber,
+    event.startTime,
+    event.endTime,
+    event.roomId ?? event.roomName ?? '',
+    event.startWeek ?? '',
+    event.endWeek ?? '',
+    event.skipWeeks
+  ].join('\u001f')
+}
+
 export type ScheduleBoardColumn = {
   key: string
   name: string

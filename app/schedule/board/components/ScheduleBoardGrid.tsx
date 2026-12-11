@@ -1,9 +1,7 @@
 'use client'
 
-import Link from 'next/link'
 import {
   type DragEvent,
-  type MouseEvent,
   useEffect,
   useMemo,
   useRef,
@@ -13,6 +11,7 @@ import {
 import {
   buildScheduleBoardColumns,
   eventColumnKeys,
+  SCHEDULE_BOARD_DAY_NAMES,
   scheduleBoardEventSpans,
   type ScheduleBoardColumn
 } from '@/lib/schedule-board-view'
@@ -34,7 +33,6 @@ import type {
   ScheduleBoardView
 } from '../types'
 
-const DAY_NAMES = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота']
 const FALLBACK_TIMES: ScheduleBoardTimeSlot[] = [
   { pairNumber: 1, startTime: '08:30', endTime: '10:00' },
   { pairNumber: 2, startTime: '10:15', endTime: '11:45' },
@@ -142,6 +140,7 @@ function ScheduleBoardEventCard({
   presentation,
   view,
   dragKey,
+  onOpenDetails,
   onDragStart,
   onDragEnd,
   clipPath
@@ -151,6 +150,7 @@ function ScheduleBoardEventCard({
   presentation: boolean
   view: ScheduleBoardView
   dragKey: string
+  onOpenDetails?: (event: ScheduleBoardEvent) => void
   onDragStart?: (event: ScheduleBoardEvent, dragKey: string) => void
   onDragEnd?: () => void
   clipPath?: string
@@ -159,37 +159,44 @@ function ScheduleBoardEventCard({
   const canDrag = event.seriesSlotId != null && !event.isManualOverride && event.lockMask <= 0
   const audienceNames = event.audiences.map((audience) => audience.name)
   const teacherNames = event.teachers.map((teacher) => teacher.name)
+  const cardStyle = clipPath ? { clipPath } : undefined
+  const cardClassName = `h-full overflow-hidden rounded-md border bg-white px-2.5 py-2 shadow-sm transition-colors ${conflict ? 'border-[#e99696] bg-[#fff6f6]' : 'border-[#c9d8e6] hover:border-[#5793bd] hover:bg-[#f7fbff]'}`
   const content = (
-    <div style={clipPath ? { clipPath } : undefined} className={`h-full overflow-hidden rounded-md border bg-white px-2.5 py-2 shadow-sm transition-colors ${!presentation && canDrag ? 'cursor-grab active:cursor-grabbing' : ''} ${conflict ? 'border-[#e99696] bg-[#fff6f6]' : 'border-[#c9d8e6] hover:border-[#5793bd] hover:bg-[#f7fbff]'}`}>
-      <div className="line-clamp-2 text-sm font-semibold leading-4 text-[#0b2b50]">{event.subjectName || 'Без названия'}</div>
-      <div className="mt-1 text-xs font-medium text-[#3b7fb3]">{event.lessonType}</div>
+    <>
+      <span className="line-clamp-2 text-sm font-semibold leading-4 text-[#0b2b50]">{event.subjectName || 'Без названия'}</span>
+      <span className="mt-1 block text-xs font-medium text-[#3b7fb3]">{event.lessonType}</span>
       {view !== 'audiences' ? (
-        <div className="mt-1 truncate text-xs text-[#475569]" title={audienceNames.join(', ')}>
+        <span className="mt-1 block truncate text-xs text-[#475569]" title={audienceNames.join(', ')}>
           {audienceNames.length ? compactNames(audienceNames) : 'состав не указан'}
-        </div>
+        </span>
       ) : null}
       {view !== 'rooms' ? (
-        <div className="mt-1 truncate text-xs text-[#475569]">{roomLabel(event.roomName)}</div>
+        <span className="mt-1 block truncate text-xs text-[#475569]">{roomLabel(event.roomName)}</span>
       ) : null}
       {view !== 'teachers' ? (
-        <div className="truncate text-xs text-[#475569]" title={teacherNames.join(', ')}>
+        <span className="block truncate text-xs text-[#475569]" title={teacherNames.join(', ')}>
           {teacherNames.length ? compactNames(teacherNames) : 'преподаватель не указан'}
-        </div>
+        </span>
       ) : null}
-      {event.isManualOverride ? <div className="mt-1 text-[11px] font-semibold text-[#9a6700]">Изменено вручную</div> : null}
-      {event.lockMask > 0 ? <div className="mt-1 text-[11px] font-semibold text-[#475569]">Размещение закреплено</div> : null}
-      <div className="mt-1 text-[11px] font-semibold text-[#1769aa]">
+      {event.isManualOverride ? <span className="mt-1 block text-[11px] font-semibold text-[#9a6700]">Изменено вручную</span> : null}
+      {event.lockMask > 0 ? <span className="mt-1 block text-[11px] font-semibold text-[#475569]">Размещение закреплено</span> : null}
+      <span className="mt-1 block text-[11px] font-semibold text-[#1769aa]">
         {event.startTime}–{event.endTime}
         {event.pairNumber == null ? null : ` · ${event.pairNumber} пара`}
-      </div>
-      {conflict ? <div className="mt-1 text-[11px] font-semibold text-[#b42318]">Ресурс занят одновременно</div> : null}
-    </div>
+      </span>
+      {conflict ? <span className="mt-1 block text-[11px] font-semibold text-[#b42318]">Ресурс занят одновременно</span> : null}
+    </>
   )
 
-  if (presentation) return content
+  if (presentation || !onOpenDetails) {
+    return <div style={cardStyle} className={cardClassName}>{content}</div>
+  }
+
   return (
-    <Link
-      href={`/schedule/series/${event.seriesId}`}
+    <button
+      type="button"
+      aria-haspopup="dialog"
+      style={cardStyle}
       draggable={canDrag}
       onDragStart={(dragEvent) => {
         if (!canDrag) {
@@ -207,18 +214,18 @@ function ScheduleBoardEventCard({
           suppressClickAfterDragRef.current = false
         }, 0)
       }}
-      onClick={(clickEvent: MouseEvent<HTMLAnchorElement>) => {
+      onClick={(clickEvent) => {
         if (suppressClickAfterDragRef.current) {
-          clickEvent.preventDefault()
           suppressClickAfterDragRef.current = false
           return
         }
-        clickEvent.currentTarget.blur()
+        clickEvent.currentTarget.focus({ preventScroll: true })
+        onOpenDetails(event)
       }}
-      className={`${clipPath ? 'absolute inset-0 block h-full' : 'block h-full'} focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82b6]`}
+      className={`${cardClassName} ${clipPath ? 'absolute inset-0' : ''} flex w-full flex-col items-stretch text-left [&>span]:shrink-0 ${canDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'} focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#3b82b6]`}
     >
       {content}
-    </Link>
+    </button>
   )
 }
 
@@ -242,6 +249,7 @@ export default function ScheduleBoardGrid({
   timeSlots,
   view,
   presentation,
+  onOpenDetails,
   onPreviewMove,
   onMoveEvent,
   onPreviewPlaceSeries,
@@ -255,6 +263,7 @@ export default function ScheduleBoardGrid({
   timeSlots: ScheduleBoardTimeSlot[]
   view: ScheduleBoardView
   presentation: boolean
+  onOpenDetails?: (event: ScheduleBoardEvent) => void
   onPreviewMove?: (
     event: ScheduleBoardEvent,
     target: ScheduleBoardDropTarget
@@ -545,7 +554,7 @@ export default function ScheduleBoardGrid({
           </tr>
         </thead>
         <tbody>
-          {DAY_NAMES.map((dayName, dayOfWeek) => (
+          {SCHEDULE_BOARD_DAY_NAMES.map((dayName, dayOfWeek) => (
             <tr key={dayOfWeek} data-board-day={dayOfWeek}>
               <th
                 className="sticky left-0 z-10 w-[155px] min-w-[155px] border-b border-r border-[#cbd5e1] bg-[#fffdf8] p-0 align-top shadow-[2px_0_3px_rgba(15,23,42,0.06)]"
@@ -727,6 +736,7 @@ export default function ScheduleBoardGrid({
                             conflict={conflictingScheduleIds.has(event.scheduleId)}
                             presentation={presentation}
                             view={view}
+                            onOpenDetails={onOpenDetails}
                             dragKey={`${event.scheduleId}:${column.key}:${event.startTime}:${event.endTime}`}
                             clipPath={alternate ? 'polygon(0 0, 100% 0, 0 100%)' : eventClipPath}
                             onDragStart={(nextEvent, dragKey) => {
@@ -745,6 +755,7 @@ export default function ScheduleBoardGrid({
                               conflict={conflictingScheduleIds.has(alternate.scheduleId)}
                               presentation={presentation}
                               view={view}
+                              onOpenDetails={onOpenDetails}
                               dragKey={`${alternate.scheduleId}:${column.key}:${alternate.startTime}:${alternate.endTime}`}
                               clipPath="polygon(100% 0, 100% 100%, 0 100%)"
                               onDragStart={(nextEvent, dragKey) => {

@@ -130,7 +130,7 @@ export default function ScheduleBoardUnassignedPanel({
                 {item.reason ? <p className="mt-2 text-xs leading-4 text-[#9a5b00]">{item.reason}</p> : null}
 
                 <Link
-                  href={`/schedule/series/${item.seriesId}`}
+                  href={`/schedule/series/${item.seriesId}?from=board`}
                   draggable={false}
                   className="mt-2 inline-flex h-8 items-center rounded-md border border-[#9ebdd5] px-2.5 text-xs font-semibold text-[#2f6f9f] hover:bg-[#eef6fb]"
                 >

@@ -1,5 +1,6 @@
 -- Read-only evidence for the canonical education-level resolver.
 -- @educ_plan_id INT
+-- @faculty_nfirm INT (NULL for callers without a faculty context)
 SELECT
     ep.PrK_Plan AS educ_plan_id,
     ep.Fk_Type AS plan_type_id,
@@ -16,4 +17,5 @@ LEFT JOIN dbo.Sub_Plan_Spec AS subPlanSpec
 LEFT JOIN dbo.Spec AS spec
   ON spec.PrK_Spec = subPlanSpec.FK_Spec
 WHERE ep.PrK_Plan = @educ_plan_id
+  AND (@faculty_nfirm IS NULL OR ep.NFirm = @faculty_nfirm)
 ORDER BY mainSubPlan.PrK_Sub_Plan, spec.PrK_Spec;

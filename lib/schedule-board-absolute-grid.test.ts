@@ -4,7 +4,9 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
 import ScheduleBoardGrid from '../app/schedule/board/components/ScheduleBoardGrid'
+import ScheduleBoardLessonDetails from '../app/schedule/board/components/ScheduleBoardLessonDetails'
 import type { ScheduleBoardEvent, ScheduleBoardTimeSlot } from '../app/schedule/board/types'
+import { scheduleBoardEventKey } from './schedule-board-view'
 import {
   buildScheduleBoardLaneLayout,
   buildScheduleBoardTimeline,
@@ -40,8 +42,10 @@ const thursdayEvent: ScheduleBoardEvent = {
   startWeek: 1,
   endWeek: 18,
   skipWeeks: 0,
+  weekParity: 0,
   audienceId: 53,
   audiences: [{ id: 53, name: '053М2025_24', studentCount: 9 }],
+  studyGroups: [],
   occurrenceCount: 18,
   firstLessonDate: '2025-09-04',
   lastLessonDate: '2025-12-25',
@@ -69,6 +73,7 @@ test('pairless Thursday event is rendered inside the absolute Thursday timeline 
   assert.match(thursday, /data-schedule-event="381"/)
   assert.match(thursday, /data-start-time="12:00"/)
   assert.match(thursday, /data-end-time="14:15"/)
+  assert.doesNotMatch(thursday, /aria-haspopup="dialog"/)
 
   const timeline = buildScheduleBoardTimeline(timeSlots, [thursdayEvent])
   const geometry = scheduleBoardTimeGeometry(thursdayEvent, timeline)
@@ -89,6 +94,54 @@ test('pairless Thursday event is rendered inside the absolute Thursday timeline 
   )
   assert.ok(thursday.includes(`top:${geometry.topPercent}%`))
   assert.ok(thursday.includes(`height:${geometry.heightPercent}%`))
+})
+
+test('карточки чередующихся занятий открывают детали с обеих половин, редактор доступен из диалога', () => {
+  const first = { ...thursdayEvent, skipWeeks: 1, weekParity: 1 }
+  const second = {
+    ...first,
+    scheduleId: 382,
+    seriesId: 1410,
+    subjectName: 'Занятие нижней недели',
+    weekParity: 2,
+    teachers: [{ id: 10, name: 'Иванов Иван Иванович' }],
+    audiences: [...first.audiences, { id: 54, name: 'Второй поток', studentCount: 32 }],
+    scheduleRefs: [
+      { id: 382, rowVersion: '01', lessonDate: '2025-09-11' },
+      { id: 383, rowVersion: '02', lessonDate: '2025-09-25' }
+    ]
+  }
+  const html = renderToStaticMarkup(createElement(ScheduleBoardGrid, {
+    audiences: first.audiences,
+    events: [first, second],
+    unassignedItems: [],
+    draggedUnassignedItem: null,
+    timeSlots,
+    view: 'audiences',
+    presentation: false,
+    onOpenDetails: () => {}
+  }))
+
+  const controls = html.match(/<button[^>]*aria-haspopup="dialog"[^>]*>[\s\S]*?<\/button>/g) ?? []
+  assert.equal(controls.length, 2)
+  assert.match(controls[0], /clip-path:polygon\(0 0, 100% 0, 0 100%\).*Абсолютное занятие/)
+  assert.match(controls[1], /clip-path:polygon\(100% 0, 100% 100%, 0 100%\).*Занятие нижней недели/)
+  assert.doesNotMatch(html, /href="\/schedule\/series\//)
+
+  const details = renderToStaticMarkup(createElement(ScheduleBoardLessonDetails, { event: second, onClose: () => {} }))
+  assert.match(details, /<dialog/)
+  assert.match(details, /Через неделю · нижняя неделя/)
+  assert.match(details, /11\.09\.2025 — 25\.09\.2025/)
+  assert.match(details, /Иванов Иван Иванович/)
+  assert.match(details, /053М2025_24, Второй поток/)
+  assert.match(details, /href="\/schedule\/series\/1410\?from=board"[^>]*>Открыть редактор/)
+})
+
+test('фильтр составов сохраняет ключ карточки, а разные диапазоны недель различаются', () => {
+  const firstKey = scheduleBoardEventKey(thursdayEvent)
+  const filtered = { ...thursdayEvent, audiences: [] }
+  assert.equal(scheduleBoardEventKey(filtered), firstKey)
+  assert.notEqual(scheduleBoardEventKey({ ...thursdayEvent, endWeek: 10 }), firstKey)
 })
 
 test('board conflicts use factual interval overlap instead of pair labels', () => {

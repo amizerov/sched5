@@ -652,7 +652,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
       defaultPrepodLoadKey: null
     })
     isScrollRestorationReadyRef.current = false
-    router.push(seriesId == null ? '/schedule/series/new' : `/schedule/series/${seriesId}`)
+    router.push(seriesId == null ? '/schedule/series/new' : `/schedule/series/${seriesId}?from=plan-flow`)
   }
 
   return (

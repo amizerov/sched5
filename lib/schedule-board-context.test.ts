@@ -9,6 +9,32 @@ import {
   normalizeScheduleBoardContextFilter
 } from './schedule-board-context.ts'
 import { buildScheduleBoardColumns } from './schedule-board-view.ts'
+import { loadScheduleBoardDisplay, saveScheduleBoardDisplay } from './schedule-board-display.ts'
+
+test('при возврате восстанавливаются неделя, схема и разрез того же рабочего расписания', (t) => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  const values = new Map<string, string>()
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: { sessionStorage: {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value)
+    } }
+  })
+  t.after(() => {
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow)
+    else Reflect.deleteProperty(globalThis, 'window')
+  })
+
+  const selected = { view: 'rooms', week: 5, bellSchemaId: 7 } as const
+  saveScheduleBoardDisplay(2211, selected)
+  assert.deepEqual(loadScheduleBoardDisplay(2211), selected)
+  assert.equal(loadScheduleBoardDisplay(2216), null)
+
+  const allWeeks = { view: 'teachers', week: null, bellSchemaId: 4 } as const
+  saveScheduleBoardDisplay(2211, allWeeks)
+  assert.deepEqual(loadScheduleBoardDisplay(2211), allWeeks)
+})
 
 const contexts = [
   { audienceId: 1, educationLevelId: 1, educationLevelName: 'Бакалавриат', educationFormId: 1, educationFormName: 'Очная', courseNo: 1, educPlanId: 10, educPlanName: 'План X' },

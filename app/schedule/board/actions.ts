@@ -19,6 +19,7 @@ import {
   type ScheduleBoardUnassignedOccurrence
 } from '@/lib/schedule-board-unassigned-placement'
 import { isoDateOnly } from '@/lib/date-only'
+import { scheduleBoardEventKey } from '@/lib/schedule-board-view'
 import {
   formatBoardTimeAlternative,
   nearestBoardTimeTargets,
@@ -374,18 +375,19 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
     const skipWeeks = Math.max(0, Number(row.skip_weeks) || 0)
     const weekParity = Math.max(0, Math.min(2, Number(row.week_parity) || 0))
     const scheduleRefs = parseScheduleRefs(row.schedule_refs)
-    const eventKey = [
+    const eventKey = scheduleBoardEventKey({
       seriesId,
-      seriesSlotId ?? '',
+      seriesSlotId,
       dayOfWeek,
       pairNumber,
       startTime,
       endTime,
-      roomId ?? roomName ?? '',
-      startWeek ?? '',
-      endWeek ?? '',
+      roomId,
+      roomName,
+      startWeek,
+      endWeek,
       skipWeeks
-    ].join('\u001f')
+    })
     const existing = eventMap.get(eventKey)
 
     if (existing) {
