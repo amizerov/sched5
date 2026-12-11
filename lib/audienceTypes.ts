@@ -36,6 +36,7 @@ export interface AudienceMemberSummary {
   sourceGroupId: number | null
   sourceGroupName: string | null
   isManual: boolean
+  isCurrent: boolean
 }
 
 export interface AudiencePartSummary {

@@ -1,5 +1,5 @@
 /*
-  Совместимость сохранённых составов с выбранной компонентой нагрузки.
+  Сохранённый состав и его совместимость с выбранной компонентой нагрузки.
 
   Проверка выполняется по единому фактическому набору AudienceMember,
   рекурсивно раскрывая AudiencePart.
@@ -11,6 +11,9 @@ DECLARE @educ_plan_id int = 866;
 DECLARE @year_enter int = 2023;
 DECLARE @num_term int = 1;
 DECLARE @allow_any_subplan bit = 0;
+DECLARE @check_compatibility bit = 1;
+DECLARE @draft_member_ids_xml nvarchar(max) = NULL;
+DECLARE @draft_audience_id int = NULL;
 DECLARE @audience_ids_xml nvarchar(max) = N'<ids><id value="158"/><id value="159"/></ids>';
 DECLARE @allowed_subplan_ids_xml nvarchar(max) = N'<ids><id value="2863"/><id value="2868"/></ids>';
 
@@ -22,21 +25,31 @@ DROP TABLE IF EXISTS #LatestStatus;
 DROP TABLE IF EXISTS #CandidateStatusRows;
 DROP TABLE IF EXISTS #StudentIds;
 DROP TABLE IF EXISTS #AudienceStudents;
+DROP TABLE IF EXISTS #ChildGroupCounts;
+DROP TABLE IF EXISTS #AudienceTree;
 DROP TABLE IF EXISTS #AllowedSubplans;
 DROP TABLE IF EXISTS #AudienceIds;
 
 DECLARE @validation_time datetime2(7) = SYSUTCDATETIME();
 DECLARE @audience_document xml = CONVERT(xml, @audience_ids_xml);
 DECLARE @subplan_document xml = CONVERT(xml, @allowed_subplan_ids_xml);
+DECLARE @draft_member_document xml = CONVERT(xml, @draft_member_ids_xml);
 
 CREATE TABLE #AudienceIds
 (
   audience_id int NOT NULL PRIMARY KEY CLUSTERED
 );
 
-INSERT INTO #AudienceIds (audience_id)
-SELECT DISTINCT CONVERT(int, node.value('(@value)[1]', 'nvarchar(20)'))
-FROM @audience_document.nodes('/ids/id') AS payload(node);
+IF @draft_member_document IS NULL
+BEGIN
+  INSERT INTO #AudienceIds (audience_id)
+  SELECT DISTINCT CONVERT(int, node.value('(@value)[1]', 'nvarchar(20)'))
+  FROM @audience_document.nodes('/ids/id') AS payload(node);
+END
+ELSE
+BEGIN
+  INSERT INTO #AudienceIds (audience_id) VALUES (0);
+END;
 
 CREATE TABLE #AllowedSubplans
 (
@@ -54,33 +67,101 @@ CREATE TABLE #AudienceStudents
   PRIMARY KEY CLUSTERED (audience_id, student_id)
 );
 
-;WITH AudienceTree AS
+CREATE TABLE #AudienceTree
 (
-  SELECT
-    selected.audience_id AS root_audience_id,
-    selected.audience_id,
-    CAST(N',' + CAST(selected.audience_id AS nvarchar(20)) + N',' AS nvarchar(max)) AS visited_path
-  FROM #AudienceIds AS selected
+  root_audience_id int NOT NULL,
+  audience_id int NOT NULL,
+  PRIMARY KEY CLUSTERED (root_audience_id, audience_id)
+);
 
-  UNION ALL
+INSERT INTO #AudienceTree (root_audience_id, audience_id)
+SELECT audience_id, audience_id FROM #AudienceIds;
 
-  SELECT
-    tree.root_audience_id,
-    part.child_audience_id,
-    CAST(tree.visited_path + CAST(part.child_audience_id AS nvarchar(20)) + N',' AS nvarchar(max))
-  FROM AudienceTree AS tree
+IF @draft_member_document IS NOT NULL
+BEGIN
+  INSERT INTO #AudienceTree (root_audience_id, audience_id)
+  SELECT DISTINCT 0, draft.audience_id
+  FROM @audience_document.nodes('/ids/id') AS payload(node)
+  CROSS APPLY (SELECT CONVERT(int, node.value('(@value)[1]', 'nvarchar(20)')) AS audience_id) AS draft
+  WHERE @draft_audience_id IS NULL OR draft.audience_id <> @draft_audience_id;
+END;
+
+DECLARE @new_nodes int = 1;
+WHILE @new_nodes > 0
+BEGIN
+  INSERT INTO #AudienceTree (root_audience_id, audience_id)
+  SELECT DISTINCT tree.root_audience_id, part.child_audience_id
+  FROM #AudienceTree AS tree
   INNER JOIN msu_sched.dbo.AudiencePart AS part
     ON part.parent_audience_id = tree.audience_id
-  WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS nvarchar(20)) + N',', tree.visited_path) = 0
-)
+  WHERE (@draft_audience_id IS NULL OR part.child_audience_id <> @draft_audience_id)
+    AND NOT EXISTS
+  (
+    SELECT 1 FROM #AudienceTree AS visited
+    WHERE visited.root_audience_id = tree.root_audience_id
+      AND visited.audience_id = part.child_audience_id
+  );
+  SET @new_nodes = @@ROWCOUNT;
+END;
+
+SELECT tree.root_audience_id AS audience_id,
+       COUNT(*) AS group_count,
+       SUM(ISNULL(child.expected_count, 0)) AS expected_count
+INTO #ChildGroupCounts
+FROM #AudienceTree AS tree
+INNER JOIN msu_sched.dbo.Audience AS child
+  ON child.id = tree.audience_id
+ AND child.AudienceType = N'group'
+ AND ISNULL(child.is_active, 1) = 1
+WHERE tree.audience_id <> tree.root_audience_id
+GROUP BY tree.root_audience_id;
+
+CREATE UNIQUE CLUSTERED INDEX IX_ChildGroupCounts ON #ChildGroupCounts(audience_id);
+
 INSERT INTO #AudienceStudents (audience_id, student_id)
 SELECT DISTINCT tree.root_audience_id, member.student_id
-FROM AudienceTree AS tree
+FROM #AudienceTree AS tree
 INNER JOIN msu_sched.dbo.AudienceMember AS member
   ON member.audience_id = tree.audience_id
  AND (member.valid_from IS NULL OR member.valid_from <= @validation_time)
- AND (member.valid_to IS NULL OR member.valid_to >= @validation_time)
-OPTION (MAXRECURSION 50);
+ AND (member.valid_to IS NULL OR member.valid_to >= @validation_time);
+
+IF @draft_member_document IS NOT NULL
+BEGIN
+  INSERT INTO #AudienceStudents (audience_id, student_id)
+  SELECT DISTINCT 0, draft.student_id
+  FROM @draft_member_document.nodes('/ids/id') AS payload(node)
+  CROSS APPLY (SELECT CONVERT(int, node.value('(@value)[1]', 'nvarchar(20)')) AS student_id) AS draft
+  WHERE NOT EXISTS
+  (
+    SELECT 1 FROM #AudienceStudents AS student WHERE student.audience_id = 0 AND student.student_id = draft.student_id
+  );
+END;
+
+SELECT roots.audience_id,
+       ISNULL(children.group_count, 0) AS child_group_count,
+       ISNULL(children.expected_count, 0) AS child_expected_count,
+       (SELECT COUNT(*) FROM #AudienceStudents AS student WHERE student.audience_id = roots.audience_id) AS member_count,
+       (SELECT COUNT(DISTINCT member.student_id)
+        FROM msu_sched.dbo.AudienceMember AS member
+        WHERE member.audience_id = roots.audience_id
+          AND COALESCE(member.membership_type, N'manual') <> N'source_group'
+          AND (member.valid_from IS NULL OR member.valid_from <= @validation_time)
+          AND (member.valid_to IS NULL OR member.valid_to >= @validation_time)) AS manual_member_count
+FROM #AudienceIds AS roots
+LEFT JOIN #ChildGroupCounts AS children ON children.audience_id = roots.audience_id
+ORDER BY roots.audience_id;
+
+DROP TABLE #AudienceTree;
+
+IF @check_compatibility = 0
+BEGIN
+  DROP TABLE #AudienceStudents;
+  DROP TABLE #ChildGroupCounts;
+  DROP TABLE #AllowedSubplans;
+  DROP TABLE #AudienceIds;
+  RETURN;
+END;
 
 CREATE TABLE #StudentIds
 (
@@ -265,7 +346,14 @@ SELECT
   END AS is_compatible,
   CASE
     WHEN compatibility.audience_count <= 0 AND plannedComposition.is_planned_composition = 1 THEN N'Контингент не распределён'
-    WHEN compatibility.audience_count <= 0 AND audience.AudienceType = N'stream' THEN N'в поток не добавлены группы'
+    WHEN compatibility.audience_count <= 0 AND audience.AudienceType = N'stream'
+      AND ISNULL(children.group_count, 0) = 0 THEN N'в поток не добавлены группы'
+    WHEN compatibility.audience_count <= 0 AND audience.AudienceType IN (N'group', N'stream') THEN
+      CASE
+        WHEN plannedContext.has_current_plan = 0 THEN N'другой учебный план'
+        WHEN plannedContext.has_current_period = 0 THEN N'не подходит год набора или семестр'
+        ELSE N'не подходит подплан'
+      END
     WHEN compatibility.audience_count <= 0 THEN N'в составе нет участников'
     WHEN audience.AudienceType = N'stream' AND compatibility.eligible_count > 0 THEN N'поток содержит участников текущей нагрузки'
     WHEN compatibility.unknown_plan_count > 0 THEN N'не удалось определить план студента'
@@ -276,39 +364,21 @@ SELECT
   END AS compatibility_reason
 FROM #Compatibility AS compatibility
 INNER JOIN msu_sched.dbo.Audience AS audience ON audience.id = compatibility.audience_id
+LEFT JOIN #ChildGroupCounts AS children ON children.audience_id = audience.id
 OUTER APPLY
 (
-  SELECT CASE WHEN
-    audience.faculty_id = @faculty_id
-    AND audience.year_enter = @year_enter
-    AND audience.num_term = @num_term
-    AND
-    (
-      audience.AudienceType = N'group'
-      OR
-      (
-        audience.AudienceType = N'stream'
-        AND EXISTS
-        (
-          SELECT 1
-          FROM msu_sched.dbo.AudiencePart AS part
-          INNER JOIN msu_sched.dbo.Audience AS child
-            ON child.id = part.child_audience_id
-           AND child.AudienceType = N'group'
-           AND ISNULL(child.is_active, 1) = 1
-          WHERE part.parent_audience_id = audience.id
-        )
-      )
-    )
-    AND EXISTS
+  SELECT
+    CASE WHEN audience.faculty_id = @faculty_id AND EXISTS
     (
       SELECT 1
       FROM msu_sched.dbo.AudiencePlan AS planLink
       WHERE planLink.audience_id = audience.id
         AND planLink.nfirm = @faculty_id
         AND planLink.plan_id = @educ_plan_id
-    )
-    AND
+    ) THEN 1 ELSE 0 END AS has_current_plan,
+    CASE WHEN audience.year_enter = @year_enter AND audience.num_term = @num_term
+      THEN 1 ELSE 0 END AS has_current_period,
+    CASE WHEN
     (
       (@allow_any_subplan = 1 AND EXISTS
       (
@@ -331,8 +401,16 @@ OUTER APPLY
         WHERE subplanLink.audience_id = audience.id
           AND subplanLink.nfirm = @faculty_id
       )
-    )
-  THEN 1 ELSE 0 END AS is_planned_composition
+    ) THEN 1 ELSE 0 END AS has_allowed_subplan
+) AS plannedContext
+OUTER APPLY
+(
+  SELECT CASE WHEN plannedContext.has_current_plan = 1
+    AND plannedContext.has_current_period = 1
+    AND plannedContext.has_allowed_subplan = 1
+    AND (audience.AudienceType = N'group'
+      OR (audience.AudienceType = N'stream' AND ISNULL(children.group_count, 0) > 0))
+    THEN 1 ELSE 0 END AS is_planned_composition
 ) AS plannedComposition
 ORDER BY compatibility.audience_id
 OPTION (RECOMPILE);
@@ -342,5 +420,6 @@ DROP TABLE IF EXISTS #LatestStatus;
 DROP TABLE IF EXISTS #CandidateStatusRows;
 DROP TABLE IF EXISTS #StudentIds;
 DROP TABLE IF EXISTS #AudienceStudents;
+DROP TABLE IF EXISTS #ChildGroupCounts;
 DROP TABLE IF EXISTS #AllowedSubplans;
 DROP TABLE IF EXISTS #AudienceIds;

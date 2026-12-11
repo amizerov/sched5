@@ -11,6 +11,7 @@ import AppShell from '@/components/AppShell'
 import Alert from '@/components/Alert'
 import { ErrorCloud } from '@/components/InfoCloud'
 import { ResizeHandles, useWindowChrome } from '@/components/modals/windowChrome'
+import { calculateAudienceCount, formatAudienceComposition } from '@/lib/audience-counts'
 import AudienceRegistryHeader from './AudienceRegistryHeader'
 import AudienceListPanel from './AudienceListPanel'
 import EducationContextCard from './EducationContextCard'
@@ -25,7 +26,7 @@ import {
   listCompatibleAudiencesForSeriesAction,
   listAudienceSummariesAction,
   previewAudienceStructureAction,
-  resolveEffectiveAudienceMemberCountAction,
+  previewStreamCompositionAction,
   saveAudienceAction,
   searchAudienceSourceGroupsAction,
   searchEligibleStudentsForAudienceSourceAction,
@@ -312,9 +313,10 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   const [editor, setEditor] = useState<EditorState>(emptyEditor)
   const [loading, setLoading] = useState(false)
   const [detailLoading, setDetailLoading] = useState(false)
-  const [actualMemberCount, setActualMemberCount] = useState(0)
-  const [plannedMemberCount, setPlannedMemberCount] = useState<number | null>(null)
-  const [streamMemberCount, setStreamMemberCount] = useState(0)
+  const [streamDraftComposition, setStreamDraftComposition] = useState<{
+    key: string
+    counts: Awaited<ReturnType<typeof previewStreamCompositionAction>> | null
+  } | null>(null)
   const [participantsOpen, setParticipantsOpen] = useState(false)
   const [participantsTab, setParticipantsTab] = useState<'groups' | 'students'>('groups')
   const [contextGroups, setContextGroups] = useState<SourceGroupSummary[]>([])
@@ -870,18 +872,6 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     [allItems, editor.id]
   )
 
-  useEffect(() => {
-    if (editor.type !== 'stream' || editor.partIds.length === 0) {
-      setStreamMemberCount(0)
-      return
-    }
-    let cancelled = false
-    resolveEffectiveAudienceMemberCountAction(editor.partIds)
-      .then((count) => { if (!cancelled) setStreamMemberCount(count) })
-      .catch(() => { if (!cancelled) setStreamMemberCount(0) })
-    return () => { cancelled = true }
-  }, [editor.partIds, editor.type])
-
   const previewMemberIdsKey = useMemo(
     () => editor.members.map((member) => member.studentId).sort((left, right) => left - right).join(','),
     [editor.members]
@@ -890,6 +880,32 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     () => [...editor.partIds].sort((left, right) => left - right).join(','),
     [editor.partIds]
   )
+  const inactiveSavedStudentIds = useMemo(() => {
+    const members = loadedDetail?.members ?? []
+    const currentIds = new Set(members.filter((member) => member.isCurrent).map((member) => member.studentId))
+    return new Set(members.filter((member) => !currentIds.has(member.studentId)).map((member) => member.studentId))
+  }, [loadedDetail])
+  const activeDraftMembers = editor.members.filter((member) => !inactiveSavedStudentIds.has(member.studentId))
+  const draftMemberIdsKey = activeDraftMembers.map((member) => member.studentId).sort((a, b) => a - b).join(',')
+  const savedParticipantsMatch = useMemo(() => loadedDetail?.type === editor.type
+    && loadedDetail.parts.map((part) => part.childAudienceId).sort((a, b) => a - b).join(',') === previewPartIdsKey
+    && loadedDetail.members.map((member) => member.studentId).sort((a, b) => a - b).join(',') === previewMemberIdsKey,
+  [editor.type, loadedDetail, previewMemberIdsKey, previewPartIdsKey])
+  const isStreamDraft = editor.type === 'stream' && !savedParticipantsMatch
+    && (previewPartIdsKey.length > 0 || previewMemberIdsKey.length > 0)
+  const streamDraftKey = `${editor.id ?? ''}|${previewPartIdsKey}|${draftMemberIdsKey}`
+  const draftComposition = isStreamDraft && streamDraftComposition?.key === streamDraftKey ? streamDraftComposition : null
+
+  useEffect(() => {
+    if (!isStreamDraft) return
+    let cancelled = false
+    const parts = previewPartIdsKey ? previewPartIdsKey.split(',').map(Number) : []
+    const members = draftMemberIdsKey ? draftMemberIdsKey.split(',').map(Number) : []
+    previewStreamCompositionAction(parts, members, editor.id)
+      .then((counts) => { if (!cancelled) setStreamDraftComposition({ key: streamDraftKey, counts }) })
+      .catch(() => { if (!cancelled) setStreamDraftComposition({ key: streamDraftKey, counts: null }) })
+    return () => { cancelled = true }
+  }, [draftMemberIdsKey, editor.id, isStreamDraft, previewPartIdsKey, streamDraftKey])
   useEffect(() => {
     if (editor.type === 'stream') {
       setStructurePreview(null)
@@ -972,18 +988,17 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     selectedEditorPlan?.formName
   ])
 
-  const totalCount = useMemo(() => {
-    if (editor.type === 'group') {
-      return editor.baseGroup?.studentCount ?? sourceGroupStudents.length
-    }
-    if (editor.type === 'stream') {
-      return plannedMemberCount ?? streamMemberCount
-    }
-    return editor.members.length
-  }, [editor.baseGroup?.studentCount, editor.members.length, editor.type, plannedMemberCount, sourceGroupStudents.length, streamMemberCount])
-  const displayedActualMemberCount = editor.type === 'stream' && editor.partIds.length > 0
-    ? totalCount
-    : editor.members.length
+  const actualCount = savedParticipantsMatch
+    ? loadedDetail?.actualMemberCount ?? 0
+    : editor.type === 'stream' ? draftComposition?.counts?.actualMemberCount ?? 0 : activeDraftMembers.length
+  const count = calculateAudienceCount({
+    type: editor.type,
+    expectedCount: editor.expectedCount.trim() ? Number(editor.expectedCount) : null,
+    actualMemberCount: actualCount,
+    childExpectedCount: draftComposition?.counts?.childExpectedCount
+  })
+  const plannedCount = editor.type === 'stream' && savedParticipantsMatch ? loadedDetail?.plannedMemberCount ?? null : count.plannedCount
+  const totalCount = plannedCount ?? actualCount
   const selectedIndividualMemberIds = useMemo(() => new Set(
     editor.members
       .filter((member) => member.memberSource === 'individual' || member.memberSource === 'group_and_individual')
@@ -997,17 +1012,20 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     () => editor.members.filter((member) => member.memberSource === 'individual' || member.memberSource === 'group_and_individual'),
     [editor.members]
   )
-  const individuallySelectedMemberCount = selectedIndividualMemberIds.size
-  const selectedGroupsCount = editor.type === 'stream' ? editor.partIds.length : selectedContextGroupIds.size
-  const actualCountLabel = actualMemberCount > 0
-    ? `${actualMemberCount} ${pluralCount(actualMemberCount, 'студент', 'студента', 'студентов')}`
-    : 'Не уточнена'
-  const plannedCountLabel = totalCount > 0
-    ? `${totalCount} ${pluralCount(totalCount, 'студент', 'студента', 'студентов')}`
-    : 'Не задана'
-  const participantsSummary = selectedGroupsCount > 0
-    ? `${selectedGroupsCount} ${pluralCount(selectedGroupsCount, 'группа', 'группы', 'групп')} · ${individuallySelectedMemberCount} ${pluralCount(individuallySelectedMemberCount, 'индивидуальный', 'индивидуальных', 'индивидуальных')} · Плановая: ${plannedCountLabel} · Фактическая: ${actualCountLabel}`
-    : `Плановая: ${plannedCountLabel} · Фактическая: ${actualCountLabel}`
+  const savedIndividualMemberIds = new Set(loadedDetail?.members.filter((member) => member.isManual).map((member) => member.studentId))
+  const savedIndividualsMatch = savedParticipantsMatch && savedIndividualMemberIds.size === selectedIndividualMemberIds.size
+    && Array.from(selectedIndividualMemberIds).every((id) => savedIndividualMemberIds.has(id))
+  const individuallySelectedMemberCount = savedIndividualsMatch
+    ? loadedDetail?.manualMemberCount ?? selectedIndividualMemberIds.size
+    : Array.from(selectedIndividualMemberIds).filter((id) => !inactiveSavedStudentIds.has(id)).length
+  const selectedGroupsCount = editor.type === 'stream'
+    ? (savedParticipantsMatch ? loadedDetail?.childGroupCount : draftComposition?.counts?.childGroupCount) ?? 0
+    : editor.type === 'group' ? 1 : selectedContextGroupIds.size
+  const participantsSummary = isStreamDraft && !draftComposition
+    ? 'Уточняем численность…'
+    : isStreamDraft && !draftComposition?.counts
+      ? 'Не удалось рассчитать численность'
+      : formatAudienceComposition({ groupCount: selectedGroupsCount, individualCount: individuallySelectedMemberCount, plannedCount, actualCount })
   const visibleContextGroups = useMemo(() => {
     const search = groupQuery.trim().toLocaleLowerCase('ru')
     return contextGroups
@@ -1097,8 +1115,6 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       setSelectedContextGroupIds(selectedGroups.groupIds)
       setContextGroupMemberIds(selectedGroups.memberIdsByGroup)
       setLoadedDetail(detail)
-      setActualMemberCount(Math.max(0, Number(detail.actualMemberCount) || 0))
-      setPlannedMemberCount(detail.plannedMemberCount)
       if (isModal && detail.type === 'stream' && detail.facultyId) {
         listAudienceSummariesAction({ facultyId: detail.facultyId, type: 'all', query: null })
           .then(setAllItems)
@@ -1119,8 +1135,6 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
 
   const startNew = () => {
     setSelectedId(null)
-    setActualMemberCount(0)
-    setPlannedMemberCount(null)
     setEditor({
       ...emptyEditor,
       educPlanId: createContext?.educPlanId ?? null,
@@ -1431,8 +1445,6 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       setSelectedContextGroupIds(selectedGroups.groupIds)
       setContextGroupMemberIds(selectedGroups.memberIdsByGroup)
       setLoadedDetail(saved)
-      setActualMemberCount(Math.max(0, Number(saved.actualMemberCount) || 0))
-      setPlannedMemberCount(saved.plannedMemberCount)
       setMessage('Состав сохранен')
       if (!isModal) await loadItems()
       onSaved?.()
@@ -1655,7 +1667,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                 <div className="mt-4 flex w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-[#dbe4ee] bg-[#f8fafc] px-4 py-3">
                   <div className="min-w-0">
                     <div className="text-sm font-bold text-[#0b2b50]">Участники</div>
-                    {editor.type === 'group' && displayedActualMemberCount === 0 ? (
+                    {editor.type === 'group' && actualCount === 0 ? (
                       <div className="mt-1.5 flex items-center gap-2 text-sm text-[#64748b]">
                         <input
                           type="number"
@@ -1663,10 +1675,10 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                           step="1"
                           value={editor.expectedCount}
                           onChange={(event) => setEditor((current) => ({ ...current, expectedCount: event.target.value }))}
-                          aria-label="Количество студентов"
+                          aria-label="Плановая численность"
                           className="h-8 w-16 rounded-md border border-[#cbd5e1] bg-white px-2 text-sm text-[#334155] outline-none focus:border-[#3b82b6] focus:ring-2 focus:ring-[#3b82b6]/25"
                         />
-                        <span>студентов</span>
+                        <span>плановая численность</span>
                       </div>
                     ) : <div className="mt-0.5 text-sm text-[#64748b]">{participantsSummary}</div>}
                   </div>

@@ -35,6 +35,7 @@ DROP TABLE IF EXISTS #AudienceTargetStudents;
 DROP TABLE IF EXISTS #IntersectionCounts;
 DROP TABLE IF EXISTS #AudienceCounts;
 DROP TABLE IF EXISTS #AudienceStudents;
+DROP TABLE IF EXISTS #AudienceTree;
 DROP TABLE IF EXISTS #AudienceIds;
 DROP TABLE IF EXISTS #TargetCounts;
 DROP TABLE IF EXISTS #TargetStudents;
@@ -345,33 +346,40 @@ CREATE TABLE #AudienceStudents
   )
 );
 
-;WITH AudienceTree AS
+CREATE TABLE #AudienceTree
 (
-  SELECT
-    selected.audience_id AS root_audience_id,
-    selected.audience_id,
-    CAST(N',' + CAST(selected.audience_id AS nvarchar(20)) + N',' AS nvarchar(max)) AS visited_path
-  FROM #AudienceIds AS selected
+  root_audience_id int NOT NULL,
+  audience_id int NOT NULL,
+  PRIMARY KEY CLUSTERED (root_audience_id, audience_id)
+);
 
-  UNION ALL
+INSERT INTO #AudienceTree (root_audience_id, audience_id)
+SELECT audience_id, audience_id FROM #AudienceIds;
 
-  SELECT
-    tree.root_audience_id,
-    part.child_audience_id,
-    CAST(tree.visited_path + CAST(part.child_audience_id AS nvarchar(20)) + N',' AS nvarchar(max))
-  FROM AudienceTree AS tree
+DECLARE @new_nodes int = 1;
+WHILE @new_nodes > 0
+BEGIN
+  INSERT INTO #AudienceTree (root_audience_id, audience_id)
+  SELECT DISTINCT tree.root_audience_id, part.child_audience_id
+  FROM #AudienceTree AS tree
   INNER JOIN msu_sched.dbo.AudiencePart AS part
     ON part.parent_audience_id = tree.audience_id
-  WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS nvarchar(20)) + N',', tree.visited_path) = 0
-)
+  WHERE NOT EXISTS
+  (
+    SELECT 1 FROM #AudienceTree AS visited
+    WHERE visited.root_audience_id = tree.root_audience_id
+      AND visited.audience_id = part.child_audience_id
+  );
+  SET @new_nodes = @@ROWCOUNT;
+END;
+
 INSERT INTO #AudienceStudents (audience_id, student_id)
 SELECT DISTINCT tree.root_audience_id, member.student_id
-FROM AudienceTree AS tree
+FROM #AudienceTree AS tree
 INNER JOIN msu_sched.dbo.AudienceMember AS member
   ON member.audience_id = tree.audience_id
  AND (member.valid_from IS NULL OR member.valid_from <= @validation_time)
- AND (member.valid_to IS NULL OR member.valid_to >= @validation_time)
-OPTION (MAXRECURSION 50);
+ AND (member.valid_to IS NULL OR member.valid_to >= @validation_time);
 
 CREATE TABLE #AudienceCounts
 (
@@ -512,12 +520,12 @@ SELECT
   CASE WHEN EXISTS
   (
     SELECT 1
-    FROM msu_sched.dbo.AudiencePart AS part
+    FROM #AudienceTree AS tree
     INNER JOIN msu_sched.dbo.Audience AS child
-      ON child.id = part.child_audience_id
+      ON child.id = tree.audience_id
      AND child.AudienceType = N'group'
      AND ISNULL(child.is_active, 1) = 1
-    WHERE part.parent_audience_id = incoming.audience_id
+    WHERE tree.root_audience_id = incoming.audience_id AND tree.audience_id <> tree.root_audience_id
   ) THEN 1 ELSE 0 END AS has_group_parts,
   audience.year_enter AS audience_year_enter,
   audience.num_term AS audience_num_term,
@@ -569,6 +577,7 @@ DROP TABLE IF EXISTS #AudienceTargetStudents;
 DROP TABLE IF EXISTS #IntersectionCounts;
 DROP TABLE IF EXISTS #AudienceCounts;
 DROP TABLE IF EXISTS #AudienceStudents;
+DROP TABLE IF EXISTS #AudienceTree;
 DROP TABLE IF EXISTS #AudienceIds;
 DROP TABLE IF EXISTS #TargetCounts;
 DROP TABLE IF EXISTS #TargetStudents;

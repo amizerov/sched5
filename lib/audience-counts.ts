@@ -26,6 +26,7 @@ export function calculateAudienceCount(input: {
   expectedCount?: number | null
   actualMemberCount?: number | null
   children?: AudienceCountChild[]
+  childExpectedCount?: number
 }): AudienceCountResult {
   const expectedCount = nonNegativeInteger(input.expectedCount)
   const uniqueGroups = new Map<number, AudienceCountChild>()
@@ -34,12 +35,12 @@ export function calculateAudienceCount(input: {
     uniqueGroups.set(child.id, child)
   }
 
-  const childExpectedCount = Array.from(uniqueGroups.values()).reduce(
+  const childExpectedCount = input.childExpectedCount ?? Array.from(uniqueGroups.values()).reduce(
     (sum, child) => sum + (nonNegativeInteger(child.expectedCount) ?? 0),
     0
   )
-  const plannedCount = input.type === 'stream' && uniqueGroups.size > 0
-    ? childExpectedCount > 0 ? childExpectedCount : expectedCount
+  const plannedCount = input.type === 'stream'
+    ? nonNegativeInteger(childExpectedCount) ?? expectedCount
     : expectedCount
   const actualCount = nonNegativeInteger(input.actualMemberCount)
 
@@ -47,4 +48,26 @@ export function calculateAudienceCount(input: {
     plannedCount,
     effectiveCount: plannedCount ?? actualCount
   }
+}
+
+export function formatAudienceComposition(counts: {
+  groupCount: number
+  individualCount: number
+  plannedCount: number | null
+  actualCount: number | null
+}): string {
+  const { groupCount, individualCount, plannedCount, actualCount } = counts
+  const groups = `${groupCount} ${plural(groupCount, 'группа', 'группы', 'групп')}`
+  const individuals = `${individualCount} ${plural(individualCount, 'индивидуальный', 'индивидуальных', 'индивидуальных')}`
+  const planned = plannedCount == null ? 'не задана' : `${plannedCount} ${plural(plannedCount, 'студент', 'студента', 'студентов')}`
+  const actual = actualCount ? `${actualCount} ${plural(actualCount, 'студент', 'студента', 'студентов')}` : 'не уточнена'
+  return `${groups} · ${individuals} · Плановая: ${planned} · Фактическая: ${actual}`
+}
+
+function plural(value: number, one: string, few: string, many: string): string {
+  const mod10 = value % 10
+  const mod100 = value % 100
+  if (mod10 === 1 && mod100 !== 11) return one
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few
+  return many
 }

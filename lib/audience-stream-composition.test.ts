@@ -55,10 +55,14 @@ test('effective members use recursive AudiencePart and DISTINCT student ids', ()
 })
 
 test('stream cards fall back to the summed expected counts of active child groups', () => {
-  assert.match(audiencesSource, /child_expected_counts AS \([\s\S]*?SUM\(ISNULL\(child\.expected_count, 0\)\)/)
-  assert.match(audiencesSource, /child\.AudienceType = N'group'/)
-  assert.match(audiencesSource, /ISNULL\(child\.is_active, 1\) = 1/)
-  assert.match(audiencesSource, /expectedCount != null && expectedCount > 0[\s\S]*?: childExpectedCount/)
+  assert.match(compatibilitySql, /COUNT\(\*\) AS group_count,\s*SUM\(ISNULL\(child\.expected_count, 0\)\)[\s\S]*?INTO #ChildGroupCounts/)
+  assert.match(compatibilitySql, /child\.AudienceType = N'group'/)
+  assert.match(compatibilitySql, /ISNULL\(child\.is_active, 1\) = 1/)
+  assert.match(compatibilitySql, /PRIMARY KEY CLUSTERED \(root_audience_id, audience_id\)/)
+  assert.match(audiencesSource, /readAudienceComposition\(executor, \[id\]\)/)
+  assert.match(audiencesSource, /readAudienceComposition\(pool, audienceIds/)
+  assert.match(audiencesSource, /childGroupCountByAudienceId\.set\(row\.audience_id, row\.child_group_count\)/)
+  assert.match(pickerSource, /plannedCount: audience\.plannedMemberCount,\s*actualCount: audience\.actualMemberCount/)
 })
 
 test('audience registry uses child group counts and expected students for streams', () => {
@@ -93,7 +97,9 @@ test('Series compatibility permits a mixed stream when it intersects the target 
 test('Series compatibility permits an empty planned group or a stream made from groups in the exact plan scope', () => {
   assert.match(compatibilitySql, /audience_count <= 0 AND plannedComposition\.is_planned_composition = 1 THEN 1/)
   assert.match(compatibilitySql, /AudienceType = N'group'/)
-  assert.match(compatibilitySql, /AudienceType = N'stream'[\s\S]*?AudiencePart AS part[\s\S]*?child\.AudienceType = N'group'/)
+  assert.match(compatibilitySql, /AudienceType = N'stream' AND ISNULL\(children\.group_count, 0\) > 0/)
+  assert.match(compatibilitySql, /ISNULL\(children\.group_count, 0\) = 0 THEN N'в поток не добавлены группы'/)
+  assert.match(compatibilitySql, /plannedContext\.has_current_plan = 0 THEN N'другой учебный план'/)
   assert.match(compatibilitySql, /audience\.year_enter = @year_enter/)
   assert.match(compatibilitySql, /audience\.num_term = @num_term/)
   assert.match(compatibilitySql, /planLink\.plan_id = @educ_plan_id/)
@@ -118,6 +124,7 @@ test('conflict checker and print recursively expand the same AudiencePart struct
   assert.match(placementSql, /SelectedAudienceTree/)
   assert.match(placementSql, /OtherAudienceTree/)
   assert.match(placementSql, /OtherAudienceTree AS other[\s\S]*?@SelectedAudienceScopes AS selected/)
+  assert.equal(Array.from(placementSql.matchAll(/OPTION \(MAXRECURSION 0\)/g)).length, 2)
   assert.match(reportSql, /ScheduleAudienceTree/)
   assert.match(reportSql, /MatchingScheduleGroup/)
 })

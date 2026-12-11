@@ -7,9 +7,9 @@ const groupsTableSource = readFileSync('app/groups/TableGroups.tsx', 'utf8')
 const audiencesSource = readFileSync('lib/audiences.ts', 'utf8')
 
 test('пустая учебная группа принимает ручную численность без изменения участников', () => {
-  assert.match(managerSource, /editor\.type === 'group' && displayedActualMemberCount === 0/)
-  assert.match(managerSource, /Количество студентов/)
-  assert.match(managerSource, /<span>студентов<\/span>/)
+  assert.match(managerSource, /editor\.type === 'group' && actualCount === 0/)
+  assert.match(managerSource, /aria-label="Плановая численность"/)
+  assert.match(managerSource, /<span>плановая численность<\/span>/)
   assert.match(managerSource, /Number\.isInteger\(parsedExpectedCount\) \|\| parsedExpectedCount < 0/)
 })
 

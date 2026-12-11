@@ -279,36 +279,60 @@ async function getAudienceSources(executor: DbExecutor, audienceId: number): Pro
   }))
 }
 
-async function getAudienceMemberCount(executor: DbExecutor, audienceId: number): Promise<number> {
+type AudienceCompositionRow = {
+  audience_id: number
+  child_group_count: number
+  child_expected_count: number
+  member_count: number
+  manual_member_count: number
+}
+
+type AudienceCompatibilityRow = {
+  audience_id: number
+  is_compatible: number
+  compatibility_reason: string
+}
+
+async function readAudienceComposition(
+  executor: DbExecutor,
+  audienceIds: number[],
+  context?: {
+    facultyId: number
+    planId: number | null
+    yearEnter: number | null
+    numTerm: number | null
+    allowAnySubPlanInPlan: boolean
+    allowedSubPlanIds: number[]
+  },
+  draft?: { audienceId: number | null; memberIds: number[] }
+) {
   const result = await requestOf(executor)
-    .input('audience_id', sql.Int, audienceId)
-    .query(`
-      WITH AudienceTree AS (
-        SELECT
-          @audience_id AS root_audience_id,
-          @audience_id AS audience_id,
-          CAST(N',' + CAST(@audience_id AS nvarchar(20)) + N',' AS nvarchar(max)) AS visited_path
+    .input('check_compatibility', sql.Bit, context != null)
+    .input('faculty_id', sql.Int, context?.facultyId ?? null)
+    .input('educ_plan_id', sql.Int, context?.planId ?? null)
+    .input('year_enter', sql.Int, context?.yearEnter ?? null)
+    .input('num_term', sql.Int, context?.numTerm ?? null)
+    .input('allow_any_subplan', sql.Bit, context?.allowAnySubPlanInPlan ?? false)
+    .input('audience_ids_xml', sql.NVarChar(sql.MAX), attributeIdsXml(audienceIds))
+    .input('allowed_subplan_ids_xml', sql.NVarChar(sql.MAX), attributeIdsXml(context?.allowedSubPlanIds))
+    .input('draft_member_ids_xml', sql.NVarChar(sql.MAX), draft ? attributeIdsXml(draft.memberIds) : null)
+    .input('draft_audience_id', sql.Int, draft ? normalizeOptionalId(draft.audienceId) : null)
+    .query(getFetchSeriesAudienceCompatibilitySql())
 
-        UNION ALL
+  const [composition = [], compatibility = []] = result.recordsets as unknown as [
+    AudienceCompositionRow[]?,
+    AudienceCompatibilityRow[]?
+  ]
+  return { composition, compatibility }
+}
 
-        SELECT
-          tree.root_audience_id,
-          part.child_audience_id,
-          CAST(tree.visited_path + CAST(part.child_audience_id AS nvarchar(20)) + N',' AS nvarchar(max))
-        FROM AudienceTree AS tree
-        INNER JOIN ${MSU_SCHED}.AudiencePart AS part
-          ON part.parent_audience_id = tree.audience_id
-        WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS nvarchar(20)) + N',', tree.visited_path) = 0
-      )
-      SELECT COUNT(DISTINCT member.student_id) AS member_count
-      FROM AudienceTree AS tree
-      INNER JOIN ${MSU_SCHED}.AudienceMember AS member
-        ON member.audience_id = tree.audience_id
-      OPTION (MAXRECURSION 50)
-    `)
-
-  const value = Number(result.recordset?.[0]?.member_count)
-  return Number.isFinite(value) ? value : 0
+export async function previewStreamComposition(partIds: number[], memberIds: number[], audienceId: number | null = null) {
+  const { composition: [draft] } = await readAudienceComposition(await getDbPool(), partIds, undefined, { audienceId, memberIds })
+  return {
+    childGroupCount: draft?.child_group_count ?? 0,
+    childExpectedCount: draft?.child_expected_count ?? 0,
+    actualMemberCount: draft?.member_count ?? 0
+  }
 }
 
 export async function getAudienceRelations(audienceId: number, timetableId: number): Promise<AudienceRelationsSummary> {
@@ -666,30 +690,16 @@ async function mapAudienceSummary(executor: DbExecutor, row: any): Promise<Audie
   const id = Number(row.id)
   const groups = await getAudienceGroupBindings(executor, id)
   const sources = await getAudienceSources(executor, id)
-  const actualMemberCount = await getAudienceMemberCount(executor, id)
+  const { composition: [composition] } = await readAudienceComposition(executor, [id])
+  const actualMemberCount = composition?.member_count ?? 0
   const expectedCount = normalizeExpectedCount(row.expected_count)
-  const childResult = await requestOf(executor)
-    .input('audience_id', sql.Int, id)
-    .query(`
-      SELECT child.id, child.AudienceType AS audience_type, child.expected_count
-      FROM ${MSU_SCHED}.AudiencePart part
-      JOIN ${MSU_SCHED}.Audience child ON child.id = part.child_audience_id
-      WHERE part.parent_audience_id = @audience_id
-    `)
+  const childGroupCount = composition?.child_group_count ?? 0
   const count = calculateAudienceCount({
     type: normalizeAudienceType(row.audience_type),
     expectedCount,
     actualMemberCount,
-    children: (childResult.recordset || []).map((child: any) => ({
-      id: Number(child.id),
-      type: normalizeAudienceType(child.audience_type),
-      expectedCount: normalizeExpectedCount(child.expected_count)
-    }))
+    childExpectedCount: composition?.child_expected_count ?? 0
   })
-  const childGroupCount = (childResult.recordset || []).filter((child: any) => normalizeAudienceType(child.audience_type) === 'group')
-    .map((child: any) => Number(child.id))
-    .filter((childId: number, index: number, ids: number[]) => Number.isFinite(childId) && childId > 0 && ids.indexOf(childId) === index)
-    .length
   const effectiveMemberCount = count.effectiveCount ?? 0
   const sourceGroup = groups[0] ?? null
   const sourceSystem = normalizeOptionalText(row.source_system)
@@ -724,6 +734,7 @@ async function mapAudienceSummary(executor: DbExecutor, row: any): Promise<Audie
     childGroupCount,
     actualMemberCount,
     effectiveMemberCount,
+    manualMemberCount: composition?.manual_member_count ?? 0,
     scopeType: normalizeScopeType(row.scope_type),
     timetableId: normalizeOptionalId(row.timetable_id),
     educPlanId: normalizeOptionalId(row.educplan_id),
@@ -1256,6 +1267,7 @@ async function getAudienceByIdFromExecutor(executor: DbExecutor, audienceId: num
   const membersResult = await requestOf(executor)
     .input('audience_id', sql.Int, audienceId)
     .query(`
+      DECLARE @validation_time datetime2(7) = SYSUTCDATETIME();
       SELECT
         am.id,
         am.audience_id,
@@ -1263,6 +1275,9 @@ async function getAudienceByIdFromExecutor(executor: DbExecutor, audienceId: num
         am.membership_type,
         am.valid_from,
         am.valid_to,
+        CASE WHEN (am.valid_from IS NULL OR am.valid_from <= @validation_time)
+               AND (am.valid_to IS NULL OR am.valid_to >= @validation_time)
+          THEN 1 ELSE 0 END AS is_current,
         am.created_at,
         am.updated_at,
         en.Studies_Num AS studies_num,
@@ -1316,7 +1331,8 @@ async function getAudienceByIdFromExecutor(executor: DbExecutor, audienceId: num
       updatedAt: toIsoDateTime(row.updated_at),
       sourceGroupId: row.group_id == null ? null : Number(row.group_id),
       sourceGroupName: typeof row.group_name === 'string' && row.group_name.trim() ? row.group_name.trim() : null,
-      isManual: String(row.membership_type ?? '').trim().toLowerCase() !== 'source_group'
+      isManual: String(row.membership_type ?? '').trim().toLowerCase() !== 'source_group',
+      isCurrent: Number(row.is_current) === 1
     }
   })
 
@@ -1335,7 +1351,6 @@ async function getAudienceByIdFromExecutor(executor: DbExecutor, audienceId: num
 
   return {
     ...summary,
-    manualMemberCount: members.filter((member) => member.isManual).length,
     members,
     parts,
     educationContext
@@ -2182,78 +2197,19 @@ export async function listCompatibleAudiencesForSeries(args: {
     `).finally(() => logCompatibleAudiencesTiming('sources batch SQL', sourcesStartedAt))
 
     const countsStartedAt = performance.now()
-    const countsPromise = pool.request().query(`
-      WITH desired(audience_id) AS (
-        SELECT audience_id FROM (VALUES ${desiredValues}) AS ids(audience_id)
-      ),
-      AudienceTree AS (
-        SELECT
-          desired.audience_id AS root_audience_id,
-          desired.audience_id,
-          CAST(N',' + CAST(desired.audience_id AS nvarchar(20)) + N',' AS nvarchar(max)) AS visited_path
-        FROM desired
+    const compositionPromise = readAudienceComposition(pool, audienceIds, evaluateFactualCompatibility ? {
+      facultyId,
+      planId,
+      yearEnter,
+      numTerm,
+      allowAnySubPlanInPlan,
+      allowedSubPlanIds
+    } : undefined).finally(() => logCompatibleAudiencesTiming('composition batch SQL', countsStartedAt))
 
-        UNION ALL
-
-        SELECT
-          tree.root_audience_id,
-          part.child_audience_id,
-          CAST(tree.visited_path + CAST(part.child_audience_id AS nvarchar(20)) + N',' AS nvarchar(max))
-        FROM AudienceTree AS tree
-        INNER JOIN ${MSU_SCHED}.AudiencePart AS part
-          ON part.parent_audience_id = tree.audience_id
-        WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS nvarchar(20)) + N',', tree.visited_path) = 0
-      ),
-      all_members AS (
-        SELECT
-          tree.root_audience_id AS audience_id,
-          am.student_id,
-          am.membership_type
-        FROM AudienceTree AS tree
-        JOIN ${MSU_SCHED}.AudienceMember am ON am.audience_id = tree.audience_id
-      ),
-      child_expected_counts AS (
-        SELECT
-          desired.audience_id,
-          SUM(ISNULL(child.expected_count, 0)) AS expected_count
-        FROM desired
-        JOIN ${MSU_SCHED}.AudiencePart AS part
-          ON part.parent_audience_id = desired.audience_id
-        JOIN ${MSU_SCHED}.Audience AS child
-          ON child.id = part.child_audience_id
-         AND child.AudienceType = N'group'
-         AND ISNULL(child.is_active, 1) = 1
-        GROUP BY desired.audience_id
-      )
-      SELECT
-        d.audience_id,
-        COUNT(DISTINCT members.student_id) AS member_count,
-        COUNT(DISTINCT CASE WHEN COALESCE(members.membership_type, N'manual') <> N'source_group' THEN members.student_id END) AS manual_member_count,
-        MAX(ISNULL(childExpected.expected_count, 0)) AS child_expected_count
-      FROM desired d
-      LEFT JOIN all_members members ON members.audience_id = d.audience_id
-      LEFT JOIN child_expected_counts AS childExpected ON childExpected.audience_id = d.audience_id
-      GROUP BY d.audience_id
-      OPTION (MAXRECURSION 50)
-    `).finally(() => logCompatibleAudiencesTiming('counts batch SQL', countsStartedAt))
-
-    const compatibilityPromise = evaluateFactualCompatibility
-      ? pool.request()
-          .input('faculty_id', sql.Int, facultyId)
-          .input('educ_plan_id', sql.Int, planId)
-          .input('year_enter', sql.Int, yearEnter)
-          .input('num_term', sql.Int, numTerm)
-          .input('allow_any_subplan', sql.Bit, allowAnySubPlanInPlan)
-          .input('audience_ids_xml', sql.NVarChar(sql.MAX), attributeIdsXml(audienceIds))
-          .input('allowed_subplan_ids_xml', sql.NVarChar(sql.MAX), attributeIdsXml(allowedSubPlanIds))
-          .query(getFetchSeriesAudienceCompatibilitySql())
-      : Promise.resolve({ recordset: [] as any[] })
-
-    const [groupsResult, sourcesResult, countsResult, compatibilityResult] = await Promise.all([
+    const [groupsResult, sourcesResult, { composition, compatibility }] = await Promise.all([
       groupsPromise,
       sourcesPromise,
-      countsPromise,
-      compatibilityPromise
+      compositionPromise
     ])
 
     const mappingStartedAt = performance.now()
@@ -2294,18 +2250,16 @@ export async function listCompatibleAudiencesForSeries(args: {
     const memberCountByAudienceId = new Map<number, number>()
     const manualMemberCountByAudienceId = new Map<number, number>()
     const childExpectedCountByAudienceId = new Map<number, number>()
-    for (const row of countsResult.recordset || []) {
-      const audienceId = Number(row.audience_id)
-      const memberCount = Number(row.member_count)
-      if (Number.isFinite(audienceId) && audienceId > 0) {
-        memberCountByAudienceId.set(audienceId, Number.isFinite(memberCount) ? memberCount : 0)
-        manualMemberCountByAudienceId.set(audienceId, Math.max(0, Number(row.manual_member_count) || 0))
-        childExpectedCountByAudienceId.set(audienceId, Math.max(0, Number(row.child_expected_count) || 0))
-      }
+    const childGroupCountByAudienceId = new Map<number, number>()
+    for (const row of composition) {
+      memberCountByAudienceId.set(row.audience_id, row.member_count)
+      manualMemberCountByAudienceId.set(row.audience_id, row.manual_member_count)
+      childExpectedCountByAudienceId.set(row.audience_id, row.child_expected_count)
+      childGroupCountByAudienceId.set(row.audience_id, row.child_group_count)
     }
 
     const compatibilityByAudienceId = new Map<number, { compatible: boolean; reason: string | null }>()
-    for (const row of compatibilityResult.recordset || []) {
+    for (const row of compatibility) {
       const audienceId = Number(row.audience_id)
       if (!Number.isFinite(audienceId) || audienceId <= 0) continue
       compatibilityByAudienceId.set(audienceId, {
@@ -2321,7 +2275,8 @@ export async function listCompatibleAudiencesForSeries(args: {
         sourcesByAudienceId,
         memberCountByAudienceId,
         manualMemberCountByAudienceId,
-        childExpectedCountByAudienceId
+        childExpectedCountByAudienceId,
+        childGroupCountByAudienceId
       )
       const compatibility = compatibilityByAudienceId.get(item.id)
       return compatibility
@@ -2381,7 +2336,6 @@ export async function listCompatibleAudiencesForSeries(args: {
             return Boolean(contextGroup && expectedCount > 0 && memberCount >= expectedCount)
           })
         if (inferredGroups.length === 0) return item
-        const groupedMemberCount = inferredGroups.reduce((sum, group) => sum + group.memberCount, 0)
         return {
           ...item,
           groups: inferredGroups.map(({ contextGroup }) => ({
@@ -2390,8 +2344,7 @@ export async function listCompatibleAudiencesForSeries(args: {
             studentCount: contextGroup!.studentCount
           })),
           sourceGroupId: inferredGroups[0].contextGroup!.groupId,
-          sourceGroupName: inferredGroups[0].contextGroup!.groupName,
-          manualMemberCount: Math.max(0, (item.actualMemberCount ?? 0) - groupedMemberCount)
+          sourceGroupName: inferredGroups[0].contextGroup!.groupName
         }
       })
     }
@@ -3700,8 +3653,8 @@ function mapAudienceSummaryFromBatch(
   sourcesByAudienceId: Map<number, AudienceSourceSummary[]>,
   memberCountByAudienceId: Map<number, number>,
   manualMemberCountByAudienceId: Map<number, number> = new Map(),
-  childExpectedCountByAudienceId: Map<number, number> = new Map()
-  , childGroupCountByAudienceId: Map<number, number> = new Map()
+  childExpectedCountByAudienceId: Map<number, number> = new Map(),
+  childGroupCountByAudienceId: Map<number, number> = new Map()
 ): AudienceSummary {
   const id = Number(row.id)
   const groups = groupsByAudienceId.get(id) ?? []
@@ -3710,18 +3663,11 @@ function mapAudienceSummaryFromBatch(
   const expectedCount = normalizeExpectedCount(row.expected_count)
   const childExpectedCount = childExpectedCountByAudienceId.get(id) ?? 0
   const childGroupCount = childGroupCountByAudienceId.get(id) ?? 0
-  // Keep the legacy fallback expression explicit for diagnostics and compatibility
-  // with older registry consumers; the shared calculator below is authoritative.
-  const legacyExpectedCount = expectedCount != null && expectedCount > 0
-    ? expectedCount
-    : childExpectedCount
   const count = calculateAudienceCount({
     type: normalizeAudienceType(row.audience_type),
-    expectedCount: legacyExpectedCount,
+    expectedCount,
     actualMemberCount,
-    children: childExpectedCount > 0
-      ? [{ id: 1, type: 'group', expectedCount: childExpectedCount }]
-      : []
+    childExpectedCount
   })
   const effectiveMemberCount = count.effectiveCount ?? 0
   const sourceGroup = groups[0] ?? null

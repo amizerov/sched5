@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import AudienceEditorModal from '@/app/groups/components/AudienceEditorModal'
+import { formatAudienceComposition } from '@/lib/audience-counts'
 import HelpIconButton from '@/components/HelpIconButton'
 import { ErrorCloud } from '@/components/InfoCloud'
 import HelpDocumentDialog from '@/components/modals/HelpDocumentDialog'
@@ -106,11 +107,6 @@ function normalizeGroupId(value: number): number | null {
   return Number.isFinite(value) && value > 0 ? value : null
 }
 
-function audienceStudentCount(audience: AudienceSummary): number {
-  const value = audience.plannedMemberCount ?? audience.effectiveMemberCount ?? audience.expectedCount ?? audience.actualMemberCount ?? audience.memberCount ?? 0
-  return Math.max(0, Number(value) || 0)
-}
-
 function groupsSpecialityLabel(groups: SourceGroupSummary[], isLoading: boolean): string {
   if (isLoading) return 'загрузка...'
 
@@ -146,38 +142,16 @@ function audienceSourceGroupIds(audience: AudienceSummary): Set<number> {
   return groupIds
 }
 
-function pluralRussian(value: number, one: string, few: string, many: string): string {
-  const absolute = Math.abs(value)
-  const mod10 = absolute % 10
-  const mod100 = absolute % 100
-  if (mod10 === 1 && mod100 !== 11) return one
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few
-  return many
-}
-
 function audienceCompositionLabel(audience: AudienceSummary): string {
-  const groupIds = audienceSourceGroupIds(audience)
-
-  const groupCount = audience.childGroupCount ?? groupIds.size
-  const actualCount = audienceStudentCount(audience)
-  const groupCounts = new Map(audience.groups.map((group) => [group.groupId, group.studentCount]))
-  const hasCompleteGroupCounts = Array.from(groupIds).every((groupId) => {
-    const count = groupCounts.get(groupId)
-    return count != null && Number.isFinite(Number(count))
+  const groupCount = audience.type === 'stream'
+    ? audience.childGroupCount ?? 0
+    : audience.type === 'group' ? 1 : audienceSourceGroupIds(audience).size
+  return formatAudienceComposition({
+    groupCount,
+    individualCount: audience.manualMemberCount ?? 0,
+    plannedCount: audience.plannedMemberCount,
+    actualCount: audience.actualMemberCount
   })
-  const groupsLabel = `${groupCount} ${pluralRussian(groupCount, 'группа', 'группы', 'групп')}`
-  const groupedStudentCount = Array.from(groupIds).reduce((sum, groupId) => sum + Math.max(0, Number(groupCounts.get(groupId)) || 0), 0)
-  const individualCount = audience.manualMemberCount != null
-    ? Math.max(0, Number(audience.manualMemberCount) || 0)
-    : groupCount === 0
-      ? actualCount
-      : hasCompleteGroupCounts
-        ? Math.max(0, actualCount - groupedStudentCount)
-        : 0
-  const studentsLabel = `${actualCount} ${pluralRussian(actualCount, 'студент', 'студента', 'студентов')}`
-  const individualLabel = `${individualCount} ${individualCount === 1 ? 'индивидуальный' : 'индивидуальных'}`
-
-  return `Участники: ${groupsLabel}, ${studentsLabel}, ${individualLabel}`
 }
 
 function getAudienceCompatibility(

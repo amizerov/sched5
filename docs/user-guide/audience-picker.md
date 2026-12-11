@@ -35,6 +35,8 @@
 
 В каждой строке сохранённого состава показываются понятные названия текущего учебного плана и совпавших подпланов вместе с их ID, годом набора и семестром. Поэтому пустые группы с одинаковыми номерами можно различить по учебному контексту до выбора, не открывая редактор состава.
 
+Строка также показывает число локальных групп, плановую и фактическую численность. Эти данные относятся к сохранённому составу и остаются видны в списке несовместимых составов. Если поток содержит группы другого учебного плана, указана причина «другой учебный план». Фактическая численность остаётся неуточнённой, пока в составе нет персональных участников.
+
 | Вид строки | Значение |
 | --- | --- |
 | Обычная доступная | Состав совместим и может быть выбран. |
@@ -94,8 +96,8 @@
 1. `AudiencePicker` получает контекст серии или занятия.
 2. `searchSeriesSourceGroupsAction` и `searchSeriesStudentsAction` загружают плановые группы и студентов.
 3. `listCompatibleAudiencesForSeriesAction` передаёт список сохранённых составов в `sql/fetch_series_audience_compatibility.sql`.
-4. Пакетный запрос списка раскрывает effective-участников через `AudiencePart → AudienceMember`. Для плановой численности потоков используется сумма `expected_count` уникальных дочерних составов типа `group`; персональные участники не заменяют этот показатель.
-5. SQL совместимости читает `AudiencePlan` и `AudienceSubplan` и возвращает `is_compatible` с причиной.
+4. Список и редактор используют один запрос. Он раскрывает `AudiencePart`, исключает повторы и циклы и подсчитывает уникальные активные дочерние группы, их `expected_count` и действующие персональные записи `AudienceMember`.
+5. Проверка учебного контекста использует ту же структуру состава и связи `AudiencePlan` и `AudienceSubplan`. `AudienceGroup` хранит происхождение из NewStud.
 6. Интерфейс разрешает отметить только совместимые строки, но сохраняет предупреждающее состояние пустых плановых составов.
 7. При сохранении серии `validate_plan_load_audience_assignments.sql` повторно проверяет выбранные ID в транзакции.
 8. Связь нагрузки с составом записывается в `x_Series_PlanLoad.audience_id`, а составы серии — в `x_Series_Audience`; созданные занятия получают `x_Schedule_Audience`.
@@ -123,57 +125,22 @@
 {{FETCH_SERIES_AUDIENCE_COMPATIBILITY_SQL}}
 ```
 
-Для отдельной проверки численности карточки потока в SSMS укажите его ID:
+Первый набор возвращает число уникальных активных локальных групп потока, сумму их плановой численности и фактическую численность по уникальным действующим `AudienceMember`. Второй набор содержит результат проверки учебного контекста. Для проверки одного только сохранённого состава замените параметры в начале файла и выполните его целиком:
 
 ```sql
-DECLARE @audience_id INT = 365;
-
-WITH AudienceTree AS (
-    SELECT
-        audience.id AS audience_id,
-        CAST(N',' + CAST(audience.id AS NVARCHAR(20)) + N',' AS NVARCHAR(MAX)) AS visited_path
-    FROM msu_sched.dbo.Audience AS audience
-    WHERE audience.id = @audience_id
-
-    UNION ALL
-
-    SELECT
-        part.child_audience_id,
-        CAST(tree.visited_path + CAST(part.child_audience_id AS NVARCHAR(20)) + N',' AS NVARCHAR(MAX))
-    FROM AudienceTree AS tree
-    INNER JOIN msu_sched.dbo.AudiencePart AS part
-        ON part.parent_audience_id = tree.audience_id
-    WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS NVARCHAR(20)) + N',', tree.visited_path) = 0
-)
-SELECT
-    parent.id AS audience_id,
-    parent.[Name] AS audience_name,
-    ISNULL(parent.expected_count, 0) AS own_expected_count,
-    COUNT(DISTINCT member.student_id) AS actual_member_count,
-    ISNULL(childCounts.expected_count, 0) AS child_expected_count,
-    CASE
-        WHEN COUNT(DISTINCT member.student_id) > 0 THEN COUNT(DISTINCT member.student_id)
-        WHEN ISNULL(parent.expected_count, 0) > 0 THEN parent.expected_count
-        ELSE ISNULL(childCounts.expected_count, 0)
-    END AS effective_member_count
-FROM msu_sched.dbo.Audience AS parent
-LEFT JOIN AudienceTree AS tree
-    ON 1 = 1
-LEFT JOIN msu_sched.dbo.AudienceMember AS member
-    ON member.audience_id = tree.audience_id
-OUTER APPLY (
-    SELECT SUM(ISNULL(child.expected_count, 0)) AS expected_count
-    FROM msu_sched.dbo.AudiencePart AS part
-    INNER JOIN msu_sched.dbo.Audience AS child
-        ON child.id = part.child_audience_id
-       AND child.AudienceType = N'group'
-       AND ISNULL(child.is_active, 1) = 1
-    WHERE part.parent_audience_id = parent.id
-) AS childCounts
-WHERE parent.id = @audience_id
-GROUP BY parent.id, parent.[Name], parent.expected_count, childCounts.expected_count
-OPTION (MAXRECURSION 50);
+DECLARE @faculty_id int = 2;
+DECLARE @educ_plan_id int = 595;
+DECLARE @year_enter int = 2026;
+DECLARE @num_term int = 1;
+DECLARE @allow_any_subplan bit = 0;
+DECLARE @check_compatibility bit = 0;
+DECLARE @draft_member_ids_xml nvarchar(max) = NULL;
+DECLARE @draft_audience_id int = NULL;
+DECLARE @audience_ids_xml nvarchar(max) = N'<ids><id value="408"/><id value="398"/></ids>';
+DECLARE @allowed_subplan_ids_xml nvarchar(max) = N'<ids><id value="1903"/></ids>';
 ```
+
+С `@check_compatibility = 1` результат также покажет, можно ли использовать состав в выбранном контексте. Чтобы сравнить планы 595 и 526, для плана 526 задайте его допустимые подпланы либо `@allow_any_subplan = 1` для общей нагрузки. Счётчики сохранённого состава в обоих случаях одинаковы.
 
 ## 10. Связанные документы
 

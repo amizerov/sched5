@@ -97,7 +97,7 @@ WHERE CONVERT(INT, audience.node.value('(@id)[1]', 'NVARCHAR(20)')) > 0;
 INSERT INTO @SelectedAudienceScopes (audience_id)
 SELECT DISTINCT tree.audience_id
 FROM SelectedAudienceTree AS tree
-OPTION (MAXRECURSION 50);
+OPTION (MAXRECURSION 0);
 
 INSERT INTO @CandidateStudents (student_id)
 SELECT DISTINCT member.student_id
@@ -226,4 +226,5 @@ WHERE @effective_timetable_id IS NOT NULL
       OR studentConflict.overlap_count > 0
       OR audienceConflict.overlap_count > 0
   )
-ORDER BY schedule.startDt, schedule.id;
+ORDER BY schedule.startDt, schedule.id
+OPTION (MAXRECURSION 0);
