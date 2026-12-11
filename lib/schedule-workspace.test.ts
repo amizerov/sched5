@@ -62,9 +62,10 @@ test('working plan restores scroll after sorting and type filter state are ready
 test('working plan hides technical coverage details and marks unknown coverage clearly', () => {
   const source = readFileSync('app/schedule/timetable/[id]/flows/PlanFlowsClient.tsx', 'utf8')
   assert.doesNotMatch(source, /isOvercoverageAlertVisible|overloadedLoadCount/)
-  assert.match(source, /coverageClarificationCount: loads\.filter\(\(load\) => load\.coverageAlgorithm === 'legacy'\)\.length/)
   assert.match(source, /Не определено/)
-  assert.match(source, /Для определения покрытия/)
+  assert.doesNotMatch(source, /coverageClarificationCount|Для определения покрытия/)
+  assert.match(source, /onClick=\{openPlanCoverage\}/)
+  assert.match(source, /setCoverageDialog\(\{ load: null, loads: \[\], plan: explanation \}\)/)
   assert.match(source, /coverage-help-title/)
   assert.match(source, /Что потребуется/)
   assert.match(source, /Расчёт по данным NewStud/)

@@ -346,8 +346,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
     const covered = determinateLoads.reduce((sum, load) => sum + Math.max(0, load.coveredGroupHours ?? 0), 0)
     return {
       studentCount: studentIds.size,
-      coveragePercent: determinatePlanned > 0 ? Math.round((covered / determinatePlanned) * 10000) / 100 : null,
-      coverageClarificationCount: loads.filter((load) => load.coverageAlgorithm === 'legacy' || load.coverageDataError).length
+      coveragePercent: determinatePlanned > 0 ? Math.round((covered / determinatePlanned) * 10000) / 100 : null
     }
   }, [data.clusters])
 
@@ -693,7 +692,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
         <div className="mt-3 flex items-center gap-3 border-t border-[#e2e8f0] pt-3">
           <div>
             <span className="mr-1 text-xs uppercase tracking-wider text-[#64748b]">Покрытие нагрузок всего уч. плана</span>
-            <button type="button" className={`text-sm font-semibold underline decoration-dotted underline-offset-2 hover:text-[#315f85] ${(planSummary.coveragePercent ?? 0) > 100 ? 'text-[#b54708]' : 'text-[#020817]'}`} onClick={openPlanCoverage} disabled={isCoverageDialogLoading}>
+            <button type="button" className={`text-sm font-semibold underline decoration-dotted underline-offset-2 hover:text-[#315f85] ${(planSummary.coveragePercent ?? 0) > 100 ? 'text-[#b54708]' : 'text-[#020817]'}`} onClick={openPlanCoverage} disabled={isCoverageDialogLoading} aria-haspopup="dialog" title="Как рассчитано покрытие учебного плана">
               {isCoverageDialogLoading ? '…' : planSummary.coveragePercent == null ? 'Не определено' : `${planSummary.coveragePercent}%`}
             </button>
           </div>
@@ -702,12 +701,6 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
           </div>
         </div>
       </div>
-
-      {planSummary.coverageClarificationCount > 0 ? (
-        <div className="mb-4 rounded-lg border border-[#dbe7f2] bg-[#f8fafc] px-4 py-3 text-sm text-[#475569]">
-          Для определения покрытия {planSummary.coverageClarificationCount} {planSummary.coverageClarificationCount === 1 ? 'нагрузки необходимо уточнить состав учебной группы' : 'нагрузок необходимо уточнить состав учебных групп'}.
-        </div>
-      ) : null}
 
       <div className="overflow-hidden rounded-lg border border-[#e2e8f0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
         <div className="overflow-x-auto">
