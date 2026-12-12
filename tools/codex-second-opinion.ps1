@@ -15,6 +15,11 @@ $result = [pscustomobject]@{
     Mode = $Mode
     ExitCode = 1
     CliExitCode = $null
+    CliPath = $null
+    CliArguments = $null
+    ProcessId = $null
+    SessionId = $null
+    DurationSeconds = $null
     Answer = $null
     StdErrPath = $null
     Error = $null
@@ -45,6 +50,7 @@ $Task
 $utf8 = [Text.UTF8Encoding]::new($false)
 $process = $null
 $stderr = $null
+$timer = [Diagnostics.Stopwatch]::StartNew()
 try {
     $runDir = Join-Path ([IO.Path]::GetTempPath()) ('codex-second-opinion-' + [Guid]::NewGuid().ToString('N'))
     $null = [IO.Directory]::CreateDirectory($runDir)
@@ -53,11 +59,14 @@ try {
     $stderr = [IO.File]::Open($result.StdErrPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::Read)
 
     $startInfo = [Diagnostics.ProcessStartInfo]::new()
-    $startInfo.FileName = (Get-Command codex.exe -CommandType Application).Source
+    $result.CliPath = Get-Command codex.exe -CommandType Application |
+        Select-Object -First 1 -ExpandProperty Source
+    $startInfo.FileName = $result.CliPath
     $startInfo.WorkingDirectory = Split-Path -Parent $PSScriptRoot
     $startInfo.Arguments = 'exec --model gpt-6.2-sol --sandbox read-only --ephemeral --json ' +
         '--disable hooks --disable plugins --disable multi_agent --disable multi_agent_v2 ' +
         '-c mcp_servers={} -c web_search=disabled --output-last-message "' + $answerPath + '" -'
+    $result.CliArguments = $startInfo.Arguments
     $startInfo.UseShellExecute = $false
     $startInfo.CreateNoWindow = $true
     $startInfo.RedirectStandardInput = $true
@@ -66,7 +75,8 @@ try {
     $startInfo.EnvironmentVariables['CODEX_SECOND_OPINION'] = '1'
 
     $process = [Diagnostics.Process]::Start($startInfo)
-    $stdoutTask = $process.StandardOutput.BaseStream.CopyToAsync([IO.Stream]::Null)
+    $result.ProcessId = $process.Id
+    $stdoutTask = $process.StandardOutput.ReadToEndAsync()
     $stderrTask = $process.StandardError.BaseStream.CopyToAsync($stderr)
     $inputError = $null
     try {
@@ -82,8 +92,21 @@ try {
     $process.WaitForExit()
     $result.CliExitCode = $process.ExitCode
     $result.ExitCode = $process.ExitCode
-    $null = $stdoutTask.GetAwaiter().GetResult()
+    $stdout = $stdoutTask.GetAwaiter().GetResult()
     $null = $stderrTask.GetAwaiter().GetResult()
+
+    foreach ($line in ($stdout -split '\r?\n')) {
+        if ($line -notmatch '"type"\s*:\s*"thread\.started"') { continue }
+        try {
+            $event = ConvertFrom-Json -InputObject $line -ErrorAction Stop
+            if ($event.type -eq 'thread.started' -and $event.thread_id) {
+                $result.SessionId = $event.thread_id
+                break
+            }
+        } catch {
+            # Session metadata is optional. Preserve the CLI result if an event is malformed.
+        }
+    }
 
     if ($result.CliExitCode -ne 0) {
         throw "codex exec exited with code $($result.CliExitCode)."
@@ -103,6 +126,7 @@ try {
     if ($result.ExitCode -eq 0) { $result.ExitCode = 1 }
     $result.Error = $_.Exception.Message
 } finally {
+    $result.DurationSeconds = [Math]::Round($timer.Elapsed.TotalSeconds, 3)
     if ($process) { $process.Dispose() }
     if ($stderr) { $stderr.Dispose() }
 }

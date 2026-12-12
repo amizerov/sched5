@@ -748,33 +748,6 @@ LEFT JOIN dbo.x_Schedule_Audience AS scheduleAudience
     ON scheduleAudience.schedule_id = scheduleRow.id
 ORDER BY scheduleRow.series_id, scheduleRow.id, scheduleAudience.audience_id;
 
-/* Все связи AudiencePart нужны resolver-у: одна группа может входить в несколько потоков. */
-SELECT DISTINCT
-    part.parent_audience_id,
-    part.child_audience_id
-FROM dbo.AudiencePart AS part
-INNER JOIN dbo.Audience AS parentAudience
-    ON parentAudience.id = part.parent_audience_id
-   AND parentAudience.faculty_id = @nfirm
-   AND parentAudience.timetable_id = @timetable_id
-   AND parentAudience.year_enter = @year_enter
-   AND parentAudience.num_term = @num_term
-   AND ISNULL(parentAudience.is_active, 1) = 1
-INNER JOIN dbo.Audience AS childAudience
-    ON childAudience.id = part.child_audience_id
-   AND childAudience.faculty_id = @nfirm
-   AND childAudience.timetable_id = @timetable_id
-   AND childAudience.year_enter = @year_enter
-   AND childAudience.num_term = @num_term
-   AND ISNULL(childAudience.is_active, 1) = 1
-INNER JOIN dbo.AudiencePlan AS parentPlanLink
-    ON parentPlanLink.audience_id = parentAudience.id
-   AND parentPlanLink.nfirm = @nfirm
-   AND parentPlanLink.plan_id = @educ_plan_id
-INNER JOIN dbo.AudienceSubplan AS parentSubplanLink
-    ON parentSubplanLink.audience_id = parentAudience.id
-   AND parentSubplanLink.nfirm = @nfirm
-
 DROP TABLE #SeriesScheduleStats;
 DROP TABLE #SeriesAudienceNames;
 DROP TABLE #AudienceGroupStats;

@@ -185,7 +185,7 @@ test('known study-plan groups make an unscheduled load determinate at zero perce
   const resolved = resolveGroupCoverageInput({
     load: baseLoad,
     audiences: [],
-    targetGroupIds: [101, 102, 102],
+    externalTargets: [101, 102, 102].map((groupId) => ({ facultyId: 2, groupOwner: 'A', groupId })),
     seriesAudiences: [],
     schedules: []
   })
@@ -318,13 +318,13 @@ test('an unrelated subject stream does not invalidate current load', () => {
   assert.equal(resolved.diagnostics.length, 0)
 })
 
-test('a directly assigned stream is resolved despite stale audience subject metadata', () => {
+test('a stream with stale subject metadata contributes to independently defined targets', () => {
   const resolved = resolveGroupCoverageInput({
     load: { ...baseLoad, subjectId: 411908 },
     audiences: [
       { audienceId: 365, audienceType: 'stream', subjectId: 3042, planId: 10, subPlanId: 20, audienceName: '101-116' },
-      { audienceId: 325, audienceType: 'group', subjectId: 218, planId: 10, subPlanId: 20, groupIds: [101], audienceName: '101' },
-      { audienceId: 350, audienceType: 'group', subjectId: 3042, planId: 10, subPlanId: 20, groupIds: [102], audienceName: '102' }
+      { audienceId: 325, audienceType: 'group', planId: 10, subPlanId: 20, groupIds: [101], audienceName: '101' },
+      { audienceId: 350, audienceType: 'group', planId: 10, subPlanId: 20, groupIds: [102], audienceName: '102' }
     ],
     audienceRelations: [
       { parentAudienceId: 365, childAudienceId: 325 },
@@ -350,7 +350,7 @@ test('listener ids are only a fallback and are not merged with resolved Audience
   const resolved = resolveGroupCoverageInput({
     load: baseLoad,
     audiences: [{ audienceId: 325, audienceType: 'group', planId: 10, subPlanId: 20, groupIds: [325], audienceName: '101' }],
-    targetGroupIds: [32834],
+    externalTargets: [{ facultyId: 2, groupOwner: 'A', groupId: 32834 }],
     seriesAudiences: [],
     schedules: []
   })

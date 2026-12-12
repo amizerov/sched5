@@ -14,6 +14,7 @@ export type CoverageDiagnostic = {
 
 export type GroupCoverageTarget = {
   groupId: number
+  groupKey?: string
   requiredHours: number
   /** Optional mutable headcount metadata; it never participates in coverage. */
   expectedCount?: number | null
@@ -25,6 +26,7 @@ export type GroupCoverageTarget = {
 export type GroupScheduleContribution = {
   lessonId: number
   groupId: number
+  groupKey?: string
   subgroupId?: number | null
   academicHours: number
   cancelled?: boolean
@@ -35,6 +37,7 @@ export type GroupScheduleContribution = {
 
 export type GroupCoverageResult = {
   groupId: number
+  groupKey?: string
   requiredHours: number
   plannedHours: number
   actualHours: number | null
@@ -99,14 +102,16 @@ function incompleteSummary(
   diagnostics: CoverageDiagnostic[],
   targets: Iterable<GroupCoverageTarget> = []
 ): GroupCoverageSummary {
-  const uniqueTargets = new Map<number, GroupCoverageTarget>()
+  const uniqueTargets = new Map<number | string, GroupCoverageTarget>()
   for (const target of targets) {
     const groupId = Math.trunc(Number(target.groupId))
-    if (groupId <= 0 || uniqueTargets.has(groupId)) continue
-    uniqueTargets.set(groupId, target)
+    const key = target.groupKey ?? groupId
+    if (groupId <= 0 || uniqueTargets.has(key)) continue
+    uniqueTargets.set(key, target)
   }
   const groups = Array.from(uniqueTargets.values()).map((target) => ({
     groupId: Math.trunc(Number(target.groupId)),
+    ...(target.groupKey ? { groupKey: target.groupKey } : {}),
     requiredHours: positiveHours(Number(target.requiredHours)),
     plannedHours: positiveHours(Number(target.requiredHours)),
     actualHours: null,
@@ -162,7 +167,7 @@ export function calculateGroupLoadCoverage(input: {
   }
   if (resolution?.completeness === 'incomplete') return incompleteSummary(resolutionDiagnostics, input.targets)
 
-  const contributionsByGroup = new Map<number, Map<string, number>>()
+  const contributionsByGroup = new Map<number | string, Map<string, number>>()
   for (const contribution of input.contributions) {
     if (contribution.cancelled) continue
     const groupId = Math.trunc(Number(contribution.groupId))
@@ -174,10 +179,11 @@ export function calculateGroupLoadCoverage(input: {
       ? null
       : Math.trunc(Number(contribution.subgroupId))
     const key = `${lessonId}:${subgroupId ?? 'group'}`
-    const groupContributions = contributionsByGroup.get(groupId) ?? new Map<string, number>()
+    const groupKey = contribution.groupKey ?? groupId
+    const groupContributions = contributionsByGroup.get(groupKey) ?? new Map<string, number>()
     // One Schedule can be reached through several audience relations.
     groupContributions.set(key, Math.max(groupContributions.get(key) ?? 0, hours))
-    contributionsByGroup.set(groupId, groupContributions)
+    contributionsByGroup.set(groupKey, groupContributions)
   }
 
   const groups: GroupCoverageResult[] = []
@@ -187,7 +193,7 @@ export function calculateGroupLoadCoverage(input: {
     const subgroupIds = Array.from(new Set((target.subgroupIds ?? [])
       .map((id) => Math.trunc(Number(id)))
       .filter((id) => id > 0)))
-    const groupContributions = contributionsByGroup.get(groupId) ?? new Map<string, number>()
+    const groupContributions = contributionsByGroup.get(target.groupKey ?? groupId) ?? new Map<string, number>()
     const diagnostics: CoverageDiagnostic[] = []
 
     if (target.subgroupsComplete === false) {
@@ -199,6 +205,7 @@ export function calculateGroupLoadCoverage(input: {
       })
       groups.push({
         groupId,
+        ...(target.groupKey ? { groupKey: target.groupKey } : {}),
         requiredHours,
         plannedHours: requiredHours,
         actualHours: null,
@@ -257,6 +264,7 @@ export function calculateGroupLoadCoverage(input: {
         : 'covered'
     groups.push({
       groupId,
+      ...(target.groupKey ? { groupKey: target.groupKey } : {}),
       requiredHours,
       plannedHours: requiredHours,
       actualHours,

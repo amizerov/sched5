@@ -31,6 +31,18 @@ export type CoverageAudienceRow = {
   planIds?: number[]
   subPlanIds?: number[]
   groupIds?: number[]
+  externalGroups?: NewStudCoverageGroup[]
+  hasUnqualifiedExternalGroup?: boolean
+}
+
+export type NewStudCoverageGroup = {
+  facultyId: number
+  groupOwner: string
+  groupId: number
+}
+
+export function newStudCoverageGroupKey(group: NewStudCoverageGroup): string {
+  return `newstud:group:${JSON.stringify([group.facultyId, group.groupOwner, group.groupId])}`
 }
 
 export type CoverageAudienceRelation = {
@@ -55,7 +67,7 @@ export type CoverageScheduleRow = {
 export type ResolvedCoverageInput = {
   targets: GroupCoverageTarget[]
   contributions: GroupScheduleContribution[]
-  audienceGroups: Array<{ audienceId: number; groupIds: number[] }>
+  audienceGroups: Array<{ audienceId: number; groupIds: number[]; groupKeys: Array<number | string> }>
   completeness: CoverageCompleteness
   diagnostics: CoverageDiagnostic[]
 }
@@ -105,8 +117,7 @@ export function resolveGroupCoverageInput(input: {
   audiences: CoverageAudienceRow[]
   audienceRelations?: CoverageAudienceRelation[]
   audienceRelationsLoaded?: boolean
-  /** Normative groups known from the load's study-plan context. */
-  targetGroupIds?: number[]
+  externalTargets?: NewStudCoverageGroup[]
   seriesAudiences: CoverageSeriesAudienceRow[]
   schedules: CoverageScheduleRow[]
 }): ResolvedCoverageInput {
@@ -137,7 +148,9 @@ export function resolveGroupCoverageInput(input: {
       ...existing,
       planIds: Array.from(planIds),
       subPlanIds: Array.from(subPlanIds),
-      groupIds: Array.from(groupIds)
+      groupIds: Array.from(groupIds),
+      externalGroups: [...(existing.externalGroups ?? []), ...(row.externalGroups ?? [])],
+      hasUnqualifiedExternalGroup: existing.hasUnqualifiedExternalGroup || row.hasUnqualifiedExternalGroup
     })
   }
 
@@ -156,14 +169,13 @@ export function resolveGroupCoverageInput(input: {
     childrenByParent.set(parentId, children)
   }
 
-  const targetsByGroup = new Map<number, GroupCoverageTarget>()
+  const targetsByGroup = new Map<number | string, GroupCoverageTarget>()
   const isAudienceInLoad = (
     audience: CoverageAudienceRow,
-    allowSharedGroup = false,
-    allowAssignedAudience = false
+    allowSharedGroup = false
   ): boolean => {
     const type = String(audience.audienceType).toLowerCase()
-    if (allowAssignedAudience || (allowSharedGroup && type === 'group')) return true
+    if (allowSharedGroup && type === 'group') return true
     return input.load.subjectId == null
       || audience.subjectId == null
       || Number(audience.subjectId) === Number(input.load.subjectId)
@@ -189,8 +201,7 @@ export function resolveGroupCoverageInput(input: {
   const addAudience = (
     audienceId: number,
     seen = new Set<number>(),
-    allowSharedGroup = false,
-    allowAssignedAudience = false
+    allowSharedGroup = false
   ) => {
     if (seen.has(audienceId)) return
     seen.add(audienceId)
@@ -199,7 +210,7 @@ export function resolveGroupCoverageInput(input: {
       diagnostics.push(diagnostic('missing-audience-reference', 'data-error', 'Связанный состав не найден', { audienceId }))
       return
     }
-    if (!isAudienceInLoad(audience, allowSharedGroup, allowAssignedAudience)) return
+    if (!isAudienceInLoad(audience, allowSharedGroup)) return
     const type = String(audience.audienceType).toLowerCase()
     if (type === 'virtual') return
     if (type === 'group') {
@@ -253,46 +264,6 @@ export function resolveGroupCoverageInput(input: {
     }
   }
 
-  const assignedAudienceIds = new Set(
-    input.seriesAudiences
-      .map((item) => id(item.audienceId))
-      .filter((audienceId): audienceId is number => audienceId != null)
-  )
-  const audienceGroupsById = new Map<number, number[]>()
-  const resolveAudienceGroups = (
-    audienceId: number,
-    seen = new Set<number>(),
-    allowSharedGroup = false,
-    allowAssignedAudience = false
-  ): number[] => {
-    if (seen.has(audienceId)) return []
-    seen.add(audienceId)
-    const audience = audienceById.get(audienceId)
-    if (!audience) return []
-    if (!isAudienceInLoad(audience, allowSharedGroup, allowAssignedAudience)) return []
-    const type = String(audience.audienceType).toLowerCase()
-    if (type === 'virtual') return []
-    if (type === 'group') return resolvedGroupIds(audience)
-    if (type === 'subgroup') {
-      const parentId = id(audience.parentAudienceId)
-      const parent = parentId == null ? null : audienceById.get(parentId)
-      return parent ? resolvedGroupIds(parent) : []
-    }
-    if (type !== 'stream') return []
-
-    return Array.from(new Set(
-      [
-        ...resolvedGroupIds(audience),
-        ...(childrenByParent.get(audienceId) ?? []).flatMap((childId) => resolveAudienceGroups(childId, new Set(seen), true, allowAssignedAudience))
-      ]
-    ))
-  }
-
-  const audienceGroups = Array.from(audienceById.keys()).map((audienceId) => ({
-    audienceId,
-    groupIds: resolveAudienceGroups(audienceId, new Set(), false, assignedAudienceIds.has(audienceId))
-  }))
-
   for (const audience of input.audiences) {
     const type = String(audience.audienceType).toLowerCase()
     if (type === 'virtual') continue
@@ -301,19 +272,14 @@ export function resolveGroupCoverageInput(input: {
     const planMatches = planIds.some((value) => Number(value) === input.load.educPlanId)
     const subPlanMatches = subPlanIds.some((value) => Number(value) === input.load.subPlanId)
     if (!planMatches || !subPlanMatches) continue
-    const isAssignedToLoad = assignedAudienceIds.has(audience.audienceId)
-    if (!isAudienceInLoad(audience, false, isAssignedToLoad)) continue
-    addAudience(audience.audienceId, new Set(), false, isAssignedToLoad)
+    if (!isAudienceInLoad(audience)) continue
+    addAudience(audience.audienceId)
   }
 
-  // The listener list is a separate source identity space. It can be used for
-  // an entirely unscheduled load, where there are no contributions that could
-  // accidentally match a local Audience.id. Once a Series or Schedule exists,
-  // an unresolved mapping must remain indeterminate instead of being merged by
-  // numeric coincidence.
-  if (targetsByGroup.size === 0 && input.seriesAudiences.length === 0 && input.schedules.length === 0) {
-    for (const groupId of new Set((input.targetGroupIds ?? []).map(id).filter((value): value is number => value != null))) {
-      addTarget(groupId)
+  if (targetsByGroup.size === 0 && diagnostics.length === 0) {
+    for (const group of input.externalTargets ?? []) {
+      const groupKey = newStudCoverageGroupKey(group)
+      targetsByGroup.set(groupKey, { groupId: group.groupId, groupKey, requiredHours: input.load.requiredHours })
     }
   }
 
@@ -322,8 +288,77 @@ export function resolveGroupCoverageInput(input: {
   }
 
   const targetGroups = Array.from(targetsByGroup.values())
-  const targetIds = new Set(targetGroups.map((target) => target.groupId))
+  const localGroupsByExternalKey = new Map<string, Set<number>>()
+  for (const audience of audienceById.values()) {
+    if (audience.audienceType.toLowerCase() !== 'group') continue
+    for (const group of audience.externalGroups ?? []) {
+      const key = newStudCoverageGroupKey(group)
+      const matches = localGroupsByExternalKey.get(key) ?? new Set<number>()
+      for (const groupId of resolvedGroupIds(audience)) matches.add(groupId)
+      localGroupsByExternalKey.set(key, matches)
+    }
+  }
+  const membershipByAudience = new Map<number, Array<{ groupId: number; groupKey?: string; subgroupId: number | null }>>()
+  function resolveMembership(audienceId: number) {
+    const cached = membershipByAudience.get(audienceId)
+    if (cached) return cached
+    const members = new Map<string, { groupId: number; groupKey?: string; subgroupId: number | null }>()
+    const add = (groupId: number, subgroupId: number | null, groupKey?: string) => {
+      members.set(JSON.stringify([groupKey ?? groupId, subgroupId]), { groupId, subgroupId, ...(groupKey ? { groupKey } : {}) })
+    }
+    const visit = (currentId: number, seen: Set<number>) => {
+      if (seen.has(currentId)) return
+      seen.add(currentId)
+      const current = audienceById.get(currentId)
+      if (!current) return
+      const type = current.audienceType.toLowerCase()
+      if (type === 'group') {
+        const external = (current.externalGroups ?? []).filter((group) => targetsByGroup.has(newStudCoverageGroupKey(group)))
+        if (external.length > 0) {
+          for (const group of external) add(group.groupId, null, newStudCoverageGroupKey(group))
+        } else {
+          for (const groupId of resolvedGroupIds(current)) add(groupId, null)
+        }
+      } else if (type === 'stream') {
+        for (const groupId of resolvedGroupIds(current)) add(groupId, null)
+        const children = childrenByParent.get(currentId) ?? []
+        if (children.length === 0) {
+          for (const group of current.externalGroups ?? []) {
+            const key = newStudCoverageGroupKey(group)
+            const matches = localGroupsByExternalKey.get(key)
+            if (targetsByGroup.has(key)) {
+              add(group.groupId, null, key)
+            } else if (matches?.size === 1) {
+              for (const groupId of matches) add(groupId, null)
+            } else {
+              add(group.groupId, null, key)
+            }
+          }
+        }
+        for (const childId of children) visit(childId, seen)
+      } else if (type === 'subgroup') {
+        const parent = audienceById.get(current.parentAudienceId ?? 0)
+        if (parent?.audienceType.toLowerCase() !== 'group') return
+        for (const subgroupId of resolvedGroupIds(current)) {
+          for (const groupId of resolvedGroupIds(parent)) add(groupId, subgroupId)
+        }
+      }
+    }
+    visit(audienceId, new Set())
+    const result = Array.from(members.values())
+    membershipByAudience.set(audienceId, result)
+    return result
+  }
+  const audienceGroups = Array.from(audienceById.keys(), (audienceId) => {
+    const members = resolveMembership(audienceId)
+    return {
+      audienceId,
+      groupIds: Array.from(new Set(members.map((member) => member.groupId))),
+      groupKeys: Array.from(new Set(members.map((member) => member.groupKey ?? member.groupId)))
+    }
+  })
   const seriesById = new Map<number, number[]>()
+  const usedAudiences = new Set<number>()
   for (const row of input.seriesAudiences) {
     const seriesId = id(row.seriesId)
     const audienceId = id(row.audienceId)
@@ -331,6 +366,7 @@ export function resolveGroupCoverageInput(input: {
     const series = seriesById.get(seriesId) ?? []
     if (!series.includes(audienceId)) series.push(audienceId)
     seriesById.set(seriesId, series)
+    usedAudiences.add(audienceId)
   }
 
   const contributions: GroupScheduleContribution[] = []
@@ -346,40 +382,11 @@ export function resolveGroupCoverageInput(input: {
       ? schedule.audienceIds
       : seriesById.get(seriesId) ?? []
     for (const audienceId of audienceIds) {
-      const audience = audienceById.get(audienceId)
-      if (!audience || String(audience.audienceType).toLowerCase() === 'virtual') continue
-      const groupIds = new Set<number>()
-      const subgroupIds = new Map<number, number | null>()
-      const visit = (
-        currentId: number,
-        seen = new Set<number>(),
-        allowSharedGroup = false,
-        allowAssignedAudience = false
-      ) => {
-        if (seen.has(currentId)) return
-        seen.add(currentId)
-        const current = audienceById.get(currentId)
-        if (!current) return
-        if (!isAudienceInLoad(current, allowSharedGroup, allowAssignedAudience)) return
-        const type = String(current.audienceType).toLowerCase()
-        if (type === 'group') {
-          for (const groupId of resolvedGroupIds(current)) subgroupIds.set(groupId, null)
-        } else if (type === 'subgroup') {
-          const parent = id(current.parentAudienceId)
-          const parentAudience = parent == null ? null : audienceById.get(parent)
-          const parentGroupIds = parentAudience ? resolvedGroupIds(parentAudience) : []
-          for (const subgroupId of resolvedGroupIds(current)) {
-            for (const groupId of parentGroupIds) subgroupIds.set(groupId, subgroupId)
-          }
-        } else if (type === 'stream') {
-          for (const groupId of resolvedGroupIds(current)) subgroupIds.set(groupId, null)
-          for (const childId of childrenByParent.get(currentId) ?? []) visit(childId, new Set(seen), true, allowAssignedAudience)
-        }
-      }
-      visit(audienceId, new Set(), false, assignedAudienceIds.has(audienceId))
-      for (const [groupId, subgroupId] of subgroupIds) {
-        if (!targetIds.has(groupId)) continue
-        const key = `${scheduleId}:${groupId}:${subgroupId ?? 'group'}`
+      usedAudiences.add(audienceId)
+      for (const member of resolveMembership(audienceId)) {
+        const groupKey = member.groupKey ?? member.groupId
+        if (!targetsByGroup.has(groupKey)) continue
+        const key = JSON.stringify([scheduleId, groupKey, member.subgroupId])
         const existingContribution = contributionsByKey.get(key)
         if (existingContribution) {
           existingContribution.audienceIds = Array.from(new Set([...(existingContribution.audienceIds ?? []), audienceId]))
@@ -387,8 +394,7 @@ export function resolveGroupCoverageInput(input: {
         }
         const contribution = {
           lessonId: scheduleId,
-          groupId,
-          subgroupId,
+          ...member,
           academicHours: positiveHours(schedule.academicHours),
           seriesId,
           audienceId,
@@ -403,5 +409,17 @@ export function resolveGroupCoverageInput(input: {
   const completeness: CoverageCompleteness = diagnostics.some((item) => item.kind === 'data-error')
     ? 'invalid'
     : diagnostics.length > 0 ? 'incomplete' : 'complete'
+  // Composition diagnostics describe a missing contribution, not a missing norm.
+  for (const audienceId of usedAudiences) {
+    const audience = audienceById.get(audienceId)
+    if (audience?.audienceType.toLowerCase() !== 'stream' || !audience.hasUnqualifiedExternalGroup
+      || (childrenByParent.get(audienceId)?.length ?? 0) > 0) continue
+    diagnostics.push(diagnostic(
+      'stream-external-group-owner-missing',
+      'data-error',
+      `Для исторического потока «${audienceLabel(audience, 'stream')}» не указан владелец внешней группы`,
+      { audienceId, audience }
+    ))
+  }
   return { targets: targetGroups, contributions, audienceGroups, completeness, diagnostics }
 }

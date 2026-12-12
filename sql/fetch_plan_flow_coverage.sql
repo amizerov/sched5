@@ -154,85 +154,6 @@ ORDER BY
     coverageLink.series_id,
     student.student_id;
 
-/* Нормативные составы возвращаются независимо от наличия x_Series_PlanLoad. */
-SELECT DISTINCT
-    audience.id AS audience_id,
-    audience.AudienceType AS audience_type,
-    audience.parent_audience_id,
-    CAST(NULL AS int) AS part_parent_audience_id,
-    subplanLink.subplan_id,
-    audience.subject_id,
-    COALESCE(NULLIF(LTRIM(RTRIM(audience.[Name])), N''), NULLIF(LTRIM(RTRIM(audience.[ShortName])), N''), N'') AS audience_name,
-    groupSource.group_id
-FROM dbo.Audience AS audience
-INNER JOIN dbo.AudiencePlan AS planLink
-    ON planLink.audience_id = audience.id
-   AND planLink.nfirm = @nfirm
-   AND planLink.plan_id = @educ_plan_id
-INNER JOIN dbo.AudienceSubplan AS subplanLink
-    ON subplanLink.audience_id = audience.id
-   AND subplanLink.nfirm = @nfirm
-OUTER APPLY
-(
-    SELECT child.id AS group_id
-    FROM dbo.AudiencePart AS part
-    INNER JOIN dbo.Audience AS child
-        ON child.id = part.child_audience_id
-       AND child.AudienceType = N'group'
-       AND ISNULL(child.is_active, 1) = 1
-    WHERE part.parent_audience_id = audience.id
-      AND NOT EXISTS
-      (
-          SELECT 1
-          FROM dbo.AudienceGroup AS childExternal
-          WHERE childExternal.audience_id = child.id
-      )
-
-    UNION
-
-    SELECT childExternal.group_id
-    FROM dbo.AudiencePart AS part
-    INNER JOIN dbo.Audience AS child
-        ON child.id = part.child_audience_id
-       AND child.AudienceType = N'group'
-       AND ISNULL(child.is_active, 1) = 1
-    INNER JOIN dbo.AudienceGroup AS childExternal
-        ON childExternal.audience_id = child.id
-    WHERE part.parent_audience_id = audience.id
-
-    UNION
-
-    SELECT audience.id
-    WHERE audience.AudienceType = N'group'
-      AND NOT EXISTS
-      (
-          SELECT 1
-          FROM dbo.AudienceGroup AS ownExternal
-          WHERE ownExternal.audience_id = audience.id
-      )
-
-    UNION
-
-    SELECT ownExternal.group_id
-    FROM dbo.AudienceGroup AS ownExternal
-    WHERE ownExternal.audience_id = audience.id
-      AND NOT EXISTS
-      (
-          SELECT 1
-          FROM dbo.AudiencePart AS part
-          INNER JOIN dbo.Audience AS child
-              ON child.id = part.child_audience_id
-             AND child.AudienceType = N'group'
-             AND ISNULL(child.is_active, 1) = 1
-          WHERE part.parent_audience_id = audience.id
-      )
-) AS groupSource
-WHERE audience.faculty_id = @nfirm
-  AND audience.timetable_id = @timetable_id
-  AND audience.year_enter = @year_enter
-  AND audience.num_term = @num_term
-  AND ISNULL(audience.is_active, 1) = 1;
-
 /* Вкладом являются конкретные Schedule, включая их индивидуальные составы. */
 SELECT
     scheduleRow.id AS schedule_id,
@@ -253,33 +174,6 @@ LEFT JOIN dbo.SeriesSlot AS seriesSlot
 LEFT JOIN dbo.x_Schedule_Audience AS scheduleAudience
     ON scheduleAudience.schedule_id = scheduleRow.id
 ORDER BY scheduleRow.series_id, scheduleRow.id, scheduleAudience.audience_id;
-
-/* Все связи AudiencePart возвращаются отдельным набором, без схлопывания родителей. */
-SELECT DISTINCT
-    part.parent_audience_id,
-    part.child_audience_id
-FROM dbo.AudiencePart AS part
-INNER JOIN dbo.Audience AS parentAudience
-    ON parentAudience.id = part.parent_audience_id
-   AND parentAudience.faculty_id = @nfirm
-   AND parentAudience.timetable_id = @timetable_id
-   AND parentAudience.year_enter = @year_enter
-   AND parentAudience.num_term = @num_term
-   AND ISNULL(parentAudience.is_active, 1) = 1
-INNER JOIN dbo.Audience AS childAudience
-    ON childAudience.id = part.child_audience_id
-   AND childAudience.faculty_id = @nfirm
-   AND childAudience.timetable_id = @timetable_id
-   AND childAudience.year_enter = @year_enter
-   AND childAudience.num_term = @num_term
-   AND ISNULL(childAudience.is_active, 1) = 1
-INNER JOIN dbo.AudiencePlan AS parentPlanLink
-    ON parentPlanLink.audience_id = parentAudience.id
-   AND parentPlanLink.nfirm = @nfirm
-   AND parentPlanLink.plan_id = @educ_plan_id
-INNER JOIN dbo.AudienceSubplan AS parentSubplanLink
-    ON parentSubplanLink.audience_id = parentAudience.id
-   AND parentSubplanLink.nfirm = @nfirm
 
 DROP TABLE #CoverageStudents;
 DROP TABLE #CoverageAudienceCounts;

@@ -8,6 +8,7 @@ export type PlanFlowCoverageAlgorithm = 'group-based' | 'legacy'
 
 export type PlanFlowCoverageGroupDetail = {
   groupId: number
+  groupKey?: string
   groupName: string
   groupOwner: string
   requiredHours: number
@@ -24,6 +25,7 @@ export type PlanFlowCoverageAudienceDetail = {
   audienceIds: number[]
   audienceNames: string[]
   groupIds: number[]
+  groupCount?: number
   requiredHours: number
   actualHours: number | null
   coveredHours: number | null

@@ -106,3 +106,22 @@ SELECT TOP (1)
 FROM dbo.Educ_Plan AS planRow
 WHERE planRow.NFirm = @nfirm
   AND planRow.PrK_Plan = @educ_plan_id;
+
+/* Нормативный резерв по группам набора, независимо от персонального контингента. */
+SELECT DISTINCT
+    subPlan.PrK_Sub_Plan AS sub_plan_id,
+    studentGroup.PrK_Group_Stud AS group_id,
+    studentGroup.Owner AS group_owner,
+    LTRIM(RTRIM(studentGroup.Group_Name)) AS group_name
+FROM dbo.Plan_Year_Enter AS pye
+INNER JOIN dbo.Group_Stud AS studentGroup
+    ON studentGroup.NFirm = pye.NFirm
+   AND studentGroup.FK_Plan_Year = pye.PrK_Plan_Year
+INNER JOIN dbo.Sub_Plan AS subPlan
+    ON subPlan.NFirm = pye.NFirm
+   AND subPlan.FK_Plan = pye.FK_Plan
+   AND (subPlan.Sub_Plan_Num = 0 OR subPlan.PrK_Sub_Plan = studentGroup.FK_Sub_Plan)
+WHERE pye.NFirm = @nfirm
+  AND pye.FK_Plan = @educ_plan_id
+  AND pye.Year_Enter = @year_enter
+  AND ISNULL(subPlan.IsExt, 0) <> 55;

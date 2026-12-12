@@ -70,9 +70,10 @@ function audienceSummary(audience: PlanFlowCoverageExplanation['audiences'][numb
   groups: string
   hours: string
 } {
-  const unresolved = audience.status === 'indeterminate' && audience.groupIds.length === 0
+  const count = audience.groupCount ?? audience.groupIds.length
+  const unresolved = audience.status === 'indeterminate' && count === 0
   return {
-    groups: unresolved ? '—' : `${audience.groupIds.length}`,
+    groups: unresolved ? '—' : `${count}`,
     hours: unresolved ? '— / — ч.' : `${formatHours(audience.coveredHours)} / ${formatHours(audience.requiredHours)} ч.`
   }
 }
@@ -100,7 +101,7 @@ function GroupRows({ groups }: { groups: PlanFlowCoverageGroupDetail[] }) {
         </thead>
         <tbody className="divide-y divide-[#e2e8f0]">
           {groups.map((group) => (
-            <tr key={group.groupId}>
+            <tr key={group.groupKey ?? group.groupId}>
               <td className="px-3 py-2 font-medium text-[#020817]" title={`Технический идентификатор: ${group.groupId}`}>
                 {group.groupName}
               </td>

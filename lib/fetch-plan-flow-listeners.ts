@@ -17,7 +17,7 @@ export async function fetchPlanFlowListeners(input: {
   nFirm: number
   planId: number
   yearEnter: number
-}): Promise<{ rows: Record<string, unknown>[]; educPlanName: string | null }> {
+}): Promise<{ rows: Record<string, unknown>[]; normativeGroupRows: Record<string, unknown>[]; educPlanName: string | null }> {
   const pool = await getDbPool()
   const result = await pool.request()
     .input('nfirm', sql.Int, input.nFirm)
@@ -28,6 +28,7 @@ export async function fetchPlanFlowListeners(input: {
 
   return {
     rows: (recordsets[0] ?? []).map((row) => ({ ...row })),
+    normativeGroupRows: recordsets[2] ?? [],
     educPlanName: recordsets[1]?.[0]?.educ_plan_name == null
       ? null
       : String(recordsets[1][0].educ_plan_name).trim() || null

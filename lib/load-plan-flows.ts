@@ -6,7 +6,7 @@ import sql from 'mssql'
 import { cacheLife, cacheTag } from 'next/cache'
 import { getMsuSchedDbPool } from './db'
 import { calculateGroupLoadCoverage, type GroupCoverageSummary } from './group-load-coverage'
-import { resolveGroupCoverageInput } from './group-coverage-resolver'
+import { preparePlanFlowGroupCoverage } from './plan-flow-group-coverage'
 import { buildExactFlowCompatibilityKey, buildPlanFlowClusters } from './plan-flows'
 import { classifyPlanLoadResolution, resolutionStateToReplacementKind } from './plan-load-resolution'
 import { getPlanLoadAvailability } from './plan-load-availability'
@@ -45,26 +45,20 @@ type AudienceBucket = {
   parentAudienceId: number | null
   partParentAudienceId: number | null
   studentIds: Set<number>
-  groupIds: number[]
-  groupNames: string[]
 }
 
 function groupCoverageDetails(
   summary: GroupCoverageSummary,
-  listenerGroupsById: Map<number, { groupName: string; groupOwner: string }>,
-  audienceGroupNamesById: Map<number, string>
+  data: ReturnType<typeof preparePlanFlowGroupCoverage>
 ): PlanFlowCoverageGroupDetail[] {
   return summary.groups.map((group) => {
-    const listenerGroup = listenerGroupsById.get(group.groupId)
-    const audienceGroupName = audienceGroupNamesById.get(group.groupId)
-    const listenerGroupName = listenerGroup?.groupName?.trim() ?? ''
-    const hasTechnicalListenerName = !listenerGroupName
-      || listenerGroupName === String(group.groupId)
-      || new RegExp(`^(Группа|Состав)\\s*#?\\s*${group.groupId}$`, 'i').test(listenerGroupName)
+    const external = group.groupKey ? data.externalGroupDetails.get(group.groupKey) : undefined
+    const name = group.groupKey ? external?.groupName : data.localGroupNames.get(group.groupId)
     return {
       groupId: group.groupId,
-      groupName: audienceGroupName || (!hasTechnicalListenerName ? listenerGroupName : '') || 'Учебная группа без названия',
-      groupOwner: listenerGroup?.groupOwner ?? '',
+      ...(group.groupKey ? { groupKey: group.groupKey } : {}),
+      groupName: name || 'Учебная группа без названия',
+      groupOwner: external?.groupOwner ?? '',
       requiredHours: group.requiredHours,
       actualHours: group.actualHours,
       coveredHours: group.coveredHours,
@@ -74,13 +68,6 @@ function groupCoverageDetails(
       status: group.status
     }
   })
-}
-
-function parseAudienceGroupNames(value: unknown): string[] {
-  return String(value ?? '')
-    .split(',')
-    .map((item) => item.trim())
-    .filter(Boolean)
 }
 
 function coverageRecommendations(summary: GroupCoverageSummary, groups: PlanFlowCoverageGroupDetail[], lessonCount: number): string[] {
@@ -110,11 +97,16 @@ function coverageRecommendations(summary: GroupCoverageSummary, groups: PlanFlow
 type NewStudPlanFlowData = {
   rawLoadRows: Record<string, unknown>[]
   listenerRows: Record<string, unknown>[]
+  normativeGroupRows: Record<string, unknown>[]
   educPlanName: string | null
 }
 
 const fetchRuntimeSqlPath = path.join(process.cwd(), 'sql', 'fetch_plan_flow_runtime.sql')
 const fetchCoverageSqlPath = path.join(process.cwd(), 'sql', 'fetch_plan_flow_coverage.sql')
+const fetchCoverageAudiencesSqlPath = path.join(process.cwd(), 'sql', 'fetch_plan_flow_coverage_audiences.sql')
+const productionFetchCoverageAudiencesSql = process.env.NODE_ENV === 'production'
+  ? readFileSync(fetchCoverageAudiencesSqlPath, 'utf8')
+  : null
 const productionFetchRuntimeSql = process.env.NODE_ENV === 'production'
   ? readFileSync(fetchRuntimeSqlPath, 'utf8')
   : null
@@ -140,11 +132,13 @@ function getApplicationSql(sqlPath: string, productionSql: string | null): strin
 }
 
 function getFetchRuntimeSql(): string {
-  return getApplicationSql(fetchRuntimeSqlPath, productionFetchRuntimeSql)
+  return getApplicationSql(fetchRuntimeSqlPath, productionFetchRuntimeSql) + '\n'
+    + getApplicationSql(fetchCoverageAudiencesSqlPath, productionFetchCoverageAudiencesSql)
 }
 
 function getFetchCoverageSql(): string {
-  return getApplicationSql(fetchCoverageSqlPath, productionFetchCoverageSql)
+  return getApplicationSql(fetchCoverageSqlPath, productionFetchCoverageSql) + '\n'
+    + getApplicationSql(fetchCoverageAudiencesSqlPath, productionFetchCoverageAudiencesSql)
 }
 
 function positiveInt(value: unknown): number | null {
@@ -262,6 +256,7 @@ async function loadNewStudPlanFlowData(
   return {
     rawLoadRows: disciplineRows.map((row) => mapPlanDisciplineRow(row, listenerData.educPlanName)),
     listenerRows: listenerData.rows,
+    normativeGroupRows: listenerData.normativeGroupRows,
     educPlanName: listenerData.educPlanName
   }
 }
@@ -285,7 +280,7 @@ export async function loadPlanFlowCoverageSummary(
 ): Promise<PlanFlowCoverageSummary> {
   const totalStartedAt = performance.now()
   const yearEnter = input.academicYearStart - input.kurs + 1
-  const { rawLoadRows, listenerRows } = await loadNewStudPlanFlowData(
+  const { rawLoadRows, normativeGroupRows } = await loadNewStudPlanFlowData(
     input.facultyId,
     input.educPlanId,
     input.academicYearStart,
@@ -293,16 +288,6 @@ export async function loadPlanFlowCoverageSummary(
     input.semestr
   )
   const numTerm = positiveInt(rawLoadRows[0]?.num_term) ?? 0
-  const targetGroupIdsBySubPlanId = new Map<number, Set<number>>()
-  for (const row of listenerRows) {
-    const subPlanId = positiveInt(row.sub_plan_id)
-    const groupId = positiveInt(row.group_id)
-    if (!subPlanId || !groupId) continue
-    const groupIds = targetGroupIdsBySubPlanId.get(subPlanId) ?? new Set<number>()
-    groupIds.add(groupId)
-    targetGroupIdsBySubPlanId.set(subPlanId, groupIds)
-  }
-
   const runtimeStartedAt = performance.now()
   const pool = await getMsuSchedDbPool()
   const runtime = await pool.request()
@@ -322,26 +307,12 @@ export async function loadPlanFlowCoverageSummary(
 
   const recordsets = (runtime.recordsets ?? []) as any[]
   const linkRows = (recordsets[0] ?? []) as Record<string, unknown>[]
-  const audienceRows = (recordsets[1] ?? []) as Record<string, unknown>[]
-  const scheduleRows = (recordsets[2] ?? []) as Record<string, unknown>[]
-  const audienceRelationRows = (recordsets[3] ?? []) as Record<string, unknown>[]
-  const audienceRelations = audienceRelationRows.map((row) => ({
-    parentAudienceId: Number(row.parent_audience_id),
-    childAudienceId: Number(row.child_audience_id)
-  })).filter((row) => row.parentAudienceId > 0 && row.childAudienceId > 0)
-  const coverageAudiences = audienceRows.flatMap((row) => {
-    const audienceId = positiveInt(row.audience_id)
-    return audienceId ? [{
-      audienceId,
-      audienceType: String(row.audience_type ?? 'group'),
-      audienceName: String(row.audience_name ?? '').trim() || null,
-      subjectId: positiveInt(row.subject_id),
-      parentAudienceId: positiveInt(row.parent_audience_id),
-      partParentAudienceId: positiveInt(row.part_parent_audience_id),
-      planId: input.educPlanId,
-      subPlanId: positiveInt(row.subplan_id),
-      groupId: positiveInt(row.group_id)
-    }] : []
+  const scheduleRows = (recordsets[1] ?? []) as Record<string, unknown>[]
+  const coverageData = preparePlanFlowGroupCoverage({
+    facultyId: input.facultyId,
+    educPlanId: input.educPlanId,
+    recordsets,
+    normativeGroupRows
   })
   const schedulesById = new Map<number, any>()
   for (const row of scheduleRows) {
@@ -387,20 +358,11 @@ export async function loadPlanFlowCoverageSummary(
       .map((link) => ({ seriesId: Number(link.series_id), audienceId: Number(link.audience_id) }))
       .filter((item) => item.seriesId > 0 && item.audienceId > 0)
     const loadSchedules = Array.from(schedulesById.values()).filter((schedule) => seriesIds.has(schedule.seriesId))
-    const resolved = resolveGroupCoverageInput({
-      load: { loadId: compTermId, facultyId: input.facultyId, educPlanId: input.educPlanId, subPlanId: Number(row.sub_plan_id), subjectId, requiredHours },
-      audiences: seriesIds.size === 0 && loadSchedules.length === 0 ? [] : coverageAudiences,
-      audienceRelations,
-      audienceRelationsLoaded: recordsets.length > 3,
-      targetGroupIds: Array.from(targetGroupIdsBySubPlanId.get(Number(row.sub_plan_id)) ?? []),
-      seriesAudiences: seriesAudienceRows,
-      schedules: loadSchedules
-    })
-    const coverage = calculateGroupLoadCoverage({
-      targets: resolved.targets,
-      contributions: resolved.contributions,
-      targetResolution: { completeness: resolved.completeness, diagnostics: resolved.diagnostics }
-    })
+    const { coverage } = coverageData.calculate(
+      { loadId: compTermId, facultyId: input.facultyId, educPlanId: input.educPlanId, subPlanId: Number(row.sub_plan_id), subjectId, requiredHours },
+      seriesAudienceRows,
+      loadSchedules
+    )
     if (coverage.completeness !== 'complete') {
       coverageReason ??= coverage.diagnostics[0]?.code ?? 'coverage-indeterminate'
       continue
@@ -433,7 +395,7 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
   const yearEnter = input.academicYearStart - input.kurs + 1
 
   const loadsStartedAt = performance.now()
-  const { rawLoadRows, listenerRows, educPlanName } = await loadNewStudPlanFlowData(
+  const { rawLoadRows, listenerRows, normativeGroupRows, educPlanName } = await loadNewStudPlanFlowData(
     input.facultyId,
     input.educPlanId,
     input.academicYearStart,
@@ -501,11 +463,12 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
   const existingSeriesAudienceRows = (recordsets[4] ?? []) as any[]
   const existingSeriesSlotRows = (recordsets[5] ?? []) as any[]
   const scheduleRows = (recordsets[6] ?? []) as any[]
-  const audienceRelationRows = (recordsets[7] ?? []) as any[]
-  const audienceRelations = audienceRelationRows.map((relation) => ({
-    parentAudienceId: Number(relation.parent_audience_id),
-    childAudienceId: Number(relation.child_audience_id)
-  })).filter((relation) => relation.parentAudienceId > 0 && relation.childAudienceId > 0)
+  const coverageData = preparePlanFlowGroupCoverage({
+    facultyId: input.facultyId,
+    educPlanId: input.educPlanId,
+    recordsets,
+    normativeGroupRows
+  })
   if (process.env.NODE_ENV === 'development') {
     console.log(`[plan-flows] load audiences: ${(performance.now() - runtimeStartedAt).toFixed(1)} ms`)
   }
@@ -527,8 +490,6 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       parentAudienceId: positiveInt(row.parent_audience_id),
       partParentAudienceId: positiveInt(row.part_parent_audience_id),
       studentIds: new Set<number>(),
-      groupIds: String(row.group_ids ?? '').split(',').map(Number).filter((id) => Number.isInteger(id) && id > 0),
-      groupNames: parseAudienceGroupNames(row.group_names)
     }
     const studentId = positiveInt(row.student_id)
     if (studentId) bucket.studentIds.add(studentId)
@@ -564,39 +525,10 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
     prepodsByLoadKey.set(makeLoadKey(Number(row.comp_term_id), Number(row.class_type_id)), row)
   }
 
-  const listenerGroupDetailsById = new Map<number, { groupName: string; groupOwner: string }>()
-  for (const groups of listenerGroupsBySubPlanId.values()) {
-    for (const group of groups.values()) {
-      if (!listenerGroupDetailsById.has(group.groupId)) {
-        listenerGroupDetailsById.set(group.groupId, {
-          groupName: group.groupName,
-          groupOwner: group.groupOwner
-        })
-      }
-    }
-  }
   const audienceById = new Map<number, AudienceBucket>()
   for (const audience of audienceBuckets) {
     if (!audienceById.has(audience.id)) audienceById.set(audience.id, audience)
   }
-  const audienceGroupNamesById = new Map<number, string>()
-  for (const audience of audienceBuckets) {
-    const directAudienceName = audience.name.trim()
-    if (audience.audienceType.toLowerCase() === 'group'
-      && directAudienceName
-      && !/^Состав\s*#?\d+$/i.test(directAudienceName)) {
-      audienceGroupNamesById.set(audience.id, directAudienceName)
-    }
-    for (const [index, groupId] of audience.groupIds.entries()) {
-      const groupName = audience.groupNames[index]?.trim() || (audience.groupIds.length === 1 ? directAudienceName : '')
-      if (!groupName || /^Состав\s*#?\d+$/i.test(groupName)) continue
-      const currentName = audienceGroupNamesById.get(groupId)
-      if (!currentName || /^Состав\s*#?\d+$/i.test(currentName)) {
-        audienceGroupNamesById.set(groupId, groupName)
-      }
-    }
-  }
-
   const coverageStartedAt = performance.now()
   const loads: PlanFlowLoadCandidate[] = rawLoadRows.map((row: any) => {
     const compTermId = Number(row.comp_term_id)
@@ -675,55 +607,35 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
       studentIds: Array.from(group.studentIds),
       subPlanId
     }))
-    const coverageAudiences = audienceBuckets.map((bucket) => ({
-      audienceId: bucket.id,
-      audienceType: bucket.audienceType,
-      audienceName: bucket.name,
-      subjectId: bucket.subjectId,
-      planId: bucket.planId,
-      parentAudienceId: bucket.parentAudienceId,
-      partParentAudienceId: bucket.partParentAudienceId,
-      subPlanId: bucket.subPlanId,
-      groupIds: bucket.groupIds
-    }))
     const coverageSeriesAudiences = existingLinks
       .map((link) => ({ seriesId: positiveInt(link.series_id), audienceId: positiveInt(link.audience_id) }))
       .filter((item): item is { seriesId: number; audienceId: number } => item.seriesId != null && item.audienceId != null)
     const coverageSchedules = Array.from(schedulesById.values()).filter((schedule) => linkedSeriesIds.has(schedule.seriesId))
-    const resolvedCoverage = resolveGroupCoverageInput({
-      load: { loadId: compTermId, facultyId: input.facultyId, educPlanId: input.educPlanId, subPlanId, subjectId, requiredHours },
-      audiences: linkedSeriesIds.size === 0 && coverageSchedules.length === 0 ? [] : coverageAudiences,
-      audienceRelations,
-      audienceRelationsLoaded: recordsets.length > 7,
-      targetGroupIds: listenerGroups.map((group) => group.groupId),
-      seriesAudiences: coverageSeriesAudiences,
-      schedules: coverageSchedules
-    })
-    const groupCoverage = calculateGroupLoadCoverage({
-      targets: resolvedCoverage.targets,
-      contributions: resolvedCoverage.contributions,
-      targetResolution: { completeness: resolvedCoverage.completeness, diagnostics: resolvedCoverage.diagnostics }
-    })
-    const groups = groupCoverageDetails(groupCoverage, listenerGroupDetailsById, audienceGroupNamesById)
+    const { resolved: resolvedCoverage, coverage: groupCoverage } = coverageData.calculate(
+      { loadId: compTermId, facultyId: input.facultyId, educPlanId: input.educPlanId, subPlanId, subjectId, requiredHours },
+      coverageSeriesAudiences,
+      coverageSchedules
+    )
+    const groups = groupCoverageDetails(groupCoverage, coverageData)
     const audienceGroupsById = new Map(
-      resolvedCoverage.audienceGroups.map((item) => [item.audienceId, item.groupIds])
+      resolvedCoverage.audienceGroups.map((item) => [item.audienceId, item])
     )
     const audienceDetails: PlanFlowCoverageAudienceDetail[] = Array.from(linkedSeriesIds).flatMap((seriesId) => {
       const audienceIds = coverageSeriesAudiences
         .filter((item) => item.seriesId === seriesId)
         .map((item) => item.audienceId)
-      const groupIds = Array.from(new Set(audienceIds.flatMap((audienceId) => audienceGroupsById.get(audienceId) ?? [])))
-      const targetIds = new Set(groupIds)
+      const groupIds = Array.from(new Set(audienceIds.flatMap((audienceId) => audienceGroupsById.get(audienceId)?.groupIds ?? [])))
+      const targetIds = new Set(audienceIds.flatMap((audienceId) => audienceGroupsById.get(audienceId)?.groupKeys ?? []))
       const flowCoverage = calculateGroupLoadCoverage({
-        targets: resolvedCoverage.targets.filter((target) => targetIds.has(target.groupId)),
+        targets: resolvedCoverage.targets.filter((target) => targetIds.has(target.groupKey ?? target.groupId)),
         contributions: resolvedCoverage.contributions.filter((contribution) => (
           contribution.seriesId === seriesId
-          && targetIds.has(contribution.groupId)
+          && targetIds.has(contribution.groupKey ?? contribution.groupId)
           && (contribution.audienceIds?.some((audienceId) => audienceIds.includes(audienceId)) ?? true)
         )),
         targetResolution: { completeness: resolvedCoverage.completeness, diagnostics: resolvedCoverage.diagnostics }
       })
-      const flowGroups = groupCoverageDetails(flowCoverage, listenerGroupDetailsById, audienceGroupNamesById)
+      const flowGroups = groupCoverageDetails(flowCoverage, coverageData)
       const names = audienceIds
         .map((audienceId) => audienceById.get(audienceId)?.name)
         .filter((name): name is string => Boolean(name))
@@ -732,6 +644,7 @@ export async function loadPlanFlows(input: LoadPlanFlowsInput): Promise<PlanFlow
         audienceIds,
         audienceNames: Array.from(new Set(names)),
         groupIds,
+        groupCount: targetIds.size,
         requiredHours: flowCoverage.requiredHours,
         actualHours: flowCoverage.actualHours,
         coveredHours: flowCoverage.coveredHours,
