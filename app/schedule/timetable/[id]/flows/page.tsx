@@ -2,6 +2,7 @@ import { notFound, redirect } from 'next/navigation'
 import AppShell from '@/components/AppShell'
 import { getTimetableById } from '../../actions'
 import PlanFlowsClient from './PlanFlowsClient'
+import { buildPlanFlowsHref, parsePlanFlowsSelection } from '@/lib/series-plan-navigation'
 
 function positiveInt(value: unknown): number | null {
   const numeric = Number(value)
@@ -20,19 +21,15 @@ export default async function PlanFlowsPage({
   const timetableId = positiveInt(route.id)
   if (!timetableId) notFound()
 
-  // Remove legacy query parameters from old links. The selected plan and course
-  // now live in SeriesContext/sessionStorage, as on the other schedule screens.
-  if (Object.keys(query).length > 0) {
-    redirect(`/schedule/timetable/${timetableId}/flows`)
-  }
-
+  const selection = parsePlanFlowsSelection(query)
   const timetable = await getTimetableById(timetableId)
   if (!timetable || !timetable.nFirm) notFound()
   if (!timetable.isWorking) redirect('/schedule/timetable')
+  if (!selection) redirect(`/schedule/timetable/${timetableId}`)
 
   return (
     <AppShell mainClassName="pb-8">
-      <PlanFlowsClient timetableId={timetableId} />
+      <PlanFlowsClient key={buildPlanFlowsHref(timetableId, selection)} timetableId={timetableId} selection={selection} />
     </AppShell>
   )
 }

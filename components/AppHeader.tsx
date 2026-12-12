@@ -3,7 +3,8 @@
 import Link from 'next/link'
 import type { ReactNode } from 'react'
 import { useEffect, useState } from 'react'
-import { usePathname } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
+import type { SeriesPlanNavigation } from '@/lib/series-plan-navigation'
 import HelpIconButton from '@/components/HelpIconButton'
 import FacultyPicker from '@/components/modals/FacultyPicker'
 import type { Faculty } from '@/app/groups/actions'
@@ -18,6 +19,7 @@ import { openPageHelp } from '@/lib/pageHelp'
 
 type AppHeaderProps = {
   customContent?: ReactNode
+  seriesPlanNavigation?: SeriesPlanNavigation | null
 }
 
 function initialsFromName(value: string): string {
@@ -102,6 +104,7 @@ function shouldShowPageHelp(pathname: string): boolean {
 function ScheduleHeaderSteps({
   pathname,
   seriesNavigationContext,
+  seriesPlanNavigation,
   selectedFaculty,
   onOpenFacultyPicker,
   profileLogin,
@@ -109,11 +112,13 @@ function ScheduleHeaderSteps({
 }: {
   pathname: string
   seriesNavigationContext: SeriesNavigationContext
+  seriesPlanNavigation?: SeriesPlanNavigation | null
   selectedFaculty: SelectedFaculty | null
   onOpenFacultyPicker: () => void
   profileLogin: string | null
   canSelectAnyFaculty: boolean
 }) {
+  const router = useRouter()
   if (pathname === '/settings/bell-schemes' || pathname === '/settings/users') {
     const settingsSections = [
       { href: '/settings/bell-schemes', label: 'Схемы звонков', adminOnly: false },
@@ -196,12 +201,19 @@ function ScheduleHeaderSteps({
 
   if (activeStep !== null) {
     const timetableId = getTimetableIdFromPathname(pathname) ?? seriesNavigationContext.timetableId
-    const planLoadsHref = pathname.startsWith('/schedule/series/')
+    const storedPlanLoadsHref = pathname.startsWith('/schedule/series/')
       ? seriesNavigationContext.planFlowOriginHref ?? '/schedule/series'
       : '/schedule/series'
+    const planChoices = seriesPlanNavigation?.options ?? []
+    const plansHref = seriesPlanNavigation === undefined
+      ? timetableId ? `/schedule/timetable/${timetableId}` : undefined
+      : seriesPlanNavigation?.plansHref ?? undefined
+    const planLoadsHref = seriesPlanNavigation === undefined
+      ? storedPlanLoadsHref
+      : planChoices.length === 1 ? planChoices[0]?.href : plansHref
     const steps = [
       { href: '/schedule/timetable', title: 'Расписания', subtitle: 'список' },
-      { href: timetableId ? `/schedule/timetable/${timetableId}` : undefined, title: 'Учебные', subtitle: 'планы' },
+      { href: plansHref, title: 'Учебные', subtitle: 'планы' },
       { href: planLoadsHref, title: 'Плановые', subtitle: 'нагрузки' },
       { href: undefined, title: 'Занятие', subtitle: 'редактор' }
     ]
@@ -220,7 +232,19 @@ function ScheduleHeaderSteps({
 
           return (
             <span key={`${step.title}-${step.subtitle}`} className="app-schedule-step-wrap">
-              {canNavigateBack && step.href ? (
+              {index === 2 && index < activeStep && planChoices.length > 1 ? (
+                <select
+                  aria-label="Плановые нагрузки"
+                  className="app-schedule-step app-schedule-step-link"
+                  value=""
+                  onChange={(event) => {
+                    if (event.target.value) router.push(event.target.value)
+                  }}
+                >
+                  <option value="" disabled>Плановые нагрузки</option>
+                  {planChoices.map((choice) => <option key={choice.href} value={choice.href}>{choice.label}</option>)}
+                </select>
+              ) : canNavigateBack && step.href ? (
                 <Link href={step.href} className="app-schedule-step app-schedule-step-link">
                   {content}
                 </Link>
@@ -260,7 +284,8 @@ function ScheduleHeaderSteps({
 }
 
 export default function AppHeader({
-  customContent
+  customContent,
+  seriesPlanNavigation
 }: AppHeaderProps) {
   const pathname = usePathname()
   const [profile, setProfile] = useState<CachedHeaderProfile | null>(null)
@@ -275,8 +300,8 @@ export default function AppHeader({
   const roleLabel = profile?.roleLabel || 'Личный кабинет'
 
   useEffect(() => {
-    setSeriesNavigationContext(readSeriesNavigationContext())
-  }, [pathname])
+    if (seriesPlanNavigation === undefined) setSeriesNavigationContext(readSeriesNavigationContext())
+  }, [pathname, seriesPlanNavigation])
 
   useEffect(() => {
     setSelectedFaculty(loadFacultyFromSession())
@@ -351,6 +376,7 @@ export default function AppHeader({
             <ScheduleHeaderSteps
               pathname={pathname}
               seriesNavigationContext={seriesNavigationContext}
+              seriesPlanNavigation={seriesPlanNavigation}
               selectedFaculty={selectedFaculty}
               onOpenFacultyPicker={() => setIsFacultyModalOpen(true)}
               profileLogin={profile?.login ?? null}

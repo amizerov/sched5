@@ -4,6 +4,7 @@ import { useState, useTransition, useEffect, useMemo, useRef } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import AppShell from '@/components/AppShell'
+import { resolveSeriesPlanNavigation, type PlanFlowsSelection, type SeriesPlanNavigation } from '@/lib/series-plan-navigation'
 import { validateScheduleData, saveSeriesToDatabase, SeriesData, getBellSchedules, getSubjectHours, getTermDates, getRoomRegularBusySlots, getStudentRegularBusySlots, getTeacherRegularBusySlots, getSeriesConflictContext, type RoomRegularBusySlot, type SeriesConflictContext, type SeriesTemplateSlot, type StudentRegularBusySlot, type SubjectHoursData, type TeacherRegularBusySlot, type TermDatesResult } from '../new/actions'
 import { getSubPlanSummaryById } from '../actions'
 import type { SubPlanRow } from '@/app/educplans/actions'
@@ -561,6 +562,7 @@ type SeriesEditorProps = {
   seriesId?: string | null
   initialStep?: 'template' | 'list'
   origin?: 'board' | 'plan-flow'
+  originSelection?: PlanFlowsSelection
 }
 
 type SaveSeriesRecordsResult = 'saved' | 'conflict' | 'failed'
@@ -608,13 +610,13 @@ const cardClassName = 'rounded-lg border border-[#e2e8f0] bg-white shadow-[0_1px
 export default function SeriesEditor(props: SeriesEditorProps) {
   const { state: seriesCtx, isHydrated } = useSeriesContext()
   const editorKey = props.mode === 'edit'
-    ? `edit:${props.seriesId ?? ''}:${props.origin ?? 'direct'}`
+    ? `edit:${props.seriesId ?? ''}:${props.origin ?? 'direct'}:${JSON.stringify(props.originSelection ?? null)}`
     : `create:${isHydrated ? seriesCtx.editorSessionKey ?? 'direct' : 'hydrating'}`
 
   return <SeriesEditorInstance key={editorKey} {...props} />
 }
 
-function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template', origin }: SeriesEditorProps) {
+function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template', origin, originSelection }: SeriesEditorProps) {
   const router = useRouter()
   const editSeriesId = mode === 'edit' ? seriesId : null
   const isEditMode = Boolean(editSeriesId)
@@ -625,9 +627,11 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template',
   } = useSeriesContext()
   const [editContext, setEditContext] = useState<Partial<SeriesContextState> | null>(null)
   const [loadedTimetableId, setLoadedTimetableId] = useState<number | null>(null)
+  const [seriesPlanNavigation, setSeriesPlanNavigation] = useState<SeriesPlanNavigation | null>(null)
   const planFlowRequested = navigationCtx.source === 'plan-flow'
     && navigationCtx.planFlow != null
-    && (!isEditMode || (origin === 'plan-flow' && !editContext && navigationCtx.planFlow.seriesId === Number(editSeriesId)))
+    && (!isEditMode || (origin === 'plan-flow' && !editContext && navigationCtx.planFlow.seriesId === Number(editSeriesId)
+      && originSelection?.educPlanId === navigationCtx.educPlanId && originSelection?.kurs === navigationCtx.kurs))
   const activePlanFlow = planFlowRequested && (!isEditMode || (loadedTimetableId != null && loadedTimetableId === navigationCtx.timetableId))
   const isLocalEditContext = isEditMode && !activePlanFlow
   const seriesCtx = useMemo(() => editContext ? { ...navigationCtx, ...editContext } : navigationCtx, [navigationCtx, editContext])
@@ -1194,6 +1198,9 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template',
         if (cancelled) return
 
         const isReturningToPlanFlow = planFlowRequested && data.series.timetableId != null && data.series.timetableId === navigationCtx.timetableId
+        if (!data.loadError) {
+          setSeriesPlanNavigation(resolveSeriesPlanNavigation(data.series, originSelection))
+        }
         setLoadedTimetableId(data.series.timetableId ?? null)
         const loadedLessons = applyInheritedAudiences(
           normalizeLoadedLessons(data.lessons || []),
@@ -1374,7 +1381,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template',
     return () => {
       cancelled = true
     }
-  }, [editSeriesId, formData.facultetId, initialStep, isEditSeriesLoaded, isSeriesContextHydrated, navigationCtx.compTermId, navigationCtx.kurs, navigationCtx.studentCount, navigationCtx.timetableId, planFlowRequested, setSeriesCtx])
+  }, [editSeriesId, formData.facultetId, initialStep, isEditSeriesLoaded, isSeriesContextHydrated, navigationCtx.compTermId, navigationCtx.kurs, navigationCtx.studentCount, navigationCtx.timetableId, originSelection, planFlowRequested, setSeriesCtx])
 
   useEffect(() => {
     // The selected picker row is the sole source of load and lesson type.
@@ -3048,7 +3055,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template',
 
   if (isLoading) {
     return (
-      <AppShell pageClassName="h-[100dvh] min-h-0 overflow-hidden" mainClassName="flex h-full min-h-0 max-w-none items-center justify-center px-4 py-12" showFooter={false}>
+      <AppShell seriesPlanNavigation={isEditMode ? null : undefined} pageClassName="h-[100dvh] min-h-0 overflow-hidden" mainClassName="flex h-full min-h-0 max-w-none items-center justify-center px-4 py-12" showFooter={false}>
           <div className="text-center">
             <div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-2 border-[#dbeafe] border-b-[#3b7fb3]"></div>
             <p className="text-sm text-[#64748b]">Загрузка...</p>
@@ -3204,6 +3211,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template',
   return (
     <>
       <AppShell
+        seriesPlanNavigation={isEditMode ? seriesPlanNavigation : undefined}
         width="full"
         pageClassName="h-[100dvh] min-h-0 overflow-hidden"
         mainClassName="flex h-full min-h-0 max-w-none flex-col overflow-hidden px-3 py-2"

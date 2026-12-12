@@ -10,10 +10,15 @@ import { getTimetableById } from '../../actions'
 import { syncSeriesAudiencesFromPlanLoads } from '@/lib/audiences'
 import { validatePlanLoadAudienceAssignments, validatePlanLoadsForScheduling } from '@/lib/plan-load-validation'
 import type { CreateCommonSeriesInput, PlanFlowsPageData } from '@/lib/plan-flow-types'
-import { authorize } from '@/lib/auth/authorization'
+import { authorize, authorizeSectionAccess } from '@/lib/auth/authorization'
+import type { PlanFlowsSelection } from '@/lib/series-plan-navigation'
 
 const createCommonSeriesSql = readFileSync(
   path.join(process.cwd(), 'sql', 'create_common_series.sql'),
+  'utf8'
+)
+const validateSeriesPlanNavigationSql = readFileSync(
+  path.join(process.cwd(), 'sql', 'validate_series_plan_navigation.sql'),
   'utf8'
 )
 
@@ -23,14 +28,13 @@ function positiveInt(value: unknown): number | null {
 }
 
 
-export async function loadPlanFlowsAction(input: {
+export async function loadPlanFlowsAction(input: PlanFlowsSelection & {
   timetableId: number
-  educPlanId: number
-  kurs: number
 }): Promise<{
   success: boolean
   message: string
   data?: PlanFlowsPageData
+  needsPlanSelection?: boolean
 }> {
   const timetableId = positiveInt(input.timetableId)
   const educPlanId = positiveInt(input.educPlanId)
@@ -51,12 +55,33 @@ export async function loadPlanFlowsAction(input: {
       return { success: false, message: 'В расписании не указан корректный учебный год.' }
     }
 
+    let facultyId = timetable.nFirm
+    let facultyName = timetable.facultyName ?? null
+    if (input.linkedSeriesId != null || input.facultyId != null) {
+      const seriesId = positiveInt(input.linkedSeriesId)
+      const linkedFacultyId = positiveInt(input.facultyId)
+      if (!seriesId || !linkedFacultyId) return { success: false, message: '', needsPlanSelection: true }
+      await authorizeSectionAccess('section.schedule.view')
+      const pool = await getMsuSchedDbPool()
+      const result = await pool.request()
+        .input('series_id', sql.Int, seriesId)
+        .input('timetable_id', sql.Int, timetableId)
+        .input('nfirm', sql.Int, linkedFacultyId)
+        .input('educ_plan_id', sql.Int, educPlanId)
+        .input('year_enter', sql.Int, academicYearStart - kurs + 1)
+        .input('num_term', sql.Int, (kurs - 1) * 2 + timetable.semestr)
+        .query<{ faculty_name: string | null }>(validateSeriesPlanNavigationSql)
+      if (!result.recordset.length) return { success: false, message: '', needsPlanSelection: true }
+      facultyId = linkedFacultyId
+      facultyName = result.recordset[0].faculty_name?.trim() || null
+    }
+
     const data = await loadPlanFlows({
       timetableId,
       timetableCreatedAt: timetable.createdAt,
       timetableName: timetable.name,
-      facultyId: timetable.nFirm,
-      facultyName: timetable.facultyName ?? null,
+      facultyId,
+      facultyName,
       educPlanId,
       academicYearStart,
       kurs,

@@ -8,6 +8,7 @@ import { resolveRoomLabelById } from '@/lib/rooms'
 import { getSeriesMetadataColumns } from '@/lib/seriesMetadata'
 import type { AudienceSummary } from '@/lib/audienceTypes'
 import type { CommonSeriesPlanLoadInput } from '@/lib/plan-flow-types'
+import type { SeriesNavigationLoad } from '@/lib/series-plan-navigation'
 import { deleteSeriesPlanLoadLinks, lockSeriesPlanLoadAssignments, upsertSeriesPlanLoadLink } from '@/lib/seriesPlanLoads'
 import { selectPlanLoadsRequiringValidation, validatePlanLoadAudienceAssignments, validatePlanLoadsForScheduling } from '@/lib/plan-load-validation'
 import { resolvePlanLoadAudienceAssignments } from '@/lib/plan-load-audience-resolution'
@@ -88,6 +89,8 @@ export interface SeriesEditorData {
     skipWeeks?: number | null
     weekParity?: SeriesWeekParity | null
     planLoads?: CommonSeriesPlanLoadInput[]
+    navigationLoads?: SeriesNavigationLoad[]
+    timetableAcademicYearStart?: number | null
   }
   lessons: LessonRecord[]
   templateSlots?: SeriesTemplateSlot[]
@@ -860,6 +863,8 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
       .query(`
         SELECT
           link.nfirm,
+          link.educ_plan_id,
+          plan.Name_Plan AS educ_plan_name,
           link.sub_plan_id,
           link.comp_term_id,
           component.CodOrderID AS cod_order_id,
@@ -875,6 +880,8 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         LEFT JOIN dbo.Comp_Term AS component
           ON component.NFirm = link.nfirm
          AND component.PrK_Comp_Term = link.comp_term_id
+        LEFT JOIN dbo.Educ_Plan AS plan
+          ON plan.NFirm = link.nfirm AND plan.PrK_Plan = link.educ_plan_id
         WHERE link.series_id = @series_id
         ORDER BY link.comp_term_id, link.class_type_id;
       `)
@@ -1027,7 +1034,17 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         startWeek: parsedStartWeek ?? (hasExplicitWeekPattern ? 1 : legacyWeekPattern?.startWeek ?? null),
         skipWeeks: parsedSkipWeeks ?? (hasExplicitWeekPattern ? 0 : legacyWeekPattern?.skipWeeks ?? null),
         weekParity: parsedWeekParity,
-        planLoads
+        planLoads,
+        timetableAcademicYearStart: yearStartFromTimetable,
+        navigationLoads: (planLoadLinksResult.recordset ?? []).map((link) => ({
+          educPlanId: Number(link.educ_plan_id),
+          educPlanName: typeof link.educ_plan_name === 'string' ? link.educ_plan_name.trim() : null,
+          nfirm: Number(link.nfirm),
+          numTerm: Number(link.num_term),
+          yearEnter: Number(link.year_enter),
+          compTermId: Number(link.comp_term_id),
+          classTypeId: Number(link.class_type_id)
+        }))
       },
       lessons,
       templateSlots,

@@ -12,6 +12,7 @@ import type { EducPlanCoverageRow, EducPlanListRow, Semestr } from '../actions'
 import { listEducPlansForTimetable, loadEducPlanCoveragesForTimetable } from '../actions'
 import { loadEducPlanCoverageExplanation } from '../actions'
 import type { EducPlanCoverageExplanation } from '@/lib/plan-flow-types'
+import { buildPlanFlowsHref } from '@/lib/series-plan-navigation'
 
 const FILTERS_STORAGE_KEY = 'sched5.educPlans.filters.v2'
 const PLAN_SORT_STORAGE_KEY = 'sched5.educPlans.sort.v1'
@@ -518,7 +519,7 @@ export function EducPlansTable(props: {
 	const goToPlanLoads = (plan: EducPlanListRow) => {
 		if (!setPlanNavigationContext(plan, null) || props.timetableId == null) return
 
-		router.push(`/schedule/timetable/${props.timetableId}/flows`)
+		router.push(buildPlanFlowsHref(props.timetableId, { educPlanId: plan.id, kurs: props.kurs }))
 	}
 
 	const openCoverageExplanation = async (planId: number, subPlanId: number | null = null, summary?: CoverageSummary) => {

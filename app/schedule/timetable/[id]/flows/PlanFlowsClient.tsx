@@ -12,6 +12,7 @@ import { loadEducPlanCoverageExplanation } from '@/app/schedule/timetable/action
 import type { EducPlanCoverageExplanation, PlanFlowCluster, PlanFlowCoverageExplanation, PlanFlowsPageData } from '@/lib/plan-flow-types'
 import { OPEN_PAGE_HELP_EVENT } from '@/lib/pageHelp'
 import { formatSeriesSlotTimeRange } from '@/lib/series-slot-display'
+import { buildPlanFlowsHref, buildSeriesEditorFromPlanHref, type PlanFlowsSelection, type PlanLoadFocus } from '@/lib/series-plan-navigation'
 
 type SortColumn = 'discipline' | 'students' | 'type' | 'load' | 'coverage'
 type SortDirection = 'asc' | 'desc'
@@ -196,7 +197,7 @@ function formatSeriesSlot(slot: PlanFlowCluster['existingSeries'][number]['slotS
   return `${day} · ${pair} · ${slot.roomName || 'аудитория не указана'}`
 }
 
-function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
+function PlanFlowsView({ data, originHref, focus }: { data: PlanFlowsPageData; originHref: string; focus?: PlanLoadFocus }) {
   const router = useRouter()
   const { state: seriesContext, setState: setSeriesContext } = useSeriesContext()
   const [expandedKey, setExpandedKey] = useState<string | null>(null)
@@ -226,6 +227,9 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
   const pendingReturnStateRef = useRef<PlanFlowsReturnState | null>(null)
   const isScrollRestorationReadyRef = useRef(false)
   const latestScrollYRef = useRef(0)
+  const focusedClusterKey = focus && data.clusters.find((cluster) =>
+    cluster.loads.some((load) => load.compTermId === focus.compTermId && load.classTypeId === focus.classTypeId)
+  )?.key
 
   useEffect(() => {
     if (!isTypeFilterOpen) return
@@ -278,7 +282,10 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
     isScrollRestorationReadyRef.current = false
     latestScrollYRef.current = window.scrollY
     pendingReturnStateRef.current = loadPlanFlowsReturnState(data.timetableId)
-  }, [data.timetableId])
+    if (focusedClusterKey && pendingReturnStateRef.current?.clusterKey !== focusedClusterKey) {
+      pendingReturnStateRef.current = { clusterKey: focusedClusterKey, scrollY: 0, clusterOffset: 120 }
+    }
+  }, [data.timetableId, focusedClusterKey])
 
   useEffect(() => {
     let animationFrame = 0
@@ -422,8 +429,8 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
   const filteredClusters = useMemo(() => {
     if (selectedTypeNames == null) return data.clusters
     const selected = new Set(selectedTypeNames)
-    return data.clusters.filter((cluster) => selected.has(cluster.classTypeName))
-  }, [data.clusters, selectedTypeNames])
+    return data.clusters.filter((cluster) => cluster.key === focusedClusterKey || selected.has(cluster.classTypeName))
+  }, [data.clusters, focusedClusterKey, selectedTypeNames])
 
   const sortedClusters = useMemo(() => {
     const direction = sort.direction === 'asc' ? 1 : -1
@@ -590,7 +597,7 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
         seriesId,
         clusterKey: cluster.key,
         compatibilityLevel: cluster.compatibilityLevel,
-        originHref: `/schedule/timetable/${data.timetableId}/flows`,
+        originHref,
         groupCount: cluster.groupCount,
         groups: Array.from(listenerGroups.values()).map((group) => ({
           groupId: group.groupId,
@@ -651,8 +658,16 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
       defaultPrepodName: defaultTeacher?.prepodName ?? null,
       defaultPrepodLoadKey: null
     })
+    const linkedLoads = cluster.loads.filter((load) => seriesId != null && load.linkedSeriesIds.includes(seriesId))
+    const sourceLoad = linkedLoads.length === 1 ? linkedLoads[0] : undefined
     isScrollRestorationReadyRef.current = false
-    router.push(seriesId == null ? '/schedule/series/new' : `/schedule/series/${seriesId}?from=plan-flow`)
+    router.push(seriesId == null ? '/schedule/series/new' : buildSeriesEditorFromPlanHref(seriesId, {
+      educPlanId: data.educPlanId,
+      kurs: data.kurs,
+      facultyId: data.facultyId,
+      linkedSeriesId: seriesId,
+      focus: sourceLoad
+    }))
   }
 
   return (
@@ -1087,36 +1102,29 @@ function PlanFlowsView({ data }: { data: PlanFlowsPageData }) {
   )
 }
 
-export default function PlanFlowsClient({ timetableId }: { timetableId: number }) {
+export default function PlanFlowsClient({ timetableId, selection }: { timetableId: number; selection: PlanFlowsSelection }) {
   const router = useRouter()
-  const { state: seriesContext, isHydrated } = useSeriesContext()
   const [data, setData] = useState<PlanFlowsPageData | null>(null)
   const [error, setError] = useState('')
   const [isLoading, setIsLoading] = useState(true)
 
-  const contextMatchesTimetable = seriesContext.timetableId === timetableId
-  const educPlanId = contextMatchesTimetable ? seriesContext.educPlanId : null
-  const kurs = contextMatchesTimetable ? seriesContext.kurs : null
-  const savedPlanFlowSeriesId = contextMatchesTimetable ? seriesContext.planFlow?.seriesId ?? null : null
+  const { educPlanId, kurs, linkedSeriesId, facultyId } = selection
+  const plansHref = `/schedule/timetable/${timetableId}`
 
   useEffect(() => {
-    if (!isHydrated) return
-
-    if (!contextMatchesTimetable || !educPlanId || !kurs) {
-      setData(null)
-      setError('Не выбран учебный план. Вернитесь в редактор расписания и откройте плановые нагрузки нужного плана.')
-      setIsLoading(false)
-      return
-    }
-
     let cancelled = false
     setIsLoading(true)
     setError('')
     setData(null)
 
-    loadPlanFlowsAction({ timetableId, educPlanId, kurs })
+    loadPlanFlowsAction({ timetableId, educPlanId, kurs, linkedSeriesId, facultyId })
       .then((result) => {
         if (cancelled) return
+        if (result.needsPlanSelection) {
+          cancelled = true
+          router.replace(plansHref)
+          return
+        }
         if (!result.success || !result.data) {
           setError(result.message || 'Не удалось загрузить плановые нагрузки.')
           return
@@ -1135,9 +1143,9 @@ export default function PlanFlowsClient({ timetableId }: { timetableId: number }
     return () => {
       cancelled = true
     }
-  }, [contextMatchesTimetable, educPlanId, isHydrated, kurs, savedPlanFlowSeriesId, timetableId])
+  }, [educPlanId, facultyId, kurs, linkedSeriesId, plansHref, router, timetableId])
 
-  if (!isHydrated || isLoading) {
+  if (isLoading) {
     return (
       <section className="mx-auto w-full max-w-[1220px] px-4 py-6">
         <div className="rounded-xl border border-[#dbe3ec] bg-white px-6 py-14 text-center shadow-sm">
@@ -1171,5 +1179,6 @@ export default function PlanFlowsClient({ timetableId }: { timetableId: number }
     )
   }
 
-  return <PlanFlowsView data={data} />
+  const originHref = buildPlanFlowsHref(timetableId, selection)
+  return <PlanFlowsView data={data} originHref={originHref} focus={selection.focus} />
 }
