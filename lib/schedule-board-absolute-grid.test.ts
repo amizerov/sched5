@@ -54,6 +54,24 @@ const thursdayEvent: ScheduleBoardEvent = {
   lockMask: 0
 }
 
+test('режим по преподавателям изолирует слои сетки и закрепляет непрозрачную колонку поверх карточек', () => {
+  const html = renderToStaticMarkup(createElement(ScheduleBoardGrid, {
+    audiences: thursdayEvent.audiences,
+    events: [{ ...thursdayEvent, teachers: [{ id: 10, name: 'Преподаватель' }] }],
+    unassignedItems: [],
+    draggedUnassignedItem: null,
+    timeSlots,
+    view: 'teachers',
+    presentation: true
+  }))
+
+  assert.match(html, /<div class="isolate [^"]*overflow-auto[^"]*"><table/)
+  assert.match(html, /<thead><tr><th class="sticky left-0 top-0 z-30\b/)
+  assert.match(html, /<th class="sticky top-0 z-20\b[^>]*><div[^>]*>Преподаватель/)
+  assert.match(html, /<tbody class="relative z-0">[\s\S]*?<th class="sticky left-0 z-30\b[^"]*bg-\[#fffdf8\] /)
+  assert.match(html, /data-schedule-event="381"[^>]*class="absolute z-10\b/)
+})
+
 test('pairless Thursday event is rendered inside the absolute Thursday timeline without an outside-pairs row', () => {
   const html = renderToStaticMarkup(createElement(ScheduleBoardGrid, {
     audiences: thursdayEvent.audiences,

@@ -543,7 +543,7 @@ export default function ScheduleBoardGrid({
   }
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto bg-[#eef3f7]">
+    <div className="isolate min-h-0 flex-1 overflow-auto bg-[#eef3f7]">
       <table className="min-w-max border-separate border-spacing-0 text-left">
         <thead>
           <tr>
@@ -553,11 +553,13 @@ export default function ScheduleBoardGrid({
             {columns.map((column) => <ColumnHeader key={column.key} column={column} />)}
           </tr>
         </thead>
-        <tbody>
+        {/* Keep cards and drop previews in the body layer, below the sticky headers.
+            Share the layer across resource cells so group cards can span adjacent columns. */}
+        <tbody className="relative z-0">
           {SCHEDULE_BOARD_DAY_NAMES.map((dayName, dayOfWeek) => (
             <tr key={dayOfWeek} data-board-day={dayOfWeek}>
               <th
-                className="sticky left-0 z-10 w-[155px] min-w-[155px] border-b border-r border-[#cbd5e1] bg-[#fffdf8] p-0 align-top shadow-[2px_0_3px_rgba(15,23,42,0.06)]"
+                className="sticky left-0 z-30 w-[155px] min-w-[155px] border-b border-r border-[#cbd5e1] bg-[#fffdf8] p-0 align-top shadow-[2px_0_3px_rgba(15,23,42,0.06)]"
                 style={{ height: `${timelineHeight}px` }}
               >
                 <div className="absolute inset-0 overflow-hidden">
