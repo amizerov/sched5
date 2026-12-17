@@ -31,6 +31,13 @@ test('загрузка существующей серии восстанавл�
   assert.doesNotMatch(editor, /subPlanId: prev\.subPlanId \?\? data\.series\.contextSubPlanId/)
 })
 
+test('загрузка названия привязанного плана использует допустимый SQL-псевдоним', () => {
+  const actions = read('app/schedule/series/[id]/actions.ts')
+
+  assert.match(actions, /educ_plan\.Name_Plan AS educ_plan_name/i)
+  assert.match(actions, /LEFT JOIN dbo\.Educ_Plan AS educ_plan\s+ON educ_plan\.NFirm = link\.nfirm AND educ_plan\.PrK_Plan = link\.educ_plan_id/i)
+})
+
 test('при переходе из шахматки учебные поля берутся из серии, а фильтры остаются в навигационном контексте', () => {
   const details = read('app/schedule/board/components/ScheduleBoardLessonDetails.tsx')
   const unassigned = read('app/schedule/board/components/ScheduleBoardUnassignedPanel.tsx')

@@ -864,7 +864,7 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         SELECT
           link.nfirm,
           link.educ_plan_id,
-          plan.Name_Plan AS educ_plan_name,
+          educ_plan.Name_Plan AS educ_plan_name,
           link.sub_plan_id,
           link.comp_term_id,
           component.CodOrderID AS cod_order_id,
@@ -880,8 +880,8 @@ export async function loadSeriesForEdit(seriesId: string): Promise<SeriesEditorD
         LEFT JOIN dbo.Comp_Term AS component
           ON component.NFirm = link.nfirm
          AND component.PrK_Comp_Term = link.comp_term_id
-        LEFT JOIN dbo.Educ_Plan AS plan
-          ON plan.NFirm = link.nfirm AND plan.PrK_Plan = link.educ_plan_id
+        LEFT JOIN dbo.Educ_Plan AS educ_plan
+          ON educ_plan.NFirm = link.nfirm AND educ_plan.PrK_Plan = link.educ_plan_id
         WHERE link.series_id = @series_id
         ORDER BY link.comp_term_id, link.class_type_id;
       `)
