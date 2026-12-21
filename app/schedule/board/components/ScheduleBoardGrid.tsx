@@ -109,17 +109,20 @@ type ParityDisplayItem = {
   alternate: ScheduleBoardEvent | null
 }
 
-function groupParityEvents(events: ScheduleBoardEvent[]): ParityDisplayItem[] {
+function alternatingWeek(event: ScheduleBoardEvent): number {
+  return event.skipWeeks === 1 && !event.isManualOverride ? event.weekParity : 0
+}
+
+function groupParityEvents(events: ScheduleBoardEvent[], spans: Map<number, number>): ParityDisplayItem[] {
   const used = new Set<number>()
   return events.flatMap((event): ParityDisplayItem[] => {
     if (used.has(event.scheduleId)) return []
-    if (event.skipWeeks === 1 && (event.weekParity === 1 || event.weekParity === 2)) {
+    if (alternatingWeek(event) !== 0) {
       const alternate = events.find((candidate) =>
         candidate.scheduleId !== event.scheduleId
         && !used.has(candidate.scheduleId)
-        && candidate.skipWeeks === 1
-        && candidate.weekParity !== event.weekParity
-        && candidate.weekParity !== 0
+        && alternatingWeek(candidate) === 3 - event.weekParity
+        && spans.get(candidate.scheduleId) === spans.get(event.scheduleId)
         && candidate.startTime === event.startTime
         && candidate.endTime === event.endTime
       ) ?? null
@@ -143,7 +146,7 @@ function ScheduleBoardEventCard({
   onOpenDetails,
   onDragStart,
   onDragEnd,
-  clipPath
+  weekHalf
 }: {
   event: ScheduleBoardEvent
   conflict: boolean
@@ -153,15 +156,24 @@ function ScheduleBoardEventCard({
   onOpenDetails?: (event: ScheduleBoardEvent) => void
   onDragStart?: (event: ScheduleBoardEvent, dragKey: string) => void
   onDragEnd?: () => void
-  clipPath?: string
+  weekHalf?: number
 }) {
   const suppressClickAfterDragRef = useRef(false)
   const canDrag = event.seriesSlotId != null && !event.isManualOverride && event.lockMask <= 0
   const audienceNames = event.audiences.map((audience) => audience.name)
   const teacherNames = event.teachers.map((teacher) => teacher.name)
-  const cardStyle = clipPath ? { clipPath } : undefined
-  const cardClassName = `h-full overflow-hidden rounded-md border bg-white px-2.5 py-2 shadow-sm transition-colors ${conflict ? 'border-[#e99696] bg-[#fff6f6]' : 'border-[#c9d8e6] hover:border-[#5793bd] hover:bg-[#f7fbff]'}`
-  const content = (
+  const cardClassName = `h-full overflow-hidden rounded-md border bg-white px-2.5 ${weekHalf ? 'py-0.5' : 'py-2'} shadow-sm transition-colors ${conflict ? 'border-[#e99696] bg-[#fff6f6]' : 'border-[#c9d8e6] hover:border-[#5793bd] hover:bg-[#f7fbff]'}`
+  const content = weekHalf ? (
+    <>
+      <span className="line-clamp-2 text-sm font-semibold leading-4 text-[#0b2b50]">{event.subjectName || 'Без названия'}</span>
+      <span className="block truncate text-[11px] leading-3 text-[#475569]" title={teacherNames.join(', ')}>
+        {weekHalf === 1 ? 'Нечётные' : 'Чётные'} · {event.lessonType}
+        {view !== 'rooms' && event.roomName ? ` · ${roomLabel(event.roomName)}` : null}
+        {view !== 'teachers' && teacherNames.length ? ` · ${compactNames(teacherNames)}` : null}
+        {conflict ? ' · Ресурс занят' : null}
+      </span>
+    </>
+  ) : (
     <>
       <span className="line-clamp-2 text-sm font-semibold leading-4 text-[#0b2b50]">{event.subjectName || 'Без названия'}</span>
       <span className="mt-1 block text-xs font-medium text-[#3b7fb3]">{event.lessonType}</span>
@@ -189,14 +201,13 @@ function ScheduleBoardEventCard({
   )
 
   if (presentation || !onOpenDetails) {
-    return <div style={cardStyle} className={cardClassName}>{content}</div>
+    return <div className={cardClassName}>{content}</div>
   }
 
   return (
     <button
       type="button"
       aria-haspopup="dialog"
-      style={cardStyle}
       draggable={canDrag}
       onDragStart={(dragEvent) => {
         if (!canDrag) {
@@ -222,7 +233,7 @@ function ScheduleBoardEventCard({
         clickEvent.currentTarget.focus({ preventScroll: true })
         onOpenDetails(event)
       }}
-      className={`${cardClassName} ${clipPath ? 'absolute inset-0' : ''} flex w-full flex-col items-stretch text-left [&>span]:shrink-0 ${canDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'} focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#3b82b6]`}
+      className={`${cardClassName} flex w-full flex-col items-stretch text-left [&>span]:shrink-0 ${canDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'} focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#3b82b6]`}
     >
       {content}
     </button>
@@ -249,6 +260,7 @@ export default function ScheduleBoardGrid({
   timeSlots,
   view,
   presentation,
+  showAlternatingWeeks = true,
   onOpenDetails,
   onPreviewMove,
   onMoveEvent,
@@ -263,6 +275,7 @@ export default function ScheduleBoardGrid({
   timeSlots: ScheduleBoardTimeSlot[]
   view: ScheduleBoardView
   presentation: boolean
+  showAlternatingWeeks?: boolean
   onOpenDetails?: (event: ScheduleBoardEvent) => void
   onPreviewMove?: (
     event: ScheduleBoardEvent,
@@ -586,7 +599,15 @@ export default function ScheduleBoardGrid({
               {columns.map((column) => {
                 const key = cellKey(dayOfWeek, column.key)
                 const cellEvents = eventsByCell.get(key) ?? []
-                const displayEvents = groupParityEvents(cellEvents)
+                const spans = new Map<number, number>()
+                for (const event of cellEvents) {
+                  const span = view === 'audiences' ? eventSpanByStart.get(`${event.scheduleId}:${column.key}`) : 1
+                  if (span) spans.set(event.scheduleId, span)
+                }
+                const displayed = cellEvents.filter((event) => spans.has(event.scheduleId))
+                const displayEvents = showAlternatingWeeks
+                  ? groupParityEvents(displayed, spans)
+                  : displayed.map((event) => ({ event, alternate: null }))
                 const conflictingScheduleIds = new Set<number>()
                 if (!column.missing) {
                   for (let leftIndex = 0; leftIndex < cellEvents.length; leftIndex += 1) {
@@ -594,12 +615,15 @@ export default function ScheduleBoardGrid({
                       const left = cellEvents[leftIndex]
                       const right = cellEvents[rightIndex]
                       if (!scheduleBoardIntervalsOverlap(left, right)) continue
+                      if (left.scheduleRefs.length && right.scheduleRefs.length
+                        && !left.scheduleRefs.some((ref) => right.scheduleRefs.some((other) => ref.lessonDate === other.lessonDate))) continue
                       conflictingScheduleIds.add(left.scheduleId)
                       conflictingScheduleIds.add(right.scheduleId)
                     }
                   }
                 }
-                const laneLayout = buildScheduleBoardLaneLayout(cellEvents)
+                const pairedIds = new Set(displayEvents.flatMap(({ alternate }) => alternate ? [alternate.scheduleId] : []))
+                const laneLayout = buildScheduleBoardLaneLayout(cellEvents.filter((event) => !pairedIds.has(event.scheduleId)))
                 const hasCellPreview = activeDropKey?.startsWith(`${key}:guide:`) === true && dropPreview?.key === activeDropKey
                 return (
                   <td
@@ -702,18 +726,9 @@ export default function ScheduleBoardGrid({
                     {displayEvents.map((displayEvent) => {
                       const event = displayEvent.event
                       const alternate = displayEvent.alternate
-                      const isAlternating = event.skipWeeks === 1
-                      const eventClipPath = isAlternating
-                        ? event.weekParity === 2
-                          ? 'polygon(100% 0, 100% 100%, 0 100%)'
-                          : 'polygon(0 0, 100% 0, 0 100%)'
-                        : undefined
                       const geometry = scheduleBoardTimeGeometry(event, timeline)
                       if (!geometry) return null
-                      const audienceSpan = view === 'audiences'
-                        ? eventSpanByStart.get(`${event.scheduleId}:${column.key}`)
-                        : 1
-                      if (!audienceSpan) return null
+                      const audienceSpan = spans.get(event.scheduleId) ?? 1
                       const lane = laneLayout.get(event.scheduleId) ?? { lane: 0, laneCount: 1 }
                       return (
                         <div
@@ -733,45 +748,36 @@ export default function ScheduleBoardGrid({
                               : `calc(${100 / lane.laneCount}% - 12px)`
                           }}
                         >
-                          <ScheduleBoardEventCard
-                            event={event}
-                            conflict={conflictingScheduleIds.has(event.scheduleId)}
-                            presentation={presentation}
-                            view={view}
-                            onOpenDetails={onOpenDetails}
-                            dragKey={`${event.scheduleId}:${column.key}:${event.startTime}:${event.endTime}`}
-                            clipPath={alternate ? 'polygon(0 0, 100% 0, 0 100%)' : eventClipPath}
-                            onDragStart={(nextEvent, dragKey) => {
-                              previewCacheRef.current.clear()
-                              clearPreview()
-                              setDragged({ event: nextEvent, key: dragKey })
-                            }}
-                            onDragEnd={() => {
-                              setDragged(null)
-                              clearPreview()
-                            }}
-                          />
-                          {alternate ? <>
-                            <ScheduleBoardEventCard
-                              event={alternate}
-                              conflict={conflictingScheduleIds.has(alternate.scheduleId)}
-                              presentation={presentation}
-                              view={view}
-                              onOpenDetails={onOpenDetails}
-                              dragKey={`${alternate.scheduleId}:${column.key}:${alternate.startTime}:${alternate.endTime}`}
-                              clipPath="polygon(100% 0, 100% 100%, 0 100%)"
-                              onDragStart={(nextEvent, dragKey) => {
-                                previewCacheRef.current.clear()
-                                clearPreview()
-                                setDragged({ event: nextEvent, key: dragKey })
-                              }}
-                              onDragEnd={() => {
-                                setDragged(null)
-                                clearPreview()
-                              }}
-                            />
-                            <span aria-hidden="true" className="pointer-events-none absolute inset-0 z-20" style={{ background: 'linear-gradient(to bottom right, transparent calc(50% - 0.75px), rgb(100 116 139) 50%, transparent calc(50% + 0.75px))' }} />
-                          </> : isAlternating ? <span aria-hidden="true" className="pointer-events-none absolute inset-0 z-20" style={{ background: 'linear-gradient(to bottom right, transparent calc(50% - 0.75px), rgb(100 116 139) 50%, transparent calc(50% + 0.75px))' }} /> : null}
+                          {[event, alternate].map((item) => {
+                            if (!item) return null
+                            const half = showAlternatingWeeks ? alternatingWeek(item) : 0
+                            return (
+                              <div
+                                key={item.scheduleId}
+                                data-week-half={half || undefined}
+                                className={half === 1 ? 'absolute inset-x-0 top-0 h-1/2' : half === 2 ? 'absolute inset-x-0 bottom-0 h-1/2' : 'h-full'}
+                              >
+                                <ScheduleBoardEventCard
+                                  event={item}
+                                  conflict={conflictingScheduleIds.has(item.scheduleId)}
+                                  presentation={presentation}
+                                  view={view}
+                                  dragKey={`${item.scheduleId}:${column.key}:${item.startTime}:${item.endTime}`}
+                                  weekHalf={half}
+                                  onOpenDetails={onOpenDetails}
+                                  onDragStart={(nextEvent, dragKey) => {
+                                    previewCacheRef.current.clear()
+                                    clearPreview()
+                                    setDragged({ event: nextEvent, key: dragKey })
+                                  }}
+                                  onDragEnd={() => {
+                                    setDragged(null)
+                                    clearPreview()
+                                  }}
+                                />
+                              </div>
+                            )
+                          })}
                         </div>
                       )
                     })}

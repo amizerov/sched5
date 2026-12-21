@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -115,7 +116,12 @@ test('pairless Thursday event is rendered inside the absolute Thursday timeline 
 })
 
 test('карточки чередующихся занятий открывают детали с обеих половин, редактор доступен из диалога', () => {
-  const first = { ...thursdayEvent, skipWeeks: 1, weekParity: 1 }
+  const first = {
+    ...thursdayEvent,
+    skipWeeks: 1,
+    weekParity: 1,
+    scheduleRefs: [{ id: 381, rowVersion: '01', lessonDate: '2025-09-04' }]
+  }
   const second = {
     ...first,
     scheduleId: 382,
@@ -129,22 +135,33 @@ test('карточки чередующихся занятий открываю�
       { id: 383, rowVersion: '02', lessonDate: '2025-09-25' }
     ]
   }
-  const html = renderToStaticMarkup(createElement(ScheduleBoardGrid, {
+  const gridProps = {
     audiences: first.audiences,
-    events: [first, second],
+    events: [first, { ...second, audiences: first.audiences }],
     unassignedItems: [],
     draggedUnassignedItem: null,
     timeSlots,
-    view: 'audiences',
+    view: 'audiences' as const,
     presentation: false,
     onOpenDetails: () => {}
-  }))
+  }
+  const html = renderToStaticMarkup(createElement(ScheduleBoardGrid, gridProps))
 
   const controls = html.match(/<button[^>]*aria-haspopup="dialog"[^>]*>[\s\S]*?<\/button>/g) ?? []
   assert.equal(controls.length, 2)
-  assert.match(controls[0], /clip-path:polygon\(0 0, 100% 0, 0 100%\).*Абсолютное занятие/)
-  assert.match(controls[1], /clip-path:polygon\(100% 0, 100% 100%, 0 100%\).*Занятие нижней недели/)
+  assert.match(html, /data-lane-count="1"[^>]*>\s*<div data-week-half="1" class="[^"]*top-0 h-1\/2"/)
+  assert.match(html, /data-week-half="2" class="[^"]*bottom-0 h-1\/2"/)
+  assert.match(controls[0], /Абсолютное занятие.*Нечётные/)
+  assert.match(controls[1], /Занятие нижней недели.*Чётные/)
+  assert.doesNotMatch(html, /clip-path|Ресурс занят/)
   assert.doesNotMatch(html, /href="\/schedule\/series\//)
+  const evenOnly = { ...gridProps, events: [{ ...second, audiences: first.audiences }] }
+  const regular = renderToStaticMarkup(createElement(ScheduleBoardGrid, evenOnly))
+  assert.match(regular, /data-week-half="2"/)
+  assert.doesNotMatch(regular, /data-week-half="1"/)
+  const specificWeek = renderToStaticMarkup(createElement(ScheduleBoardGrid, { ...evenOnly, showAlternatingWeeks: false }))
+  assert.match(specificWeek, /Занятие нижней недели/)
+  assert.doesNotMatch(specificWeek, /data-week-half/)
 
   const details = renderToStaticMarkup(createElement(ScheduleBoardLessonDetails, { event: second, onClose: () => {} }))
   assert.match(details, /<dialog/)
@@ -153,6 +170,12 @@ test('карточки чередующихся занятий открываю�
   assert.match(details, /Иванов Иван Иванович/)
   assert.match(details, /053М2025_24, Второй поток/)
   assert.match(details, /href="\/schedule\/series\/1410\?from=board"[^>]*>Открыть редактор/)
+})
+
+test('сетка определяет чётность по начальной неделе слота', () => {
+  const source = readFileSync('sql/fetch_schedule_board.sql', 'utf8')
+  assert.match(source, /ss\.skip_weeks = 1 AND ss\.start_week > 0\s+THEN CASE WHEN ss\.start_week % 2 = 1 THEN 1 ELSE 2 END/)
+  assert.doesNotMatch(source, /\bs\.week_parity\b/)
 })
 
 test('фильтр составов сохраняет ключ карточки, а разные диапазоны недель различаются', () => {

@@ -238,7 +238,11 @@ FactRows AS (
         sc.series_id,
         sc.series_slot_id,
         s.[Name] AS series_name,
-        ISNULL(s.week_parity, 0) AS week_parity,
+        CASE
+            WHEN ss.skip_weeks = 1 AND ss.start_week > 0
+                THEN CASE WHEN ss.start_week % 2 = 1 THEN 1 ELSE 2 END
+            ELSE 0
+        END AS week_parity,
         ISNULL(ss.skip_weeks, 0) AS skip_weeks,
         sc.classType_id,
         teacher.teacher_id,

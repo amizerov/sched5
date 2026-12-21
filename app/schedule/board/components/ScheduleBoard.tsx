@@ -595,6 +595,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
             timeSlots={data.timeSlots}
             view={view}
             presentation={presentation}
+            showAlternatingWeeks={week == null}
             onOpenDetails={(event) => {
               if (loading || moving) return
               const eventKey = scheduleBoardEventKey(event)
