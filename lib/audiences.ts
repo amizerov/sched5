@@ -7,6 +7,7 @@ import { getGroupsBySubject, getStudentGroupsForSubplan } from './groups'
 import { evaluateSeriesAudienceEducationCompatibility } from './audience-compatibility'
 import { buildDerivedAudienceEducationContext, type AudienceEducationContextRow } from './audience-education-context'
 import { getSeriesMetadataColumns } from './seriesMetadata'
+import { resolveSeriesEducationLevel } from './education-level-server'
 import { validateAudiencePartSelection } from './audience-composition-policy'
 import { calculateAudienceCount } from './audience-counts'
 import {
@@ -4100,7 +4101,8 @@ async function validateSeriesAudienceEducationCompatibility(
   if (!ids.length) return
 
   const metadataColumns = await getSeriesMetadataColumns()
-  if (!metadataColumns.typeBusinessId && !metadataColumns.formEducId) return
+  const seriesEducation = await resolveSeriesEducationLevel(seriesId, executor)
+  if (seriesEducation.status !== 'resolved' && !metadataColumns.formEducId) return
 
   const desiredValues = numericValuesSql(ids)
   const result = await requestOf(executor)
@@ -4110,9 +4112,6 @@ async function validateSeriesAudienceEducationCompatibility(
         SELECT audience_id FROM (VALUES ${desiredValues}) AS ids(audience_id)
       )
       SELECT
-        s.id AS series_id,
-        ${metadataColumns.typeBusinessId ? 's.type_business_id' : 'CAST(NULL AS INT)'} AS series_level_id,
-        series_level.[name] AS series_level_name,
         ${metadataColumns.formEducId ? 's.form_educ_id' : 'CAST(NULL AS INT)'} AS series_form_id,
         series_form.[name] AS series_form_name,
         audience.id AS audience_id,
@@ -4127,8 +4126,6 @@ async function validateSeriesAudienceEducationCompatibility(
         ON s.id = @series_id
       INNER JOIN ${MSU_SCHED}.Audience AS audience
         ON audience.id = desired.audience_id
-      LEFT JOIN ${MSU_SCHED}.Educ_Level AS series_level
-        ON series_level.id = ${metadataColumns.typeBusinessId ? 's.type_business_id' : 'NULL'}
       LEFT JOIN ${MSU_SCHED}.Educ_Form AS series_form
         ON series_form.id = ${metadataColumns.formEducId ? 's.form_educ_id' : 'NULL'}
       LEFT JOIN ${MSU_SCHED}.Educ_Level AS audience_level
@@ -4144,7 +4141,7 @@ async function validateSeriesAudienceEducationCompatibility(
     // запретом на привязку потока к занятию.
     if (String(row.audience_type) === 'stream') continue
     const compatibility = evaluateSeriesAudienceEducationCompatibility({
-      seriesLevel: { id: row.series_level_id == null ? null : Number(row.series_level_id), name: normalizeOptionalText(row.series_level_name) },
+      seriesLevel: { id: seriesEducation.educationLevelId, name: seriesEducation.educationLevelName },
       seriesForm: { id: row.series_form_id == null ? null : Number(row.series_form_id), name: normalizeOptionalText(row.series_form_name) },
       audienceLevel: { id: row.audience_level_id == null ? null : Number(row.audience_level_id), name: normalizeOptionalText(row.audience_level_name) },
       audienceForm: { id: row.audience_form_id == null ? null : Number(row.audience_form_id), name: normalizeOptionalText(row.audience_form_name) }

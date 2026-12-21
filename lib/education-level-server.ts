@@ -14,6 +14,9 @@ import {
 let educPlanSql: string | null = null
 let seriesSql: string | null = null
 
+type EducationLevelExecutor = Awaited<ReturnType<typeof getDbPool>> | sql.Transaction
+type EducationLevelNames = Partial<Record<CanonicalEducationLevelId, string>>
+
 async function getEducPlanSql(): Promise<string> {
   educPlanSql ??= await readFile(path.join(process.cwd(), 'sql', 'resolve_education_level_for_educ_plan.sql'), 'utf8')
   return educPlanSql
@@ -29,14 +32,13 @@ function positiveInt(value: unknown): number | null {
   return Number.isInteger(number) && number > 0 ? number : null
 }
 
-async function loadEducationLevelNames(): Promise<Partial<Record<CanonicalEducationLevelId, string>>> {
-  const pool = await getDbPool()
-  const result = await pool.request().query(`
+async function loadEducationLevelNames(executor: EducationLevelExecutor): Promise<EducationLevelNames> {
+  const result = await executor.request().query(`
     SELECT id, [name]
     FROM msu_sched.dbo.Educ_Level
     WHERE id IN (1, 2, 3)
   `)
-  const names: Partial<Record<CanonicalEducationLevelId, string>> = {}
+  const names: EducationLevelNames = {}
   for (const row of result.recordset ?? []) {
     const id = Number(row.id)
     if (id !== 1 && id !== 2 && id !== 3) continue
@@ -60,20 +62,23 @@ function selectSeriesEducationalPlanSet(planLoads: EducationPlanKey[], fallbackP
     : { source: 'series_plan', plans: [fallbackPlan] }
 }
 
-async function resolveEducPlanLevel(educPlanId: number, facultyNfirm: number | null = null): Promise<EducationLevelResolution> {
+async function resolveEducPlanLevel(
+  educPlanId: number,
+  facultyNfirm: number | null = null,
+  executor?: EducationLevelExecutor,
+  levelNames?: EducationLevelNames
+): Promise<EducationLevelResolution> {
   const normalizedEducPlanId = positiveInt(educPlanId)
   if (!normalizedEducPlanId) {
     return { status: 'unresolved', educationLevelId: null, educationLevelName: null, reason: 'plan_not_found' }
   }
 
-  const pool = await getDbPool()
-  const [evidenceResult, names] = await Promise.all([
-    pool.request()
-      .input('educ_plan_id', sql.Int, normalizedEducPlanId)
-      .input('faculty_nfirm', sql.Int, facultyNfirm)
-      .query(await getEducPlanSql()),
-    loadEducationLevelNames()
-  ])
+  const database = executor ?? await getDbPool()
+  const evidenceResult = await database.request()
+    .input('educ_plan_id', sql.Int, normalizedEducPlanId)
+    .input('faculty_nfirm', sql.Int, facultyNfirm)
+    .query(await getEducPlanSql())
+  const names = levelNames ?? await loadEducationLevelNames(database)
   const rows = evidenceResult.recordset ?? []
   const planFound = rows.length > 0
   return resolveEducationLevelFromEvidence({
@@ -98,15 +103,15 @@ export type SeriesEducationalPlansResolution = {
   plans: EducationPlanKey[]
 }
 
-export async function resolveSeriesEducationalPlans(seriesId: number): Promise<SeriesEducationalPlansResolution> {
+export async function resolveSeriesEducationalPlans(seriesId: number, executor?: EducationLevelExecutor): Promise<SeriesEducationalPlansResolution> {
   const empty: SeriesEducationalPlansResolution = {
     seriesFound: false, source: null, plans: []
   }
   const normalizedSeriesId = positiveInt(seriesId)
   if (!normalizedSeriesId) return empty
 
-  const pool = await getDbPool()
-  const result = await pool.request().input('series_id', sql.Int, normalizedSeriesId).query(await getSeriesSql())
+  const database = executor ?? await getDbPool()
+  const result = await database.request().input('series_id', sql.Int, normalizedSeriesId).query(await getSeriesSql())
   const rows = result.recordset ?? []
   if (rows.length === 0) return empty
 
@@ -128,13 +133,20 @@ export async function resolveSeriesEducationalPlans(seriesId: number): Promise<S
   }
 }
 
-export async function resolveSeriesEducationLevel(seriesId: number): Promise<SeriesEducationLevelResolution> {
-  const planSet = await resolveSeriesEducationalPlans(seriesId)
-  const resolutions = await Promise.all(planSet.plans.map(({ id, nfirm }): Promise<EducationLevelResolution> => (
-    nfirm == null
-      ? Promise.resolve({ status: 'unresolved', educationLevelId: null, educationLevelName: null, reason: 'plan_not_found' })
-      : resolveEducPlanLevel(id, nfirm)
-  )))
+export async function resolveSeriesEducationLevel(seriesId: number, executor?: EducationLevelExecutor): Promise<SeriesEducationLevelResolution> {
+  const planSet = await resolveSeriesEducationalPlans(seriesId, executor)
+  const resolutions: EducationLevelResolution[] = []
+  let names: EducationLevelNames | undefined
+  for (const { id, nfirm } of planSet.plans) {
+    if (nfirm == null) {
+      resolutions.push({ status: 'unresolved', educationLevelId: null, educationLevelName: null, reason: 'plan_not_found' })
+      continue
+    }
+    const database = executor ?? await getDbPool()
+    names ??= await loadEducationLevelNames(database)
+    // Используем последовательные запросы и для ещё не зафиксированной серии.
+    resolutions.push(await resolveEducPlanLevel(id, nfirm, database, names))
+  }
   return resolveSeriesLevelFromPlanResolutions({
     seriesFound: planSet.seriesFound,
     planLoadResolutions: planSet.source === 'plan_load' ? resolutions : [],

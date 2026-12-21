@@ -2272,23 +2272,6 @@ export async function saveSeriesToDatabase(
         })
       )
 
-      if (!planLoadsForSave?.length) {
-        await runSeriesSaveStage(
-          diagnosticId,
-          'sql.syncSeriesAudiences.direct',
-          { seriesId, audienceIds: uniquePositiveIds(seriesData.audienceIds ?? []) },
-          () => syncSeriesAudiences(transaction, {
-            seriesId,
-            audienceIds: seriesData.audienceIds ?? [],
-            fallbackGroups: (seriesData.groups ?? []).map((groupName, index) => ({
-              facultyId: seriesData.facultetId,
-              groupId: Number(seriesData.groupIds?.[index] ?? 0),
-              groupName
-            })).filter((group) => Number.isFinite(group.groupId) && group.groupId > 0 && group.groupName)
-          })
-        )
-      }
-
       const componentId = Number(seriesData.componentId)
       if (planLoadsForSave?.length) {
         for (const [planLoadIndex, planLoad] of planLoadsForSave.entries()) {
@@ -2357,6 +2340,23 @@ export async function saveSeriesToDatabase(
             hoursPerWeek: Number(seriesData.hours),
             weeksCount: Number(seriesData.weeks),
             audienceId: seriesData.audienceIds?.[0] ?? null
+          })
+        )
+      }
+
+      if (!planLoadsForSave?.length) {
+        await runSeriesSaveStage(
+          diagnosticId,
+          'sql.syncSeriesAudiences.direct',
+          { seriesId, audienceIds: uniquePositiveIds(seriesData.audienceIds ?? []) },
+          () => syncSeriesAudiences(transaction, {
+            seriesId,
+            audienceIds: seriesData.audienceIds ?? [],
+            fallbackGroups: (seriesData.groups ?? []).map((groupName, index) => ({
+              facultyId: seriesData.facultetId,
+              groupId: Number(seriesData.groupIds?.[index] ?? 0),
+              groupName
+            })).filter((group) => Number.isFinite(group.groupId) && group.groupId > 0 && group.groupName)
           })
         )
       }

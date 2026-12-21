@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { evaluateSeriesAudienceEducationCompatibility } from './audience-compatibility'
+import { resolveEducationLevelFromEvidence, resolveSeriesLevelFromPlanResolutions } from './education-level-resolution'
 
 test('магистратура + бакалавриат блокируется', () => {
   const result = evaluateSeriesAudienceEducationCompatibility({
@@ -59,4 +60,23 @@ test('серверная синхронизация x_Series_Audience валид
   assert.match(source, /validateSeriesAudienceEducationCompatibility\(executor,\s*seriesId,\s*resolvedAudienceIds\)/)
   assert.match(source, /evaluateSeriesAudienceEducationCompatibility/)
   assert.match(source, /throw new Error\(`Несовместимый состав/)
+  const validation = source.slice(source.indexOf('async function validateSeriesAudienceEducationCompatibility('), source.indexOf('export async function syncSeriesAudiences('))
+  assert.match(validation, /resolveSeriesEducationLevel\(seriesId, executor\)/)
+  assert.match(validation, /seriesLevel: \{ id: seriesEducation\.educationLevelId/)
+  assert.doesNotMatch(validation, /type_business_id|typeBusinessId/)
+
+  const newSeries = readFileSync('app/schedule/series/new/actions.ts', 'utf8')
+  assert.match(newSeries, /'sql\.upsertSeriesPlanLoadLink\.fallback'[\s\S]*'sql\.syncSeriesAudiences\.direct'/)
+})
+
+test('план бакалавриата с legacy-типом 1 совместим с составом бакалавров', () => {
+  const plan = resolveEducationLevelFromEvidence({
+    planFound: true,
+    mainSubPlanFound: true,
+    combinations: [{ planTypeId: 1, specTypeId: 2 }]
+  })
+  const series = resolveSeriesLevelFromPlanResolutions({ seriesFound: true, planLoadResolutions: [plan] })
+  assert.equal(series.educationLevelId, 2)
+  assert.equal(evaluateSeriesAudienceEducationCompatibility({ seriesLevel: { id: series.educationLevelId }, audienceLevel: { id: 2 } }).compatible, true)
+  assert.equal(evaluateSeriesAudienceEducationCompatibility({ seriesLevel: { id: series.educationLevelId }, audienceLevel: { id: 1 } }).compatible, false)
 })
