@@ -2,11 +2,11 @@
 Подбор преподавателей для создаваемой серии.
 
 Во всех разделах нагрузка адресована выбранному факультету через Target_Dept_Num.
-План выбранного учебного года и фактическая история прошлых лет делятся
+План и факт текущего года и прошлых лет делятся
 по Dept_Num связанной записи преподавателя: выбранный или другой факультет.
-В каждом разделе выбирается ровно один лучший уровень exact -> compatible -> other.
+Вид занятий влияет на приоритет записи преподавателя, но не исключает кандидатов.
 
-Фактическая история загружается только по запросу и никогда не влияет на план.
+История загружается только по запросу.
 Subject_New только подтверждает ID;
 точное совпадение нормализованного названия не отбрасывается из-за отсутствия связи.
 */
@@ -20,7 +20,6 @@ DECLARE @nagruzka_subject_id int = NULL;
 DECLARE @nagruzka_subject_nfirm int = NULL;
 DECLARE @class_type_id int = 1; -- лекция
 DECLARE @academic_year_start int = 2025;
-DECLARE @years_back int = 10;
 DECLARE @include_history bit = 1; -- приложение передаёт 0 до раскрытия раздела истории
 DECLARE @resolve_subject_only bit = 0; -- 1: вернуть только пары Subject_ID + NFirm
 
@@ -41,9 +40,6 @@ IF @faculty_nfirm IS NULL OR @faculty_nfirm <= 0
 
 IF @academic_year_start IS NULL OR @academic_year_start < 1900
     THROW 50011, N'fetch_teachers_for_discipline: некорректный @academic_year_start.', 1;
-
-IF @years_back IS NULL OR @years_back < 0
-    THROW 50002, N'fetch_teachers_for_discipline: @years_back не может быть отрицательным.', 1;
 
 IF @class_type_id IS NOT NULL AND @class_type_id NOT IN (1, 2, 3, 4, 5)
     THROW 50009, N'fetch_teachers_for_discipline: неизвестный @class_type_id.', 1;
@@ -172,13 +168,13 @@ END;
 
 CREATE TABLE #Activity
 (
+    section_code         tinyint NOT NULL,
     teacher_id           int NOT NULL,
     provider_department  int NOT NULL,
     chair_id             int NULL,
     target_faculty       int NULL,
     rec_number           int NOT NULL,
     source_year          int NOT NULL,
-    activity_type_id     int NOT NULL,
     plan_fact            tinyint NOT NULL,
     activity_match_level tinyint NOT NULL,
     subject_id           int NOT NULL,
@@ -188,13 +184,13 @@ CREATE TABLE #Activity
 
 INSERT INTO #Activity
 (
+    section_code,
     teacher_id,
     provider_department,
     chair_id,
     target_faculty,
     rec_number,
     source_year,
-    activity_type_id,
     plan_fact,
     activity_match_level,
     subject_id,
@@ -202,13 +198,14 @@ INSERT INTO #Activity
     id_confirmed
 )
 SELECT
+    CASE WHEN educ_year.Start_Year = @academic_year_start THEN 0 ELSE 2 END
+        + CASE WHEN activity.Dept_Num = @faculty_nfirm THEN 1 ELSE 2 END,
     activity.Fk_Teacher,
     activity.Dept_Num,
     activity.Chair_id,
     activity.Target_Dept_Num,
     activity.Rec_Number,
     educ_year.Start_Year,
-    activity.Fk_Activity_Type,
     activity.Plan_Fact,
     CASE
         WHEN @class_type_id IS NULL THEN 3
@@ -241,145 +238,16 @@ WHERE activity.Plan_Fact IN (1, 2)
         educ_year.Start_Year = @academic_year_start
         OR (
              @include_history = 1
-             AND activity.Plan_Fact = 2
-             AND educ_year.Start_Year BETWEEN @academic_year_start - @years_back
-                                          AND @academic_year_start - 1
+             AND educ_year.Start_Year < @academic_year_start
            )
       );
 
-CREATE CLUSTERED INDEX IX_Activity_Source
-    ON #Activity(plan_fact, source_year, activity_match_level, teacher_id);
-
-CREATE NONCLUSTERED INDEX IX_Activity_Target
-    ON #Activity(target_faculty, source_year, plan_fact)
-    INCLUDE (teacher_id, activity_match_level, rec_number);
-
-/* План рабочего года: преподаватели выбранного и других факультетов. */
-SELECT @plan_faculty_match_level = MIN(activity.activity_match_level)
-FROM #Activity AS activity
-WHERE activity.plan_fact = 1
-  AND activity.source_year = @academic_year_start
-  AND activity.provider_department = @faculty_nfirm;
-
-SELECT @plan_other_match_level = MIN(activity.activity_match_level)
-FROM #Activity AS activity
-WHERE activity.plan_fact = 1
-  AND activity.source_year = @academic_year_start
-  AND activity.provider_department <> @faculty_nfirm;
-
-/* Факт прошлых лет загружается отдельно для тех же двух областей. */
-IF @include_history = 1
-BEGIN
-    SELECT @history_faculty_match_level = MIN(activity.activity_match_level)
-    FROM #Activity AS activity
-    WHERE activity.plan_fact = 2
-      AND activity.provider_department = @faculty_nfirm
-      AND activity.source_year < @academic_year_start;
-
-    SELECT @history_other_match_level = MIN(activity.activity_match_level)
-    FROM #Activity AS activity
-    WHERE activity.plan_fact = 2
-      AND activity.provider_department <> @faculty_nfirm
-      AND activity.source_year < @academic_year_start;
-END;
-
-CREATE TABLE #SelectedActivity
-(
-    section_code tinyint NOT NULL,
-    teacher_id int NOT NULL,
-    provider_department int NOT NULL,
-    chair_id int NULL,
-    source_year int NOT NULL,
-    target_faculty int NULL,
-    rec_number int NOT NULL,
-    subject_id int NOT NULL,
-    subject_owner_nfirm int NOT NULL,
-    id_confirmed bit NOT NULL
-);
-
-IF @plan_faculty_match_level IS NOT NULL
-BEGIN
-    INSERT INTO #SelectedActivity
-    SELECT
-        1,
-        activity.teacher_id,
-        activity.provider_department,
-        activity.chair_id,
-        activity.source_year,
-        activity.target_faculty,
-        activity.rec_number,
-        activity.subject_id,
-        activity.subject_owner_nfirm,
-        activity.id_confirmed
-    FROM #Activity AS activity
-    WHERE activity.plan_fact = 1
-      AND activity.source_year = @academic_year_start
-      AND activity.provider_department = @faculty_nfirm
-      AND activity.activity_match_level = @plan_faculty_match_level;
-END;
-
-IF @plan_other_match_level IS NOT NULL
-BEGIN
-    INSERT INTO #SelectedActivity
-    SELECT
-        2,
-        activity.teacher_id,
-        activity.provider_department,
-        activity.chair_id,
-        activity.source_year,
-        activity.target_faculty,
-        activity.rec_number,
-        activity.subject_id,
-        activity.subject_owner_nfirm,
-        activity.id_confirmed
-    FROM #Activity AS activity
-    WHERE activity.plan_fact = 1
-      AND activity.source_year = @academic_year_start
-      AND activity.provider_department <> @faculty_nfirm
-      AND activity.activity_match_level = @plan_other_match_level;
-END;
-
-IF @history_faculty_match_level IS NOT NULL
-BEGIN
-    INSERT INTO #SelectedActivity
-    SELECT
-        3,
-        activity.teacher_id,
-        activity.provider_department,
-        activity.chair_id,
-        activity.source_year,
-        activity.target_faculty,
-        activity.rec_number,
-        activity.subject_id,
-        activity.subject_owner_nfirm,
-        activity.id_confirmed
-    FROM #Activity AS activity
-    WHERE activity.plan_fact = 2
-      AND activity.provider_department = @faculty_nfirm
-      AND activity.activity_match_level = @history_faculty_match_level
-      AND activity.source_year < @academic_year_start;
-END;
-
-IF @history_other_match_level IS NOT NULL
-BEGIN
-    INSERT INTO #SelectedActivity
-    SELECT
-        4,
-        activity.teacher_id,
-        activity.provider_department,
-        activity.chair_id,
-        activity.source_year,
-        activity.target_faculty,
-        activity.rec_number,
-        activity.subject_id,
-        activity.subject_owner_nfirm,
-        activity.id_confirmed
-    FROM #Activity AS activity
-    WHERE activity.plan_fact = 2
-      AND activity.provider_department <> @faculty_nfirm
-      AND activity.activity_match_level = @history_other_match_level
-      AND activity.source_year < @academic_year_start;
-END;
+SELECT
+    @plan_faculty_match_level = MIN(CASE WHEN section_code = 1 THEN activity_match_level END),
+    @plan_other_match_level = MIN(CASE WHEN section_code = 2 THEN activity_match_level END),
+    @history_faculty_match_level = MIN(CASE WHEN section_code = 3 THEN activity_match_level END),
+    @history_other_match_level = MIN(CASE WHEN section_code = 4 THEN activity_match_level END)
+FROM #Activity;
 
 CREATE TABLE #CandidateTeachers
 (
@@ -389,7 +257,7 @@ CREATE TABLE #CandidateTeachers
 );
 
 INSERT INTO #CandidateTeachers (teacher_id, department_id)
-SELECT DISTINCT teacher_id, provider_department FROM #SelectedActivity;
+SELECT DISTINCT teacher_id, provider_department FROM #Activity;
 
 CREATE TABLE #CurrentPosition
 (
@@ -434,9 +302,14 @@ WHERE row_number = 1;
         ROW_NUMBER() OVER
         (
             PARTITION BY activity.section_code, activity.teacher_id, activity.provider_department
-            ORDER BY activity.source_year DESC, activity.id_confirmed DESC, activity.rec_number DESC
+            ORDER BY
+                activity.activity_match_level,
+                activity.source_year DESC,
+                activity.plan_fact,
+                activity.id_confirmed DESC,
+                activity.rec_number DESC
         ) AS row_number
-    FROM #SelectedActivity AS activity
+    FROM #Activity AS activity
 ),
 SectionStats AS
 (
@@ -446,14 +319,15 @@ SectionStats AS
         provider_department,
         MIN(source_year) AS first_year,
         MAX(source_year) AS last_year,
-        COUNT(DISTINCT source_year) AS count_years
-    FROM #SelectedActivity
+        COUNT(DISTINCT source_year) AS count_years,
+        MAX(CASE WHEN plan_fact = 1 THEN source_year END) AS last_plan_year,
+        MAX(CASE WHEN plan_fact = 2 THEN source_year END) AS last_fact_year
+    FROM #Activity
     GROUP BY section_code, teacher_id, provider_department
 )
 SELECT
     chosen.section_code AS Section_Code,
     teacher.Prk_Teacher AS teacher_id,
-    teacher.Prk_Teacher AS prepod_id,
     teacher.Last_Name,
     teacher.First_Name,
     teacher.Second_Name,
@@ -469,12 +343,11 @@ SELECT
     chosen.source_year AS Last_Subject_Faculty_Year,
     chosen.target_faculty AS Last_Subject_Faculty_Id,
     COALESCE(LTRIM(RTRIM(target_firm.Firm_Name)), LTRIM(RTRIM(target_department.Dept_Name))) AS Last_Subject_Faculty_Name,
-    CASE WHEN chosen.section_code IN (1, 2) THEN 'plan' ELSE 'fact' END AS Load_Source_Code,
-    CASE chosen.section_code
-        WHEN 1 THEN CASE @plan_faculty_match_level WHEN 1 THEN 'exact' WHEN 2 THEN 'compatible' WHEN 3 THEN 'subject_any' END
-        WHEN 2 THEN CASE @plan_other_match_level WHEN 1 THEN 'exact' WHEN 2 THEN 'compatible' WHEN 3 THEN 'subject_any' END
-        WHEN 3 THEN CASE @history_faculty_match_level WHEN 1 THEN 'exact' WHEN 2 THEN 'compatible' WHEN 3 THEN 'subject_any' END
-        WHEN 4 THEN CASE @history_other_match_level WHEN 1 THEN 'exact' WHEN 2 THEN 'compatible' WHEN 3 THEN 'subject_any' END
+    stats.last_plan_year AS Last_Plan_Year,
+    stats.last_fact_year AS Last_Fact_Year,
+    CASE chosen.plan_fact WHEN 1 THEN 'plan' ELSE 'fact' END AS Load_Source_Code,
+    CASE chosen.activity_match_level
+        WHEN 1 THEN 'exact' WHEN 2 THEN 'compatible' ELSE 'subject_any'
     END AS Activity_Match_Code,
     chosen.source_year AS Source_Year,
     chosen.subject_id AS Subject_Id,
@@ -508,7 +381,10 @@ SELECT
          WHEN EXISTS (SELECT 1 FROM #SubjectCandidates WHERE id_confirmed = 1) THEN 'subject_new_confirmed'
          ELSE 'normalized_name'
     END AS Subject_Match_Method,
-    CASE WHEN @plan_faculty_match_level IS NOT NULL THEN 'plan' END AS Load_Source_Code,
+    CASE
+        WHEN EXISTS (SELECT 1 FROM #Activity WHERE section_code = 1 AND plan_fact = 1) THEN 'plan'
+        WHEN @plan_faculty_match_level IS NOT NULL THEN 'fact'
+    END AS Load_Source_Code,
     CASE @plan_faculty_match_level WHEN 1 THEN 'exact' WHEN 2 THEN 'compatible' WHEN 3 THEN 'subject_any' END AS Activity_Match_Code,
     @academic_year_start AS Source_Year,
     CASE @history_faculty_match_level WHEN 1 THEN 'exact' WHEN 2 THEN 'compatible' WHEN 3 THEN 'subject_any' END AS History_Activity_Match_Code,

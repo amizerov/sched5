@@ -6,10 +6,12 @@ import InfoCloud from '@/components/InfoCloud'
 import {
   getHistoricalTeachers,
   getTeachers1,
+  searchTeacherDirectory,
   type TeacherDisplay,
   type TeacherSearchResolution,
   type TeacherSubjectSuggestion,
 } from '@/lib/teachers'
+import { teacherNameWords } from '@/lib/teacher-directory-matching'
 import {
   oneCFooterClassName,
   oneCHeaderClassName,
@@ -87,40 +89,16 @@ function sortTeachers(
   })
 }
 
-function getActivityMatchNotice(
-  resolution?: TeacherSearchResolution | null,
-): string | null {
-  const source = resolution?.loadSource === 'plan' ? 'В плановой нагрузке' : 'В фактической истории'
-  if (resolution?.activityMatch === 'compatible') {
-    return `${source} точный тип занятия не найден. Показаны преподаватели по совместимому виду работы.`
-  }
-
-  if (resolution?.activityMatch === 'subject_any') {
-    return `${source} точный и совместимый тип занятия не найден. Показаны преподаватели по другим видам работы.`
-  }
-
-  return null
-}
-
 function getSearchInfoMessage(
   resolution?: TeacherSearchResolution | null,
 ): string | null {
   const messages: string[] = []
-
-  if (resolution?.loadSource === 'plan') {
-    messages.push('Показаны преподаватели из плановой нагрузки.')
-  } else if (resolution?.loadSource === 'fact') {
-    messages.push('В плановой нагрузке преподаватели не найдены. Показана фактическая история.')
-  }
 
   if (resolution?.subjectMatchMethod === 'semantic_bge') {
     messages.push(SEMANTIC_MATCH_NOTICE)
   } else if (resolution?.subjectMatchMethod === 'normalized_name') {
     messages.push(SUBJECT_MATCH_NOTICE)
   }
-
-  const activityMessage = getActivityMatchNotice(resolution)
-  if (activityMessage) messages.push(activityMessage)
 
   return messages.length > 0 ? messages.join('\n') : null
 }
@@ -197,6 +175,15 @@ function TeacherRow({
       : `кафедра ${teacher.chairName}`
     : null
   const positionDetails = [teacher.postName, chairLabel].filter(Boolean).join(' · ')
+  const loadDetails = [
+    teacher.lastPlanYear && `В плане ${teacher.lastPlanYear}/${teacher.lastPlanYear + 1}`,
+    teacher.lastFactYear && `Проводил(а) занятия, ${teacher.lastFactYear}/${teacher.lastFactYear + 1}`,
+  ].filter(Boolean).join(' · ')
+  const activityLabel = {
+    exact: classTypeLabel,
+    compatible: 'совместимый вид работы',
+    subject_any: 'другой вид работы',
+  }[teacher.activityMatch]
 
   return (
     <button
@@ -224,9 +211,7 @@ function TeacherRow({
         )}
 
         <div className="mt-0.5 text-xs font-medium text-blue-700">
-          {teacher.loadSource === 'plan'
-            ? `${classTypeLabel}, план ${teacher.sourceYear ?? ''}/${teacher.sourceYear != null ? teacher.sourceYear + 1 : ''}`
-            : `${classTypeLabel}, факт ${teacher.sourceYear ?? ''}/${teacher.sourceYear != null ? teacher.sourceYear + 1 : ''}`}
+          {loadDetails} · {activityLabel}
         </div>
 
         {showFacultyInfo && teacher.currentFacultyName && (
@@ -364,7 +349,7 @@ function SectionBlock({
             <div className="divide-y divide-gray-100">
               {sortedTeachers.map((teacher) => (
                 <TeacherRow
-                  key={teacher.id}
+                  key={`${teacher.id}:${teacher.currentFacultyId}`}
                   teacher={teacher}
                   isSelected={selectedValue === teacher.initials}
                   showFacultyInfo={showFacultyInfo}
@@ -437,6 +422,11 @@ export default function PrepodPicker({
 
   const [search, setSearch] = useState('')
   const [customInput, setCustomInput] = useState('')
+  const [directory, setDirectory] = useState<{
+    query: string
+    result?: Awaited<ReturnType<typeof searchTeacherDirectory>>
+    error?: boolean
+  } | null>(null)
   const [sortCol, setSortCol] = useState<SortCol>('name')
   const [sortDir, setSortDir] = useState<SortDir>('asc')
   const [helpOpen, setHelpOpen] = useState(false)
@@ -447,11 +437,37 @@ export default function PrepodPicker({
   const [s3, setS3] = useState<SectionState>(EMPTY_CLOSED_SECTION)
   const [s4, setS4] = useState<SectionState>(EMPTY_CLOSED_SECTION)
   const historyRequestIdRef = useRef(0)
+  const resultsRef = useRef<HTMLDivElement>(null)
+  const directoryQuery = (customInput || search).trim()
+  const directoryReady = directory?.query === directoryQuery
+  const directoryResult = directoryReady ? directory.result : undefined
+
+  useEffect(() => {
+    if (!isOpen || !teacherNameWords(directoryQuery).some((word) => word.length >= 2)) return
+
+    if (resultsRef.current) resultsRef.current.scrollTop = 0
+    let active = true
+    const timer = window.setTimeout(() => {
+      searchTeacherDirectory(directoryQuery).then((result) => {
+        if (active) setDirectory({ query: directoryQuery, result })
+      }).catch(() => {
+        if (active) setDirectory({ query: directoryQuery, error: true })
+      })
+    }, 250)
+
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [isOpen, directoryQuery])
 
   useEffect(() => {
     if (!isOpen) {
       setHelpOpen(false)
       setInfoMessage('')
+      setSearch('')
+      setCustomInput('')
+      setDirectory(null)
     }
   }, [isOpen])
 
@@ -505,8 +521,6 @@ export default function PrepodPicker({
           loaded: true,
           open: false,
         })
-        setS3({ ...EMPTY_CLOSED_SECTION })
-        setS4({ ...EMPTY_CLOSED_SECTION })
       })
       .catch((error: unknown) => {
         if (cancelled) return
@@ -565,7 +579,8 @@ export default function PrepodPicker({
       return
     }
 
-    setState({ teachers: [], loading: true, loaded: false, open: true })
+    setS3({ ...EMPTY_CLOSED_SECTION, loading: true, open: section === 3 })
+    setS4({ ...EMPTY_CLOSED_SECTION, loading: true, open: section === 4 })
     const requestId = ++historyRequestIdRef.current
     const semanticTeacherSubject = s1.resolution?.subjectMatchMethod === 'semantic_bge'
       ? s1.teachers.find((teacher) => teacher.subjectId != null && teacher.subjectOwnerNfirm != null)
@@ -581,21 +596,19 @@ export default function PrepodPicker({
       .then((data) => {
         if (historyRequestIdRef.current !== requestId) return
 
-        const yearsByTeacherId = new Map<number, number>()
+        const yearsByTeacherId = new Map<string, number>()
         for (const teacher of [
           ...data.teachers,
           ...data.otherFacultyTeachers,
           ...data.historicalTeachers,
           ...data.historicalOtherFacultyTeachers,
         ]) {
-          yearsByTeacherId.set(
-            teacher.id,
-            Math.max(yearsByTeacherId.get(teacher.id) ?? 0, teacher.years),
-          )
+          const key = `${teacher.id}:${teacher.currentFacultyId}`
+          yearsByTeacherId.set(key, Math.max(yearsByTeacherId.get(key) ?? 0, teacher.years))
         }
         const alignYears = (teacher: TeacherDisplay): TeacherDisplay => ({
           ...teacher,
-          years: yearsByTeacherId.get(teacher.id) ?? teacher.years,
+          years: yearsByTeacherId.get(`${teacher.id}:${teacher.currentFacultyId}`) ?? teacher.years,
         })
 
         setS1((current) => ({
@@ -648,8 +661,16 @@ export default function PrepodPicker({
   }
 
   const handleSelect = (teacher: TeacherDisplay) => {
-    onSelect(teacher.initials, teacher.id)
+    setCustomInput('')
+    setSearch(teacher.fullName)
+    if (resultsRef.current) resultsRef.current.scrollTop = 0
   }
+
+  const hasExactScheduleName = (name: string) => {
+    const key = teacherNameWords(name).sort().join(' ')
+    return directoryResult?.schedule.some((teacher) => teacherNameWords(teacher.fullName).sort().join(' ') === key)
+  }
+  const canUseManualName = directoryReady && customInput.trim() && !hasExactScheduleName(customInput)
 
   if (!isOpen) return null
 
@@ -720,8 +741,12 @@ export default function PrepodPicker({
             <input
               type="text"
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Поиск преподавателя..."
+              onChange={(event) => {
+                setCustomInput('')
+                setSearch(event.target.value)
+              }}
+              aria-label="Поиск преподавателя по всем факультетам"
+              placeholder="Фамилия или ФИО преподавателя"
               className="w-full rounded-sm border border-[#aeb8c4] px-3 py-1.5 text-sm focus:border-[#d8a600] focus:outline-none focus:ring-1 focus:ring-[#f3d36b]"
             />
           </div>
@@ -729,9 +754,50 @@ export default function PrepodPicker({
           <SearchSuggestions state={s1} />
           <SortHeader col={sortCol} dir={sortDir} onSort={handleSort} />
 
-          <div className="flex-1 space-y-2 overflow-y-auto px-2 py-2">
+          <div ref={resultsRef} className="flex-1 space-y-2 overflow-y-auto px-2 py-2">
+            {teacherNameWords(directoryQuery).some((word) => word.length >= 2) && (
+              <section className="rounded border border-[#d6dbe2] bg-white" aria-label="Поиск по справочникам">
+                <h4 className="bg-gray-50 px-3 py-2 text-sm font-medium">Поиск по справочникам</h4>
+                {!directoryReady && <p className="px-3 py-2 text-sm text-gray-600" role="status">Поиск…</p>}
+                {directoryReady && directory.error && (
+                  <p className="px-3 py-2 text-sm text-red-700" role="alert">Не удалось загрузить справочники</p>
+                )}
+                {directoryResult && !directoryResult.schedule.length && !directoryResult.workload.length && (
+                  <p className="px-3 py-2 text-sm text-gray-600" role="status">Совпадений по ФИО нет</p>
+                )}
+                {directoryResult?.schedule.map((teacher) => (
+                  <button
+                    key={teacher.id}
+                    type="button"
+                    onClick={() => onSelect(teacher.fullName, teacher.id)}
+                    className="block w-full border-t border-gray-100 px-3 py-2 text-left hover:bg-[#fff8d9]"
+                  >
+                    <span className="block text-sm font-semibold">{teacher.fullName}</span>
+                    <span className="block text-xs text-gray-600">Расписание · №{teacher.id}</span>
+                  </button>
+                ))}
+                {directoryResult?.workload.map((teacher) => {
+                  const listedInSchedule = hasExactScheduleName(teacher.fullName)
+                  return (
+                    <button
+                      key={`${teacher.id}:${teacher.departmentId}`}
+                      type="button"
+                      disabled={listedInSchedule}
+                      onClick={() => onSelect(teacher.fullName)}
+                      className="block w-full border-t border-gray-100 px-3 py-2 text-left enabled:hover:bg-[#fff8d9]"
+                    >
+                      <span className="block text-sm font-semibold">{teacher.fullName}</span>
+                      <span className="block text-xs text-gray-600">
+                        База нагрузки{teacher.departmentName ? ` · ${teacher.departmentName}` : ''} · №{teacher.id}
+                        {listedInSchedule ? ' · выберите запись расписания выше' : ' · подставить ФИО'}
+                      </span>
+                    </button>
+                  )
+                })}
+              </section>
+            )}
             <SectionBlock
-              title="Преподаватели по плану с этого факультета"
+              title="В этом году · с этого факультета"
               state={s1}
               canToggle={false}
               showFacultyInfo
@@ -744,7 +810,7 @@ export default function PrepodPicker({
             />
 
             <SectionBlock
-              title="Преподаватели по плану с другого факультета"
+              title="В этом году · с другого факультета"
               state={s2}
               canToggle
               onToggle={() => setS2((current) => ({ ...current, open: !current.open }))}
@@ -758,7 +824,7 @@ export default function PrepodPicker({
             />
 
             <SectionBlock
-              title="Преподавали ранее с этого факультета"
+              title="План и факт прошлых лет · с этого факультета"
               state={s3}
               canToggle
               badge="нажмите для загрузки"
@@ -773,7 +839,7 @@ export default function PrepodPicker({
             />
 
             <SectionBlock
-              title="Преподавали ранее с другого факультета"
+              title="План и факт прошлых лет · с другого факультета"
               state={s4}
               canToggle
               badge="нажмите для загрузки"
@@ -788,20 +854,30 @@ export default function PrepodPicker({
             />
           </div>
 
-          <div className={`${oneCFooterClassName} shrink-0 px-3 py-2`}>
+          <div className={`${oneCFooterClassName} flex shrink-0 items-center gap-2 px-3 py-2`}>
             <input
               type="text"
               value={customInput}
-              onChange={(event) => setCustomInput(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && customInput.trim()) {
-                  onSelect(customInput.trim())
-                  setCustomInput('')
-                }
+              onChange={(event) => {
+                setSearch('')
+                setCustomInput(event.target.value)
               }}
-              placeholder="Или введите ФИО преподавателя (Enter)"
-              className="w-full rounded-sm border border-[#cbd5e1] px-2 py-1.5 text-sm text-gray-600 focus:border-[#d8a600] focus:outline-none focus:ring-1 focus:ring-[#f3d36b]"
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') event.preventDefault()
+              }}
+              aria-label="Ручной ввод ФИО преподавателя"
+              placeholder="Ручной ввод ФИО"
+              className="min-w-0 flex-1 rounded-sm border border-[#cbd5e1] px-2 py-1.5 text-sm text-gray-600 focus:border-[#d8a600] focus:outline-none focus:ring-1 focus:ring-[#f3d36b]"
             />
+            {canUseManualName && (
+              <button
+                type="button"
+                onClick={() => onSelect(customInput.trim())}
+                className="shrink-0 rounded border border-[#cbd5e1] px-2 py-1.5 text-sm hover:bg-[#fff8d9]"
+              >
+                Добавить по ФИО
+              </button>
+            )}
           </div>
 
           <ResizeHandles onResizeMouseDown={handleResizeMouseDown} />

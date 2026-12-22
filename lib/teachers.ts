@@ -3,10 +3,12 @@
 import { readFile } from 'fs/promises'
 import path from 'path'
 import { getDbPool, sql } from '@/lib/db'
+import { teacherNameMatch, teacherNameWords } from '@/lib/teacher-directory-matching'
 
 let fetchTeachersForDisciplineSqlPromise: Promise<string> | null = null
 let findSimilarTeacherSubjectsSqlPromise: Promise<string> | null = null
 let fetchTeachingChairsSqlPromise: Promise<string> | null = null
+let teacherDirectory: { expiresAt: number; rows: Promise<TeacherDirectoryEntry[][]> } | null = null
 const EMBEDDING_SERVICE_URL = (process.env.EMBEDDING_SERVICE_URL || 'http://127.0.0.1:8001').replace(/\/$/, '')
 
 function getApplicationQuery(sqlFile: string, fileName: string): string {
@@ -53,13 +55,14 @@ function getFetchTeachingChairsSql(): Promise<string> {
 
 export interface Teacher {
   Section_Code?: number
-  teacher_id?: number
-  prepod_id: number
+  teacher_id: number
   Last_Name: string
   First_Name: string
   Second_Name: string
   First_Year?: number | null
   Last_Year?: number | null
+  Last_Plan_Year?: number | null
+  Last_Fact_Year?: number | null
   First_Academic_Year?: string | null
   Last_Academic_Year?: string | null
   Count_Years: number
@@ -87,6 +90,8 @@ export interface TeacherDisplay {
   years: number
   firstYear: number | null
   lastYear: number | null
+  lastPlanYear: number | null
+  lastFactYear: number | null
   firstAcademicYear: string | null
   lastAcademicYear: string | null
   postName: string | null
@@ -108,6 +113,59 @@ export interface TeacherDisplay {
 
 export type TeacherActivityMatch = 'exact' | 'compatible' | 'subject_any'
 export type TeacherLoadSource = 'plan' | 'fact'
+
+export interface TeacherDirectoryEntry {
+  id: number
+  fullName: string
+  departmentId: number | null
+  departmentName: string | null
+}
+
+interface TeacherDirectoryRow {
+  id: number
+  full_name: string
+  department_id: number | null
+  department_name: string | null
+}
+
+export async function searchTeacherDirectory(query: string): Promise<{
+  schedule: TeacherDirectoryEntry[]
+  workload: TeacherDirectoryEntry[]
+}> {
+  const words = teacherNameWords(query.slice(0, 150))
+  if (!words.some((word) => word.length >= 2)) return { schedule: [], workload: [] }
+
+  if (!teacherDirectory || teacherDirectory.expiresAt <= Date.now()) {
+    const rows = Promise.all([
+      getDbPool(),
+      readFile(path.join(process.cwd(), 'sql', 'fetch_teacher_directory.sql'), 'utf8'),
+    ]).then(async ([pool, queryText]) => {
+      const result = await pool.request().query<TeacherDirectoryRow>(queryText)
+      return Object.values(result.recordsets).map((table) => table.map((row) => ({
+        id: row.id,
+        fullName: row.full_name,
+        departmentId: row.department_id,
+        departmentName: row.department_name,
+      })))
+    }).catch((error: unknown) => {
+      if (teacherDirectory?.rows === rows) teacherDirectory = null
+      throw error
+    })
+    teacherDirectory = { expiresAt: Date.now() + 60_000, rows }
+  }
+
+  const [schedule = [], workload = []] = await teacherDirectory.rows
+  const findMatches = (entries: TeacherDirectoryEntry[]) => entries
+    .flatMap((entry) => {
+      const score = teacherNameMatch(words, teacherNameWords(entry.fullName))
+      return score === null ? [] : [{ entry, score }]
+    })
+    .sort((a, b) => a.score - b.score || a.entry.fullName.localeCompare(b.entry.fullName, 'ru') || a.entry.id - b.entry.id)
+    .slice(0, 10)
+    .map(({ entry }) => entry)
+
+  return { schedule: findMatches(schedule), workload: findMatches(workload) }
+}
 
 export interface TeacherSearchResolution {
   subjectMatchMethod: string | null
@@ -469,7 +527,6 @@ async function fetchTeachersForDiscipline(
           ? normalizedClassTypeId
           : null,
       )
-      .input('years_back', sql.Int, 10)
       .input('include_history', sql.Bit, includeHistory)
       .input('resolve_subject_only', sql.Bit, resolveSubjectOnly)
       .input(
@@ -525,12 +582,14 @@ async function fetchTeachersForDiscipline(
         rawSource === 'requested' ? 'requested' : rawSource === 'fallback' ? 'fallback' : null
 
       return {
-        id: teacher.prepod_id,
+        id: teacher.teacher_id,
         fullName,
         initials,
         years: teacher.Count_Years,
         firstYear: Number.isFinite(firstYear) && firstYear > 0 ? firstYear : null,
         lastYear: Number.isFinite(lastYear) && lastYear > 0 ? lastYear : null,
+        lastPlanYear: Number(teacher.Last_Plan_Year) || null,
+        lastFactYear: Number(teacher.Last_Fact_Year) || null,
         firstAcademicYear:
           typeof teacher.First_Academic_Year === 'string' && teacher.First_Academic_Year.trim()
             ? teacher.First_Academic_Year.trim()
