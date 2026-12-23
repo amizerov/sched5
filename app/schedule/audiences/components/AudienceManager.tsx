@@ -10,6 +10,7 @@ import {
 import AppShell from '@/components/AppShell'
 import Alert from '@/components/Alert'
 import { ErrorCloud } from '@/components/InfoCloud'
+import DescriptionDialog from '@/components/modals/DescriptionDialog'
 import { ResizeHandles, useWindowChrome } from '@/components/modals/windowChrome'
 import { calculateAudienceCount, formatAudienceComposition } from '@/lib/audience-counts'
 import AudienceRegistryHeader from './AudienceRegistryHeader'
@@ -56,6 +57,7 @@ type EditorState = {
   id: number | null
   name: string
   type: AudienceType
+  courseNo: number | null
   comment: string
   expectedCount: string
   isActive: boolean
@@ -63,6 +65,7 @@ type EditorState = {
   subPlanId: number | null
   subPlanIds: number[]
   baseGroup: SourceGroupSummary | null
+  parentAudienceId: number | null
   members: SourceStudentSummary[]
   partIds: number[]
 }
@@ -122,6 +125,7 @@ const emptyEditor: EditorState = {
   id: null,
   name: '',
   type: 'group',
+  courseNo: null,
   comment: '',
   expectedCount: '',
   isActive: true,
@@ -129,6 +133,7 @@ const emptyEditor: EditorState = {
   subPlanId: null,
   subPlanIds: [],
   baseGroup: null,
+  parentAudienceId: null,
   members: [],
   partIds: []
 }
@@ -203,6 +208,7 @@ function mapDetailToEditor(detail: AudienceDetail): EditorState {
     id: detail.id,
     name: detail.name,
     type: detail.type,
+    courseNo: detail.courseNo || null,
     comment: detail.comment ?? '',
     expectedCount: detail.expectedCount == null ? '' : String(detail.expectedCount),
     isActive: detail.isActive,
@@ -210,6 +216,7 @@ function mapDetailToEditor(detail: AudienceDetail): EditorState {
     subPlanId: detail.subPlanId,
     subPlanIds: detail.subPlanIds,
     baseGroup,
+    parentAudienceId: detail.parentAudienceId,
     members: uniqueMembers(detail.members.map((member) => ({
       studentId: member.studentId,
       entrantId: member.entrantId,
@@ -310,7 +317,10 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   const [filterType, setFilterType] = useState<AudienceType | 'all'>('all')
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState<number | null>(null)
-  const [editor, setEditor] = useState<EditorState>(emptyEditor)
+  const [editor, setEditor] = useState<EditorState>(() => ({
+    ...emptyEditor,
+    courseNo: createContext?.courseNo ?? null
+  }))
   const [loading, setLoading] = useState(false)
   const [detailLoading, setDetailLoading] = useState(false)
   const [streamDraftComposition, setStreamDraftComposition] = useState<{
@@ -332,6 +342,22 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   const participantsGroupIdsSnapshotRef = useRef<Set<number>>(new Set())
   const participantsGroupsInitializedForAudienceRef = useRef<number | null>(null)
   const [loadedDetail, setLoadedDetail] = useState<AudienceDetail | null>(null)
+  const originalCourseNo = loadedDetail ? loadedDetail.courseNo || null : createContext?.courseNo ?? null
+  const originalNumTerm = loadedDetail?.numTerm ?? createContext?.numTerm ?? null
+  const originalYearEnter = loadedDetail?.yearEnter ?? createContext?.yearEnter ?? null
+  const contextCourseNo = editor.courseNo
+  const courseChanged = contextCourseNo !== originalCourseNo
+  const initialCourseForYear = originalCourseNo ?? (originalNumTerm ? Math.ceil(originalNumTerm / 2) : null)
+  const academicYearStart = initialCourseForYear && originalYearEnter
+    ? originalYearEnter + initialCourseForYear - 1
+    : null
+  const semesterInCourse = originalNumTerm ? (originalNumTerm % 2 === 0 ? 2 : 1) : null
+  const contextNumTerm = courseChanged
+    ? contextCourseNo && semesterInCourse ? (contextCourseNo - 1) * 2 + semesterInCourse : null
+    : originalNumTerm
+  const contextYearEnter = courseChanged
+    ? contextCourseNo && academicYearStart ? academicYearStart - contextCourseNo + 1 : null
+    : originalYearEnter
   const [planOptions, setPlanOptions] = useState<StudyPlanRow[]>([])
   const [subPlanOptions, setSubPlanOptions] = useState<SubPlanRow[]>([])
   const [plansLoading, setPlansLoading] = useState(false)
@@ -360,7 +386,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     .map(([groupId, memberIds]) => `${groupId}:${Array.from(memberIds).sort((a, b) => a - b).join('.')}`)
     .sort()
     .join('|')
-  const hasPlanFlowContext = flowGroupMemberIds.size > 0
+  const hasPlanFlowContext = flowGroupMemberIds.size > 0 && !courseChanged
   const participantsLoadMode = hasPlanFlowContext ? 'flow' : participantsTab
   const {
     windowStyle: participantsWindowStyle,
@@ -380,6 +406,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       partIds: [...editor.partIds]
     }
     participantsGroupIdsSnapshotRef.current = new Set(selectedContextGroupIds)
+    if (editor.type === 'virtual') setParticipantsTab('students')
     setParticipantsOpen(true)
   }
 
@@ -407,7 +434,11 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   }, [participantsOpen])
 
   useEffect(() => {
-    if (!participantsOpen || !facultyId) return
+    if (!participantsOpen || !facultyId || editor.type === 'subgroup') return
+    if (editor.type === 'virtual' && participantsTab === 'students') {
+      setParticipantsLoading(false)
+      return
+    }
     if (editor.type === 'stream') {
       setParticipantsLoading(false)
       return
@@ -428,8 +459,8 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
           timetableId: loadedDetail?.timetableId ?? createContext?.timetableId ?? null,
           planId: editor.educPlanId,
           subPlanId: editor.subPlanId,
-          yearEnter: loadedDetail?.yearEnter ?? createContext?.yearEnter ?? null,
-          numTerm: loadedDetail?.numTerm ?? createContext?.numTerm ?? null,
+          yearEnter: contextYearEnter,
+          numTerm: contextNumTerm,
           includeAllFaculty: false
         })
       ])
@@ -495,8 +526,8 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       facultyId,
       planId: editor.educPlanId,
       subPlanId: editor.subPlanId,
-      yearEnter: loadedDetail?.yearEnter ?? createContext?.yearEnter ?? null,
-      numTerm: loadedDetail?.numTerm ?? createContext?.numTerm ?? null
+      yearEnter: contextYearEnter,
+      numTerm: contextNumTerm
     }
     if (participantsTab === 'students' && !context.planId) {
       setContextStudents([])
@@ -558,8 +589,9 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       else setContextStudents([])
     }).finally(() => { if (!cancelled) setParticipantsLoading(false) })
     return () => { cancelled = true }
-  }, [createContext?.numTerm, createContext?.timetableId, createContext?.yearEnter, editor.educPlanId, editor.subPlanId, editor.type, facultyId, flowGroupsKey, hasPlanFlowContext, isModal, loadedDetail?.id, loadedDetail?.numTerm, loadedDetail?.timetableId, loadedDetail?.yearEnter, participantsLoadMode, participantsOpen])
+  }, [contextNumTerm, contextYearEnter, createContext?.timetableId, editor.educPlanId, editor.subPlanId, editor.type, facultyId, flowGroupsKey, hasPlanFlowContext, isModal, loadedDetail?.id, loadedDetail?.timetableId, participantsLoadMode, participantsOpen, participantsTab])
   const [saving, setSaving] = useState(false)
+  const [descriptionOpen, setDescriptionOpen] = useState(false)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
@@ -569,7 +601,8 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   const [groupOptions, setGroupOptions] = useState<SourceGroupSummary[]>([])
   const [studentQuery, setStudentQuery] = useState('')
   const [studentOptions, setStudentOptions] = useState<SourceStudentSummary[]>([])
-  const [sourceGroupStudents, setSourceGroupStudents] = useState<SourceStudentSummary[]>([])
+  const [subgroupParent, setSubgroupParent] = useState<AudienceDetail | null>(null)
+  const [subgroupParentError, setSubgroupParentError] = useState('')
 
   useEffect(() => {
     const saved = Number.parseInt(localStorage.getItem('selectedFacultyId') ?? '', 10)
@@ -596,16 +629,6 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     initialAudienceId,
     isModal
   ])
-
-  const contextCourseNo = loadedDetail?.courseNo ?? createContext?.courseNo ?? null
-  const contextNumTerm = loadedDetail?.numTerm ?? createContext?.numTerm ?? null
-  const contextYearEnter = loadedDetail?.yearEnter ?? createContext?.yearEnter ?? null
-  const academicYearStart = contextCourseNo && contextYearEnter
-    ? contextYearEnter + contextCourseNo - 1
-    : null
-  const semesterInCourse = contextNumTerm
-    ? (contextNumTerm % 2 === 0 ? 2 : 1)
-    : null
 
   useEffect(() => {
     if (editor.type !== 'group' || !facultyId || !academicYearStart || !contextNumTerm) {
@@ -777,7 +800,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   }, [isModal, query])
 
   useEffect(() => {
-    if (!isModal || editor.type !== 'stream' || !facultyId) return
+    if (!isModal || (editor.type !== 'stream' && editor.type !== 'subgroup') || !facultyId) return
 
     let cancelled = false
     listAudienceSummariesAction({ facultyId, type: 'group', query: null })
@@ -798,14 +821,13 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   }, [facultyId, groupQuery])
 
   useEffect(() => {
-    if (!facultyId || editor.type === 'stream') {
+    if (!facultyId || editor.type === 'stream' || editor.type === 'subgroup') {
       setStudentOptions([])
       return
     }
     const timeoutId = window.setTimeout(() => {
       searchEligibleStudentsForAudienceSourceAction({
         facultyId,
-        groupId: editor.type === 'subgroup' ? editor.baseGroup?.groupId ?? null : null,
         query: studentQuery.trim() || null,
         limit: 80
       })
@@ -813,18 +835,23 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         .catch(() => setStudentOptions([]))
     }, 250)
     return () => window.clearTimeout(timeoutId)
-  }, [editor.baseGroup?.groupId, editor.type, facultyId, studentQuery])
+  }, [editor.type, facultyId, studentQuery])
 
   useEffect(() => {
-    if (!facultyId || !editor.baseGroup?.groupId || (editor.type !== 'group' && editor.type !== 'subgroup')) {
-      setSourceGroupStudents([])
-      return
-    }
+    setSubgroupParent(null)
+    setSubgroupParentError('')
+    if (editor.type !== 'subgroup' || !editor.parentAudienceId) return
 
-    getAudienceSourceGroupStudentsAction({ facultyId, groupId: editor.baseGroup.groupId })
-      .then(setSourceGroupStudents)
-      .catch(() => setSourceGroupStudents([]))
-  }, [editor.baseGroup?.groupId, editor.type, facultyId])
+    let cancelled = false
+    getAudienceDetailAction(editor.parentAudienceId)
+      .then((parent) => {
+        if (cancelled) return
+        if (parent?.type === 'group') setSubgroupParent(parent)
+        else setSubgroupParentError('Родительская учебная группа не найдена')
+      })
+      .catch(() => { if (!cancelled) setSubgroupParentError('Не удалось загрузить студентов родительской группы') })
+    return () => { cancelled = true }
+  }, [editor.parentAudienceId, editor.type])
 
   const canonicalEducationContext = useMemo<DerivedAudienceEducationContext | null>(() => {
     const educationLevelId = selectedEditorPlan?.educLevelId ?? createContext?.educationLevelId ?? loadedDetail?.educationLevelId ?? null
@@ -870,6 +897,12 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       && (item.sourceSystem == null || item.sourceSystem === 'manual')
     )),
     [allItems, editor.id]
+  )
+  const editorTimetableId = loadedDetail?.timetableId ?? createContext?.timetableId ?? null
+  const subgroupParentOptions = allItems.filter((item) =>
+    item.id !== editor.id && item.type === 'group' && item.isActive && item.facultyId === facultyId
+    && (editorTimetableId == null || item.timetableId === editorTimetableId)
+    && (item.courseNo == null || contextCourseNo == null || item.courseNo === contextCourseNo)
   )
 
   const previewMemberIdsKey = useMemo(
@@ -1045,7 +1078,8 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
   }, [contextGroups, groupQuery, participantsNameSort, participantsSelectionSort, selectedContextGroupIds])
   const visibleContextStudents = useMemo(() => {
     const search = studentQuery.trim().toLocaleLowerCase('ru')
-    return contextStudents
+    const students = editor.type === 'virtual' ? studentOptions : contextStudents
+    return students
       .filter((student) => !search || `${student.label} ${student.groupName} ${student.studiesNum ?? ''}`.toLocaleLowerCase('ru').includes(search))
       .sort((left, right) => {
         if (participantsSelectionSort !== 'none') {
@@ -1058,7 +1092,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         }
         return left.label.localeCompare(right.label, 'ru') * (participantsNameSort === 'asc' ? 1 : -1)
       })
-  }, [contextStudents, participantsNameSort, participantsSelectionSort, selectedIndividualMemberIds, studentQuery])
+  }, [contextStudents, editor.type, participantsNameSort, participantsSelectionSort, selectedIndividualMemberIds, studentOptions, studentQuery])
   const visibleParticipantIds = participantsTab === 'groups'
     ? visibleContextGroups.map((group) => group.groupId)
     : visibleContextStudents.map((student) => memberKey(student))
@@ -1135,8 +1169,10 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
 
   const startNew = () => {
     setSelectedId(null)
+    setLoadedDetail(null)
     setEditor({
       ...emptyEditor,
+      courseNo: createContext?.courseNo ?? null,
       educPlanId: createContext?.educPlanId ?? null,
       subPlanId: createContext?.subPlanId ?? null,
       subPlanIds: createContext?.subPlanId ? [createContext.subPlanId] : []
@@ -1313,8 +1349,8 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
       facultyId,
       planId: editor.educPlanId,
       subPlanId: editor.subPlanId,
-      yearEnter: loadedDetail?.yearEnter ?? createContext?.yearEnter ?? null,
-      numTerm: loadedDetail?.numTerm ?? createContext?.numTerm ?? null
+      yearEnter: contextYearEnter,
+      numTerm: contextNumTerm
     }
     if (!context.planId || (!context.subPlanId && !hasPlanFlowContext) || !context.yearEnter || !context.numTerm) return
 
@@ -1350,7 +1386,6 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     if (!facultyId || !editor.baseGroup?.groupId) return
     setError('')
     const students = await getAudienceSourceGroupStudentsAction({ facultyId, groupId: editor.baseGroup.groupId })
-    setSourceGroupStudents(students)
     setEditor((current) => ({
       ...current,
       baseGroup: current.baseGroup ? { ...current.baseGroup, studentCount: students.length } : current.baseGroup
@@ -1365,6 +1400,14 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     }
     if (editor.type === 'group' && !editor.baseGroup && !editor.educPlanId) {
       setError('Для группы без состава выберите учебный план')
+      return
+    }
+    if (editor.type === 'subgroup' && !editor.parentAudienceId) {
+      setError('Выберите родительскую группу. Для студентов из разных групп воспользуйтесь индивидуальным составом.')
+      return
+    }
+    if (editor.type === 'subgroup' && subgroupParent?.id !== editor.parentAudienceId) {
+      setError(subgroupParentError || 'Дождитесь загрузки родительской группы')
       return
     }
     if (editor.type !== 'stream' && structurePreview && !structurePreview.isCompatible) {
@@ -1385,6 +1428,8 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         }
       }
       const expectedCount = editor.expectedCount.trim() ? Number(editor.expectedCount) : null
+      const isSubgroup = editor.type === 'subgroup'
+      const timetableId = editorTimetableId ?? (isSubgroup ? subgroupParent?.timetableId ?? null : null)
       const sourceGroupMemberIds = Array.from(new Set(
         Array.from(selectedContextGroupIds).flatMap((groupId) => contextGroupMemberIds[groupId] ?? [])
       ))
@@ -1397,9 +1442,12 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
         shortName: editor.name,
         type: editor.type,
         facultyId,
-        courseNo: loadedDetail?.courseNo ?? createContext?.courseNo ?? null,
-        timetableId: loadedDetail?.timetableId ?? createContext?.timetableId ?? null,
-        scopeType: loadedDetail?.scopeType ?? createContext?.scopeType ?? (createContext?.timetableId ? 'timetable' : null),
+        courseNo: contextCourseNo ?? (isSubgroup ? subgroupParent?.courseNo ?? null : null),
+        timetableId,
+        scopeType: loadedDetail?.scopeType ?? createContext?.scopeType ?? (timetableId ? 'timetable' : null),
+        parentAudienceId: isSubgroup || (editor.type === 'virtual' && loadedDetail?.type === 'virtual')
+          ? editor.parentAudienceId
+          : null,
         educPlanId: editor.educPlanId,
         subPlanId: editor.subPlanId,
         subPlanIds: editor.subPlanIds,
@@ -1414,17 +1462,17 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
           && (loadedDetail?.timetableId ?? createContext?.timetableId)
         ),
         subjectId: loadedDetail?.subjectId ?? createContext?.subjectId ?? null,
-        numTerm: loadedDetail?.numTerm ?? createContext?.numTerm ?? null,
-        yearEnter: loadedDetail?.yearEnter ?? createContext?.yearEnter ?? null,
+        numTerm: contextNumTerm,
+        yearEnter: contextYearEnter,
         allowEmpty: editor.id == null,
         comment: editor.comment,
         expectedCount,
         isActive: editor.isActive,
-        baseGroupId: editor.type === 'stream' ? null : editor.baseGroup?.groupId ?? null,
-        sourceGroupId: editor.type === 'stream' ? null : editor.baseGroup?.groupId ?? null,
-        sourceGroupIds: editor.type === 'stream' ? [] : Array.from(selectedContextGroupIds),
-        sourceGroupMemberIds: editor.type === 'stream' ? [] : sourceGroupMemberIds,
-        individualMemberIds,
+        baseGroupId: editor.type === 'stream' || isSubgroup ? null : editor.baseGroup?.groupId ?? null,
+        sourceGroupId: editor.type === 'stream' || isSubgroup ? null : editor.baseGroup?.groupId ?? null,
+        sourceGroupIds: editor.type === 'stream' || isSubgroup ? [] : Array.from(selectedContextGroupIds),
+        sourceGroupMemberIds: editor.type === 'stream' || isSubgroup ? [] : sourceGroupMemberIds,
+        individualMemberIds: isSubgroup ? editor.members.map((member) => member.studentId) : individualMemberIds,
         sourceGroupName: editor.baseGroup?.groupName ?? null,
         memberIds: editor.type === 'stream' ? individualMemberIds : editor.members.map((member) => member.studentId),
         partAudienceIds: editor.type === 'stream' ? editor.partIds : []
@@ -1483,6 +1531,52 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     }
   }
 
+  const resolvedSubgroupParent = subgroupParent?.id === editor.parentAudienceId ? subgroupParent : null
+  const subgroupStudents = resolvedSubgroupParent
+    ? mapDetailToEditor({ ...resolvedSubgroupParent, members: resolvedSubgroupParent.members.filter((member) => member.isCurrent) }).members
+    : []
+  const subgroupStudentIds = new Set(subgroupStudents.map(memberKey))
+  const unavailableSubgroupStudents = resolvedSubgroupParent
+    ? editor.members.filter((student) => !subgroupStudentIds.has(memberKey(student)))
+    : []
+  const subgroupStudentsPanel = (
+    <div className="min-h-0 flex-1 overflow-y-auto rounded-md border border-[#dbe4ee]">
+      {subgroupStudents.map((student) => (
+        <label key={student.studentId} className="flex items-center gap-3 border-b border-[#e2e8f0] px-4 py-2 text-sm last:border-b-0">
+          <input
+            type="checkbox"
+            checked={editor.members.some((member) => memberKey(member) === memberKey(student))}
+            onChange={(event) => {
+              const checked = event.target.checked
+              setEditor((current) => ({
+                ...current,
+                members: checked ? uniqueMembers([...current.members, { ...student, memberSource: 'individual' }])
+                  : current.members.filter((member) => memberKey(member) !== memberKey(student))
+              }))
+            }}
+          />
+          {student.label}
+        </label>
+      ))}
+      {!subgroupStudents.length && (
+        <p className="p-4 text-sm text-[#64748b]" role="status">
+          {subgroupParentError || (!editor.parentAudienceId
+            ? 'Сначала выберите родительскую группу'
+            : subgroupParent ? 'В родительской группе пока нет студентов' : 'Загрузка студентов родительской группы…')}
+        </p>
+      )}
+      {unavailableSubgroupStudents.map((student) => (
+        <label key={student.studentId} className="flex items-center gap-3 border-b border-[#e2e8f0] px-4 py-2 text-sm text-[#9a6700] last:border-b-0">
+          <input type="checkbox" checked onChange={() => setEditor((current) => ({
+            ...current,
+            members: current.members.filter((member) => memberKey(member) !== memberKey(student))
+          }))} />
+          {student.label} · больше не входит в родительскую группу
+        </label>
+      ))}
+    </div>
+  )
+
   const content = (
     <>
         <AudienceRegistryHeader onCreate={startNew} />
@@ -1510,39 +1604,12 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
           ) : null}
 
           <section className={`rounded-lg border border-[#dbe4ee] bg-white shadow-sm ${isModal ? 'flex h-full min-h-0 flex-col p-4' : 'p-5'}`}>
-            <div className="mb-5 flex items-start justify-between gap-4">
-              {isModal ? (
-                <>
-                  <label className="min-w-0 flex-1 text-sm font-medium text-[#334155]">
-                    <span className="flex items-center gap-1">
-                      Название
-                      {editor.id ? <span className="font-normal text-[#64748b]">(ID {editor.id})</span> : null}
-                    </span>
-                    <input
-                      value={editor.name}
-                      onChange={(event) => {
-                        setDuplicateWarning(null)
-                        setEditor((current) => ({ ...current, name: event.target.value }))
-                      }}
-                      className="mt-1 h-11 w-full rounded-md border border-[#cbd5e1] px-3 text-sm font-normal outline-none focus:border-[#3b82b6] focus:ring-2 focus:ring-[#3b82b6]/25"
-                    />
-                  </label>
-                  <label className="w-[42%] shrink-0 text-sm font-medium text-[#334155]">
-                    Тип состава
-                    <select
-                      value={editor.type}
-                      onChange={(event) => setEditor((current) => ({ ...current, type: event.target.value as AudienceType }))}
-                      className="mt-1 h-11 w-full cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-3 text-sm font-normal"
-                    >
-                      {editableTypeOptions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-                    </select>
-                  </label>
-                </>
-              ) : <div data-audience-editor-title>
+            {!isModal ? <div className="mb-5 flex items-start justify-between gap-4">
+              <div>
                 <h2 className="text-lg font-semibold">{editor.id ? 'Редактирование состава' : 'Новый состав'}</h2>
                 <p className="mt-1 text-sm text-[#64748b]">Итоговая численность: <strong className="text-[#020817]">{totalCount}</strong></p>
-              </div>}
-              <div className={`shrink-0 gap-2 self-end ${isModal ? 'hidden' : 'flex'}`}>
+              </div>
+              <div className="flex shrink-0 gap-2 self-end">
                 {editor.id ? (
                   <button
                     type="button"
@@ -1562,33 +1629,110 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                   {saving ? 'Сохранение...' : 'Сохранить'}
                 </button>
               </div>
-            </div>
+            </div> : null}
 
             <div className={isModal ? 'flex min-h-0 flex-1 flex-col gap-4' : 'grid gap-4 md:grid-cols-2'}>
-              <label data-audience-name-field className="block text-sm font-medium text-[#334155]">
-                <span className="flex items-center gap-1">
-                  Название
-                  {editor.id ? <span className="font-normal text-[#64748b]">(ID {editor.id})</span> : null}
-                </span>
-                <input
-                  value={editor.name}
-                  onChange={(event) => {
-                    setDuplicateWarning(null)
-                    setEditor((current) => ({ ...current, name: event.target.value }))
-                  }}
-                  className="mt-1 w-full rounded-md border border-[#cbd5e1] px-3 py-2 text-sm font-normal outline-none focus:border-[#3b82b6] focus:ring-2 focus:ring-[#3b82b6]/25"
-                />
-              </label>
-              <label data-audience-type-field className="block text-sm font-medium text-[#334155]">
-                Тип состава
-                <select
-                  value={editor.type}
-                  onChange={(event) => setEditor((current) => ({ ...current, type: event.target.value as AudienceType }))}
-                  className="mt-1 w-full cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-sm font-normal"
+              <div className="grid items-end gap-3 md:col-span-2 grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_4.5rem_auto]">
+                <label className="block min-w-0 text-sm font-medium text-[#334155]">
+                  <span className="flex items-center gap-1">
+                    Название
+                    {editor.id ? <span className="font-normal text-[#64748b]">(ID {editor.id})</span> : null}
+                  </span>
+                  <input
+                    value={editor.name}
+                    onChange={(event) => {
+                      setDuplicateWarning(null)
+                      setEditor((current) => ({ ...current, name: event.target.value }))
+                    }}
+                    className="mt-1 h-11 w-full rounded-md border border-[#cbd5e1] px-3 py-2 text-sm font-normal outline-none focus:border-[#3b82b6] focus:ring-2 focus:ring-[#3b82b6]/25"
+                  />
+                </label>
+                <label className="block min-w-0 text-sm font-medium text-[#334155]">
+                  Тип состава
+                  <select
+                    value={editor.type}
+                    onChange={(event) => setEditor((current) => ({ ...current, type: event.target.value as AudienceType }))}
+                    className="mt-1 h-11 w-full cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-3 py-2 text-sm font-normal"
+                  >
+                    {editableTypeOptions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+                  </select>
+                </label>
+                <label className="block min-w-0 text-sm font-medium text-[#334155]">
+                  Курс
+                  <select
+                    value={editor.courseNo ?? ''}
+                    disabled={saving}
+                    onChange={(event) => {
+                      const courseNo = Number(event.target.value) || null
+                      const parentCourseNo = subgroupParentOptions.find((group) => group.id === editor.parentAudienceId)?.courseNo
+                        ?? subgroupParent?.courseNo
+                      setEditor((current) => ({
+                        ...current,
+                        courseNo,
+                        parentAudienceId: current.type === 'subgroup' && courseNo != null && parentCourseNo != null && parentCourseNo !== courseNo
+                          ? null
+                          : current.parentAudienceId,
+                      }))
+                    }}
+                    className="mt-1 h-11 w-full cursor-pointer rounded-md border border-[#cbd5e1] bg-white px-2 text-sm font-normal"
+                  >
+                    <option value="">—</option>
+                    {[1, 2, 3, 4, 5, 6].map((course) => <option key={course} value={course}>{course}</option>)}
+                    {editor.courseNo != null && editor.courseNo > 6 ? <option value={editor.courseNo}>{editor.courseNo}</option> : null}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  aria-haspopup="dialog"
+                  disabled={saving}
+                  onClick={() => setDescriptionOpen(true)}
+                  className="h-11 whitespace-nowrap rounded-md border border-[#cbd5e1] bg-white px-3 text-sm font-semibold text-[#2f6f9f] hover:bg-[#f8fbff] disabled:opacity-50"
                 >
-                  {editableTypeOptions.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-                </select>
-              </label>
+                  Описание
+                </button>
+              </div>
+              {editor.type === 'subgroup' ? (
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-3 md:col-span-2">
+                  <label className="block min-w-0 text-sm font-medium text-[#334155]">
+                    Родительская учебная группа
+                    <select
+                      value={editor.parentAudienceId ?? ''}
+                      onChange={(event) => {
+                        const parentAudienceId = Number(event.target.value) || null
+                        const parentCourseNo = subgroupParentOptions.find((group) => group.id === parentAudienceId)?.courseNo
+                        setEditor((current) => ({
+                          ...current,
+                          parentAudienceId,
+                          courseNo: current.courseNo ?? parentCourseNo ?? null,
+                          members: current.parentAudienceId && current.parentAudienceId !== parentAudienceId ? [] : current.members,
+                        }))
+                      }}
+                      className="mt-1 h-10 w-full rounded-md border border-[#cbd5e1] bg-white px-3 text-sm font-normal"
+                    >
+                      <option value="">Выберите группу</option>
+                      {editor.parentAudienceId && !subgroupParentOptions.some((group) => group.id === editor.parentAudienceId) ? (
+                        <option value={editor.parentAudienceId}>{subgroupParent?.name ?? `Группа #${editor.parentAudienceId}`}</option>
+                      ) : null}
+                      {subgroupParentOptions.map((group) => (
+                        <option key={group.id} value={group.id}>{group.name}{group.courseNo ? ` · ${group.courseNo} курс` : ''} · №{group.id}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    aria-label="Выбрать студентов из разных групп"
+                    className="h-10 whitespace-nowrap rounded-md border border-[#cbd5e1] bg-white px-3 text-center text-xs font-semibold leading-tight text-[#2f6f9f] hover:bg-[#f8fbff]"
+                    onClick={() => {
+                      setEditor((current) => ({ ...current, type: 'virtual', parentAudienceId: null, baseGroup: null }))
+                      setSelectedContextGroupIds(new Set())
+                      setParticipantsTab('students')
+                    }}
+                  >
+                    <span className="block">Выбрать студентов</span>
+                    <span className="block">из разных групп</span>
+                  </button>
+                </div>
+              ) : null}
               {editor.type === 'group' ? (
                 <div className="grid gap-3 md:col-span-2 md:grid-cols-2" data-audience-plan-fields>
                   <label className="block text-sm font-medium text-[#334155]">
@@ -1639,16 +1783,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                 preview={structurePreview}
                 previewLoading={structurePreviewLoading}
               />
-              <label className={`text-sm font-medium text-[#334155] md:col-span-2 ${isModal ? 'flex min-h-0 flex-1 flex-col' : 'block'}`}>
-                Описание
-                <textarea
-                  value={editor.comment}
-                  onChange={(event) => setEditor((current) => ({ ...current, comment: event.target.value }))}
-                  rows={3}
-                  className={`mt-1 w-full resize-none rounded-md border border-[#cbd5e1] px-3 py-2 text-sm font-normal outline-none focus:border-[#3b82b6] focus:ring-2 focus:ring-[#3b82b6]/25 ${isModal ? 'min-h-[84px] flex-1' : ''}`}
-                />
-              </label>
-              {(editor.type === 'stream' || editor.type === 'virtual') ? (
+              {(editor.type === 'stream' || editor.type === 'virtual' || editor.type === 'subgroup') ? (
                 <label data-audience-expected-field className="block text-sm font-medium text-[#334155]">
                   Ожидаемая численность
                   <input
@@ -1660,6 +1795,9 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                   />
                 </label>
               ) : null}
+              {editor.type === 'virtual' ? (
+                <p className="text-sm text-[#64748b] md:col-span-2">Индивидуальный состав подходит для совместного занятия студентов из разных групп. Его можно поставить в расписание.</p>
+              ) : null}
             </div>
 
             {isModal ? (
@@ -1667,7 +1805,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                 <div className="mt-4 flex w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-[#dbe4ee] bg-[#f8fafc] px-4 py-3">
                   <div className="min-w-0">
                     <div className="text-sm font-bold text-[#0b2b50]">Участники</div>
-                    {editor.type === 'group' && actualCount === 0 ? (
+                    {(editor.type === 'group' || editor.type === 'subgroup') && actualCount === 0 ? (
                       <div className="mt-1.5 flex items-center gap-2 text-sm text-[#64748b]">
                         <input
                           type="number"
@@ -1831,7 +1969,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                       {partOptions.length === 0 ? <div className="py-10 text-center text-sm text-[#64748b]">Сначала создайте локальные учебные группы</div> : null}
                     </div>
                   </>
-                ) : (
+                ) : editor.type === 'subgroup' ? subgroupStudentsPanel : (
                   <>
                 <div className="flex shrink-0 items-center gap-3 rounded-md border border-[#dbe4ee] bg-[#f8fafc] p-1 text-sm font-semibold">
                   <button type="button" onClick={() => setParticipantsTab('groups')} className={`h-9 shrink-0 cursor-pointer rounded px-5 ${participantsTab === 'groups' ? 'bg-white text-[#2f6f9f] shadow-sm' : 'text-[#64748b]'}`}>Группы</button>
@@ -1979,7 +2117,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
               </div>
             ) : null}
             <div className={isModal ? 'hidden' : ''}>
-            {(editor.type === 'group' || editor.type === 'subgroup') ? (
+            {editor.type === 'group' ? (
               <div className="mt-6 rounded-lg border border-[#e2e8f0] p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="text-sm font-semibold">Исходная группа</div>
@@ -2028,19 +2166,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
                   <div className="text-sm text-[#64748b]">Выбрано: {editor.members.length}</div>
                 </div>
                 <div className="grid max-h-72 gap-2 overflow-y-auto">
-                  {sourceGroupStudents.map((student) => {
-                    const checked = editor.members.some((member) => memberKey(member) === memberKey(student))
-                    return (
-                      <label key={student.studentId} className="flex cursor-pointer items-start gap-3 rounded-md border border-[#e2e8f0] px-3 py-2 text-sm hover:bg-[#f8fbff]">
-                        <input type="checkbox" checked={checked} onChange={(event) => toggleMember(student, event.target.checked)} />
-                        <span>
-                          <span className="block font-semibold">{student.label}</span>
-                          <span className="text-xs text-[#64748b]">{student.groupName}</span>
-                        </span>
-                      </label>
-                    )
-                  })}
-                  {!editor.baseGroup ? <div className="text-sm text-[#64748b]">Сначала выберите исходную группу</div> : null}
+                  {subgroupStudentsPanel}
                 </div>
               </div>
             ) : null}
@@ -2104,6 +2230,15 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
             </div>
           </section>
         </div>
+        {descriptionOpen ? (
+          <DescriptionDialog
+            title="Описание состава"
+            maxLength={500}
+            value={editor.comment}
+            onApply={(comment) => setEditor((current) => ({ ...current, comment }))}
+            onClose={() => setDescriptionOpen(false)}
+          />
+        ) : null}
         <Alert
           isOpen={deleteConfirmOpen}
           title="Удаление состава"
@@ -2120,7 +2255,7 @@ export default function AudienceManager({ initialAudienceId = null, mode = 'page
     </>
   )
 
-  if (isModal) return <div className="h-full min-h-0 [&_[data-audience-registry-header]]:hidden [&_[data-audience-editor-title]]:hidden [&_[data-audience-expected-field]]:hidden [&_[data-audience-name-field]]:hidden [&_[data-audience-type-field]]:hidden">{content}</div>
+  if (isModal) return <div className="h-full min-h-0 [&_[data-audience-registry-header]]:hidden [&_[data-audience-expected-field]]:hidden">{content}</div>
   return <AppShell mainClassName="px-4 py-8">{content}</AppShell>
 }
 

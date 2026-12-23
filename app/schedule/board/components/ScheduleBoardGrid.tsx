@@ -146,7 +146,9 @@ function ScheduleBoardEventCard({
   onOpenDetails,
   onDragStart,
   onDragEnd,
-  weekHalf
+  weekHalf,
+  linkedHighlight,
+  spansGroups
 }: {
   event: ScheduleBoardEvent
   conflict: boolean
@@ -157,17 +159,39 @@ function ScheduleBoardEventCard({
   onDragStart?: (event: ScheduleBoardEvent, dragKey: string) => void
   onDragEnd?: () => void
   weekHalf?: number
+  linkedHighlight?: boolean
+  spansGroups: boolean
 }) {
   const suppressClickAfterDragRef = useRef(false)
   const canDrag = event.seriesSlotId != null && !event.isManualOverride && event.lockMask <= 0
   const audienceNames = event.audiences.map((audience) => audience.name)
   const teacherNames = event.teachers.map((teacher) => teacher.name)
-  const cardClassName = `h-full overflow-hidden rounded-md border bg-white px-2.5 ${weekHalf ? 'py-0.5' : 'py-2'} shadow-sm transition-colors ${conflict ? 'border-[#e99696] bg-[#fff6f6]' : 'border-[#c9d8e6] hover:border-[#5793bd] hover:bg-[#f7fbff]'}`
+  const streamNames = view === 'audiences' ? event.audiences
+    .filter((audience) => audience.audienceType === 'stream')
+    .map((audience) => audience.name) : []
+  const streamLabel = streamNames.length ? `Поток · ${compactNames(streamNames)}` : null
+  const wideStream = Boolean(streamLabel && spansGroups)
+  const cardClassName = `h-full overflow-hidden rounded-md border bg-white px-2.5 ${weekHalf ? 'py-0.5' : 'py-2'} shadow-sm transition-colors ${conflict ? 'border-[#e99696] bg-[#fff6f6]' : 'border-[#c9d8e6] hover:border-[#5793bd] hover:bg-[#f7fbff]'} ${linkedHighlight ? 'ring-2 ring-inset ring-[#3b82b6]' : ''} ${streamLabel ? 'flex w-full flex-col items-stretch text-center [justify-content:safe_center]' : ''}`
+  const roomText = view !== 'rooms' ? (
+    <span className="mt-1 block min-w-0 truncate text-xs text-[#475569]" title={event.roomName ?? undefined}>{roomLabel(event.roomName)}</span>
+  ) : null
+  const teacherText = view !== 'teachers' ? (
+    <span className={`${wideStream ? 'mt-1 ' : ''}block min-w-0 truncate text-xs text-[#475569]`} title={teacherNames.join(', ')}>
+      {teacherNames.length ? compactNames(teacherNames) : 'преподаватель не указан'}
+    </span>
+  ) : null
+  const timeText = (
+    <span className="mt-1 block text-[11px] font-semibold text-[#1769aa]">
+      {event.startTime}–{event.endTime}
+      {event.pairNumber == null ? null : ` · ${event.pairNumber} пара`}
+    </span>
+  )
   const content = weekHalf ? (
     <>
       <span className="line-clamp-2 text-sm font-semibold leading-4 text-[#0b2b50]">{event.subjectName || 'Без названия'}</span>
-      <span className="block truncate text-[11px] leading-3 text-[#475569]" title={teacherNames.join(', ')}>
+      <span className="block truncate text-[11px] leading-3 text-[#475569]" title={[streamLabel, ...teacherNames].filter(Boolean).join(' · ')}>
         {weekHalf === 1 ? 'Нечётные' : 'Чётные'} · {event.lessonType}
+        {streamLabel ? ` · ${streamLabel}` : null}
         {view !== 'rooms' && event.roomName ? ` · ${roomLabel(event.roomName)}` : null}
         {view !== 'teachers' && teacherNames.length ? ` · ${compactNames(teacherNames)}` : null}
         {conflict ? ' · Ресурс занят' : null}
@@ -176,26 +200,24 @@ function ScheduleBoardEventCard({
   ) : (
     <>
       <span className="line-clamp-2 text-sm font-semibold leading-4 text-[#0b2b50]">{event.subjectName || 'Без названия'}</span>
-      <span className="mt-1 block text-xs font-medium text-[#3b7fb3]">{event.lessonType}</span>
+      <span className="mt-1 block truncate text-xs font-medium text-[#3b7fb3]" title={streamLabel ?? undefined}>
+        {event.lessonType}{streamLabel ? ` · ${streamLabel}` : null}
+      </span>
       {view !== 'audiences' ? (
         <span className="mt-1 block truncate text-xs text-[#475569]" title={audienceNames.join(', ')}>
           {audienceNames.length ? compactNames(audienceNames) : 'состав не указан'}
         </span>
       ) : null}
-      {view !== 'rooms' ? (
-        <span className="mt-1 block truncate text-xs text-[#475569]">{roomLabel(event.roomName)}</span>
-      ) : null}
-      {view !== 'teachers' ? (
-        <span className="block truncate text-xs text-[#475569]" title={teacherNames.join(', ')}>
-          {teacherNames.length ? compactNames(teacherNames) : 'преподаватель не указан'}
+      {wideStream ? (
+        <span className="flex w-full flex-wrap items-baseline justify-evenly gap-x-4">
+          {roomText}
+          {teacherText}
+          {timeText}
         </span>
-      ) : null}
+      ) : <>{roomText}{teacherText}</>}
       {event.isManualOverride ? <span className="mt-1 block text-[11px] font-semibold text-[#9a6700]">Изменено вручную</span> : null}
       {event.lockMask > 0 ? <span className="mt-1 block text-[11px] font-semibold text-[#475569]">Размещение закреплено</span> : null}
-      <span className="mt-1 block text-[11px] font-semibold text-[#1769aa]">
-        {event.startTime}–{event.endTime}
-        {event.pairNumber == null ? null : ` · ${event.pairNumber} пара`}
-      </span>
+      {!wideStream ? timeText : null}
       {conflict ? <span className="mt-1 block text-[11px] font-semibold text-[#b42318]">Ресурс занят одновременно</span> : null}
     </>
   )
@@ -233,7 +255,7 @@ function ScheduleBoardEventCard({
         clickEvent.currentTarget.focus({ preventScroll: true })
         onOpenDetails(event)
       }}
-      className={`${cardClassName} flex w-full flex-col items-stretch text-left [&>span]:shrink-0 ${canDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'} focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#3b82b6]`}
+      className={`${cardClassName} ${streamLabel ? '' : 'flex w-full flex-col items-stretch text-left'} [&>span]:shrink-0 ${canDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'} focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#3b82b6]`}
     >
       {content}
     </button>
@@ -246,7 +268,9 @@ function ColumnHeader({ column }: { column: ScheduleBoardColumn }) {
       <div className={`truncate text-sm font-bold ${column.missing ? 'text-[#9a6700]' : 'text-[#0b2b50]'}`} title={column.name}>
         {column.name}
       </div>
-      {column.subtitle ? <div className="mt-0.5 text-xs font-normal text-[#64748b]">{column.subtitle}</div> : null}
+      {column.warning
+        ? <div className="mt-0.5 text-xs font-semibold text-[#9a6700]">{column.warning}</div>
+        : column.subtitle ? <div className="mt-0.5 text-xs font-normal text-[#64748b]">{column.subtitle}</div> : null}
     </th>
   )
 }
@@ -297,6 +321,8 @@ export default function ScheduleBoardGrid({
   const [dragged, setDragged] = useState<{ event: ScheduleBoardEvent; key: string } | null>(null)
   const [activeDropKey, setActiveDropKey] = useState<string | null>(null)
   const [dropPreview, setDropPreview] = useState<DropPreview | null>(null)
+  const [hoveredFragment, setHoveredFragment] = useState<number | null>(null)
+  const [focusedFragment, setFocusedFragment] = useState<number | null>(null)
   const previewCacheRef = useRef(new Map<string, ScheduleBoardMovePreview>())
   const previewTimerRef = useRef<number | null>(null)
   const previewRequestRef = useRef(0)
@@ -331,15 +357,21 @@ export default function ScheduleBoardGrid({
     }
     return index
   }, [events, view])
-  const eventSpanByStart = useMemo(() => {
+  const { eventSpanByStart, fragmentedStreamIds } = useMemo(() => {
     const spans = new Map<string, number>()
-    if (view !== 'audiences') return spans
-    for (const event of events) {
-      for (const span of scheduleBoardEventSpans(event, view, columns)) {
-        spans.set(`${event.scheduleId}:${span.startColumnKey}`, span.columnCount)
+    const fragmentedStreamIds = new Set<number>()
+    if (view === 'audiences') {
+      for (const event of events) {
+        const eventSpans = scheduleBoardEventSpans(event, view, columns)
+        if (eventSpans.length > 1 && event.audiences.some((audience) => audience.audienceType === 'stream')) {
+          fragmentedStreamIds.add(event.scheduleId)
+        }
+        for (const span of eventSpans) {
+          spans.set(`${event.scheduleId}:${span.startColumnKey}`, span.columnCount)
+        }
       }
     }
-    return spans
+    return { eventSpanByStart: spans, fragmentedStreamIds }
   }, [columns, events, view])
   useEffect(() => () => {
     if (previewTimerRef.current != null) {
@@ -729,6 +761,7 @@ export default function ScheduleBoardGrid({
                       const geometry = scheduleBoardTimeGeometry(event, timeline)
                       if (!geometry) return null
                       const audienceSpan = spans.get(event.scheduleId) ?? 1
+                      const spansGroups = view === 'audiences' && audienceSpan > 1
                       const lane = laneLayout.get(event.scheduleId) ?? { lane: 0, laneCount: 1 }
                       return (
                         <div
@@ -742,8 +775,8 @@ export default function ScheduleBoardGrid({
                           style={{
                             top: `${geometry.topPercent}%`,
                             height: `${geometry.heightPercent}%`,
-                            left: `calc(${(lane.lane * 100) / lane.laneCount}% + 6px)`,
-                            width: view === 'audiences' && audienceSpan > 1
+                            left: spansGroups ? '6px' : `calc(${(lane.lane * 100) / lane.laneCount}% + 6px)`,
+                            width: spansGroups
                               ? `calc(${audienceSpan * 100}% - 12px)`
                               : `calc(${100 / lane.laneCount}% - 12px)`
                           }}
@@ -751,10 +784,15 @@ export default function ScheduleBoardGrid({
                           {[event, alternate].map((item) => {
                             if (!item) return null
                             const half = showAlternatingWeeks ? alternatingWeek(item) : 0
+                            const isStreamFragment = fragmentedStreamIds.has(item.scheduleId)
                             return (
                               <div
                                 key={item.scheduleId}
                                 data-week-half={half || undefined}
+                                onMouseEnter={isStreamFragment ? () => setHoveredFragment(item.scheduleId) : undefined}
+                                onMouseLeave={isStreamFragment ? () => setHoveredFragment(null) : undefined}
+                                onFocus={isStreamFragment ? () => setFocusedFragment(item.scheduleId) : undefined}
+                                onBlur={isStreamFragment ? () => setFocusedFragment(null) : undefined}
                                 className={half === 1 ? 'absolute inset-x-0 top-0 h-1/2' : half === 2 ? 'absolute inset-x-0 bottom-0 h-1/2' : 'h-full'}
                               >
                                 <ScheduleBoardEventCard
@@ -764,6 +802,8 @@ export default function ScheduleBoardGrid({
                                   view={view}
                                   dragKey={`${item.scheduleId}:${column.key}:${item.startTime}:${item.endTime}`}
                                   weekHalf={half}
+                                  spansGroups={spansGroups}
+                                  linkedHighlight={isStreamFragment && (hoveredFragment === item.scheduleId || focusedFragment === item.scheduleId)}
                                   onOpenDetails={onOpenDetails}
                                   onDragStart={(nextEvent, dragKey) => {
                                     previewCacheRef.current.clear()

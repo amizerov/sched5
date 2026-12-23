@@ -66,6 +66,54 @@ test('a visual lesson band splits only when its study groups are not adjacent', 
   ])
 })
 
+test('a stream uses its local group columns without merging groups that share an external number', () => {
+  const stream = { id: 408, name: '1 курс 1 поток', studentCount: 140, audienceType: 'stream' }
+  const groups = [
+    { id: 398, name: '101', studentCount: 20, audienceIds: [408], isLocal: true },
+    { id: 399, name: '102', studentCount: 20, audienceIds: [408], isLocal: true },
+    { id: 398, name: '102а', studentCount: 20, audienceIds: [90] },
+    { id: 402, name: '103', studentCount: 20, audienceIds: [408], isLocal: true }
+  ]
+  const lesson = { ...event, audiences: [stream], studyGroups: groups.filter((group) => group.isLocal) }
+  const columns = buildScheduleBoardColumns('audiences', [stream], groups, [lesson])
+
+  assert.deepEqual(columns.map((column) => column.key), ['local-group:398', 'local-group:399', 'group:398', 'local-group:402'])
+  assert.deepEqual(scheduleBoardEventSpans(lesson, 'audiences', columns), [
+    { startColumnKey: 'local-group:398', columnCount: 2 },
+    { startColumnKey: 'local-group:402', columnCount: 1 }
+  ])
+})
+
+test('a stream without groups stays visible with a warning and a subgroup has its own column', () => {
+  const emptyStream = { id: 408, name: 'Поток без групп', studentCount: 0, audienceType: 'stream' }
+  const subgroup = { id: 410, name: '201/1', studentCount: 10, audienceType: 'subgroup' }
+  const lesson = { ...event, audiences: [emptyStream, subgroup, ...event.audiences], studyGroups: event.studyGroups }
+  const columns = buildScheduleBoardColumns('audiences', lesson.audiences, lesson.studyGroups, [lesson])
+
+  assert.deepEqual(eventColumnKeys(lesson, 'audiences'), ['group:501', 'group:502', 'group:503', 'audience:408', 'audience:410'])
+  assert.equal(columns.find((column) => column.key === 'audience:408')?.warning, 'В потоке нет учебных групп')
+  assert.equal(columns.find((column) => column.key === 'audience:410')?.warning, undefined)
+  assert.deepEqual(scheduleBoardEventSpans(lesson, 'audiences', columns), [
+    { startColumnKey: 'group:501', columnCount: 3 },
+    { startColumnKey: 'audience:408', columnCount: 1 },
+    { startColumnKey: 'audience:410', columnCount: 1 }
+  ])
+})
+
+test('typed and legacy subgroups go after the regular groups of their own course', () => {
+  const subgroup = { id: 410, name: '101_2', studentCount: 10, audienceType: 'subgroup', courseNo: 1 }
+  const legacy = { id: 434, name: '101_1', studentCount: 10, audienceType: 'group', courseNo: 1, subgroupParentName: '101' }
+  const groups = [
+    { id: 398, name: '101', studentCount: 20, audienceIds: [408], isLocal: true, courseNo: 1 },
+    { id: 399, name: '102', studentCount: 20, audienceIds: [408], isLocal: true, courseNo: 1 },
+    { id: 434, name: '101_1', studentCount: 10, audienceIds: [434], isLocal: true, courseNo: 1 },
+    { id: 517, name: '201', studentCount: 20, audienceIds: [518], isLocal: true, courseNo: 2 }
+  ]
+  const columns = buildScheduleBoardColumns('audiences', [subgroup, legacy], groups, [])
+  assert.deepEqual(columns.map(({ name }) => name), ['101', '102', '101_1', '101_2', '201'])
+  assert.deepEqual(columns.slice(2, 4).map(({ subtitle }) => subtitle), ['Подгруппа · 10 студентов', 'Подгруппа · 10 студентов'])
+})
+
 test('one factual lesson is projected into every assigned teacher', () => {
   assert.deepEqual(eventColumnKeys(event, 'teachers'), ['teacher:1', 'teacher:2'])
 })

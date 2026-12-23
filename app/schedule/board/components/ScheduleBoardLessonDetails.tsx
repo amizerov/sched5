@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { useEffect, useId, useRef } from 'react'
 
-import { SCHEDULE_BOARD_DAY_NAMES } from '@/lib/schedule-board-view'
+import { isScheduleBoardSubgroup, SCHEDULE_BOARD_DAY_NAMES } from '@/lib/schedule-board-view'
 import type { ScheduleBoardEvent } from '../types'
 
 function formatDate(date: string | null): string {
@@ -46,8 +46,10 @@ export default function ScheduleBoardLessonDetails({
   const dateRange = start && end && start !== end ? `${start} — ${end}` : start || end
   const occurrenceCount = event.scheduleRefs.length || event.occurrenceCount
   const teachers = event.teachers.map(({ name }) => name).join(', ') || event.teacherName
-  const audiences = new Set(event.audiences.map(({ name }) => name))
-  const groups = new Set((event.studyGroups ?? []).map(({ name }) => name).filter((name) => !audiences.has(name)))
+  const subgroups = event.audiences.filter(isScheduleBoardSubgroup)
+  const audiences = new Set(event.audiences.filter((audience) => !isScheduleBoardSubgroup(audience)).map(({ name }) => name))
+  const audienceNames = new Set(event.audiences.map(({ name }) => name))
+  const groups = new Set((event.studyGroups ?? []).map(({ name }) => name).filter((name) => !audienceNames.has(name)))
   const repeat = getRepeatLabel(event)
   const details = [
     { label: 'Время', value: [day, `${event.startTime}–${event.endTime}`, event.pairNumber && `${event.pairNumber} пара`].filter(Boolean).join(' · ') },
@@ -56,7 +58,11 @@ export default function ScheduleBoardLessonDetails({
     { label: 'Проведений', value: occurrenceCount > 1 ? String(occurrenceCount) : null },
     { label: 'Аудитория', value: event.roomName || 'Не указана' },
     { label: 'Преподаватели', value: teachers || 'Не указаны' },
-    { label: 'Состав слушателей', value: Array.from(audiences).join(', ') || 'Не указан' },
+    { label: 'Состав слушателей', value: Array.from(audiences).join(', ') || (subgroups.length ? null : 'Не указан') },
+    {
+      label: subgroups.length === 1 ? 'Подгруппа' : 'Подгруппы',
+      value: subgroups.map(({ name, subgroupParentName }) => subgroupParentName ? `${name} (группа ${subgroupParentName})` : name).join(', ')
+    },
     { label: 'Учебные группы', value: Array.from(groups).join(', ') }
   ]
 

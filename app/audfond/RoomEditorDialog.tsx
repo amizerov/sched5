@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useId, useMemo, useRef, useState, useTransition } from 'react'
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
+import DescriptionDialog from '@/components/modals/DescriptionDialog'
 
 import {
   deleteRoomEquipmentData,
@@ -337,60 +338,6 @@ function optionalNumber(value: string): number | null {
   return normalized ? Number(normalized.replace(',', '.')) : null
 }
 
-function RoomDescriptionDialog({ value, onApply, onClose }: {
-  value: string
-  onApply: (value: string) => void
-  onClose: () => void
-}) {
-  const [draft, setDraft] = useState(value)
-  const dialogRef = useRef<HTMLDialogElement>(null)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const titleId = useId()
-
-  useEffect(() => {
-    const dialog = dialogRef.current
-    if (dialog && !dialog.open) dialog.showModal()
-    textareaRef.current?.focus()
-  }, [])
-
-  const close = () => {
-    dialogRef.current?.close()
-    onClose()
-  }
-
-  return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
-      className={`${oneCWindowClassName} m-auto max-h-[90dvh] w-[90vw] max-w-md overflow-auto p-0 backdrop:bg-slate-900/20`}
-      onCancel={(event) => {
-        event.preventDefault()
-        close()
-      }}
-    >
-      <h2 id={titleId} className={`${oneCHeaderClassName} text-base font-semibold text-[#111827]`}>Описание аудитории</h2>
-      <div className="p-4">
-        <textarea
-          ref={textareaRef}
-          aria-labelledby={titleId}
-          value={draft}
-          maxLength={255}
-          rows={4}
-          onChange={(event) => setDraft(event.target.value)}
-          className="block w-full resize-y rounded-sm border border-[#aeb8c4] px-3 py-2 text-sm text-[#111827] outline-none focus:border-[#d8a600] focus:ring-1 focus:ring-[#f3d36b]"
-        />
-      </div>
-      <div className={`${oneCFooterClassName} flex justify-end gap-2 px-4 py-3`}>
-        <button type="button" className={oneCSecondaryButtonClassName} onClick={close}>Отмена</button>
-        <button type="button" className={oneCPrimaryButtonClassName} onClick={() => {
-          onApply(draft)
-          close()
-        }}>Применить</button>
-      </div>
-    </dialog>
-  )
-}
-
 export default function RoomEditorDialog({ roomId, newBuilding = null, layerClassName = 'z-50', onClose, onSaved }: RoomEditorDialogProps) {
   const initialWindowState = useMemo(() => ({ x: 410, y: 110, width: 600, height: 544 }), [])
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -687,7 +634,9 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, layerClas
         <ResizeHandles onResizeMouseDown={handleResizeMouseDown} />
       </div>
       {isDescriptionOpen && form ? (
-        <RoomDescriptionDialog
+        <DescriptionDialog
+          title="Описание аудитории"
+          maxLength={255}
           value={form.comment}
           onApply={(comment) => updateField('comment', comment)}
           onClose={() => setIsDescriptionOpen(false)}

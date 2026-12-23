@@ -176,6 +176,8 @@ AudienceStudyGroups AS (
     SELECT
         tree.root_audience_id AS audience_id,
         groupLink.group_id,
+        CAST(0 AS bit) AS is_local_group,
+        COALESCE(MAX(groupAudience.course_no), MAX(rootAudience.course_no)) AS course_no,
         MAX(COALESCE(
             NULLIF(LTRIM(RTRIM(studentGroup.Group_Name)), N''),
             NULLIF(LTRIM(RTRIM(groupAudience.[Name])), N''),
@@ -185,7 +187,8 @@ AudienceStudyGroups AS (
     FROM AudienceTree AS tree
     INNER JOIN dbo.AudienceGroup AS groupLink
         ON groupLink.audience_id = tree.audience_id
-    LEFT JOIN dbo.Audience AS groupAudience
+    INNER JOIN dbo.Audience AS rootAudience ON rootAudience.id = tree.root_audience_id
+    INNER JOIN dbo.Audience AS groupAudience
         ON groupAudience.id = tree.audience_id
     LEFT JOIN NewStud.dbo.Group_Stud AS studentGroup
         ON studentGroup.NFirm = groupLink.nfirm
@@ -206,7 +209,27 @@ AudienceStudyGroups AS (
             OR LTRIM(RTRIM(groupLink.group_owner)) = N''
             OR CONVERT(nvarchar(40), entrant.Owner_Group) = LTRIM(RTRIM(groupLink.group_owner))
        )
+    WHERE rootAudience.AudienceType = N'virtual'
+       OR (rootAudience.AudienceType IN (N'group', N'stream') AND groupAudience.AudienceType = N'group')
     GROUP BY tree.root_audience_id, groupLink.group_id
+
+    UNION ALL
+
+    SELECT
+        tree.root_audience_id,
+        groupAudience.id,
+        CAST(1 AS bit),
+        COALESCE(groupAudience.course_no, MAX(rootAudience.course_no)),
+        COALESCE(NULLIF(LTRIM(RTRIM(groupAudience.[Name])), N''), CONCAT(N'Группа #', groupAudience.id)),
+        COALESCE(NULLIF(COUNT(DISTINCT member.student_id), 0), groupAudience.expected_count, 0)
+    FROM AudienceTree AS tree
+    INNER JOIN dbo.Audience AS rootAudience ON rootAudience.id = tree.root_audience_id
+    INNER JOIN dbo.Audience AS groupAudience ON groupAudience.id = tree.audience_id
+    LEFT JOIN dbo.AudienceMember AS member ON member.audience_id = groupAudience.id
+    WHERE rootAudience.AudienceType <> N'subgroup'
+      AND groupAudience.AudienceType = N'group'
+      AND NOT EXISTS (SELECT 1 FROM dbo.AudienceGroup AS link WHERE link.audience_id = groupAudience.id)
+    GROUP BY tree.root_audience_id, groupAudience.id, groupAudience.[Name], groupAudience.expected_count, groupAudience.course_no
 ),
 ScheduleTeacherRows AS (
     SELECT
@@ -270,8 +293,13 @@ FactRows AS (
             NULLIF(LTRIM(RTRIM(a.[ShortName])), N''),
             CONCAT(N'Состав #', a.id)
         ) AS audience_name,
+        a.AudienceType AS audience_type,
+        COALESCE(a.course_no, parentGroup.course_no) AS audience_course_no,
+        COALESCE(parentGroup.[Name], legacy.parent_name) AS subgroup_parent_name,
         COALESCE(ac.student_count, 0) AS student_count,
         studyGroup.group_id AS study_group_id,
+        studyGroup.is_local_group AS study_group_is_local,
+        studyGroup.course_no AS study_group_course_no,
         studyGroup.group_name AS study_group_name,
         studyGroup.student_count AS study_group_student_count
     FROM RelevantSchedules AS sc
@@ -279,6 +307,24 @@ FactRows AS (
     LEFT JOIN dbo.SeriesSlot AS ss ON ss.id = sc.series_slot_id
     INNER JOIN dbo.x_Schedule_Audience AS xsa ON xsa.schedule_id = sc.id
     INNER JOIN dbo.Audience AS a ON a.id = xsa.audience_id
+    LEFT JOIN dbo.Audience AS parentGroup
+        ON a.AudienceType = N'subgroup' AND parentGroup.id = a.parent_audience_id AND parentGroup.AudienceType = N'group'
+    OUTER APPLY (
+        SELECT CASE WHEN COUNT(*) = 1 THEN MAX(candidate.[Name]) END AS parent_name
+        FROM dbo.Audience AS candidate
+        WHERE a.AudienceType = N'group' AND a.source_system = N'manual' AND a.parent_audience_id IS NULL
+          AND CHARINDEX(N'_', a.[Name]) > 1
+          AND candidate.[Name] = LEFT(a.[Name], CHARINDEX(N'_', a.[Name] + N'_') - 1)
+          AND candidate.[Name] NOT LIKE N'%[^0-9]%'
+          AND SUBSTRING(a.[Name], CHARINDEX(N'_', a.[Name]) + 1, 200) <> N''
+          AND SUBSTRING(a.[Name], CHARINDEX(N'_', a.[Name]) + 1, 200) NOT LIKE N'%[^0-9]%'
+          AND candidate.AudienceType = N'group' AND candidate.is_active = 1
+          AND candidate.faculty_id = a.faculty_id
+          AND candidate.timetable_id = a.timetable_id
+          AND candidate.course_no = a.course_no
+          AND NOT EXISTS (SELECT 1 FROM dbo.AudienceGroup AS link WHERE link.audience_id = a.id)
+          AND NOT EXISTS (SELECT 1 FROM dbo.AudiencePart AS part WHERE part.child_audience_id = a.id)
+    ) AS legacy
     LEFT JOIN ScheduleTeacherRows AS teacher ON teacher.schedule_id = sc.id
     LEFT JOIN dbo.Room AS r ON r.id = sc.room_id
     LEFT JOIN AudienceCounts AS ac ON ac.audience_id = a.id
@@ -315,8 +361,13 @@ SELECT
     ) AS schedule_refs,
     audience_id,
     audience_name,
+    audience_type,
+    audience_course_no,
+    subgroup_parent_name,
     student_count,
     study_group_id,
+    study_group_is_local,
+    study_group_course_no,
     study_group_name,
     study_group_student_count,
     COUNT(*) AS occurrence_count,
@@ -343,8 +394,13 @@ GROUP BY
     is_manual_override,
     audience_id,
     audience_name,
+    audience_type,
+    audience_course_no,
+    subgroup_parent_name,
     student_count,
     study_group_id,
+    study_group_is_local,
+    study_group_course_no,
     study_group_name,
     study_group_student_count
 ORDER BY

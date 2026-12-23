@@ -145,9 +145,11 @@ CREATE TABLE #AudienceStudyGroup
 (
     audience_id int NOT NULL,
     group_id int NOT NULL,
+    is_local_group bit NOT NULL,
+    course_no int NULL,
     group_name nvarchar(200) NOT NULL,
     student_count int NOT NULL,
-    PRIMARY KEY (audience_id, group_id)
+    PRIMARY KEY (audience_id, is_local_group, group_id)
 );
 
 ;WITH AudienceTree AS
@@ -169,10 +171,12 @@ CREATE TABLE #AudienceStudyGroup
     INNER JOIN dbo.AudiencePart AS part ON part.parent_audience_id = tree.audience_id
     WHERE CHARINDEX(N',' + CAST(part.child_audience_id AS nvarchar(20)) + N',', tree.visited_path) = 0
 )
-INSERT INTO #AudienceStudyGroup (audience_id, group_id, group_name, student_count)
+INSERT INTO #AudienceStudyGroup (audience_id, group_id, is_local_group, course_no, group_name, student_count)
 SELECT
     tree.root_audience_id,
     groupLink.group_id,
+    CAST(0 AS bit),
+    COALESCE(MAX(groupAudience.course_no), MAX(rootAudience.course_no)),
     MAX(COALESCE(
         NULLIF(LTRIM(RTRIM(studentGroup.Group_Name)), N''),
         NULLIF(LTRIM(RTRIM(groupAudience.[Name])), N''),
@@ -181,7 +185,8 @@ SELECT
     COUNT(DISTINCT entrant.PrK_Entrant)
 FROM AudienceTree AS tree
 INNER JOIN dbo.AudienceGroup AS groupLink ON groupLink.audience_id = tree.audience_id
-LEFT JOIN dbo.Audience AS groupAudience ON groupAudience.id = tree.audience_id
+INNER JOIN dbo.Audience AS rootAudience ON rootAudience.id = tree.root_audience_id
+INNER JOIN dbo.Audience AS groupAudience ON groupAudience.id = tree.audience_id
 LEFT JOIN NewStud.dbo.Group_Stud AS studentGroup
     ON studentGroup.NFirm = groupLink.nfirm
    AND studentGroup.PrK_Group_Stud = groupLink.group_id
@@ -201,7 +206,27 @@ LEFT JOIN NewStud.dbo.Entrant AS entrant
         OR LTRIM(RTRIM(groupLink.group_owner)) = N''
         OR CONVERT(nvarchar(40), entrant.Owner_Group) = LTRIM(RTRIM(groupLink.group_owner))
    )
+WHERE rootAudience.AudienceType = N'virtual'
+   OR (rootAudience.AudienceType IN (N'group', N'stream') AND groupAudience.AudienceType = N'group')
 GROUP BY tree.root_audience_id, groupLink.group_id
+
+UNION ALL
+
+SELECT
+    tree.root_audience_id,
+    groupAudience.id,
+    CAST(1 AS bit),
+    COALESCE(groupAudience.course_no, MAX(rootAudience.course_no)),
+    COALESCE(NULLIF(LTRIM(RTRIM(groupAudience.[Name])), N''), CONCAT(N'Группа #', groupAudience.id)),
+    COALESCE(NULLIF(COUNT(DISTINCT member.student_id), 0), groupAudience.expected_count, 0)
+FROM AudienceTree AS tree
+INNER JOIN dbo.Audience AS rootAudience ON rootAudience.id = tree.root_audience_id
+INNER JOIN dbo.Audience AS groupAudience ON groupAudience.id = tree.audience_id
+LEFT JOIN dbo.AudienceMember AS member ON member.audience_id = groupAudience.id
+WHERE rootAudience.AudienceType <> N'subgroup'
+  AND groupAudience.AudienceType = N'group'
+  AND NOT EXISTS (SELECT 1 FROM dbo.AudienceGroup AS link WHERE link.audience_id = groupAudience.id)
+GROUP BY tree.root_audience_id, groupAudience.id, groupAudience.[Name], groupAudience.expected_count, groupAudience.course_no
 OPTION (MAXRECURSION 50);
 
 SELECT
@@ -310,10 +335,14 @@ OUTER APPLY
             + N'~' + REPLACE(REPLACE(source.group_name, N'~', N' '), N'||', N' ')
             + N'~' + CONVERT(nvarchar(20), source.student_count)
             + N'~' + CONVERT(nvarchar(20), source.audience_id)
+            + N'~' + CONVERT(nvarchar(1), source.is_local_group)
+            + N'~' + COALESCE(CONVERT(nvarchar(12), source.course_no), N'')
         FROM
         (
             SELECT DISTINCT
                 projection.group_id,
+                projection.is_local_group,
+                projection.course_no,
                 projection.group_name,
                 projection.student_count,
                 projection.audience_id
@@ -322,7 +351,7 @@ OUTER APPLY
                 ON projection.audience_id = link.audience_id
             WHERE link.series_id = candidate.series_id
         ) AS source
-        ORDER BY source.group_name, source.group_id, source.audience_id
+        ORDER BY source.group_name, source.group_id, source.is_local_group, source.audience_id
         FOR XML PATH(N''), TYPE
     ).value(N'.', N'nvarchar(max)'), 1, 2, N'') AS study_groups
 ) AS study_group_list

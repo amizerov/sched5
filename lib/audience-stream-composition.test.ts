@@ -73,7 +73,7 @@ test('audience registry uses child group counts and expected students for stream
 })
 
 test('stream save uses AudiencePart without NewStud identity or direct source-group members', () => {
-  assert.match(managerSource, /sourceGroupIds: editor\.type === 'stream' \? \[\]/)
+  assert.match(managerSource, /sourceGroupIds: editor\.type === 'stream' \|\| isSubgroup \? \[\]/)
   assert.match(managerSource, /partAudienceIds: editor\.type === 'stream' \? editor\.partIds : \[\]/)
   assert.match(managerSource, /memberIds: editor\.type === 'stream' \? individualMemberIds/)
   assert.match(audiencesSource, /const relationInput = type === 'stream'[\s\S]*?sourceGroupIds: \[\]/)

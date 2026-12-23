@@ -55,6 +55,33 @@ const thursdayEvent: ScheduleBoardEvent = {
   lockMask: 0
 }
 
+test('a stream renders a wide card and an identified continuation without covering the unrelated column', () => {
+  const stream = { id: 408, name: '1 курс 1 поток', studentCount: 60, audienceType: 'stream' }
+  const studyGroups = [
+    { id: 398, name: '101', studentCount: 20, audienceIds: [408], isLocal: true },
+    { id: 399, name: '102', studentCount: 20, audienceIds: [408], isLocal: true },
+    { id: 400, name: '103', studentCount: 20, audienceIds: [99], isLocal: true },
+    { id: 403, name: '104', studentCount: 20, audienceIds: [408], isLocal: true }
+  ]
+  const html = renderToStaticMarkup(createElement(ScheduleBoardGrid, {
+    audiences: [stream],
+    studyGroups,
+    events: [{ ...thursdayEvent, audiences: [stream], studyGroups: studyGroups.filter((group) => group.id !== 400) }],
+    unassignedItems: [],
+    draggedUnassignedItem: null,
+    timeSlots,
+    view: 'audiences',
+    presentation: true
+  }))
+
+  assert.equal(Array.from(html.matchAll(/data-schedule-event="381"/g)).length, 2)
+  assert.match(html, /data-schedule-event="381"[^>]*left:6px;width:calc\(200% - 12px\)/)
+  assert.equal(Array.from(html.matchAll(/Практикум · Поток · 1 курс 1 поток/g)).length, 2)
+  assert.equal(Array.from(html.matchAll(/items-stretch text-center/g)).length, 2)
+  assert.equal(Array.from(html.matchAll(/w-full flex-wrap items-baseline justify-evenly gap-x-4/g)).length, 1)
+  assert.doesNotMatch(html, /data-board-resource="audience:408"/)
+})
+
 test('режим по преподавателям изолирует слои сетки и закрепляет непрозрачную колонку поверх карточек', () => {
   const html = renderToStaticMarkup(createElement(ScheduleBoardGrid, {
     audiences: thursdayEvent.audiences,

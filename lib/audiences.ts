@@ -2901,6 +2901,7 @@ export async function saveAudienceResult(
   const numTerm = normalizeOptionalId(input.numTerm)
   const yearEnter = normalizeOptionalId(input.yearEnter)
   const parentAudienceId = normalizeOptionalId(input.parentAudienceId)
+  let courseNo = normalizeOptionalId(input.courseNo)
   const lockEducationToPlan = input.lockEducationToPlan === true && requestedType !== 'stream'
   const lockedEducationFormId = normalizeOptionalId(input.educationFormId)
   const lockedEducationLevelId = normalizeOptionalId(input.educationLevelId)
@@ -2925,8 +2926,11 @@ export async function saveAudienceResult(
   if (type === 'group' && requestedSourceGroupIds.length !== 1 && !plannedManualGroup) {
     return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Для локальной учебной группы нужно выбрать ровно одну исходную группу NewStud' }
   }
-  if (type === 'subgroup' && (effectiveBaseGroupId == null || memberIds.length === 0)) {
-    return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Для подгруппы нужно выбрать базовую академическую группу и хотя бы одного студента' }
+  if (type === 'subgroup' && !parentAudienceId) {
+    return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Выберите родительскую учебную группу или создайте индивидуальный состав из нескольких групп' }
+  }
+  if (type === 'subgroup' && !memberIds.length && !(expectedCount != null && expectedCount > 0)) {
+    return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Выберите студентов подгруппы или укажите её плановую численность' }
   }
   if (type === 'stream' && partAudienceIds.length === 0 && memberIds.length === 0 && (expectedCount == null || expectedCount <= 0)) {
     return { ok: false, code: 'AUDIENCE_VALIDATION', message: 'Для потока добавьте группы, студентов, дочерний состав или укажите ожидаемую численность' }
@@ -2955,12 +2959,19 @@ export async function saveAudienceResult(
           SELECT
             audience.[Code] AS code,
             audience.source_system,
-            audience.external_id
+            audience.external_id,
+            CASE WHEN EXISTS (
+              SELECT 1 FROM ${MSU_SCHED}.Audience AS child
+              WHERE child.parent_audience_id = audience.id AND child.AudienceType = N'subgroup'
+            ) THEN 1 ELSE 0 END AS has_subgroups
           FROM ${MSU_SCHED}.Audience AS audience WITH (UPDLOCK, HOLDLOCK)
           WHERE audience.id = @audience_id;
         `)
       const existingRow = existingResult.recordset?.[0]
       if (!existingRow) throw new AudienceValidationError(`Состав ID ${normalizedAudienceId} не найден`)
+      if (type !== 'group' && existingRow.has_subgroups) {
+        throw new AudienceValidationError('У этой группы есть подгруппы. Сначала назначьте им другого родителя')
+      }
       existingIdentity = {
         code: String(existingRow.code ?? '').trim() || null,
         sourceSystem: String(existingRow.source_system ?? '').trim() || null,
@@ -2982,6 +2993,52 @@ export async function saveAudienceResult(
         }
       }
     }
+    if (type === 'subgroup' && parentAudienceId) {
+      if (parentAudienceId === normalizedAudienceId) {
+        throw new AudienceValidationError('Состав не может быть родителем самому себе')
+      }
+      const parentResult = await requestOf(transaction)
+        .input('parent_id', sql.Int, parentAudienceId)
+        .input('audience_id', sql.Int, normalizedAudienceId)
+        .input('faculty_id', sql.Int, normalizedFacultyId)
+        .input('timetable_id', sql.Int, timetableId)
+        .query(`
+          SELECT parent.course_no,
+            CASE WHEN EXISTS (
+              SELECT 1 FROM ${MSU_SCHED}.AudiencePart
+              WHERE child_audience_id = @audience_id
+            ) THEN 1 ELSE 0 END AS is_stream_part
+          FROM ${MSU_SCHED}.Audience AS parent WITH (HOLDLOCK)
+          WHERE parent.id = @parent_id AND parent.AudienceType = N'group' AND parent.is_active = 1
+            AND parent.faculty_id = @faculty_id
+            AND (parent.timetable_id = @timetable_id OR (parent.timetable_id IS NULL AND @timetable_id IS NULL));
+        `)
+      const parent = parentResult.recordset?.[0]
+      if (!parent) throw new AudienceValidationError('Родителем должна быть активная учебная группа этого факультета и расписания')
+      if (parent.is_stream_part) throw new AudienceValidationError('Перед преобразованием в подгруппу исключите эту учебную группу из потоков')
+      const parentCourseNo = normalizeOptionalId(parent.course_no)
+      if (courseNo && parentCourseNo && courseNo !== parentCourseNo) {
+        throw new AudienceValidationError('Курс подгруппы должен совпадать с курсом родительской группы')
+      }
+      courseNo ??= parentCourseNo
+      if (memberIds.length) {
+        const membersResult = await requestOf(transaction)
+          .input('parent_id', sql.Int, parentAudienceId)
+          .query<{ student_id: number }>(`
+            DECLARE @validation_time datetime2(7) = SYSUTCDATETIME();
+            SELECT member.student_id
+            FROM ${MSU_SCHED}.AudienceMember AS member WITH (HOLDLOCK)
+            WHERE member.audience_id = @parent_id
+              AND (member.valid_from IS NULL OR member.valid_from <= @validation_time)
+              AND (member.valid_to IS NULL OR member.valid_to >= @validation_time);
+          `)
+        const parentMembers = new Set(membersResult.recordset.map((member) => member.student_id))
+        if (memberIds.some((id) => !parentMembers.has(id))) {
+          throw new AudienceValidationError('Все студенты подгруппы должны входить в родительскую группу')
+        }
+      }
+    }
+
     const canonicalNewStudGroupId = normalizeOptionalId(options.canonicalNewStudGroupId)
     const writeIdentity = resolveAudienceWriteIdentity({
       requestedType,
@@ -3089,7 +3146,7 @@ export async function saveAudienceResult(
         .input('code', sql.NVarChar(80), code)
         .input('audience_type', sql.NVarChar(20), type)
         .input('faculty_id', sql.Int, normalizedFacultyId)
-        .input('course_no', sql.Int, Number.isFinite(Number(input.courseNo)) ? Number(input.courseNo) : null)
+        .input('course_no', sql.Int, courseNo)
         .input('education_form_id', sql.Int, lockEducationToPlan ? educationFormIdForWrite : null)
         .input('education_level_id', sql.Int, lockEducationToPlan ? educationLevelIdForWrite : null)
         .input('expected_count', sql.Int, expectedCount)
@@ -3129,7 +3186,7 @@ export async function saveAudienceResult(
         .input('code', sql.NVarChar(80), code)
         .input('audience_type', sql.NVarChar(20), type)
         .input('faculty_id', sql.Int, normalizedFacultyId)
-        .input('course_no', sql.Int, Number.isFinite(Number(input.courseNo)) ? Number(input.courseNo) : null)
+        .input('course_no', sql.Int, courseNo)
         .input('education_form_id', sql.Int, lockEducationToPlan ? educationFormIdForWrite : null)
         .input('education_level_id', sql.Int, lockEducationToPlan ? educationLevelIdForWrite : null)
         .input('expected_count', sql.Int, expectedCount)

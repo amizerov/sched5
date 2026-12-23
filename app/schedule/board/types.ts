@@ -22,10 +22,15 @@ export type ScheduleBoardAudience = {
   id: number
   name: string
   studentCount: number
+  audienceType?: string
+  courseNo?: number
+  subgroupParentName?: string
 }
 
 export type ScheduleBoardStudyGroup = {
   id: number
+  isLocal?: boolean
+  courseNo?: number
   name: string
   studentCount: number
   /** Root compositions whose recursive structure contains this study group. */

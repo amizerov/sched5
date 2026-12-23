@@ -19,7 +19,7 @@ import {
   type ScheduleBoardUnassignedOccurrence
 } from '@/lib/schedule-board-unassigned-placement'
 import { isoDateOnly } from '@/lib/date-only'
-import { scheduleBoardEventKey } from '@/lib/schedule-board-view'
+import { scheduleBoardEventKey, scheduleBoardStudyGroupKey } from '@/lib/schedule-board-view'
 import {
   formatBoardTimeAlternative,
   nearestBoardTimeTargets,
@@ -321,11 +321,10 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
   })
 
   const audienceMap = new Map<number, ScheduleBoardAudience>()
-  const studyGroupMap = new Map<number, ScheduleBoardData['studyGroups'][number]>()
+  const studyGroupMap = new Map<string, ScheduleBoardData['studyGroups'][number]>()
   const eventMap = new Map<string, {
     event: ScheduleBoardEvent
     audienceIds: Set<number>
-    studyGroupIds: Set<number>
     teacherIds: Set<number>
     scheduleRefsById: Map<number, ScheduleBoardScheduleRef>
   }>()
@@ -341,27 +340,38 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
 
     const lessonType = classTypeLabel(row.classType_id == null ? null : Number(row.classType_id))
     const audienceName = String(row.audience_name ?? '').trim() || `Состав #${audienceId}`
+    const audienceCourseNo = positiveInteger(row.audience_course_no)
+    const subgroupParentName = String(row.subgroup_parent_name ?? '').trim()
     audienceMap.set(audienceId, {
       id: audienceId,
       name: audienceName,
+      ...(row.audience_type ? { audienceType: String(row.audience_type) } : {}),
+      ...(audienceCourseNo ? { courseNo: audienceCourseNo } : {}),
+      ...(subgroupParentName ? { subgroupParentName } : {}),
       studentCount: Math.max(0, Number(row.student_count) || 0)
     })
     const audience = audienceMap.get(audienceId)!
     const studyGroupId = positiveInteger(row.study_group_id)
     const studyGroupName = String(row.study_group_name ?? '').trim()
     const studyGroupStudentCount = Math.max(0, Number(row.study_group_student_count) || 0)
-    if (studyGroupId) {
-      const existingGroup = studyGroupMap.get(studyGroupId)
+    const groupCourseNo = positiveInteger(row.study_group_course_no) ?? audienceCourseNo
+    const group = studyGroupId ? {
+      id: studyGroupId,
+      ...(Number(row.study_group_is_local) === 1 ? { isLocal: true } : {}),
+      ...(groupCourseNo ? { courseNo: groupCourseNo } : {}),
+      name: studyGroupName || `Группа #${studyGroupId}`,
+      studentCount: studyGroupStudentCount,
+      audienceIds: [audienceId]
+    } : null
+    const groupKey = group ? scheduleBoardStudyGroupKey(group) : null
+    if (group && groupKey) {
+      const existingGroup = studyGroupMap.get(groupKey)
       if (existingGroup) {
         if (!existingGroup.audienceIds.includes(audienceId)) existingGroup.audienceIds.push(audienceId)
         existingGroup.studentCount = Math.max(existingGroup.studentCount, studyGroupStudentCount)
+        existingGroup.courseNo ??= group.courseNo
       } else {
-        studyGroupMap.set(studyGroupId, {
-          id: studyGroupId,
-          name: studyGroupName || `Группа #${studyGroupId}`,
-          studentCount: studyGroupStudentCount,
-          audienceIds: [audienceId]
-        })
+        studyGroupMap.set(groupKey, { ...group, audienceIds: [...group.audienceIds] })
       }
     }
     const teacherId = positiveInteger(row.teacher_id)
@@ -413,17 +423,13 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
         existing.audienceIds.add(audienceId)
         existing.event.audiences.push(audience)
       }
-      if (studyGroupId) {
-        const eventGroup = existing.event.studyGroups.find((group) => group.id === studyGroupId)
+      if (group) {
+        const eventGroup = existing.event.studyGroups.find((candidate) => scheduleBoardStudyGroupKey(candidate) === groupKey)
         if (eventGroup) {
           if (!eventGroup.audienceIds.includes(audienceId)) eventGroup.audienceIds.push(audienceId)
           eventGroup.studentCount = Math.max(eventGroup.studentCount, studyGroupStudentCount)
         } else {
-          existing.studyGroupIds.add(studyGroupId)
-          existing.event.studyGroups.push({
-            ...studyGroupMap.get(studyGroupId)!,
-            audienceIds: [audienceId]
-          })
+          existing.event.studyGroups.push(group)
         }
       }
       if (teacherId && teacherName && !existing.teacherIds.has(teacherId)) {
@@ -456,10 +462,7 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
         weekParity,
         audienceId,
         audiences: [audience],
-        studyGroups: studyGroupId ? [{
-          ...studyGroupMap.get(studyGroupId)!,
-          audienceIds: [audienceId]
-        }] : [],
+        studyGroups: group ? [group] : [],
         occurrenceCount: positiveInteger(row.occurrence_count) ?? 1,
         firstLessonDate: isoDateValue(row.first_lesson_date),
         lastLessonDate: isoDateValue(row.last_lesson_date),
@@ -468,7 +471,6 @@ export async function loadScheduleBoard(filters: ScheduleBoardFilters): Promise<
         lockMask: Math.max(0, Number(row.lock_mask) || 0)
       },
       audienceIds: new Set([audienceId]),
-      studyGroupIds: new Set(studyGroupId ? [studyGroupId] : []),
       teacherIds: new Set(teacherId ? [teacherId] : []),
       scheduleRefsById: new Map(scheduleRefs.map((ref) => [ref.id, ref]))
     })

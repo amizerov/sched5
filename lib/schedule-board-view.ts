@@ -31,6 +31,9 @@ export type ScheduleBoardColumn = {
   name: string
   subtitle: string | null
   missing: boolean
+  warning?: string
+  isSubgroup?: boolean
+  courseNo?: number
   roomId?: number | null
   roomName?: string | null
   audienceId?: number | null
@@ -63,9 +66,27 @@ export function eventColumnKeys(event: ScheduleBoardEvent, view: ScheduleBoardVi
     // a teacher lane. The lesson remains visible in the audience and room views.
     return event.teachers.map((teacher) => `teacher:${teacher.id}`)
   }
-  return event.studyGroups?.length
-    ? event.studyGroups.map((group) => `group:${group.id}`)
-    : event.audiences.map((audience) => `audience:${audience.id}`)
+  const groups = event.studyGroups ?? []
+  const representedAudienceIds = new Set(groups.flatMap((group) => group.audienceIds))
+  return [
+    ...groups.map(scheduleBoardStudyGroupKey),
+    ...event.audiences.filter((audience) => !representedAudienceIds.has(audience.id))
+      .map((audience) => `audience:${audience.id}`)
+  ]
+}
+
+export function scheduleBoardStudyGroupKey(group: Pick<ScheduleBoardStudyGroup, 'id' | 'isLocal'>): string {
+  return group.isLocal ? `local-group:${group.id}` : `group:${group.id}`
+}
+
+export function isScheduleBoardSubgroup(audience: ScheduleBoardAudience): boolean {
+  return audience.audienceType === 'subgroup' || Boolean(audience.subgroupParentName)
+}
+
+function audienceColumnSubtitle(count: number, label: string, isSubgroup: boolean): string {
+  const students = count > 0 ? `${count} студентов` : null
+  if (isSubgroup) return students ? `Подгруппа · ${students}` : 'Подгруппа'
+  return students ?? label
 }
 
 /** Groups adjacent projections of one lesson into visual horizontal bands. */
@@ -80,6 +101,11 @@ export function scheduleBoardEventSpans(
 
   for (const column of columns) {
     if (!eventKeys.has(column.key)) {
+      current = null
+      continue
+    }
+    if (view === 'audiences' && column.key.startsWith('audience:')) {
+      spans.push({ startColumnKey: column.key, columnCount: 1 })
       current = null
       continue
     }
@@ -102,38 +128,56 @@ export function buildScheduleBoardColumns(
   unassignedItems: ScheduleBoardUnassignedItem[] = []
 ): ScheduleBoardColumn[] {
   if (view === 'audiences') {
-    const availableGroups = new Map(studyGroups.map((group) => [group.id, { ...group, audienceIds: [...group.audienceIds] }]))
+    const availableGroups = new Map(studyGroups.map((group) => [
+      scheduleBoardStudyGroupKey(group), { ...group, audienceIds: [...group.audienceIds] }
+    ]))
     for (const item of unassignedItems) {
       for (const group of item.studyGroups ?? []) {
-        const existing = availableGroups.get(group.id)
+        const key = scheduleBoardStudyGroupKey(group)
+        const existing = availableGroups.get(key)
         if (existing) {
+          existing.courseNo ??= group.courseNo
           for (const audienceId of group.audienceIds) {
             if (!existing.audienceIds.includes(audienceId)) existing.audienceIds.push(audienceId)
           }
         } else {
-          availableGroups.set(group.id, { ...group, audienceIds: [...group.audienceIds] })
+          availableGroups.set(key, { ...group, audienceIds: [...group.audienceIds] })
         }
       }
     }
-    const groupColumns = Array.from(availableGroups.values()).map((group) => ({
-      key: `group:${group.id}`,
-      name: group.name,
-      subtitle: group.studentCount > 0 ? `${group.studentCount} студентов` : 'учебная группа',
-      missing: false,
-      audienceId: group.audienceIds[0] ?? null,
-      audienceIds: group.audienceIds
-    }))
+    const audiencesById = new Map(audiences.map((audience) => [audience.id, audience]))
+    const groupColumns = Array.from(availableGroups.values()).map((group): ScheduleBoardColumn => {
+      const localAudience = group.isLocal ? audiencesById.get(group.id) : undefined
+      const isSubgroup = localAudience ? isScheduleBoardSubgroup(localAudience) : false
+      return {
+        key: scheduleBoardStudyGroupKey(group),
+        name: group.name,
+        subtitle: audienceColumnSubtitle(group.studentCount, 'учебная группа', isSubgroup),
+        missing: false,
+        isSubgroup,
+        courseNo: group.courseNo ?? localAudience?.courseNo,
+        audienceId: group.audienceIds[0] ?? null,
+        audienceIds: group.audienceIds
+      }
+    })
     const representedAudienceIds = new Set(groupColumns.flatMap((column) => column.audienceIds))
     const fallbackColumns = audiences.filter((audience) => !representedAudienceIds.has(audience.id)).map((audience) => ({
       key: `audience:${audience.id}`,
       name: audience.name,
-      subtitle: audience.studentCount > 0 ? `${audience.studentCount} студентов` : 'состав слушателей',
+      subtitle: audienceColumnSubtitle(audience.studentCount, 'состав слушателей', isScheduleBoardSubgroup(audience)),
       missing: false,
+      ...(audience.audienceType === 'stream' ? { warning: 'В потоке нет учебных групп' } : {}),
+      isSubgroup: isScheduleBoardSubgroup(audience),
+      courseNo: audience.courseNo,
       audienceId: audience.id,
       audienceIds: [audience.id]
     }))
     return [...groupColumns, ...fallbackColumns]
-      .sort((left, right) => left.name.localeCompare(right.name, 'ru', { numeric: true }))
+      .sort((left, right) =>
+        (left.courseNo ?? Number.MAX_SAFE_INTEGER) - (right.courseNo ?? Number.MAX_SAFE_INTEGER)
+        || Number(left.isSubgroup) - Number(right.isSubgroup)
+        || left.name.localeCompare(right.name, 'ru', { numeric: true })
+      )
   }
 
   const columns = new Map<string, ScheduleBoardColumn>()

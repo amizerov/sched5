@@ -1,3 +1,6 @@
+import type { ScheduleBoardStudyGroup } from '@/app/schedule/board/types'
+import { scheduleBoardStudyGroupKey } from './schedule-board-view'
+
 export type ScheduleBoardUnassignedStatus = 'unassigned' | 'blocked'
 
 export type ScheduleBoardUnassignedItem = {
@@ -9,12 +12,7 @@ export type ScheduleBoardUnassignedItem = {
   audienceName: string | null
   audienceIds: number[]
   audienceNames: string[]
-  studyGroups: Array<{
-    id: number
-    name: string
-    studentCount: number
-    audienceIds: number[]
-  }>
+  studyGroups: ScheduleBoardStudyGroup[]
   teacherName: string | null
   teacherIds: number[]
   teacherNames: string[]
@@ -54,19 +52,24 @@ function parseNamesCsv(value: unknown): string[] {
 }
 
 function parseStudyGroups(value: unknown): ScheduleBoardUnassignedItem['studyGroups'] {
-  const groups = new Map<number, ScheduleBoardUnassignedItem['studyGroups'][number]>()
+  const groups = new Map<string, ScheduleBoardStudyGroup>()
   for (const item of String(value ?? '').split('||')) {
-    const [rawId, rawName, rawCount, rawAudienceId] = item.split('~')
+    const [rawId, rawName, rawCount, rawAudienceId, rawIsLocal, rawCourseNo] = item.split('~')
     const id = positiveInteger(rawId)
     const audienceId = positiveInteger(rawAudienceId)
     if (!id || !audienceId) continue
-    const existing = groups.get(id)
+    const isLocal = rawIsLocal === '1'
+    const courseNo = positiveInteger(rawCourseNo)
+    const key = scheduleBoardStudyGroupKey({ id, isLocal })
+    const existing = groups.get(key)
     if (existing) {
       if (!existing.audienceIds.includes(audienceId)) existing.audienceIds.push(audienceId)
       continue
     }
-    groups.set(id, {
+    groups.set(key, {
       id,
+      ...(isLocal ? { isLocal } : {}),
+      ...(courseNo ? { courseNo } : {}),
       name: String(rawName ?? '').trim() || `Группа #${id}`,
       studentCount: Math.max(0, Math.trunc(Number(rawCount) || 0)),
       audienceIds: [audienceId]

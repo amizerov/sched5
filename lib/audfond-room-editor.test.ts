@@ -78,7 +78,7 @@ test('room editor updates or creates one primary capacity row', () => {
 })
 
 test('room description edits the existing comment through the card draft', () => {
-  assert.match(dialog, /<RoomDescriptionDialog[\s\S]*?value=\{form\.comment\}[\s\S]*?updateField\('comment', comment\)/)
+  assert.match(dialog, /<DescriptionDialog[\s\S]*?maxLength=\{255\}[\s\S]*?value=\{form\.comment\}[\s\S]*?updateField\('comment', comment\)/)
   assert.match(dialog, /comment: form\.comment/)
   assert.doesNotMatch(dialog, /id="room-editor-comment"/)
 })
