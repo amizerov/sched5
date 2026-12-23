@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useRef, useMemo, useState } from 'react'
 import { Link2, Plus, X } from 'lucide-react'
 
 import RoomEditorDialog from '@/app/audfond/RoomEditorDialog'
@@ -40,7 +40,9 @@ function normalized(value: string): string {
 
 export default function RoomBindingDialog({ loadPoolId, sourceRoomText, affectedCount, buildings, rooms, onClose, onRoomCreated, onSaved, onError }: Props) {
   const initialWindowState = useMemo(() => ({ x: 430, y: 130, width: 620, height: 470 }), [])
+  const dialogRef = useRef<HTMLDivElement>(null)
   const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
+    fitContentRef: dialogRef,
     defaultState: initialWindowState,
     minWidth: 520,
     minHeight: 420,
@@ -116,7 +118,7 @@ export default function RoomBindingDialog({ loadPoolId, sourceRoomText, affected
 
   return <div className="fixed inset-0 z-[70]" role="presentation">
     <div className="absolute inset-0 bg-slate-950/20" onMouseDown={onClose} />
-    <div role="dialog" aria-modal="true" aria-labelledby="room-binding-title" className={`${oneCWindowClassName} absolute flex flex-col overflow-hidden`} style={windowStyle}>
+    <div role="dialog" aria-modal="true" aria-labelledby="room-binding-title" className={`${oneCWindowClassName} absolute flex flex-col overflow-hidden`} ref={dialogRef} style={windowStyle}>
       <header className={`${oneCHeaderClassName} flex shrink-0 items-center justify-between gap-4`} onMouseDown={handleHeaderMouseDown}>
         <div>
           <h2 id="room-binding-title" className="flex items-center gap-2 text-base font-bold text-slate-900"><Link2 size={17} />Сопоставление аудитории</h2>

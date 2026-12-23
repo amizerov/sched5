@@ -1,7 +1,7 @@
 /* eslint-disable react-hooks/exhaustive-deps */
 'use client'
 
-import { useEffect, useMemo, useState, useTransition } from 'react'
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import AppShell from '@/components/AppShell'
@@ -123,7 +123,9 @@ export default function NewTimetablePage() {
 	const [bellSchemes, setBellSchemes] = useState<NewTimetableBellSchemeOption[]>([])
 	const [selectedBellSchemeIds, setSelectedBellSchemeIds] = useState<number[]>([])
 	const [defaultBellSchemeId, setDefaultBellSchemeId] = useState<number | null>(null)
+	const newTimetableRef = useRef<HTMLDivElement>(null)
 	const newTimetableWindow = useWindowChrome({
+		fitContentRef: newTimetableRef,
 		defaultState: {
 			x: 70,
 			y: 28,
@@ -277,6 +279,7 @@ export default function NewTimetablePage() {
 			<div className="relative min-h-[calc(100vh-190px)]">
 				<div
 					className={`${oneCWindowClassName} absolute flex flex-col overflow-hidden`}
+					ref={newTimetableRef}
 					style={newTimetableWindow.windowStyle}
 				>
 					<div

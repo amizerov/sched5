@@ -29,6 +29,7 @@ export default function AudienceEditorModal({ open, mode = 'edit', audienceId, d
   const helpOpenRef = useRef(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
+    fitContentRef: dialogRef,
     defaultState: { x: 80, y: 40, width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT },
     minWidth: MIN_WIDTH,
     minHeight: MIN_HEIGHT,

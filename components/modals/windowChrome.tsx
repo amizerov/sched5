@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react'
+import { useEffect, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type RefObject } from 'react'
 
 export type WindowState = {
   x: number
@@ -17,9 +17,11 @@ type UseWindowChromeOptions = {
   minHeight: number
   storageKey?: string
   startMaximized?: boolean
+  fitContentRef?: RefObject<HTMLElement | null>
 }
 
 const VIEWPORT_MARGIN = 8
+const MIN_CONTENT_WINDOW_HEIGHT = 160
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && Boolean(target.closest('button,input,select,textarea,a,[data-no-window-drag]'))
@@ -32,8 +34,8 @@ function clamp(value: number, min: number, max: number): number {
 function clampWindowToViewport(state: WindowState): WindowState {
   if (typeof window === 'undefined') return state
 
-  const maxWidth = Math.max(320, window.innerWidth - VIEWPORT_MARGIN * 2)
-  const maxHeight = Math.max(240, window.innerHeight - VIEWPORT_MARGIN * 2)
+  const maxWidth = Math.max(1, window.innerWidth - VIEWPORT_MARGIN * 2)
+  const maxHeight = Math.max(1, window.innerHeight - VIEWPORT_MARGIN * 2)
   const width = Math.min(state.width, maxWidth)
   const height = Math.min(state.height, maxHeight)
 
@@ -57,8 +59,8 @@ function centeredMinimumWindowState(minWidth: number, minHeight: number): Window
     return { x: VIEWPORT_MARGIN, y: VIEWPORT_MARGIN, width: safeMinWidth, height: safeMinHeight }
   }
 
-  const width = Math.min(safeMinWidth, Math.max(320, window.innerWidth - VIEWPORT_MARGIN * 2))
-  const height = Math.min(safeMinHeight, Math.max(240, window.innerHeight - VIEWPORT_MARGIN * 2))
+  const width = Math.min(safeMinWidth, Math.max(1, window.innerWidth - VIEWPORT_MARGIN * 2))
+  const height = Math.min(safeMinHeight, Math.max(1, window.innerHeight - VIEWPORT_MARGIN * 2))
   return {
     x: Math.max(VIEWPORT_MARGIN, Math.round((window.innerWidth - width) / 2)),
     y: Math.max(VIEWPORT_MARGIN, Math.round((window.innerHeight - height) / 2)),
@@ -90,7 +92,8 @@ function normalizeSavedWindowState(value: Partial<WindowState>, minWidth: number
   })
 }
 
-export function useWindowChrome({ defaultState, minWidth, minHeight, storageKey, startMaximized = false }: UseWindowChromeOptions) {
+export function useWindowChrome({ defaultState, minWidth, minHeight, storageKey, startMaximized = false, fitContentRef }: UseWindowChromeOptions) {
+  const minimumHeight = fitContentRef ? Math.min(minHeight, MIN_CONTENT_WINDOW_HEIGHT) : minHeight
   const [windowState, setWindowState] = useState<WindowState>(() => ({
     x: defaultState.x,
     y: defaultState.y,
@@ -99,45 +102,46 @@ export function useWindowChrome({ defaultState, minWidth, minHeight, storageKey,
   }))
   const [isDragging, setIsDragging] = useState(false)
   const [resizeEdge, setResizeEdge] = useState<ResizeEdge | null>(null)
-  const [dragStart, setDragStart] = useState({ x: 0, y: 0 })
+  const [dragStart, setDragStart] = useState({ x: 0, y: 0, state: defaultState })
   const [resizeStart, setResizeStart] = useState({ x: 0, y: 0, state: defaultState })
   const [isInitialized, setIsInitialized] = useState(false)
+  const [isCustomized, setIsCustomized] = useState(false)
 
   useEffect(() => {
     const centeredMinimum = centeredMinimumWindowState(minWidth, minHeight)
     const initialState = startMaximized ? maximizedWindowState() : centeredMinimum
-    if (!storageKey) {
-      setWindowState(initialState)
-      setIsInitialized(true)
-      return
-    }
-
+    let restoredState: WindowState | null = null
     try {
-      const saved = window.localStorage.getItem(storageKey)
+      const saved = storageKey ? window.localStorage.getItem(storageKey) : null
       if (saved) {
-        setWindowState(normalizeSavedWindowState(JSON.parse(saved), minWidth, minHeight))
-      } else {
-        setWindowState(initialState)
+        const value: Partial<WindowState> & { customized?: boolean } = JSON.parse(saved)
+        const matchesOldDefault = value.width === initialState.width && value.height === initialState.height
+          && value.x === initialState.x && value.y === initialState.y
+        if (!fitContentRef || value.customized || !matchesOldDefault) {
+          restoredState = normalizeSavedWindowState(value, minWidth, minimumHeight)
+        }
       }
     } catch {
-      setWindowState(initialState)
+      // The dialog must remain usable even when browser storage is unavailable.
     }
+    setWindowState(restoredState ?? initialState)
+    setIsCustomized(restoredState != null)
     setIsInitialized(true)
-  }, [defaultState.x, defaultState.y, defaultState.width, defaultState.height, minHeight, minWidth, startMaximized, storageKey])
+  }, [defaultState.x, defaultState.y, defaultState.width, defaultState.height, fitContentRef, minHeight, minimumHeight, minWidth, startMaximized, storageKey])
 
   useEffect(() => {
-    if (!storageKey || !isInitialized) return
+    if (!storageKey || !isInitialized || !isCustomized || isDragging || resizeEdge) return
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify({ ...windowState, customized: true }))
+    } catch {
+      // The dialog must remain usable even when browser storage is unavailable.
+    }
+  }, [isCustomized, isDragging, isInitialized, resizeEdge, storageKey, windowState])
 
-    const timeoutId = window.setTimeout(() => {
-      try {
-        window.localStorage.setItem(storageKey, JSON.stringify(windowState))
-      } catch {
-        // The dialog must remain usable even when browser storage is unavailable.
-      }
-    }, 100)
-
-    return () => window.clearTimeout(timeoutId)
-  }, [isInitialized, storageKey, windowState])
+  const getRenderedState = (): WindowState => {
+    const bounds = fitContentRef?.current?.getBoundingClientRect()
+    return bounds ? { x: bounds.left, y: bounds.top, width: bounds.width, height: bounds.height } : windowState
+  }
 
   const handleHeaderMouseDown = (event: ReactMouseEvent<HTMLElement>) => {
     if (isInteractiveTarget(event.target)) return
@@ -145,8 +149,9 @@ export function useWindowChrome({ defaultState, minWidth, minHeight, storageKey,
     event.preventDefault()
     setIsDragging(true)
     setDragStart({
-      x: event.clientX - windowState.x,
-      y: event.clientY - windowState.y
+      x: event.clientX,
+      y: event.clientY,
+      state: getRenderedState()
     })
   }
 
@@ -157,19 +162,25 @@ export function useWindowChrome({ defaultState, minWidth, minHeight, storageKey,
     setResizeStart({
       x: event.clientX,
       y: event.clientY,
-      state: windowState
+      state: getRenderedState()
     })
   }
 
   useEffect(() => {
     if (!isDragging && !resizeEdge) return
 
+    let hasMoved = false
     const handleMouseMove = (event: MouseEvent) => {
       if (isDragging) {
-        setWindowState((current) => clampWindowToViewport({
-          ...current,
-          x: event.clientX - dragStart.x,
-          y: event.clientY - dragStart.y
+        const deltaX = event.clientX - dragStart.x
+        const deltaY = event.clientY - dragStart.y
+        if (!deltaX && !deltaY && !hasMoved) return
+        hasMoved = true
+        setIsCustomized(true)
+        setWindowState(clampWindowToViewport({
+          ...dragStart.state,
+          x: dragStart.state.x + deltaX,
+          y: dragStart.state.y + deltaY
         }))
         return
       }
@@ -178,6 +189,8 @@ export function useWindowChrome({ defaultState, minWidth, minHeight, storageKey,
 
       const deltaX = event.clientX - resizeStart.x
       const deltaY = event.clientY - resizeStart.y
+      if (!deltaX && !deltaY && !hasMoved) return
+      hasMoved = true
       const start = resizeStart.state
       let nextX = start.x
       let nextY = start.y
@@ -199,11 +212,12 @@ export function useWindowChrome({ defaultState, minWidth, minHeight, storageKey,
         if (resizeEdge.includes('left')) nextX -= minWidth - nextWidth
         nextWidth = minWidth
       }
-      if (nextHeight < minHeight) {
-        if (resizeEdge.includes('top')) nextY -= minHeight - nextHeight
-        nextHeight = minHeight
+      if (nextHeight < minimumHeight) {
+        if (resizeEdge.includes('top')) nextY -= minimumHeight - nextHeight
+        nextHeight = minimumHeight
       }
 
+      setIsCustomized(true)
       setWindowState(clampWindowToViewport({
         x: nextX,
         y: nextY,
@@ -224,16 +238,18 @@ export function useWindowChrome({ defaultState, minWidth, minHeight, storageKey,
       document.removeEventListener('mousemove', handleMouseMove)
       document.removeEventListener('mouseup', handleMouseUp)
     }
-  }, [dragStart, isDragging, minHeight, minWidth, resizeEdge, resizeStart])
+  }, [dragStart, isDragging, minimumHeight, minWidth, resizeEdge, resizeStart])
 
+  const fitContent = Boolean(fitContentRef && !isCustomized && !startMaximized)
   const windowStyle: CSSProperties = {
     position: 'absolute',
-    left: windowState.x,
-    top: windowState.y,
-    width: windowState.width,
-    height: windowState.height,
-    minWidth,
-    minHeight,
+    left: fitContent ? '50%' : `clamp(${VIEWPORT_MARGIN}px, ${windowState.x}px, calc(100vw - ${windowState.width + VIEWPORT_MARGIN}px))`,
+    top: fitContent ? '50%' : `clamp(${VIEWPORT_MARGIN}px, ${windowState.y}px, calc(100dvh - ${windowState.height + VIEWPORT_MARGIN}px))`,
+    transform: fitContent ? 'translate(-50%, -50%)' : undefined,
+    width: fitContent ? minWidth : windowState.width,
+    height: fitContent ? 'auto' : windowState.height,
+    maxWidth: `calc(100vw - ${VIEWPORT_MARGIN * 2}px)`,
+    maxHeight: `calc(100dvh - ${VIEWPORT_MARGIN * 2}px)`,
     visibility: isInitialized ? 'visible' : 'hidden'
   }
 

@@ -697,13 +697,17 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template',
     totalCount: 0,
     confirmOverwrite: false
   })
+  const templateSaveWindowRef = useRef<HTMLDivElement>(null)
   const templateSaveWindow = useWindowChrome({
+    fitContentRef: templateSaveWindowRef,
     defaultState: { x: 580, y: 250, width: 610, height: 300 },
     minWidth: 560,
     minHeight: 260,
     storageKey: 'seriesTemplateSaveDialog'
   })
+  const placementWindowRef = useRef<HTMLDivElement>(null)
   const placementWindow = useWindowChrome({
+    fitContentRef: placementWindowRef,
     defaultState: { x: 560, y: 170, width: 720, height: 560 },
     minWidth: 620,
     minHeight: 460,
@@ -3757,7 +3761,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template',
 
       {templateSaveDialog.isOpen ? (
         <div className="fixed inset-0 z-50 bg-black/55">
-          <div className={`${oneCWindowClassName} absolute z-10 flex flex-col overflow-hidden`} style={templateSaveWindow.windowStyle}>
+          <div className={`${oneCWindowClassName} absolute z-10 flex flex-col overflow-hidden`} ref={templateSaveWindowRef} style={templateSaveWindow.windowStyle}>
               <div
                 className={`${oneCHeaderClassName} flex items-center justify-between`}
                 onMouseDown={templateSaveWindow.handleHeaderMouseDown}
@@ -3881,7 +3885,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template',
 
       {isPlacementModalOpen && placementDraft ? (
         <div className="fixed inset-0 z-40 bg-black/10">
-          <div className={`${oneCWindowClassName} absolute z-10 flex flex-col overflow-hidden`} style={placementWindow.windowStyle}>
+          <div className={`${oneCWindowClassName} absolute z-10 flex flex-col overflow-hidden`} ref={placementWindowRef} style={placementWindow.windowStyle}>
               <div
                 className={`${oneCHeaderClassName} flex items-center justify-between`}
                 onMouseDown={placementWindow.handleHeaderMouseDown}

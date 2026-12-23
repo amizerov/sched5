@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useRef, useMemo, useState } from 'react'
 import { Plus, Trash2, X } from 'lucide-react'
 import Alert from '@/components/Alert'
 import { roomOccupancyAcademicDate, roomOccupancyAcademicWeek, roomOccupancyDateDayOfWeek } from '@/lib/room-occupancy-free-room-search'
@@ -108,7 +108,9 @@ type ConfirmationState = {
 
 function AddGroupDialog({ onClose, onAdd }: AddGroupDialogProps) {
   const initialWindowState = useMemo(() => ({ x: 520, y: 220, width: 400, height: 220 }), [])
+  const dialogRef = useRef<HTMLDivElement>(null)
   const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
+    fitContentRef: dialogRef,
     defaultState: initialWindowState,
     minWidth: 360,
     minHeight: 200,
@@ -142,8 +144,8 @@ function AddGroupDialog({ onClose, onAdd }: AddGroupDialogProps) {
 
   return <div className="fixed inset-0 z-[70]" role="presentation">
     <div className="absolute inset-0 bg-slate-950/20" onMouseDown={onClose} />
-    <div role="dialog" aria-modal="true" aria-labelledby="add-group-title" className={`${oneCWindowClassName} absolute flex flex-col overflow-hidden`} style={windowStyle}>
-      <form className="flex h-full min-h-0 flex-col" onSubmit={(event) => { event.preventDefault(); submit() }}>
+    <div role="dialog" aria-modal="true" aria-labelledby="add-group-title" className={`${oneCWindowClassName} absolute flex flex-col overflow-hidden`} ref={dialogRef} style={windowStyle}>
+      <form className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => { event.preventDefault(); submit() }}>
         <header className={`${oneCHeaderClassName} flex shrink-0 items-center justify-between gap-4`} onMouseDown={handleHeaderMouseDown}>
           <h2 id="add-group-title" className="text-base font-bold text-slate-900">Добавление группы</h2>
           <button type="button" className="rounded-md p-1.5 text-slate-500 hover:bg-white/70" onClick={onClose} aria-label="Закрыть" data-no-window-drag><X size={18} /></button>
@@ -166,7 +168,9 @@ function AddGroupDialog({ onClose, onAdd }: AddGroupDialogProps) {
 
 export default function LessonEditorDialog({ target, loadPoolId, poolDateFrom, poolDateTo, loads, rooms, bellSlots, onClose, onSaved, onError }: Props) {
   const initialWindowState = useMemo(() => ({ x: 320, y: 80, width: 760, height: 680 }), [])
+  const dialogRef = useRef<HTMLDivElement>(null)
   const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
+    fitContentRef: dialogRef,
     defaultState: initialWindowState,
     minWidth: 640,
     minHeight: 520,
@@ -344,8 +348,8 @@ export default function LessonEditorDialog({ target, loadPoolId, poolDateFrom, p
 
   return <div className="fixed inset-0 z-50" role="presentation">
     <div className="absolute inset-0 bg-slate-950/35" onMouseDown={() => { if (!isSaving) onClose() }} />
-    <div role="dialog" aria-modal="true" aria-labelledby="lesson-editor-title" className={`${oneCWindowClassName} absolute flex flex-col overflow-hidden`} style={windowStyle}>
-      <form className="flex h-full min-h-0 w-full flex-col" onSubmit={(event) => { event.preventDefault(); void submit() }}>
+    <div role="dialog" aria-modal="true" aria-labelledby="lesson-editor-title" className={`${oneCWindowClassName} absolute flex flex-col overflow-hidden`} ref={dialogRef} style={windowStyle}>
+      <form className="flex min-h-0 flex-1 w-full flex-col" onSubmit={(event) => { event.preventDefault(); void submit() }}>
         <header className={`${oneCHeaderClassName} flex shrink-0 items-start justify-between gap-4`} onMouseDown={handleHeaderMouseDown}>
           <div>
             <h2 id="lesson-editor-title" className="text-lg font-bold text-slate-900">{lesson ? 'Редактор занятия' : 'Новое занятие'}</h2>

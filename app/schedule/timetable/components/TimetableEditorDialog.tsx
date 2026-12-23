@@ -43,6 +43,7 @@ export default function TimetableEditorDialog({
   const [isWorkingAlertOpen, setIsWorkingAlertOpen] = useState(false)
   const [isMakingWorking, setIsMakingWorking] = useState(false)
   const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
+    fitContentRef: dialogRef,
     defaultState: { x: 80, y: 32, width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT },
     minWidth: MIN_WIDTH,
     minHeight: MIN_HEIGHT,

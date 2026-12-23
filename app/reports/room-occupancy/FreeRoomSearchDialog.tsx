@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState, type ReactNode } from 'react'
+import { useRef, useMemo, useState, type ReactNode } from 'react'
 import { CalendarDays, ChevronLeft, ChevronRight, Search, X } from 'lucide-react'
 import HelpIconButton from '@/components/HelpIconButton'
 import HelpDocumentDialog from '@/components/modals/HelpDocumentDialog'
@@ -190,7 +190,9 @@ function FreeRoomDatePicker({ calendarMonth, minimumCalendarMonth, maximumCalend
 
 export default function FreeRoomSearchDialog({ buildings, rooms, lessons, bellSlots, initialCampusName = '', initialBuildingId = null, poolDateFrom, poolDateTo, onClose, onChoose }: Props) {
   const initialWindowState = useMemo(() => ({ x: 300, y: 70, width: 608, height: 480 }), [])
+  const dialogRef = useRef<HTMLDivElement>(null)
   const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
+    fitContentRef: dialogRef,
     defaultState: initialWindowState,
     minWidth: 608,
     minHeight: 480,
@@ -303,7 +305,7 @@ export default function FreeRoomSearchDialog({ buildings, rooms, lessons, bellSl
 
   return <div className="fixed inset-0 z-[70]" role="presentation">
     <div className="absolute inset-0 bg-slate-950/25" onMouseDown={onClose} />
-    <div role="dialog" aria-modal="true" aria-labelledby="free-room-search-title" className={`${oneCWindowClassName} absolute flex flex-col overflow-hidden`} style={windowStyle}>
+    <div role="dialog" aria-modal="true" aria-labelledby="free-room-search-title" className={`${oneCWindowClassName} absolute flex flex-col overflow-hidden`} ref={dialogRef} style={windowStyle}>
       <header className={`${oneCHeaderClassName} flex shrink-0 items-start justify-between gap-4`} onMouseDown={handleHeaderMouseDown}>
         <div>
           <h2 id="free-room-search-title" className="flex items-center gap-2 text-lg font-bold text-slate-900"><Search size={19} />Поиск свободной аудитории</h2>

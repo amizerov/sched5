@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState, useTransition } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, useTransition } from 'react'
 
 import {
   deleteRoomEquipmentData,
@@ -12,6 +12,7 @@ import {
   type RoomEquipmentItem,
   type RoomEquipmentOption,
   type RoomEquipmentStatusOption,
+  type RoomFacultyOption,
   type SaveRoomInput
 } from './roomActions'
 import {
@@ -52,6 +53,11 @@ type RoomEditorForm = {
 const inputClassName = 'h-10 w-full rounded-sm border border-[#aeb8c4] bg-white px-3 text-sm text-[#111827] outline-none transition-colors focus:border-[#d8a600] focus:ring-1 focus:ring-[#f3d36b] disabled:bg-[#f1f5f9] disabled:text-[#64748b]'
 const readOnlyInputClassName = 'h-10 w-full cursor-not-allowed rounded-sm border border-[#b8c0ca] bg-[#e5e7eb] px-3 text-sm text-[#64748b] outline-none'
 const labelClassName = 'mb-1 block text-xs font-semibold uppercase tracking-wide text-[#475569]'
+
+function formatFacultyOption(faculty: RoomFacultyOption) {
+  const abbreviation = faculty.abbreviation ? ` (${faculty.abbreviation})` : ''
+  return `${faculty.id} — ${faculty.name}${abbreviation}`
+}
 
 type EquipmentDraft = {
   id: number | null
@@ -331,9 +337,65 @@ function optionalNumber(value: string): number | null {
   return normalized ? Number(normalized.replace(',', '.')) : null
 }
 
+function RoomDescriptionDialog({ value, onApply, onClose }: {
+  value: string
+  onApply: (value: string) => void
+  onClose: () => void
+}) {
+  const [draft, setDraft] = useState(value)
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const titleId = useId()
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (dialog && !dialog.open) dialog.showModal()
+    textareaRef.current?.focus()
+  }, [])
+
+  const close = () => {
+    dialogRef.current?.close()
+    onClose()
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      className={`${oneCWindowClassName} m-auto max-h-[90dvh] w-[90vw] max-w-md overflow-auto p-0 backdrop:bg-slate-900/20`}
+      onCancel={(event) => {
+        event.preventDefault()
+        close()
+      }}
+    >
+      <h2 id={titleId} className={`${oneCHeaderClassName} text-base font-semibold text-[#111827]`}>Описание аудитории</h2>
+      <div className="p-4">
+        <textarea
+          ref={textareaRef}
+          aria-labelledby={titleId}
+          value={draft}
+          maxLength={255}
+          rows={4}
+          onChange={(event) => setDraft(event.target.value)}
+          className="block w-full resize-y rounded-sm border border-[#aeb8c4] px-3 py-2 text-sm text-[#111827] outline-none focus:border-[#d8a600] focus:ring-1 focus:ring-[#f3d36b]"
+        />
+      </div>
+      <div className={`${oneCFooterClassName} flex justify-end gap-2 px-4 py-3`}>
+        <button type="button" className={oneCSecondaryButtonClassName} onClick={close}>Отмена</button>
+        <button type="button" className={oneCPrimaryButtonClassName} onClick={() => {
+          onApply(draft)
+          close()
+        }}>Применить</button>
+      </div>
+    </dialog>
+  )
+}
+
 export default function RoomEditorDialog({ roomId, newBuilding = null, layerClassName = 'z-50', onClose, onSaved }: RoomEditorDialogProps) {
   const initialWindowState = useMemo(() => ({ x: 410, y: 110, width: 600, height: 544 }), [])
+  const dialogRef = useRef<HTMLDivElement>(null)
   const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
+    fitContentRef: dialogRef,
     defaultState: initialWindowState,
     minWidth: 600,
     minHeight: 544,
@@ -344,6 +406,7 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, layerClas
   const [message, setMessage] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [isEquipmentOpen, setIsEquipmentOpen] = useState(false)
+  const [isDescriptionOpen, setIsDescriptionOpen] = useState(false)
   const [isPending, startTransition] = useTransition()
 
   useEffect(() => {
@@ -354,6 +417,7 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, layerClas
     setForm(null)
     setMessage('')
     setIsEquipmentOpen(false)
+    setIsDescriptionOpen(false)
 
     const loadAction = roomId != null
       ? getRoomEditorData(roomId)
@@ -383,11 +447,11 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, layerClas
     if (roomId == null && newBuilding == null) return
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || isPending) return
-      if (!isEquipmentOpen) onClose()
+      if (!isEquipmentOpen && !isDescriptionOpen) onClose()
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [isEquipmentOpen, isPending, newBuilding?.id, onClose, roomId])
+  }, [isDescriptionOpen, isEquipmentOpen, isPending, newBuilding?.id, onClose, roomId])
 
   if (roomId == null && newBuilding == null) return null
 
@@ -405,6 +469,12 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, layerClas
   const selectedBuilding = form
     ? buildingOptions.find((building) => String(building.id) === form.buildingId) ?? null
     : null
+  const facultyOptions = [...(room?.faculties ?? [])].sort((left, right) => left.id - right.id)
+  const facultyOptionIds = new Set(facultyOptions.map((faculty) => faculty.id))
+  const savedAccessOptions = room?.accessFaculties.filter(
+    (faculty) => form?.accessFacultyIds.includes(faculty.id) && !facultyOptionIds.has(faculty.id)
+  ) ?? []
+  const accessFacultyOptions = facultyOptions.concat(savedAccessOptions).sort((left, right) => left.id - right.id)
 
   const updateField = <K extends keyof RoomEditorForm>(field: K, value: RoomEditorForm[K]) => {
     setForm((current) => current ? { ...current, [field]: value } : current)
@@ -464,7 +534,7 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, layerClas
   return (
     <div className={`fixed inset-0 ${layerClassName} flex items-start justify-center`} role="dialog" aria-modal="true" aria-labelledby="room-editor-title">
       <div className="absolute inset-0 bg-slate-900/20" onClick={() => { if (!isPending) onClose() }} />
-      <div className={`${oneCWindowClassName} relative z-10 flex flex-col overflow-hidden select-none`} style={windowStyle}>
+      <div className={`${oneCWindowClassName} relative z-10 flex flex-col overflow-hidden select-none`} ref={dialogRef} style={windowStyle}>
         <div className={`${oneCHeaderClassName} flex items-center justify-between gap-4`} onMouseDown={handleHeaderMouseDown}>
           <div className="min-w-0">
             <h2 id="room-editor-title" className="truncate text-lg font-semibold text-[#111827]">{roomId == null ? 'Добавление аудитории' : 'Редактор аудитории'}</h2>
@@ -497,7 +567,7 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, layerClas
                     </select>
                   </div>
                 </div>
-                <div className="grid gap-4 md:grid-cols-2">
+                <div className="grid items-end gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
                   <div>
                     <label htmlFor="room-editor-number" className={labelClassName}>Номер аудитории</label>
                     <input id="room-editor-number" value={form.roomNumber} maxLength={50} onChange={(event) => updateField('roomNumber', event.target.value)} className={inputClassName} autoFocus />
@@ -506,6 +576,14 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, layerClas
                     <label htmlFor="room-editor-name" className={labelClassName}>Название</label>
                     <input id="room-editor-name" value={form.roomName} maxLength={100} onChange={(event) => updateField('roomName', event.target.value)} className={inputClassName} />
                   </div>
+                  <button
+                    type="button"
+                    aria-haspopup="dialog"
+                    onClick={() => setIsDescriptionOpen(true)}
+                    className={`${oneCSecondaryButtonClassName} h-10 justify-self-start px-4`}
+                  >
+                    Описание
+                  </button>
                 </div>
               </div>
 
@@ -566,8 +644,8 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, layerClas
                 <label htmlFor="room-editor-faculty" className={labelClassName}>Основной факультет</label>
                 <select id="room-editor-faculty" value={form.facultyId} onChange={(event) => updateField('facultyId', event.target.value)} className={inputClassName}>
                   <option value="">Не указан</option>
-                  {room.faculties.map((faculty) => (
-                    <option key={faculty.id} value={faculty.id}>{faculty.name}{faculty.abbreviation ? ` (${faculty.abbreviation})` : ''}</option>
+                  {facultyOptions.map((faculty) => (
+                    <option key={faculty.id} value={faculty.id}>{formatFacultyOption(faculty)}</option>
                   ))}
                 </select>
               </div>
@@ -578,9 +656,7 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, layerClas
               <details className="rounded-sm border border-[#d8dee5] px-3 py-2 text-sm">
                 <summary className="cursor-pointer">Факультеты с доступом ({form.accessFacultyIds.length})</summary>
                 <div className="mt-2 max-h-40 space-y-1 overflow-y-auto">
-                  {room.faculties.concat(room.accessFaculties.filter(
-                    (faculty) => form.accessFacultyIds.includes(faculty.id) && !room.faculties.some((option) => option.id === faculty.id)
-                  )).map((faculty) => (
+                  {accessFacultyOptions.map((faculty) => (
                     <label key={faculty.id} className="flex items-start gap-2">
                       <input
                         type="checkbox"
@@ -592,16 +668,12 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, layerClas
                             : form.accessFacultyIds.filter((id) => id !== faculty.id)
                         )}
                       />
-                      {faculty.name}
+                      {formatFacultyOption(faculty)}
                     </label>
                   ))}
                 </div>
               </details>
 
-              <div>
-                <label htmlFor="room-editor-comment" className={labelClassName}>Комментарий</label>
-                <textarea id="room-editor-comment" value={form.comment} maxLength={255} onChange={(event) => updateField('comment', event.target.value)} className="min-h-24 w-full resize-y rounded-sm border border-[#aeb8c4] bg-white px-3 py-2 text-sm text-[#111827] outline-none focus:border-[#d8a600] focus:ring-1 focus:ring-[#f3d36b]" />
-              </div>
             </div>
           ) : null}
 
@@ -614,6 +686,13 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, layerClas
         </div>
         <ResizeHandles onResizeMouseDown={handleResizeMouseDown} />
       </div>
+      {isDescriptionOpen && form ? (
+        <RoomDescriptionDialog
+          value={form.comment}
+          onApply={(comment) => updateField('comment', comment)}
+          onClose={() => setIsDescriptionOpen(false)}
+        />
+      ) : null}
       {isEquipmentOpen && room ? (
         <RoomEquipmentDialog
           roomId={room.room_id > 0 ? room.room_id : null}

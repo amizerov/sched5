@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState, useTransition } from 'react'
+import { useRef, useEffect, useMemo, useState, useTransition } from 'react'
 import { LockKeyhole, Plus, Search, ShieldCheck, UserRound, Users } from 'lucide-react'
 import Alert from '@/components/Alert'
 import {
@@ -92,7 +92,8 @@ function UserEditorDialog({ draft, data, isPending, message, onChange, onClose, 
   const [resetConfirmation, setResetConfirmation] = useState('')
   const [resetMessage, setResetMessage] = useState('')
   const initialWindowState = useMemo(() => ({ x: 300, y: 80, width: 820, height: 720 }), [])
-  const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({ defaultState: initialWindowState, minWidth: 680, minHeight: 560, storageKey: 'settings.userEditorDialog' })
+  const dialogRef = useRef<HTMLElement>(null)
+  const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({ fitContentRef: dialogRef, defaultState: initialWindowState, minWidth: 680, minHeight: 560, storageKey: 'settings.userEditorDialog' })
 
   useEffect(() => {
     if (!draft) return
@@ -135,7 +136,7 @@ function UserEditorDialog({ draft, data, isPending, message, onChange, onClose, 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center">
       <div className="absolute inset-0 bg-slate-900/20" onClick={() => { if (!isPending) onClose() }} />
-      <section role="dialog" aria-modal="true" aria-labelledby="user-editor-title" className={`${oneCWindowClassName} relative z-10 flex flex-col overflow-hidden`} style={windowStyle}>
+      <section role="dialog" aria-modal="true" aria-labelledby="user-editor-title" className={`${oneCWindowClassName} relative z-10 flex flex-col overflow-hidden`} ref={dialogRef} style={windowStyle}>
         <div className={`${oneCHeaderClassName} flex items-center justify-between gap-4`} onMouseDown={handleHeaderMouseDown}>
           <div className="min-w-0"><h2 id="user-editor-title" className="truncate text-lg font-semibold text-[#111827]">{creating ? 'Новый пользователь' : 'Карточка пользователя'}</h2><p className="mt-0.5 truncate text-xs text-[#64748b]">{creating ? 'Создание локальной учётной записи' : `${user?.login} · ID ${user?.id} · Создан: ${formatDate(user?.createdAt ?? '')} · Изменён: ${formatDate(user?.updatedAt ?? '')}`}</p></div>
           <button type="button" onClick={onClose} disabled={isPending} className="flex h-7 w-7 items-center justify-center text-xl font-bold text-[#475569] hover:bg-[#ece7cf] disabled:opacity-50" title="Закрыть">×</button>

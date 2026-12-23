@@ -77,6 +77,12 @@ test('room editor updates or creates one primary capacity row', () => {
   assert.match(actions, /VALUES \(\?, \?, \?, 0, 1\)/)
 })
 
+test('room description edits the existing comment through the card draft', () => {
+  assert.match(dialog, /<RoomDescriptionDialog[\s\S]*?value=\{form\.comment\}[\s\S]*?updateField\('comment', comment\)/)
+  assert.match(dialog, /comment: form\.comment/)
+  assert.doesNotMatch(dialog, /id="room-editor-comment"/)
+})
+
 test('new auditorium is added only inside the selected building', () => {
   assert.match(buildingRooms, /Добавить аудиторию/)
   assert.match(buildingRooms, /newBuilding=\{isAddingRoom \? \{ id: buildingId, name: buildingName \} : null\}/)

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useRef, useEffect, useMemo, useState } from 'react'
 
 import type { EducPlanDictionaryOption } from '@/app/educplans/actions'
 import {
@@ -97,7 +97,9 @@ export default function GroupEditorModal({
   onSubmit
 }: GroupEditorModalProps) {
   const initialWindowState = useMemo(() => ({ x: 360, y: 120, width: 760, height: 620 }), [])
+  const dialogRef = useRef<HTMLDivElement>(null)
   const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } = useWindowChrome({
+    fitContentRef: dialogRef,
     defaultState: initialWindowState,
     minWidth: 620,
     minHeight: 480,
@@ -148,7 +150,7 @@ export default function GroupEditorModal({
     <div className="fixed inset-0 z-50 flex items-start justify-center">
       <div className="absolute inset-0 bg-slate-900/15" onClick={onClose} />
 
-      <div className={`${oneCWindowClassName} relative z-10 flex flex-col overflow-hidden select-none`} style={windowStyle}>
+      <div className={`${oneCWindowClassName} relative z-10 flex flex-col overflow-hidden select-none`} ref={dialogRef} style={windowStyle}>
         <div className={`${oneCHeaderClassName} flex items-center justify-between gap-4`} onMouseDown={handleHeaderMouseDown}>
           <div className="min-w-0">
             <h3 className="truncate text-lg font-semibold text-[#111827]">{title}</h3>
