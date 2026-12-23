@@ -41,6 +41,8 @@ type RoomEditorForm = {
   area: string
   floor: string
   facultyId: string
+  rectorateManaged: boolean
+  accessFacultyIds: number[]
   comment: string
   capacityTypeId: string
   capacity: string
@@ -314,6 +316,8 @@ function toForm(room: RoomEditorData): RoomEditorForm {
     area: room.area == null ? '' : String(room.area),
     floor: room.floor_min == null ? (room.floor_max == null ? '' : String(room.floor_max)) : String(room.floor_min),
     facultyId: room.msu_faculty_id == null ? '' : String(room.msu_faculty_id),
+    rectorateManaged: room.rectorateManaged,
+    accessFacultyIds: room.accessFaculties.map((faculty) => faculty.id),
     comment: room.comment || '',
     capacityTypeId: room.capacity_type_id == null ? '' : String(room.capacity_type_id),
     capacity: room.capacity == null ? '' : String(room.capacity)
@@ -429,6 +433,8 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, layerClas
       area: optionalNumber(form.area),
       floor: optionalNumber(form.floor),
       facultyId: optionalNumber(form.facultyId),
+      rectorateManaged: form.rectorateManaged,
+      accessFacultyIds: form.accessFacultyIds,
       comment: form.comment,
       primaryCapacityPivotId: room.primary_capacity_pivot_id,
       capacityTypeId: optionalNumber(form.capacityTypeId),
@@ -541,7 +547,7 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, layerClas
               </div>
 
               <div>
-                <label htmlFor="room-editor-faculty" className={labelClassName}>Факультет</label>
+                <label htmlFor="room-editor-faculty" className={labelClassName}>Основной факультет</label>
                 <select id="room-editor-faculty" value={form.facultyId} onChange={(event) => updateField('facultyId', event.target.value)} className={inputClassName}>
                   <option value="">Не указан</option>
                   {room.faculties.map((faculty) => (
@@ -549,6 +555,32 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, layerClas
                   ))}
                 </select>
               </div>
+              <label className="flex items-center gap-2 text-sm text-[#111827]">
+                <input type="checkbox" checked={form.rectorateManaged} onChange={(event) => updateField('rectorateManaged', event.target.checked)} />
+                Распоряжается ректорат
+              </label>
+              <details className="rounded-sm border border-[#d8dee5] px-3 py-2 text-sm">
+                <summary className="cursor-pointer">Факультеты с доступом ({form.accessFacultyIds.length})</summary>
+                <div className="mt-2 max-h-40 space-y-1 overflow-y-auto">
+                  {room.faculties.concat(room.accessFaculties.filter(
+                    (faculty) => form.accessFacultyIds.includes(faculty.id) && !room.faculties.some((option) => option.id === faculty.id)
+                  )).map((faculty) => (
+                    <label key={faculty.id} className="flex items-start gap-2">
+                      <input
+                        type="checkbox"
+                        checked={form.accessFacultyIds.includes(faculty.id)}
+                        onChange={(event) => updateField(
+                          'accessFacultyIds',
+                          event.target.checked
+                            ? [...form.accessFacultyIds, faculty.id]
+                            : form.accessFacultyIds.filter((id) => id !== faculty.id)
+                        )}
+                      />
+                      {faculty.name}
+                    </label>
+                  ))}
+                </div>
+              </details>
 
               <div>
                 <label htmlFor="room-editor-comment" className={labelClassName}>Комментарий</label>

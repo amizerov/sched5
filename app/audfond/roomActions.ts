@@ -51,6 +51,8 @@ export type RoomEditorData = BuildingRoom & {
   building_id: number;
   building_name: string;
   msu_faculty_id: number | null;
+  rectorateManaged: boolean;
+  accessFaculties: RoomFacultyOption[];
   comment: string;
   version: string;
   primary_capacity_pivot_id: number | null;
@@ -92,6 +94,8 @@ export type SaveRoomInput = {
   area: number | null;
   floor: number | null;
   facultyId: number | null;
+  rectorateManaged: boolean;
+  accessFacultyIds: number[];
   comment: string;
   primaryCapacityPivotId: number | null;
   capacityTypeId: number | null;
@@ -279,6 +283,7 @@ async function loadRoomEditorData(roomId: number): Promise<RoomEditorData | null
         r.area,
         r.is_fit_for_disabled,
         r.msu_faculty_id,
+        r.rectorate_managed,
         mf.name AS faculty_name,
         r.comment,
         CAST(r.version AS CHAR) AS version,
@@ -301,7 +306,7 @@ async function loadRoomEditorData(roomId: number): Promise<RoomEditorData | null
       GROUP BY
         r.room_id, r.building_id, b.name, b.name_short, b.building_id,
         r.room_number, r.name, r.floor_min, r.floor_max, r.area,
-        r.is_fit_for_disabled, r.msu_faculty_id, mf.name, r.comment, r.version,
+        r.is_fit_for_disabled, r.msu_faculty_id, r.rectorate_managed, mf.name, r.comment, r.version,
         primary_capacity.room_capacity_type_pivot_id, primary_capacity.capacity_type_id, primary_capacity.seats_number
     `,
     [roomId]
@@ -317,10 +322,18 @@ async function loadRoomEditorData(roomId: number): Promise<RoomEditorData | null
     FROM capacity_type
     ORDER BY capacity_type_id
   `);
-  const [equipment, equipmentOptions, equipmentStatusOptions] = await Promise.all([
+  const [equipment, equipmentOptions, equipmentStatusOptions, [accessRows]] = await Promise.all([
     loadRoomEquipment(roomId),
     loadRoomEquipmentOptions(),
-    loadRoomEquipmentStatusOptions()
+    loadRoomEquipmentStatusOptions(),
+    mysql.execute(
+      `SELECT f.msu_faculty_id, f.name, f.abbreviation
+       FROM room_faculty_access AS rfa
+       INNER JOIN msu_faculty AS f ON f.msu_faculty_id = rfa.msu_faculty_id
+       WHERE rfa.room_id = ?
+       ORDER BY f.msu_faculty_id`,
+      [roomId]
+    )
   ]);
 
   return {
@@ -334,6 +347,12 @@ async function loadRoomEditorData(roomId: number): Promise<RoomEditorData | null
     area: room.area == null ? null : Number(room.area),
     is_fit_for_disabled: Boolean(room.is_fit_for_disabled),
     msu_faculty_id: room.msu_faculty_id == null ? null : Number(room.msu_faculty_id),
+    rectorateManaged: Number(room.rectorate_managed) === 1,
+    accessFaculties: (accessRows as Array<{ msu_faculty_id: number; name: string; abbreviation: string | null }>).map((row) => ({
+      id: row.msu_faculty_id,
+      name: row.name,
+      abbreviation: row.abbreviation || ''
+    })),
     faculty_name: room.faculty_name || '',
     comment: room.comment || '',
     version: String(room.version),
@@ -401,6 +420,8 @@ export async function getNewRoomEditorData(buildingIdValue: number): Promise<Roo
         area: null,
         is_fit_for_disabled: false,
         msu_faculty_id: null,
+        rectorateManaged: false,
+        accessFaculties: [],
         faculty_name: '',
         comment: '',
         version: '0',
@@ -568,6 +589,14 @@ export async function saveRoomEditorData(input: SaveRoomInput): Promise<RoomEdit
     const area = nullableNumber(input.area, 'Площадь', { min: 0, max: 9999999.99 });
     const floor = nullableNumber(input.floor, 'Этаж', { integer: true, min: -32768, max: 32767 });
     const facultyId = nullableNumber(input.facultyId, 'Факультет', { integer: true, min: 1, max: 2147483647 });
+    const rectorateManaged = input.rectorateManaged === true;
+    if (facultyId == null && !rectorateManaged) {
+      return { success: false, message: 'Укажите основной факультет или отметьте «Распоряжается ректорат».' };
+    }
+    if (!Array.isArray(input.accessFacultyIds) || input.accessFacultyIds.some((id) => !Number.isSafeInteger(id) || id <= 0)) {
+      return { success: false, message: 'Некорректный список факультетов с доступом.' };
+    }
+    const accessFacultyIds = [...new Set(input.accessFacultyIds)];
     const comment = nullableText(input.comment, 255);
     const primaryCapacityPivotId = nullableNumber(input.primaryCapacityPivotId, 'Тип вместимости', { integer: true, min: 1, max: 2147483647 });
     const capacityTypeId = nullableNumber(input.capacityTypeId, 'Тип мест', { integer: true, min: 1, max: 2147483647 });
@@ -588,6 +617,19 @@ export async function saveRoomEditorData(input: SaveRoomInput): Promise<RoomEdit
     }
     const sourceFaculty = facultyId == null ? null : await loadRoomFacultyOption(facultyId);
     if (facultyId != null && !sourceFaculty) return { success: false, message: 'Выбранный факультет не найден в NewStud.' };
+    const accessFaculties = accessFacultyIds.length
+      ? (await loadRoomFacultyOptions()).filter((faculty) => accessFacultyIds.includes(faculty.id))
+      : [];
+    const knownAccessFacultyIds = new Set([
+      ...accessFaculties.map((faculty) => faculty.id),
+      ...(existingRoom?.accessFaculties.map((faculty) => faculty.id) ?? [])
+    ]);
+    if (accessFacultyIds.some((id) => !knownAccessFacultyIds.has(id))) {
+      return { success: false, message: 'Один из факультетов с доступом не найден в NewStud.' };
+    }
+    const facultiesToSync = [...accessFaculties];
+    if (sourceFaculty && !accessFacultyIds.includes(sourceFaculty.id)) facultiesToSync.push(sourceFaculty);
+    facultiesToSync.sort((left, right) => left.id - right.id);
 
     const connection = await mysql.getConnection();
     let savedRoomId = roomId;
@@ -597,7 +639,7 @@ export async function saveRoomEditorData(input: SaveRoomInput): Promise<RoomEdit
       const [buildingRows] = await connection.execute('SELECT building_id FROM building WHERE building_id = ? AND is_deleted = 0', [buildingId]);
       if ((buildingRows as any[]).length === 0) throw new Error('Выбранное здание не найдено.');
 
-      if (sourceFaculty) {
+      for (const faculty of facultiesToSync) {
         await connection.execute(
           `INSERT INTO msu_faculty (msu_faculty_id, name, abbreviation, is_deleted)
            VALUES (?, ?, ?, 0)
@@ -606,11 +648,11 @@ export async function saveRoomEditorData(input: SaveRoomInput): Promise<RoomEdit
              abbreviation = ?,
              is_deleted = 0`,
           [
-            sourceFaculty.id,
-            sourceFaculty.name,
-            sourceFaculty.abbreviation || null,
-            sourceFaculty.name,
-            sourceFaculty.abbreviation || null
+            faculty.id,
+            faculty.name,
+            faculty.abbreviation || null,
+            faculty.name,
+            faculty.abbreviation || null
           ]
         );
       }
@@ -633,24 +675,34 @@ export async function saveRoomEditorData(input: SaveRoomInput): Promise<RoomEdit
         const [insertResult] = await connection.execute(
           `INSERT INTO room
              (building_id, room_number, name, floor_min, floor_max, room_status_id, comment, is_unassigned,
-              is_fit_for_disabled, is_deleted, created_at, updated_at, version, area, msu_faculty_id, room_type_id)
-           VALUES (?, ?, ?, ?, ?, 1, ?, ?, 0, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP(), 0, ?, ?, 1)`,
-          [buildingId, roomNumber, roomName, floor, floor, comment, facultyId == null ? 1 : 0, area, facultyId]
+              is_fit_for_disabled, is_deleted, created_at, updated_at, version, area, msu_faculty_id, rectorate_managed, room_type_id)
+           VALUES (?, ?, ?, ?, ?, 1, ?, 0, 0, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP(), 0, ?, ?, ?, 1)`,
+          [buildingId, roomNumber, roomName, floor, floor, comment, area, facultyId, Number(rectorateManaged)]
         );
         savedRoomId = Number((insertResult as any).insertId);
         if (!Number.isSafeInteger(savedRoomId) || Number(savedRoomId) <= 0) throw new Error('База не вернула идентификатор новой аудитории.');
       } else {
         const [updateResult] = await connection.execute(
           `UPDATE room
-           SET building_id = ?, room_number = ?, name = ?, floor_min = ?, floor_max = ?, area = ?, msu_faculty_id = ?, is_unassigned = ?,
-               comment = ?, updated_at = UNIX_TIMESTAMP(), version = version + 1
+           SET building_id = ?, room_number = ?, name = ?, floor_min = ?, floor_max = ?, area = ?, msu_faculty_id = ?, is_unassigned = 0,
+               rectorate_managed = ?, comment = ?, updated_at = UNIX_TIMESTAMP(), version = version + 1
            WHERE room_id = ? AND is_deleted = 0 AND version = ?`,
-          [buildingId, roomNumber, roomName, floor, floor, area, facultyId, facultyId == null ? 1 : 0, comment, roomId, version]
+          [buildingId, roomNumber, roomName, floor, floor, area, facultyId, Number(rectorateManaged), comment, roomId, version]
         );
         if (Number((updateResult as any).affectedRows) !== 1) {
           await connection.rollback();
           return { success: false, conflict: true, message: 'Аудитория уже изменена другим пользователем. Закройте редактор и откройте её снова.' };
         }
+      }
+
+      if (roomId != null) {
+        await connection.execute('DELETE FROM room_faculty_access WHERE room_id = ?', [roomId]);
+      }
+      if (accessFacultyIds.length) {
+        await connection.query(
+          'INSERT INTO room_faculty_access (room_id, msu_faculty_id) VALUES ?',
+          [accessFacultyIds.map((id) => [savedRoomId, id])]
+        );
       }
 
       if (primaryCapacityPivotId != null && roomId != null) {
