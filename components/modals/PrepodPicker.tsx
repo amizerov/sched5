@@ -6,12 +6,14 @@ import InfoCloud from '@/components/InfoCloud'
 import {
   getHistoricalTeachers,
   getTeachers1,
+  linkWorkloadTeacher,
   searchTeacherDirectory,
+  type TeacherDirectoryEntry,
   type TeacherDisplay,
   type TeacherSearchResolution,
   type TeacherSubjectSuggestion,
 } from '@/lib/teachers'
-import { teacherNameWords } from '@/lib/teacher-directory-matching'
+import { teacherDirectoryNameKey, teacherNameWords } from '@/lib/teacher-directory-matching'
 import {
   oneCFooterClassName,
   oneCHeaderClassName,
@@ -35,6 +37,7 @@ interface PrepodPickerProps {
   subjectId?: number | null
   classTypeId?: number | null
   academicYearStart?: number | null
+  timetableId?: number | null
 }
 
 interface WindowState {
@@ -411,6 +414,7 @@ export default function PrepodPicker({
   subjectId,
   classTypeId,
   academicYearStart,
+  timetableId,
 }: PrepodPickerProps) {
   const { windowStyle, handleHeaderMouseDown, handleResizeMouseDown } =
     useWindowChrome({
@@ -424,6 +428,7 @@ export default function PrepodPicker({
   const [customInput, setCustomInput] = useState('')
   const [directory, setDirectory] = useState<{
     query: string
+    timetableId?: number | null
     result?: Awaited<ReturnType<typeof searchTeacherDirectory>>
     error?: boolean
   } | null>(null)
@@ -431,6 +436,12 @@ export default function PrepodPicker({
   const [sortDir, setSortDir] = useState<SortDir>('asc')
   const [helpOpen, setHelpOpen] = useState(false)
   const [infoMessage, setInfoMessage] = useState('')
+  const [linkDraft, setLinkDraft] = useState<{
+    teacher: TeacherDirectoryEntry
+    prepodId: number | null
+  } | null>(null)
+  const [linkPending, setLinkPending] = useState(false)
+  const [linkError, setLinkError] = useState('')
 
   const [s1, setS1] = useState<SectionState>(EMPTY_OPEN_SECTION)
   const [s2, setS2] = useState<SectionState>(EMPTY_CLOSED_SECTION)
@@ -439,7 +450,7 @@ export default function PrepodPicker({
   const historyRequestIdRef = useRef(0)
   const resultsRef = useRef<HTMLDivElement>(null)
   const directoryQuery = (customInput || search).trim()
-  const directoryReady = directory?.query === directoryQuery
+  const directoryReady = directory?.query === directoryQuery && directory.timetableId === timetableId
   const directoryResult = directoryReady ? directory.result : undefined
 
   useEffect(() => {
@@ -448,10 +459,10 @@ export default function PrepodPicker({
     if (resultsRef.current) resultsRef.current.scrollTop = 0
     let active = true
     const timer = window.setTimeout(() => {
-      searchTeacherDirectory(directoryQuery).then((result) => {
-        if (active) setDirectory({ query: directoryQuery, result })
+      searchTeacherDirectory(directoryQuery, timetableId ?? undefined).then((result) => {
+        if (active) setDirectory({ query: directoryQuery, timetableId, result })
       }).catch(() => {
-        if (active) setDirectory({ query: directoryQuery, error: true })
+        if (active) setDirectory({ query: directoryQuery, timetableId, error: true })
       })
     }, 250)
 
@@ -459,7 +470,7 @@ export default function PrepodPicker({
       active = false
       window.clearTimeout(timer)
     }
-  }, [isOpen, directoryQuery])
+  }, [isOpen, directoryQuery, timetableId])
 
   useEffect(() => {
     if (!isOpen) {
@@ -468,6 +479,8 @@ export default function PrepodPicker({
       setSearch('')
       setCustomInput('')
       setDirectory(null)
+      setLinkDraft(null)
+      setLinkError('')
     }
   }, [isOpen])
 
@@ -666,11 +679,48 @@ export default function PrepodPicker({
     if (resultsRef.current) resultsRef.current.scrollTop = 0
   }
 
-  const hasExactScheduleName = (name: string) => {
-    const key = teacherNameWords(name).sort().join(' ')
-    return directoryResult?.schedule.some((teacher) => teacherNameWords(teacher.fullName).sort().join(' ') === key)
+  const matchingScheduleTeachers = (name: string) => {
+    const key = teacherDirectoryNameKey(name)
+    return directoryResult?.schedule.filter((teacher) => teacherDirectoryNameKey(teacher.fullName) === key) ?? []
   }
-  const canUseManualName = directoryReady && customInput.trim() && !hasExactScheduleName(customInput)
+  const canUseManualName = directoryReady && customInput.trim() && !matchingScheduleTeachers(customInput).length
+
+  const saveLink = async () => {
+    if (!linkDraft || !timetableId || linkPending) return
+    const { teacher, prepodId } = linkDraft
+    if (teacher.departmentId == null) return
+    const localTeacher = matchingScheduleTeachers(teacher.fullName).find((candidate) => candidate.id === prepodId)
+    if (!localTeacher) return
+    setLinkPending(true)
+    setLinkError('')
+    try {
+      const result = await linkWorkloadTeacher({
+        timetableId,
+        facultyNfirm: facultyId,
+        prepodId: localTeacher.id,
+        workloadTeacherId: teacher.id,
+        workloadDepartmentId: teacher.departmentId,
+      })
+      if (!result.success) {
+        setLinkError(result.message)
+        return
+      }
+      setDirectory((current) => current?.result && current.timetableId === timetableId ? {
+        ...current,
+        result: {
+          ...current.result,
+          workload: current.result.workload.map((entry) => entry.id === teacher.id && entry.departmentId === teacher.departmentId
+            ? { ...entry, linkedTeacher: { id: localTeacher.id, fullName: localTeacher.fullName } }
+            : entry),
+        },
+      } : current)
+      setLinkDraft(null)
+    } catch {
+      setLinkError('Не удалось сохранить связь. Повторите попытку.')
+    } finally {
+      setLinkPending(false)
+    }
+  }
 
   if (!isOpen) return null
 
@@ -777,21 +827,57 @@ export default function PrepodPicker({
                   </button>
                 ))}
                 {directoryResult?.workload.map((teacher) => {
-                  const listedInSchedule = hasExactScheduleName(teacher.fullName)
+                  const candidates = matchingScheduleTeachers(teacher.fullName)
+                  const linked = teacher.linkedTeacher
+                  const canLink = Boolean(directoryResult.canLink && teacher.departmentId && candidates.length)
+                  const isLinkOpen = linkDraft?.teacher.id === teacher.id && linkDraft.teacher.departmentId === teacher.departmentId
                   return (
-                    <button
-                      key={`${teacher.id}:${teacher.departmentId}`}
-                      type="button"
-                      disabled={listedInSchedule}
-                      onClick={() => onSelect(teacher.fullName)}
-                      className="block w-full border-t border-gray-100 px-3 py-2 text-left enabled:hover:bg-[#fff8d9]"
-                    >
+                    <div key={`${teacher.id}:${teacher.departmentId}`} className="border-t border-gray-100 px-3 py-2">
                       <span className="block text-sm font-semibold">{teacher.fullName}</span>
                       <span className="block text-xs text-gray-600">
                         База нагрузки{teacher.departmentName ? ` · ${teacher.departmentName}` : ''} · №{teacher.id}
-                        {listedInSchedule ? ' · выберите запись расписания выше' : ' · подставить ФИО'}
                       </span>
-                    </button>
+                      {linked ? (
+                        <button type="button" className="mt-1 text-xs text-blue-800 underline" onClick={() => onSelect(linked.fullName, linked.id)}>
+                          Выбрать связанную запись расписания №{linked.id}
+                        </button>
+                      ) : isLinkOpen ? (
+                        <div className="mt-2 space-y-2 rounded bg-[#f4f6f8] p-2 text-sm">
+                          <label className="block">
+                            Запись расписания
+                            <select
+                              className="mt-1 block w-full rounded border border-[#aeb8c4] bg-white px-2 py-1"
+                              disabled={linkPending}
+                              value={linkDraft.prepodId ?? ''}
+                              onChange={(event) => setLinkDraft({ teacher, prepodId: Number(event.target.value) || null })}
+                            >
+                              <option value="">Выберите запись</option>
+                              {candidates.map((candidate) => (
+                                <option key={candidate.id} value={candidate.id}>{candidate.fullName} · №{candidate.id}</option>
+                              ))}
+                            </select>
+                          </label>
+                          {linkError && <p className="text-xs text-red-700" role="alert">{linkError}</p>}
+                          <div className="flex items-center gap-3">
+                            <button type="button" disabled={linkPending || !linkDraft.prepodId} onClick={saveLink} className="rounded border border-[#d8a600] bg-[#fff4bf] px-2 py-1 disabled:opacity-50">
+                              {linkPending ? 'Сохраняем…' : 'Подтвердить связь'}
+                            </button>
+                            <button type="button" disabled={linkPending} onClick={() => setLinkDraft(null)} className="text-gray-700 underline">Отмена</button>
+                          </div>
+                        </div>
+                      ) : canLink ? (
+                        <button type="button" disabled={linkPending} className="mt-1 text-xs text-blue-800 underline" onClick={() => {
+                          setLinkError('')
+                          setLinkDraft({ teacher, prepodId: candidates.length === 1 ? candidates[0].id : null })
+                        }}>
+                          Связать с записью расписания
+                        </button>
+                      ) : candidates.length ? (
+                        <span className="mt-1 block text-xs text-gray-600">Выберите запись расписания выше</span>
+                      ) : (
+                        <button type="button" className="mt-1 text-xs text-blue-800 underline" onClick={() => onSelect(teacher.fullName)}>Подставить ФИО</button>
+                      )}
+                    </div>
                   )
                 })}
               </section>

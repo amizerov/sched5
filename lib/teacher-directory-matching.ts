@@ -2,6 +2,10 @@ export function teacherNameWords(name: string): string[] {
   return name.normalize('NFKC').toLowerCase().replaceAll('ё', 'е').match(/[\p{L}\p{M}]+/gu) ?? []
 }
 
+export function teacherDirectoryNameKey(name: string): string {
+  return teacherNameWords(name).sort().join(' ')
+}
+
 function isWithinOneEdit(left: string, right: string): boolean {
   if (Math.abs(left.length - right.length) > 1) return false
   const [shorter, longer] = left.length <= right.length ? [left, right] : [right, left]

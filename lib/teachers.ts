@@ -2,8 +2,9 @@
 
 import { readFile } from 'fs/promises'
 import path from 'path'
-import { getDbPool, sql } from '@/lib/db'
-import { teacherNameMatch, teacherNameWords } from '@/lib/teacher-directory-matching'
+import { getDbPool, getMsuSchedDbPool, sql } from '@/lib/db'
+import { authorize, AuthorizationError } from '@/lib/auth/authorization'
+import { teacherDirectoryNameKey, teacherNameMatch, teacherNameWords } from '@/lib/teacher-directory-matching'
 
 let fetchTeachersForDisciplineSqlPromise: Promise<string> | null = null
 let findSimilarTeacherSubjectsSqlPromise: Promise<string> | null = null
@@ -119,6 +120,7 @@ export interface TeacherDirectoryEntry {
   fullName: string
   departmentId: number | null
   departmentName: string | null
+  linkedTeacher?: { id: number; fullName: string }
 }
 
 interface TeacherDirectoryRow {
@@ -128,12 +130,13 @@ interface TeacherDirectoryRow {
   department_name: string | null
 }
 
-export async function searchTeacherDirectory(query: string): Promise<{
+export async function searchTeacherDirectory(query: string, timetableId?: number): Promise<{
   schedule: TeacherDirectoryEntry[]
   workload: TeacherDirectoryEntry[]
+  canLink: boolean
 }> {
   const words = teacherNameWords(query.slice(0, 150))
-  if (!words.some((word) => word.length >= 2)) return { schedule: [], workload: [] }
+  if (!words.some((word) => word.length >= 2)) return { schedule: [], workload: [], canLink: false }
 
   if (!teacherDirectory || teacherDirectory.expiresAt <= Date.now()) {
     const rows = Promise.all([
@@ -164,7 +167,113 @@ export async function searchTeacherDirectory(query: string): Promise<{
     .slice(0, 10)
     .map(({ entry }) => entry)
 
-  return { schedule: findMatches(schedule), workload: findMatches(workload) }
+  const matches = { schedule: findMatches(schedule), workload: findMatches(workload), canLink: false }
+  if (!matches.workload.length || !Number.isSafeInteger(timetableId) || !timetableId || timetableId <= 0 || timetableId > 2147483647) {
+    return matches
+  }
+  try {
+    await authorize({ permission: 'schedule.edit', resource: { type: 'timetable', id: timetableId } })
+  } catch (error) {
+    if (error instanceof AuthorizationError) return matches
+    throw error
+  }
+
+  const pool = await getMsuSchedDbPool()
+  const links = await pool.request()
+    .input('timetable_id', sql.Int, timetableId)
+    .query<{
+      workload_teacher_id: number | null
+      workload_department_id: number | null
+      prepod_id: number | null
+      full_name: string | null
+    }>(`
+      IF OBJECT_ID(N'dbo.TeacherWorkloadLink', N'U') IS NOT NULL
+        SELECT link.workload_teacher_id, link.workload_department_id, link.prepod_id,
+          LTRIM(RTRIM(prepod.[Name])) AS full_name
+        FROM dbo.Timetable AS timetable
+        INNER JOIN dbo.Facultet AS faculty ON faculty.id = timetable.facultet_id
+        LEFT JOIN dbo.TeacherWorkloadLink AS link ON link.faculty_nfirm = faculty.NFirm
+        LEFT JOIN dbo.Prepod AS prepod ON prepod.id = link.prepod_id
+        WHERE timetable.id = @timetable_id AND faculty.NFirm > 0 AND timetable.status <> N'archived';
+    `)
+  const linkRows = links.recordset ?? []
+  const bySource = new Map(linkRows.flatMap((link) =>
+    link.prepod_id != null && link.full_name ? [[
+      `${link.workload_teacher_id}:${link.workload_department_id}`,
+      { id: link.prepod_id, fullName: link.full_name },
+    ] as const] : []
+  ))
+  return {
+    ...matches,
+    canLink: linkRows.length > 0,
+    workload: matches.workload.map((teacher) => ({
+      ...teacher,
+      linkedTeacher: bySource.get(`${teacher.id}:${teacher.departmentId}`),
+    })),
+  }
+}
+
+export async function linkWorkloadTeacher(input: {
+  timetableId: number
+  facultyNfirm: number
+  prepodId: number
+  workloadTeacherId: number
+  workloadDepartmentId: number
+}): Promise<{ success: true } | { success: false; message: string }> {
+  const { timetableId, facultyNfirm, prepodId, workloadTeacherId, workloadDepartmentId } = input
+  if ([timetableId, facultyNfirm, prepodId, workloadTeacherId, workloadDepartmentId].some(
+    (id) => !Number.isSafeInteger(id) || id <= 0 || id > 2147483647
+  )) {
+    return { success: false, message: 'Выберите преподавателя расписания и запись базы нагрузки.' }
+  }
+
+  try {
+    const actor = await authorize({ permission: 'schedule.edit', resource: { type: 'timetable', id: timetableId } })
+    const pool = await getMsuSchedDbPool()
+    const result = await pool.request()
+      .input('timetable_id', sql.Int, timetableId)
+      .input('faculty_nfirm', sql.Int, facultyNfirm)
+      .input('prepod_id', sql.Int, prepodId)
+      .input('workload_teacher_id', sql.Int, workloadTeacherId)
+      .input('workload_department_id', sql.Int, workloadDepartmentId)
+      .query<{ local_name: string; workload_name: string }>(`
+        SELECT prepod.[Name] AS local_name, CONCAT(
+          RTRIM(teacher.Last_Name), N' ', RTRIM(teacher.First_Name), N' ', RTRIM(teacher.Second_Name)
+        ) AS workload_name
+        FROM dbo.Timetable AS timetable
+        INNER JOIN dbo.Facultet AS faculty ON faculty.id = timetable.facultet_id
+        INNER JOIN dbo.Prepod AS prepod ON prepod.id = @prepod_id
+        INNER JOIN nagruzka.dbo.Teacher AS teacher
+          ON teacher.Prk_Teacher = @workload_teacher_id AND teacher.Dept_Num = @workload_department_id
+        WHERE timetable.id = @timetable_id AND faculty.NFirm = @faculty_nfirm;
+      `)
+    const candidate = result.recordset[0]
+    if (!candidate || !teacherDirectoryNameKey(candidate.workload_name) ||
+      teacherDirectoryNameKey(candidate.local_name) !== teacherDirectoryNameKey(candidate.workload_name)) {
+      return { success: false, message: 'Не удалось подтвердить совпадение ФИО в выбранных записях. Обновите поиск.' }
+    }
+
+    await pool.request()
+      .input('timetable_id', sql.Int, timetableId)
+      .input('faculty_nfirm', sql.Int, facultyNfirm)
+      .input('prepod_id', sql.Int, prepodId)
+      .input('workload_teacher_id', sql.Int, workloadTeacherId)
+      .input('workload_department_id', sql.Int, workloadDepartmentId)
+      .input('linked_by', sql.BigInt, actor.appUserId)
+      .input('local_name', sql.NVarChar(150), candidate.local_name)
+      .input('workload_name', sql.NVarChar(4000), candidate.workload_name)
+      .query(await readFile(path.join(process.cwd(), 'sql', 'link_workload_teacher.sql'), 'utf8'))
+    return { success: true }
+  } catch (error) {
+    if (error instanceof AuthorizationError || [51020, 51021].includes(getDatabaseErrorNumber(error) ?? 0)) {
+      return { success: false, message: getDatabaseErrorMessage(error) }
+    }
+    if (getDatabaseErrorNumber(error) === 208) {
+      return { success: false, message: 'Хранилище связей с базой нагрузки ещё не установлено.' }
+    }
+    console.error('Ошибка привязки преподавателя к базе нагрузки:', error)
+    return { success: false, message: 'Не удалось сохранить связь. Повторите попытку.' }
+  }
 }
 
 export interface TeacherSearchResolution {

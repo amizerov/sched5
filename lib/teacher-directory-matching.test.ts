@@ -1,8 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { teacherNameMatch, teacherNameWords } from './teacher-directory-matching'
+import { teacherDirectoryNameKey, teacherNameMatch, teacherNameWords } from './teacher-directory-matching'
 
 const score = (query: string, name: string) => teacherNameMatch(teacherNameWords(query), teacherNameWords(name))
+
+test('привязка требует совпадения полного ФИО, хотя поиск допускает инициалы и опечатки', () => {
+  const key = teacherDirectoryNameKey('Семёнова Елена Игоревна')
+  assert.equal(teacherDirectoryNameKey('  ЕЛЕНА ИГОРЕВНА СЕМЕНОВА '), key)
+  assert.notEqual(teacherDirectoryNameKey('Семёнова Е. И.'), key)
+  assert.notEqual(teacherDirectoryNameKey('Семнова Елена Игоревна'), key)
+})
 
 test('поиск ФИО учитывает порядок слов, инициалы, дефисы и ё', () => {
   const name = 'Семенова-Орлова Елена Игоревна'

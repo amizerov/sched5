@@ -3994,20 +3994,32 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template',
         isOpen={isPrepodPickerOpen}
         onClose={() => setIsPrepodPickerOpen(false)}
         onSelect={(prepod, prepodId) => {
-          // Добавляем сразу в список, если еще нет
-          if (!formData.prepods.includes(prepod)) {
-            setFormData(prev => {
-              const nextPrepods = [...prev.prepods, prepod]
-              const nextPrepodIds = [...prev.prepodIds, prepodId ?? null]
-              return {
-                ...prev,
-                prepods: nextPrepods,
-                prepodIds: nextPrepodIds
-              }
-            });
+          const otherTeacher = formData.prepods.some((name, index) => name === prepod &&
+            formData.prepodIds[index] != null && formData.prepodIds[index] !== prepodId)
+          if (prepodId != null && !formData.prepodIds.includes(prepodId) && otherTeacher) {
+            setOperationMessage('В серии уже выбран другой преподаватель с таким ФИО. Чтобы заменить его, сначала удалите его из списка серии.')
+            setIsPrepodPickerOpen(false)
+            return
           }
-          setIsPrepodPickerOpen(false);
+          setFormData((previous) => {
+            if (prepodId != null && previous.prepodIds.includes(prepodId)) return previous
+            const existingIndex = previous.prepods.indexOf(prepod)
+            if (existingIndex < 0) {
+              return {
+                ...previous,
+                prepods: [...previous.prepods, prepod],
+                prepodIds: [...previous.prepodIds, prepodId ?? null],
+              }
+            }
+            if (prepodId == null || previous.prepodIds[existingIndex] != null) return previous
+            return {
+              ...previous,
+              prepodIds: previous.prepods.map((_, index) => index === existingIndex ? prepodId : previous.prepodIds[index] ?? null),
+            }
+          })
+          setIsPrepodPickerOpen(false)
         }}
+        timetableId={isEditMode ? loadedTimetableId : Number(seriesCtx.timetableId) || null}
         facultyId={formData.facultetId}
         subjectName={formData.subject}
         subjectId={formData.subjectId ?? seriesCtx.subjectId ?? null}
