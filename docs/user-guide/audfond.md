@@ -47,6 +47,8 @@
 - тип мест и вместимость;
 - кнопка «Оборудование» справа от типа мест.
 
+Для обычной аудитории укажите этаж. Для аудитории на двух соседних этажах введите нижний и поставьте галочку «Два этажа». Например, при вводе `1` форма покажет `1–2`. В карточке существующей двухэтажной аудитории галочка уже включена. Если снять её, сохранится только введённый этаж.
+
 Кнопка «Оборудование» открывает редактор оснащения выбранной аудитории из внешнего фонда. Наличие видно до открытия: зелёная метка «Есть · N» показывает количество позиций, серая метка «Нет» — отсутствие оборудования. Для каждой позиции показываются название (например, проектор или лингафонное оборудование, если оно заведено в справочнике), тип, количество, состояние и комментарий. В редакторе можно:
 
 - добавить позицию, выбрав оборудование, количество, статус и комментарий;
@@ -311,6 +313,7 @@ SET @building_id := 2;
 SET @room_number := '101';
 SET @room_name := NULL;
 SET @floor := 1;
+SET @two_floors := 1;
 SET @area := 42.50;
 SET @faculty_id := NULL;
 SET @rectorate_managed := 1;
@@ -326,7 +329,7 @@ SET building_id = @building_id,
     room_number = @room_number,
     name = @room_name,
     floor_min = @floor,
-    floor_max = @floor,
+    floor_max = @floor + @two_floors,
     area = @area,
     msu_faculty_id = @faculty_id,
     rectorate_managed = @rectorate_managed,
@@ -358,6 +361,7 @@ SET @building_id := 1;
 SET @room_number := '01';
 SET @room_name := NULL;
 SET @floor := 1;
+SET @two_floors := 1;
 SET @area := 20.00;
 SET @faculty_id := NULL;
 SET @rectorate_managed := 1;
@@ -372,7 +376,7 @@ INSERT INTO room
      is_fit_for_disabled, is_deleted, created_at, updated_at, version,
      area, msu_faculty_id, rectorate_managed, room_type_id)
 VALUES
-    (@building_id, @room_number, @room_name, @floor, @floor, 1, @comment,
+    (@building_id, @room_number, @room_name, @floor, @floor + @two_floors, 1, @comment,
      0, 0, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP(), 0,
      @area, @faculty_id, @rectorate_managed, 1);
 

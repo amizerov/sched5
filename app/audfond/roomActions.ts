@@ -93,6 +93,7 @@ export type SaveRoomInput = {
   roomName: string;
   area: number | null;
   floor: number | null;
+  twoFloors?: boolean;
   facultyId: number | null;
   rectorateManaged: boolean;
   accessFacultyIds: number[];
@@ -588,6 +589,19 @@ export async function saveRoomEditorData(input: SaveRoomInput): Promise<RoomEdit
 
     const area = nullableNumber(input.area, 'Площадь', { min: 0, max: 9999999.99 });
     const floor = nullableNumber(input.floor, 'Этаж', { integer: true, min: -32768, max: 32767 });
+    const twoFloors = input.twoFloors === true;
+    if (twoFloors && (floor == null || floor === 32767)) {
+      return { success: false, message: 'Укажите нижний этаж, чтобы задать два соседних этажа.' };
+    }
+    let floorMin = floor;
+    let floorMax = floor == null ? null : floor + Number(twoFloors);
+    if (existingRoom && floor === (existingRoom.floor_min ?? existingRoom.floor_max ?? null)) {
+      const hadTwoFloors = existingRoom.floor_min != null && existingRoom.floor_max === existingRoom.floor_min + 1;
+      if (input.twoFloors === undefined || twoFloors === hadTwoFloors) {
+        floorMin = existingRoom.floor_min ?? null;
+        floorMax = existingRoom.floor_max ?? null;
+      }
+    }
     const facultyId = nullableNumber(input.facultyId, 'Факультет', { integer: true, min: 1, max: 2147483647 });
     const rectorateManaged = input.rectorateManaged === true;
     if (facultyId == null && !rectorateManaged) {
@@ -677,7 +691,7 @@ export async function saveRoomEditorData(input: SaveRoomInput): Promise<RoomEdit
              (building_id, room_number, name, floor_min, floor_max, room_status_id, comment, is_unassigned,
               is_fit_for_disabled, is_deleted, created_at, updated_at, version, area, msu_faculty_id, rectorate_managed, room_type_id)
            VALUES (?, ?, ?, ?, ?, 1, ?, 0, 0, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP(), 0, ?, ?, ?, 1)`,
-          [buildingId, roomNumber, roomName, floor, floor, comment, area, facultyId, Number(rectorateManaged)]
+          [buildingId, roomNumber, roomName, floorMin, floorMax, comment, area, facultyId, Number(rectorateManaged)]
         );
         savedRoomId = Number((insertResult as any).insertId);
         if (!Number.isSafeInteger(savedRoomId) || Number(savedRoomId) <= 0) throw new Error('База не вернула идентификатор новой аудитории.');
@@ -687,7 +701,7 @@ export async function saveRoomEditorData(input: SaveRoomInput): Promise<RoomEdit
            SET building_id = ?, room_number = ?, name = ?, floor_min = ?, floor_max = ?, area = ?, msu_faculty_id = ?, is_unassigned = 0,
                rectorate_managed = ?, comment = ?, updated_at = UNIX_TIMESTAMP(), version = version + 1
            WHERE room_id = ? AND is_deleted = 0 AND version = ?`,
-          [buildingId, roomNumber, roomName, floor, floor, area, facultyId, Number(rectorateManaged), comment, roomId, version]
+          [buildingId, roomNumber, roomName, floorMin, floorMax, area, facultyId, Number(rectorateManaged), comment, roomId, version]
         );
         if (Number((updateResult as any).affectedRows) !== 1) {
           await connection.rollback();

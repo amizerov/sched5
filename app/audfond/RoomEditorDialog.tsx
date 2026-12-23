@@ -40,6 +40,7 @@ type RoomEditorForm = {
   roomName: string
   area: string
   floor: string
+  twoFloors: boolean
   facultyId: string
   rectorateManaged: boolean
   accessFacultyIds: number[]
@@ -315,6 +316,7 @@ function toForm(room: RoomEditorData): RoomEditorForm {
     roomName: room.room_name || '',
     area: room.area == null ? '' : String(room.area),
     floor: room.floor_min == null ? (room.floor_max == null ? '' : String(room.floor_max)) : String(room.floor_min),
+    twoFloors: room.floor_min != null && room.floor_max === room.floor_min + 1,
     facultyId: room.msu_faculty_id == null ? '' : String(room.msu_faculty_id),
     rectorateManaged: room.rectorateManaged,
     accessFacultyIds: room.accessFaculties.map((faculty) => faculty.id),
@@ -432,6 +434,7 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, layerClas
       roomName: form.roomName,
       area: optionalNumber(form.area),
       floor: optionalNumber(form.floor),
+      twoFloors: form.twoFloors,
       facultyId: optionalNumber(form.facultyId),
       rectorateManaged: form.rectorateManaged,
       accessFacultyIds: form.accessFacultyIds,
@@ -512,8 +515,21 @@ export default function RoomEditorDialog({ roomId, newBuilding = null, layerClas
                   <input id="room-editor-area" type="number" min="0" step="0.01" value={form.area} readOnly aria-readonly="true" title="Площадь доступна только для просмотра" className={readOnlyInputClassName} />
                 </div>
                 <div>
-                  <label htmlFor="room-editor-floor" className={labelClassName}>Этаж</label>
-                  <input id="room-editor-floor" type="number" step="1" value={form.floor} onChange={(event) => updateField('floor', event.target.value)} className={inputClassName} />
+                  <div className="flex items-start justify-between gap-1">
+                    <label htmlFor="room-editor-floor" className={labelClassName}>Этаж</label>
+                    {form.twoFloors && form.floor !== '' && (
+                      <output htmlFor="room-editor-floor room-editor-two-floors" className="text-xs tabular-nums text-[#475569]">
+                        {Number(form.floor)}–{Number(form.floor) + 1}
+                      </output>
+                    )}
+                  </div>
+                  <div className="flex h-10 items-center gap-2">
+                    <input id="room-editor-floor" type="number" min={-32768} max={form.twoFloors ? 32766 : 32767} step="1" required={form.twoFloors} value={form.floor} onChange={(event) => updateField('floor', event.target.value)} className={`${inputClassName} min-w-0 px-1.5`} />
+                    <label className="flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-[#475569]">
+                      <input id="room-editor-two-floors" type="checkbox" checked={form.twoFloors} onChange={(event) => updateField('twoFloors', event.target.checked)} />
+                      Два этажа
+                    </label>
+                  </div>
                 </div>
                 <div>
                   <label htmlFor="room-editor-capacity" className={labelClassName}>Вместимость</label>
