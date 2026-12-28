@@ -43,3 +43,21 @@ test('changing the course filters parent groups and saves the selected course', 
   assert.match(managerSource, /courseNo: contextCourseNo \?\?/)
   assert.match(audiencesSource, /courseNo = normalizeOptionalId\(input\.courseNo\)/)
 })
+
+test('registry filters a subgroup without study links using the context of its parent group', () => {
+  const registry = audiencesSource.slice(
+    audiencesSource.indexOf('export async function listAudienceRegistry('),
+    audiencesSource.indexOf('export async function listAudienceRegistryYears(')
+  )
+
+  assert.match(registry, /AS parent_context\s+ON a\.AudienceType = N'subgroup'\s+AND gc\.audience_id IS NULL AND pc\.audience_id IS NULL AND spc\.audience_id IS NULL/)
+  assert.match(registry, /parent_context\.id = a\.parent_audience_id\s+AND parent_context\.AudienceType = N'group'\s+AND parent_context\.is_active = 1/)
+  assert.match(registry, /parent_context\.faculty_id = a\.faculty_id\s+AND \(parent_context\.timetable_id = a\.timetable_id/)
+  for (const field of ['education_level_id', 'education_form_id']) {
+    assert.ok(registry.includes(`COALESCE(a.${field}, parent_context.${field})`))
+    assert.ok(registry.includes(`AND effective_context.${field} = @${field}`))
+    assert.ok(registry.includes(`effective_context.${field},`))
+  }
+  assert.match(registry, /WHERE planLink\.audience_id = COALESCE\(parent_context\.id, a\.id\)/)
+  assert.match(registry, /WHERE subplanLink\.audience_id = a\.id/)
+})

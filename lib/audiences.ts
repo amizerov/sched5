@@ -1887,9 +1887,9 @@ export async function listAudienceRegistry(args: {
         a.[AudienceType] AS audience_type,
         a.faculty_id,
         a.course_no,
-        a.education_form_id,
+        effective_context.education_form_id,
         education_form.[name] AS education_form_name,
-        a.education_level_id,
+        effective_context.education_level_id,
         education_level.[name] AS education_level_name,
         (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.group_id) END FROM ${MSU_SCHED}.AudienceGroup AS link WHERE link.audience_id = a.id) AS base_group_id,
         a.expected_count,
@@ -1936,25 +1936,39 @@ export async function listAudienceRegistry(args: {
         COALESCE(sc.usage_count, 0) AS usage_count,
         COUNT(*) OVER() AS total_count
       FROM ${MSU_SCHED}.Audience a
-      LEFT JOIN ${MSU_SCHED}.Educ_Form AS education_form
-        ON education_form.id = a.education_form_id
-      LEFT JOIN ${MSU_SCHED}.Educ_Level AS education_level
-        ON education_level.id = a.education_level_id
       LEFT JOIN member_counts mc ON mc.audience_id = a.id
       LEFT JOIN child_group_summaries childSummary ON childSummary.audience_id = a.id
       LEFT JOIN group_counts gc ON gc.audience_id = a.id
       LEFT JOIN plan_counts pc ON pc.audience_id = a.id
       LEFT JOIN subplan_counts spc ON spc.audience_id = a.id
       LEFT JOIN series_counts sc ON sc.audience_id = a.id
+      LEFT JOIN ${MSU_SCHED}.Audience AS parent_context
+        ON a.AudienceType = N'subgroup'
+       AND gc.audience_id IS NULL AND pc.audience_id IS NULL AND spc.audience_id IS NULL
+       AND parent_context.id = a.parent_audience_id
+       AND parent_context.AudienceType = N'group'
+       AND parent_context.is_active = 1
+       AND parent_context.faculty_id = a.faculty_id
+       AND (parent_context.timetable_id = a.timetable_id
+            OR (parent_context.timetable_id IS NULL AND a.timetable_id IS NULL))
+      CROSS APPLY (VALUES (
+        COALESCE(a.education_form_id, parent_context.education_form_id),
+        COALESCE(a.education_level_id, parent_context.education_level_id)
+      )) AS effective_context(education_form_id, education_level_id)
+      LEFT JOIN ${MSU_SCHED}.Educ_Form AS education_form
+        ON education_form.id = effective_context.education_form_id
+      LEFT JOIN ${MSU_SCHED}.Educ_Level AS education_level
+        ON education_level.id = effective_context.education_level_id
       WHERE a.faculty_id = @faculty_id
         ${yearEnter === 'unbound' ? 'AND a.year_enter IS NULL' : yearEnter !== 'all' && yearEnter != null ? 'AND a.year_enter = @year_enter' : ''}
         ${timetableId === 'unbound' ? 'AND a.timetable_id IS NULL' : timetableId !== 'all' && timetableId != null ? 'AND a.timetable_id = @timetable_id' : ''}
         ${query ? 'AND LOWER(a.[Name]) LIKE @query' : ''}
-        ${educationLevelId ? 'AND a.education_level_id = @education_level_id' : ''}
-        ${educationFormId ? 'AND a.education_form_id = @education_form_id' : ''}
+        ${educationLevelId ? 'AND effective_context.education_level_id = @education_level_id' : ''}
+        ${educationFormId ? 'AND effective_context.education_form_id = @education_form_id' : ''}
         ${educPlanId ? `AND EXISTS (
           SELECT 1 FROM ${MSU_SCHED}.AudiencePlan planLink
-          WHERE planLink.audience_id = a.id AND planLink.nfirm = @faculty_id AND planLink.plan_id = @educplan_id
+          WHERE planLink.audience_id = COALESCE(parent_context.id, a.id)
+            AND planLink.nfirm = @faculty_id AND planLink.plan_id = @educplan_id
         )` : ''}
         ${subPlanId ? `AND EXISTS (
           SELECT 1 FROM ${MSU_SCHED}.AudienceSubplan subplanLink
