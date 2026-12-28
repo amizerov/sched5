@@ -13,6 +13,7 @@ import sql from 'mssql';
 import path from 'path';
 import { classifyPlanLoadResolution, getPlanLoadCreationError } from '@/lib/plan-load-resolution'
 import { checkPlacement } from '@/lib/schedule-placement-db'
+import { ensureScheduleRoomRefs } from '@/lib/schedule-room-refs'
 import { authorize } from '@/lib/auth/authorization'
 import { appendScheduleAuditEvent, getSeriesAuditSnapshot } from '@/lib/schedule-audit'
 import { assertBellSchemasBelongToTimetable, fetchBellSchemes } from '@/lib/bell-schemes'
@@ -2153,6 +2154,12 @@ export async function saveSeriesToDatabase(
             slots: await enrichTemplateSlotsWithResolvedRooms(canonicalTemplate.slots, canonicalTemplate.facultetId ?? seriesData.facultetId ?? null)
           }
         : undefined
+
+      await ensureScheduleRoomRefs(transaction, [
+        templateWithResolvedRooms?.defaultRoomId,
+        ...(templateWithResolvedRooms?.slots ?? []).map((slot) => slot.roomId),
+        ...lessons.map((lesson) => Number(lesson.roomId))
+      ])
 
       const localSubject = await runSeriesSaveStage(
         diagnosticId,

@@ -28,6 +28,7 @@ import {
   type BoardAlternativeTarget
 } from '@/lib/schedule-board-alternatives'
 import { checkPlacement } from '@/lib/schedule-placement-db'
+import { ensureScheduleRoomRefs } from '@/lib/schedule-room-refs'
 import type {
   PlacementCheck,
   PlacementRuleCode,
@@ -1340,6 +1341,8 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
       ? targetRoomName
       : (rows[0]?.room_name == null ? null : String(rows[0].room_name))
 
+    await ensureScheduleRoomRefs(tx, [slotRoomId])
+
     const slotUpdate = await tx.request()
       .input('series_id', sql.Int, seriesId)
       .input('series_slot_id', sql.Int, seriesSlotId)
@@ -1741,6 +1744,7 @@ export async function placeScheduleBoardUnassignedSeries(
     if (!beforeJson) throw new Error(`Занятие ID ${context.seriesId} не найдено.`)
 
     const expectedSeriesRowVersion = requireExpectedRowVersion(context.seriesRowVersion, 'Series')
+    await ensureScheduleRoomRefs(tx, [selectedRoomId])
     const placementResult = await tx.request()
       .input('faculty_id', sql.Int, input.facultyId)
       .input('timetable_id', sql.Int, input.timetableId)

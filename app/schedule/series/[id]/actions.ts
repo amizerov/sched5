@@ -13,6 +13,7 @@ import { deleteSeriesPlanLoadLinks, lockSeriesPlanLoadAssignments, upsertSeriesP
 import { selectPlanLoadsRequiringValidation, validatePlanLoadAudienceAssignments, validatePlanLoadsForScheduling } from '@/lib/plan-load-validation'
 import { resolvePlanLoadAudienceAssignments } from '@/lib/plan-load-audience-resolution'
 import { checkPlacement } from '@/lib/schedule-placement-db'
+import { ensureScheduleRoomRefs } from '@/lib/schedule-room-refs'
 import { buildPlacementCheck, type PlacementCheck } from '@/lib/schedule-placement'
 import type { LessonRecord } from '../components/LessonsTable'
 import { assertBellSchemasBelongToTimetable } from '@/lib/bell-schemes'
@@ -1437,6 +1438,12 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       data.templateSlots ?? [],
       data.series.facultetId ?? null
     )
+
+    await ensureScheduleRoomRefs(tx, [
+      data.series.defaultRoomId,
+      ...resolvedTemplateSlots.map((slot) => slot.roomId),
+      ...(data.lessons ?? []).map((lesson) => Number(lesson.roomId))
+    ])
 
     await syncSeriesTemplate(tx, {
       seriesId: idNum,
