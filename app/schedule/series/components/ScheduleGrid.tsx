@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import type { SelectedPlacement } from '@/lib/series-placement-projection'
+import { compactTeacherName } from '@/lib/teacher-display-name'
 import { absoluteIntervalsOverlap, createAbsolutePlacementFromGuide, resolvePairForInterval, snapIntervalToBellBoundary, snapMinuteToBellBoundary, type AbsolutePlacementInput } from '@/lib/series-placement-state'
 
 export interface ScheduleSlot {
@@ -29,6 +30,7 @@ export type ScheduleGridConflictReference = { seriesId: number; sourceSlotId: nu
 
 interface ScheduleGridProps {
   selectedPlacements: SelectedPlacement[]
+  teacherNames: string[]
   timeSlots: TimeSlot[]
   selectedBellSchemaId: number | null
   showBellGuides?: boolean
@@ -161,7 +163,7 @@ function timeGeometry(startTime: string, endTime: string, scale: TimelineScale):
   return { top, height: Math.max(0.4, Math.min(height, 100 - top)) }
 }
 
-export default function ScheduleGrid({ selectedPlacements, timeSlots, selectedBellSchemaId, showBellGuides = true, teacherBusySlots = [], roomBusySlots = [], studentBusySlots = [], defaultLessonDurationMinutes = 90, onDeletePlacement, onEditPlacement, onCreatePlacement, onMovePlacement, onResizePlacement, onBlockedPlacement, onOpenConflictContext }: ScheduleGridProps) {
+export default function ScheduleGrid({ selectedPlacements, teacherNames, timeSlots, selectedBellSchemaId, showBellGuides = true, teacherBusySlots = [], roomBusySlots = [], studentBusySlots = [], defaultLessonDurationMinutes = 90, onDeletePlacement, onEditPlacement, onCreatePlacement, onMovePlacement, onResizePlacement, onBlockedPlacement, onOpenConflictContext }: ScheduleGridProps) {
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const interactionRef = useRef<Interaction | null>(null)
   const previewRef = useRef<Preview | null>(null)
@@ -413,6 +415,13 @@ export default function ScheduleGrid({ selectedPlacements, timeSlots, selectedBe
                       <button type="button" className="absolute right-1 top-1 z-30 flex h-5 w-5 items-center justify-center rounded text-base leading-none text-[#64748b] hover:bg-white hover:text-[#0f172a]" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onDeletePlacement(placement.identity) }} aria-label="Удалить размещение">×</button>
                       <div className="pr-5 text-xs font-bold text-[#1769aa]">{placement.startTime} – {placement.endTime}</div>
                       <div className="mt-1 truncate text-xs font-semibold text-[#0f172a]">{placement.auditoriya || 'Аудитория не выбрана'}</div>
+                      {teacherNames.length > 0 && (
+                        <div className="mt-0.5 flex flex-wrap gap-x-1.5 text-[11px] leading-3 text-[#334155]" title={teacherNames.join(', ')}>
+                          {teacherNames.map((name, index) => (
+                            <span key={name}>{compactTeacherName(name)}{index < teacherNames.length - 1 ? ',' : ''}</span>
+                          ))}
+                        </div>
+                      )}
                       {timeToMinutes(placement.endTime, 0) - timeToMinutes(placement.startTime, 0) >= 75 ? <div className="mt-1 text-[10px] leading-3 text-[#64748b]">{formatWeekPattern(placement)}</div> : null}
                       <button
                         type="button"

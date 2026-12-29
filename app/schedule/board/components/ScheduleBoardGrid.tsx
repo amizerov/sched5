@@ -23,6 +23,7 @@ import {
   scheduleBoardTimeGeometry
 } from '@/lib/schedule-board-absolute-layout'
 import type { ScheduleBoardUnassignedItem } from '@/lib/schedule-board-unassigned'
+import { compactTeacherName } from '@/lib/teacher-display-name'
 import type {
   ScheduleBoardAudience,
   ScheduleBoardEvent,
@@ -176,9 +177,16 @@ function ScheduleBoardEventCard({
   const roomText = view !== 'rooms' ? (
     <span className="mt-1 block min-w-0 truncate text-xs text-[#475569]" title={event.roomName ?? undefined}>{roomLabel(event.roomName)}</span>
   ) : null
-  const teacherText = view !== 'teachers' ? (
-    <span className={`${wideStream ? 'mt-1 ' : ''}block min-w-0 truncate text-xs text-[#475569]`} title={teacherNames.join(', ')}>
-      {teacherNames.length ? compactNames(teacherNames) : 'преподаватель не указан'}
+  const teacherText = view !== 'teachers' || event.teachers.length > 1 ? (
+    <span
+      className={`flex min-w-0 flex-wrap gap-x-1.5 text-[#475569] ${weekHalf ? 'text-[11px] leading-3' : 'text-xs leading-4'} ${streamLabel ? 'justify-center' : ''} ${wideStream && !weekHalf ? 'mt-1' : ''}`}
+      title={teacherNames.join(', ')}
+    >
+      {event.teachers.length ? event.teachers.map(({ id, name }, index) => (
+        <span key={id} className="max-w-full [overflow-wrap:anywhere]">
+          {compactTeacherName(name)}{index < event.teachers.length - 1 ? ',' : ''}
+        </span>
+      )) : !weekHalf ? 'преподаватель не указан' : null}
     </span>
   ) : null
   const timeText = (
@@ -189,14 +197,14 @@ function ScheduleBoardEventCard({
   )
   const content = weekHalf ? (
     <>
-      <span className="line-clamp-2 text-sm font-semibold leading-4 text-[#0b2b50]">{event.subjectName || 'Без названия'}</span>
-      <span className="block truncate text-[11px] leading-3 text-[#475569]" title={[streamLabel, ...teacherNames].filter(Boolean).join(' · ')}>
+      <span className="block truncate text-sm font-semibold leading-4 text-[#0b2b50]" title={event.subjectName}>{event.subjectName || 'Без названия'}</span>
+      <span className="block truncate text-[11px] leading-3 text-[#475569]" title={[streamLabel, event.roomName].filter(Boolean).join(' · ')}>
         {weekHalf === 1 ? 'Нечётные' : 'Чётные'} · {event.lessonType}
         {streamLabel ? ` · ${streamLabel}` : null}
         {view !== 'rooms' && event.roomName ? ` · ${roomLabel(event.roomName)}` : null}
-        {view !== 'teachers' && teacherNames.length ? ` · ${compactNames(teacherNames)}` : null}
         {conflict ? ' · Ресурс занят' : null}
       </span>
+      {teacherText}
     </>
   ) : (
     <>

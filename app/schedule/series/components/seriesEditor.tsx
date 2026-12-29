@@ -3503,10 +3503,10 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template',
                 <div>
                   <div className="mb-1 text-xs font-semibold text-[#234f79]">Преподаватели</div>
                   <div className="flex min-w-0 gap-1">
-                    <div className="flex min-h-9 min-w-0 flex-1 flex-wrap items-center gap-1 overflow-hidden rounded-md border border-[#cbd5e1] bg-[#f8fafc] px-2 py-1">
+                    <div className="flex max-h-32 min-h-9 min-w-0 flex-1 flex-col items-start justify-center gap-1 overflow-y-auto rounded-md border border-[#cbd5e1] bg-[#f8fafc] px-2 py-1 [justify-content:safe_center]">
                       {formData.prepods.length > 0 ? formData.prepods.map((prepod, index) => (
                         <span key={`${prepod}-${index}`} className="inline-flex max-w-full items-center rounded-full bg-gray-100 px-2 py-0.5 text-[11px] text-gray-800" title={prepod}>
-                          <span className="truncate">{prepod}</span>
+                          <span className="[overflow-wrap:anywhere]">{prepod}</span>
                           <button type="button" onClick={() => removePrepod(prepod)} className="ml-1.5 shrink-0 cursor-pointer text-[#64748b] hover:text-[#020817]" aria-label={`Убрать преподавателя ${prepod}`}>×</button>
                         </span>
                       )) : <span className="truncate text-xs text-[#94a3b8]">Не выбраны</span>}
@@ -3671,6 +3671,7 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template',
             
             <ScheduleGrid
               selectedPlacements={selectedPlacements}
+              teacherNames={formData.prepods}
               timeSlots={getCurrentTimeSlots()}
               selectedBellSchemaId={showBellGuides ? selectedBellSchedule : null}
               showBellGuides={showBellGuides}
@@ -3917,6 +3918,11 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template',
                     <span className="text-[#64748b]">Тип:</span>{' '}
                     <strong className="text-[#020817]">{formData.lessonType || '—'}</strong>
                   </span>
+                  {formData.prepods.length > 0 && (
+                    <span className="w-full min-w-0 text-[#475569]">
+                      Преподаватели: <strong className="text-[#020817]">{formData.prepods.join(', ')}</strong>
+                    </span>
+                  )}
                 </div>
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-[140px_210px]">
                   <div className="text-sm font-semibold text-[#020817]">День

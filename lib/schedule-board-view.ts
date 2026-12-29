@@ -33,6 +33,7 @@ export type ScheduleBoardColumn = {
   missing: boolean
   warning?: string
   isSubgroup?: boolean
+  subgroupParentName?: string
   courseNo?: number
   roomId?: number | null
   roomName?: string | null
@@ -104,7 +105,7 @@ export function scheduleBoardEventSpans(
       current = null
       continue
     }
-    if (view === 'audiences' && column.key.startsWith('audience:')) {
+    if (view === 'audiences' && (column.isSubgroup || column.key.startsWith('audience:'))) {
       spans.push({ startColumnKey: column.key, columnCount: 1 })
       current = null
       continue
@@ -155,6 +156,7 @@ export function buildScheduleBoardColumns(
         subtitle: audienceColumnSubtitle(group.studentCount, 'учебная группа', isSubgroup),
         missing: false,
         isSubgroup,
+        subgroupParentName: localAudience?.subgroupParentName,
         courseNo: group.courseNo ?? localAudience?.courseNo,
         audienceId: group.audienceIds[0] ?? null,
         audienceIds: group.audienceIds
@@ -168,6 +170,7 @@ export function buildScheduleBoardColumns(
       missing: false,
       ...(audience.audienceType === 'stream' ? { warning: 'В потоке нет учебных групп' } : {}),
       isSubgroup: isScheduleBoardSubgroup(audience),
+      subgroupParentName: audience.subgroupParentName,
       courseNo: audience.courseNo,
       audienceId: audience.id,
       audienceIds: [audience.id]
@@ -175,6 +178,8 @@ export function buildScheduleBoardColumns(
     return [...groupColumns, ...fallbackColumns]
       .sort((left, right) =>
         (left.courseNo ?? Number.MAX_SAFE_INTEGER) - (right.courseNo ?? Number.MAX_SAFE_INTEGER)
+        || Number(Boolean(left.isSubgroup && !left.subgroupParentName)) - Number(Boolean(right.isSubgroup && !right.subgroupParentName))
+        || (left.subgroupParentName ?? left.name).localeCompare(right.subgroupParentName ?? right.name, 'ru', { numeric: true })
         || Number(left.isSubgroup) - Number(right.isSubgroup)
         || left.name.localeCompare(right.name, 'ru', { numeric: true })
       )

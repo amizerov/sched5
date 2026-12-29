@@ -100,8 +100,8 @@ test('a stream without groups stays visible with a warning and a subgroup has it
   ])
 })
 
-test('typed and legacy subgroups go after the regular groups of their own course', () => {
-  const subgroup = { id: 410, name: '101_2', studentCount: 10, audienceType: 'subgroup', courseNo: 1 }
+test('typed and legacy subgroups appear next to their parent group within the course', () => {
+  const subgroup = { id: 410, name: '101_2', studentCount: 10, audienceType: 'subgroup', courseNo: 1, subgroupParentName: '101' }
   const legacy = { id: 434, name: '101_1', studentCount: 10, audienceType: 'group', courseNo: 1, subgroupParentName: '101' }
   const groups = [
     { id: 398, name: '101', studentCount: 20, audienceIds: [408], isLocal: true, courseNo: 1 },
@@ -110,8 +110,20 @@ test('typed and legacy subgroups go after the regular groups of their own course
     { id: 517, name: '201', studentCount: 20, audienceIds: [518], isLocal: true, courseNo: 2 }
   ]
   const columns = buildScheduleBoardColumns('audiences', [subgroup, legacy], groups, [])
-  assert.deepEqual(columns.map(({ name }) => name), ['101', '102', '101_1', '101_2', '201'])
-  assert.deepEqual(columns.slice(2, 4).map(({ subtitle }) => subtitle), ['Подгруппа · 10 студентов', 'Подгруппа · 10 студентов'])
+  assert.deepEqual(columns.map(({ name }) => name), ['101', '101_1', '101_2', '102', '201'])
+  assert.deepEqual(columns.slice(1, 3).map(({ subtitle }) => subtitle), ['Подгруппа · 10 студентов', 'Подгруппа · 10 студентов'])
+})
+
+test('simultaneous subgroup lessons with different rooms stay in separate columns', () => {
+  const parent = { id: 501, name: '106', studentCount: 20, audienceIds: [406], courseNo: 1 }
+  const first = { id: 410, name: '106_1прак', studentCount: 10, audienceType: 'subgroup', subgroupParentName: parent.name, courseNo: 1 }
+  const second = { ...first, id: 411, name: '106_2прак' }
+  const firstLesson = { ...event, audiences: [first], studyGroups: [], roomId: 248, roomName: 'Ауд. 248' }
+  const secondLesson = { ...event, audiences: [second], studyGroups: [], roomId: 727, roomName: 'Ауд. 727' }
+  const columns = buildScheduleBoardColumns('audiences', [first, second], [parent], [firstLesson, secondLesson])
+  assert.deepEqual(columns.map(({ name }) => name), ['106', '106_1прак', '106_2прак'])
+  assert.deepEqual(scheduleBoardEventSpans(firstLesson, 'audiences', columns), [{ startColumnKey: 'audience:410', columnCount: 1 }])
+  assert.deepEqual(scheduleBoardEventSpans(secondLesson, 'audiences', columns), [{ startColumnKey: 'audience:411', columnCount: 1 }])
 })
 
 test('one factual lesson is projected into every assigned teacher', () => {
