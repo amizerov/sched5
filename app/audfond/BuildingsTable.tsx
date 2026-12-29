@@ -27,6 +27,8 @@ import {
   ColumnOrderState
 } from '@tanstack/react-table'
 import { getBuildings, searchRooms, Building, type RoomSearchResponse } from './actions'
+import { getBuildingCreateOptions } from './buildingActions'
+import BuildingCreateDialog from './BuildingCreateDialog'
 import RoomSearchResults from './RoomSearchResults'
 import type { Faculty } from '@/app/groups/actions'
 
@@ -57,6 +59,8 @@ export default function BuildingsTable() {
   const savedSettings = typeof window === 'undefined' ? {} : loadTableSettings()
   const [isSettingsReady] = useState(true)
   const [buildings, setBuildings] = useState<Building[]>([])
+  const [createCampuses, setCreateCampuses] = useState<Array<{ id: number; name: string }> | null>(null)
+  const [isCreateBuildingOpen, setIsCreateBuildingOpen] = useState(false)
   const [selectedFaculty, setSelectedFaculty] = useState<SelectedFaculty | null>(null)
   const [isFacultyModalOpen, setIsFacultyModalOpen] = useState(false)
   const canSelectAnyFaculty = useFacultySelection()
@@ -68,6 +72,18 @@ export default function BuildingsTable() {
   const [isSearchLoading, setIsSearchLoading] = useState(false)
   const [searchPageIndex, setSearchPageIndex] = useState(0)
   const [searchPageSize, setSearchPageSize] = useState(20)
+
+  useEffect(() => {
+    let active = true
+    getBuildingCreateOptions()
+      .then((campuses) => {
+        if (active) setCreateCampuses(campuses)
+      })
+      .catch(() => {
+        if (active) setError('Не удалось проверить доступ к созданию корпусов или загрузить кампусы.')
+      })
+    return () => { active = false }
+  }, [])
   
   // Состояния таблицы
   const [sorting, setSorting] = useState<SortingState>(() => savedSettings.sorting ?? [])
@@ -419,6 +435,16 @@ export default function BuildingsTable() {
       message={error}
       onClose={() => setError('')}
     />
+    {isCreateBuildingOpen && createCampuses && (
+      <BuildingCreateDialog
+        campuses={createCampuses}
+        onClose={() => setIsCreateBuildingOpen(false)}
+        onCreated={(id) => {
+          setIsCreateBuildingOpen(false)
+          openBuildingDetails(id)
+        }}
+      />
+    )}
     <div className="space-y-4">
       {/* Панель управления */}
       <div className="rounded-lg border border-[#e2e8f0] bg-white px-4 py-4 shadow-[0_1px_3px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)]">
@@ -436,6 +462,15 @@ export default function BuildingsTable() {
             ) : null}
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {createCampuses && (
+              <button
+                type="button"
+                onClick={() => setIsCreateBuildingOpen(true)}
+                className="app-focus-ring inline-flex h-10 items-center rounded-md bg-[#3b7fb3] px-4 text-sm font-semibold text-white shadow-sm hover:bg-[#326f9d]"
+              >
+                Добавить корпус
+              </button>
+            )}
             <button
               type="button"
               onClick={() => canSelectAnyFaculty && setIsFacultyModalOpen(true)}

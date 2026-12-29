@@ -7,6 +7,7 @@ export type PermissionCode =
   | 'schedule.publish'
   | 'schedule.rollback'
   | 'room.manage'
+  | 'building.create'
   | 'room.reserve'
   | 'rules.manage'
   | 'audit.view'

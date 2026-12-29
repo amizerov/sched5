@@ -193,6 +193,7 @@ VALUES
   (N'schedule.publish', N'Публикация расписания', N'Публикация проверенной неизменяемой ревизии.'),
   (N'schedule.rollback', N'Откат публикации', N'Возврат указателя опубликованной ревизии.'),
   (N'room.manage', N'Управление аудиториями', N'Изменение фонда и характеристик помещений.'),
+  (N'building.create', N'Создание корпусов', N'Добавление корпусов в аудиторный фонд.'),
   (N'room.reserve', N'Резервирование аудиторий', N'Назначение и резервирование помещений.'),
   (N'rules.manage', N'Управление правилами', N'Изменение ограничений и настроек планирования.'),
   (N'audit.view', N'Просмотр аудита', N'Просмотр истории значимых действий.'),
@@ -228,6 +229,8 @@ VALUES
   (N'faculty_dispatcher', N'Диспетчер факультета', N'Работа с расписаниями назначенного факультета.'),
   (N'schedule_publisher', N'Публикатор расписания', N'Проверка и публикация ревизий расписания.'),
   (N'room_manager', N'Ответственный за аудитории', N'Управление фондом и резервированием аудиторий.'),
+  (N'building_editor', N'Редактор корпусов', N'Создание корпусов аудиторного фонда.'),
+  (N'room_editor', N'Редактор аудиторий', N'Создание и редактирование аудиторий.'),
   (N'auditor', N'Аудитор', N'Просмотр расписаний и истории изменений.'),
   (N'teacher', N'Преподаватель', N'Просмотр доступного расписания.');
 
@@ -274,6 +277,10 @@ UNION ALL SELECT N'room_manager', N'schedule.view'
 UNION ALL SELECT N'room_manager', N'room.manage'
 UNION ALL SELECT N'room_manager', N'room.reserve'
 UNION ALL SELECT N'room_manager', N'section.audfond.view'
+UNION ALL SELECT N'building_editor', N'building.create'
+UNION ALL SELECT N'building_editor', N'section.audfond.view'
+UNION ALL SELECT N'room_editor', N'room.manage'
+UNION ALL SELECT N'room_editor', N'section.audfond.view'
 UNION ALL SELECT N'auditor', N'schedule.view'
 UNION ALL SELECT N'auditor', N'audit.view'
 UNION ALL SELECT N'auditor', N'section.schedule.view'
