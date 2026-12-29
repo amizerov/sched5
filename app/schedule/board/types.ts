@@ -87,6 +87,7 @@ export type ScheduleBoardMoveAlternative = {
 export type ScheduleBoardMovePreview = {
   allowed: boolean
   message: string
+  hasCapacityWarning?: boolean
   alternatives: ScheduleBoardMoveAlternative[]
 }
 

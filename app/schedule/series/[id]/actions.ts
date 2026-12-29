@@ -14,7 +14,7 @@ import { selectPlanLoadsRequiringValidation, validatePlanLoadAudienceAssignments
 import { resolvePlanLoadAudienceAssignments } from '@/lib/plan-load-audience-resolution'
 import { checkPlacement } from '@/lib/schedule-placement-db'
 import { ensureScheduleRoomRefs } from '@/lib/schedule-room-refs'
-import { buildPlacementCheck, type PlacementCheck } from '@/lib/schedule-placement'
+import { buildPlacementCheck, collectRoomCapacityWarnings, type PlacementCheck } from '@/lib/schedule-placement'
 import type { LessonRecord } from '../components/LessonsTable'
 import { assertBellSchemasBelongToTimetable } from '@/lib/bell-schemes'
 import { ensureTeacherRefs, enrichTemplateSlotsWithResolvedRooms, getTermDates, syncSeriesTemplate, type SeriesTemplateSlot, type SeriesWeekParity } from '../new/actions'
@@ -1979,6 +1979,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
       (data.placementValidationLessonIds ?? []).map((value) => String(value))
     )
     const validateAllTemplatePlacements = templateApplyMode !== 'manual-list'
+    const capacityWarnings = new Set<string>()
     if (validateAllTemplatePlacements || placementValidationIds.size > 0) {
       const resolvedScheduleIdByRow = new Map<number, number>(
         (scheduleSyncResult.recordset ?? []).map((row: any) => [
@@ -2013,6 +2014,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
           facultyId: data.series.facultetId
         }, tx)
 
+        collectRoomCapacityWarnings(capacityWarnings, placementCheck)
         if (!placementCheck.allowed) {
           throw new Error(placementCheck.violations
             .filter((violation) => violation.severity === 'hard')
@@ -2041,7 +2043,7 @@ export async function saveSeriesEdits(seriesId: string, data: SeriesEditorData) 
     })
 
     await tx.commit()
-    return { success: true, message: 'Занятие сохранено' }
+    return { success: true, message: 'Занятие сохранено', capacityWarnings: [...capacityWarnings] }
   } catch (error) {
     await tx.rollback()
     console.error('saveSeriesEdits error:', error)

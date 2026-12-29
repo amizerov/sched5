@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 // @ts-ignore Node's type-stripping test runner requires explicit TypeScript extensions.
-import { buildPlacementCheck, parseRoomCapacity, resolveListenerCount } from './schedule-placement.ts'
+import { buildPlacementCheck, collectRoomCapacityWarnings, parseRoomCapacity, resolveListenerCount } from './schedule-placement.ts'
 
 const baseFacts = {
   startDt: '2025-09-24T10:15:00',
@@ -74,15 +74,44 @@ test('allows placement with an empty group and warns when its size is unknown', 
   assert.equal(result.violations[0]?.severity, 'soft')
 })
 
-test('rejects a room that is smaller than the listener composition', () => {
+test('allows an undersized room and reports its capacity and listener count', () => {
   const result = buildPlacementCheck({
     ...baseFacts,
-    listenerCount: 79,
-    roomCapacity: 70
+    roomName: 'Ауд. 248, 2-й уч (17 мест)',
+    listenerCount: 20,
+    roomCapacity: 17
+  })
+
+  assert.equal(result.allowed, true)
+  assert.equal(result.violations[0]?.ruleCode, 'ROOM_CAPACITY')
+  assert.equal(result.violations[0]?.severity, 'soft')
+  const warnings = new Set<string>()
+  collectRoomCapacityWarnings(warnings, result)
+  collectRoomCapacityWarnings(warnings, result)
+  assert.deepEqual([...warnings], ['Ауд. 248, 2-й уч: мест — 17, слушателей — 20.'])
+})
+
+test('still blocks a room overlap when the room is also undersized', () => {
+  const result = buildPlacementCheck({
+    ...baseFacts,
+    roomCapacity: 17,
+    conflicts: [{
+      scheduleId: 8241,
+      seriesName: 'Лекция',
+      startDt: baseFacts.startDt,
+      endDt: baseFacts.endDt,
+      roomConflict: true,
+      teacherOverlapCount: 0,
+      studentOverlapCount: 0,
+      audienceOverlapCount: 0
+    }]
   })
 
   assert.equal(result.allowed, false)
-  assert.equal(result.violations[0]?.ruleCode, 'ROOM_CAPACITY')
+  assert.deepEqual(result.violations.map(({ ruleCode, severity }) => [ruleCode, severity]), [
+    ['ROOM_OVERLAP', 'hard'],
+    ['ROOM_CAPACITY', 'soft']
+  ])
 })
 
 test('reads room capacity from the saved room label when the catalog lookup is unavailable', () => {

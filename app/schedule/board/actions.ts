@@ -29,10 +29,10 @@ import {
 } from '@/lib/schedule-board-alternatives'
 import { checkPlacement } from '@/lib/schedule-placement-db'
 import { ensureScheduleRoomRefs } from '@/lib/schedule-room-refs'
-import type {
-  PlacementCheck,
-  PlacementRuleCode,
-  PlacementViolation
+import {
+  collectRoomCapacityWarnings,
+  type PlacementCheck,
+  type PlacementViolation
 } from '@/lib/schedule-placement'
 import { getRoomOptions, type RoomOption } from '@/lib/rooms'
 import {
@@ -1050,33 +1050,27 @@ export async function previewScheduleBoardMove(input: BoardMoveInput): Promise<S
       overrideRoom: input.view === 'rooms'
     })
     const hardMessages = attempted.hardViolations.map((violation) => violation.message)
-    const hardRuleCodes = new Set<PlacementRuleCode>(
-      attempted.hardViolations.map((violation) => violation.ruleCode)
-    )
+    const capacityWarnings = new Set<string>()
+    for (const check of attempted.checks) collectRoomCapacityWarnings(capacityWarnings, check)
     const alternatives: ScheduleBoardMoveAlternative[] = []
 
     if (hardMessages.length) {
-      const onlyCapacityConflict = Array.from(hardRuleCodes).every(
-        (ruleCode) => ruleCode === 'ROOM_CAPACITY'
-      )
-      if (!onlyCapacityConflict) {
-        alternatives.push(...await findTimeAlternatives({
-          pool,
-          rows,
-          seriesId,
-          timetableId,
-          facultyId,
-          requestedTarget,
-          slots: input.alternativeSlots,
-          teachersByScheduleId,
-          audiencesByScheduleId,
-          targetRoom: attemptedRoom,
-          overrideRoom: input.view === 'rooms'
-        }))
-      }
+      alternatives.push(...await findTimeAlternatives({
+        pool,
+        rows,
+        seriesId,
+        timetableId,
+        facultyId,
+        requestedTarget,
+        slots: input.alternativeSlots,
+        teachersByScheduleId,
+        audiencesByScheduleId,
+        targetRoom: attemptedRoom,
+        overrideRoom: input.view === 'rooms'
+      }))
 
-      const canBeSolvedByRoom = Array.from(hardRuleCodes).every(
-        (ruleCode) => ruleCode === 'ROOM_OVERLAP' || ruleCode === 'ROOM_CAPACITY'
+      const canBeSolvedByRoom = attempted.hardViolations.every(
+        (violation) => violation.ruleCode === 'ROOM_OVERLAP'
       )
       if (canBeSolvedByRoom && attemptedRoom.id) {
         alternatives.push(...await findRoomAlternatives({
@@ -1096,7 +1090,10 @@ export async function previewScheduleBoardMove(input: BoardMoveInput): Promise<S
 
     return {
       allowed: hardMessages.length === 0,
-      message: previewMessage(hardMessages),
+      message: !hardMessages.length && capacityWarnings.size
+        ? `Недостаточно мест. ${[...capacityWarnings].join(' ')}`
+        : previewMessage(hardMessages),
+      hasCapacityWarning: capacityWarnings.size > 0,
       alternatives
     }
   } catch (error) {
@@ -1113,6 +1110,7 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
   success: boolean
   message: string
   code?: string
+  capacityWarnings?: string[]
 }> {
   const facultyId = positiveInteger(input.facultyId)
   const timetableId = positiveInteger(input.timetableId)
@@ -1295,6 +1293,7 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
       roomName: string | null
     }> = []
 
+    const capacityWarnings = new Set<string>()
     for (const row of rows) {
       const sourceDate = row.startDt instanceof Date ? row.startDt : new Date(row.startDt)
       const targetDate = shiftedDate(sourceDate, targetDayOfWeek)
@@ -1318,6 +1317,7 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
         facultyId
       }, tx)
 
+      collectRoomCapacityWarnings(capacityWarnings, placementCheck)
       if (!placementCheck.allowed) {
         throw new Error(placementCheck.violations
           .filter((violation) => violation.severity === 'hard')
@@ -1476,7 +1476,8 @@ export async function moveScheduleBoardEvent(input: BoardMoveInput): Promise<{
     await tx.commit()
     return {
       success: true,
-      message: `Перенесена периодичность занятия. Обновлено проведений: ${rows.length}.`
+      message: `Перенесена периодичность занятия. Обновлено проведений: ${rows.length}.`,
+      capacityWarnings: [...capacityWarnings]
     }
   } catch (error) {
     await tx.rollback()
@@ -1552,12 +1553,13 @@ async function checkUnassignedSeriesOccurrences(
   input: BoardPlaceUnassignedSeriesInput,
   context: UnplacedSeriesPlacementContext,
   occurrences: ScheduleBoardUnassignedOccurrence[]
-): Promise<string[]> {
+): Promise<{ messages: string[]; capacityWarnings: string[] }> {
   const roomId = positiveInteger(input.target.roomId) ?? context.defaultRoomId
   const roomName = positiveInteger(input.target.roomId)
     ? String(input.target.roomName ?? '').trim() || null
     : context.defaultRoomName
-  const messages: string[] = []
+  const messages = new Set<string>()
+  const capacityWarnings = new Set<string>()
 
   for (const occurrence of occurrences) {
     const placement = await checkPlacement({
@@ -1571,12 +1573,13 @@ async function checkUnassignedSeriesOccurrences(
       audienceIds: context.audienceIds,
       facultyId: input.facultyId
     }, provider)
-    messages.push(...placement.violations
-      .filter((violation) => violation.severity === 'hard')
-      .map((violation) => violation.message))
+    collectRoomCapacityWarnings(capacityWarnings, placement)
+    for (const violation of placement.violations) {
+      if (violation.severity === 'hard') messages.add(violation.message)
+    }
   }
 
-  return Array.from(new Set(messages))
+  return { messages: [...messages], capacityWarnings: [...capacityWarnings] }
 }
 
 function normalizedUnassignedPlacementInput(
@@ -1652,15 +1655,18 @@ export async function previewScheduleBoardUnassignedSeries(
       }
     }
 
-    const messages = await checkUnassignedSeriesOccurrences(pool, input, context, occurrences)
+    const { messages, capacityWarnings } = await checkUnassignedSeriesOccurrences(pool, input, context, occurrences)
     const roomSelected = Boolean(positiveInteger(input.target.roomId) ?? context.defaultRoomId)
     return {
       allowed: messages.length === 0,
+      hasCapacityWarning: capacityWarnings.length > 0,
       message: messages.length
         ? previewMessage(messages)
-        : roomSelected
-          ? `Можно разместить занятие. Будет создано проведений: ${occurrences.length}.`
-          : `Время свободно. После отпускания карточки выберите аудиторию. Будет создано занятий: ${occurrences.length}.`,
+        : capacityWarnings.length
+          ? `Недостаточно мест. ${capacityWarnings.join(' ')}`
+          : roomSelected
+            ? `Можно разместить занятие. Будет создано проведений: ${occurrences.length}.`
+            : `Время свободно. После отпускания карточки выберите аудиторию. Будет создано занятий: ${occurrences.length}.`,
       alternatives: []
     }
   } catch (error) {
@@ -1675,7 +1681,7 @@ export async function previewScheduleBoardUnassignedSeries(
 
 export async function placeScheduleBoardUnassignedSeries(
   rawInput: BoardPlaceUnassignedSeriesInput
-): Promise<{ success: boolean; message: string }> {
+): Promise<{ success: boolean; message: string; capacityWarnings?: string[] }> {
   const input = normalizedUnassignedPlacementInput(rawInput)
   if (!input) {
     return { success: false, message: 'Не удалось определить занятие или целевую ячейку.' }
@@ -1737,7 +1743,7 @@ export async function placeScheduleBoardUnassignedSeries(
     if (!occurrences.length) {
       throw new Error('Календарный шаблон занятия не создаёт проведений для выбранной ячейки.')
     }
-    const messages = await checkUnassignedSeriesOccurrences(tx, input, context, occurrences)
+    const { messages, capacityWarnings } = await checkUnassignedSeriesOccurrences(tx, input, context, occurrences)
     if (messages.length) throw new Error(messages.join('\n'))
 
     const beforeJson = await getSeriesAuditSnapshot(tx, context.seriesId)
@@ -1790,7 +1796,8 @@ export async function placeScheduleBoardUnassignedSeries(
     await tx.commit()
     return {
       success: true,
-      message: `Занятие размещено. Создано проведений: ${createdCount}.`
+      message: `Занятие размещено. Создано проведений: ${createdCount}.`,
+      capacityWarnings
     }
   } catch (error) {
     try {

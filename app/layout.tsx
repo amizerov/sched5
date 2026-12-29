@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import RoomCapacityWarningProvider from '@/components/RoomCapacityWarningProvider';
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -15,7 +16,7 @@ export default function RootLayout({
   return (
     <html lang="ru">
       <body className="antialiased">
-        {children}
+        <RoomCapacityWarningProvider>{children}</RoomCapacityWarningProvider>
       </body>
     </html>
   );

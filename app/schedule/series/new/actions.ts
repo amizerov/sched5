@@ -13,6 +13,7 @@ import sql from 'mssql';
 import path from 'path';
 import { classifyPlanLoadResolution, getPlanLoadCreationError } from '@/lib/plan-load-resolution'
 import { checkPlacement } from '@/lib/schedule-placement-db'
+import { collectRoomCapacityWarnings } from '@/lib/schedule-placement'
 import { ensureScheduleRoomRefs } from '@/lib/schedule-room-refs'
 import { authorize } from '@/lib/auth/authorization'
 import { appendScheduleAuditEvent, getSeriesAuditSnapshot } from '@/lib/schedule-audit'
@@ -1913,7 +1914,7 @@ export async function saveSeriesToDatabase(
   seriesData: SeriesData,
   lessons: LessonRecord[],
   template?: SeriesTemplateData
-): Promise<{ success: boolean; message: string; seriesId?: number }> {
+): Promise<{ success: boolean; message: string; seriesId?: number; capacityWarnings?: string[] }> {
   const isUnplacedDraft = isUnplacedSeriesDraft({
     lessonCount: lessons.length,
     templateSlotCount: template?.slots?.length ?? 0
@@ -2368,6 +2369,7 @@ export async function saveSeriesToDatabase(
         )
       }
 
+      const capacityWarnings = new Set<string>()
       // 2. Сохраняем занятия в таблицу Schedule (связанную с Series через series_id)
       for (let i = 0; i < lessons.length; i++) {
         const lesson = lessons[i];
@@ -2525,6 +2527,7 @@ export async function saveSeriesToDatabase(
             }, transaction)
           )
 
+          collectRoomCapacityWarnings(capacityWarnings, placementCheck)
           if (!placementCheck.allowed) {
             throw new Error(placementCheck.violations
               .filter((violation) => violation.severity === 'hard')
@@ -2578,7 +2581,8 @@ export async function saveSeriesToDatabase(
         message: lessons.length
           ? `Занятие "${seriesData.subject} - ${seriesData.lessonType}" успешно сохранено с ID ${seriesId}. Создано ${lessons.length} проведений.`
           : `Занятие "${seriesData.subject} - ${seriesData.lessonType}" успешно сохранено с ID ${seriesId} без размещения.`,
-        seriesId: seriesId
+        seriesId: seriesId,
+        capacityWarnings: [...capacityWarnings]
       };
 
     } catch (error) {

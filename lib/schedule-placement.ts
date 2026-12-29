@@ -26,6 +26,12 @@ export interface PlacementCheck {
   roomCapacity?: number | null
 }
 
+export function collectRoomCapacityWarnings(warnings: Set<string>, check: PlacementCheck): void {
+  for (const violation of check.violations) {
+    if (violation.ruleCode === 'ROOM_CAPACITY') warnings.add(violation.message)
+  }
+}
+
 export interface PlacementConflictRow {
   scheduleId: number
   seriesName: string
@@ -169,10 +175,11 @@ export function buildPlacementCheck(facts: PlacementCheckFacts): PlacementCheck 
     && facts.roomCapacity > 0
     && facts.listenerCount > facts.roomCapacity
   ) {
+    const roomLabel = String(facts.roomName ?? '').trim().replace(/\s*\(\d+\s+мест[^)]*\)$/i, '')
     violations.push({
       ruleCode: 'ROOM_CAPACITY',
-      severity: 'hard',
-      message: `${facts.roomName?.trim() || `Аудитория #${facts.roomId}`} рассчитана на ${facts.roomCapacity} мест, состав — ${facts.listenerCount} чел.`,
+      severity: 'soft',
+      message: `${roomLabel || `Аудитория #${facts.roomId}`}: мест — ${facts.roomCapacity}, слушателей — ${facts.listenerCount}.`,
       resourceType: 'room',
       resourceIds: [facts.roomId],
       conflictingScheduleIds: [],

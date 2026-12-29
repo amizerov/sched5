@@ -82,10 +82,20 @@ test('blocked drag preview searches reason-aware time and room alternatives', ()
 
   assert.match(actions, /findTimeAlternatives/)
   assert.match(actions, /findRoomAlternatives/)
-  assert.match(actions, /ROOM_CAPACITY/)
   assert.match(actions, /ROOM_OVERLAP/)
   assert.match(actions, /alternativeSlots/)
   assert.match(actions, /rankBoardRoomCandidates/)
+})
+
+test('capacity warnings are surfaced without preventing a board drop', () => {
+  const actions = readFileSync('app/schedule/board/actions.ts', 'utf8')
+  const grid = readFileSync('app/schedule/board/components/ScheduleBoardGrid.tsx', 'utf8')
+  const board = readFileSync('app/schedule/board/components/ScheduleBoard.tsx', 'utf8')
+
+  assert.match(actions, /allowed: hardMessages.length === 0,[\s\S]*?hasCapacityWarning: capacityWarnings.size > 0/)
+  assert.match(actions, /allowed: messages.length === 0,\s+hasCapacityWarning: capacityWarnings.length > 0/)
+  assert.match(grid, /status: result.allowed \? 'allowed' : 'blocked',[\s\S]*?hasCapacityWarning: result.hasCapacityWarning/)
+  assert.match(board, /showRoomCapacityWarning\(result.message, result.capacityWarnings\)/)
 })
 
 test('unassigned series placement validates every occurrence and writes one template slot', () => {

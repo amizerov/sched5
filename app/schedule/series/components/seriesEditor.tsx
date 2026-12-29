@@ -33,6 +33,7 @@ import ConcurrencyConflictDialog from '@/components/ConcurrencyConflictDialog'
 import { normalizeSeriesOccupancy } from '@/lib/series-occupancy'
 import ScheduleAuditDialog from '@/components/ScheduleAuditDialog'
 import { ValidationErrorCloud, OperationMessageCloud } from '@/components/InfoCloud'
+import { useRoomCapacityWarning } from '@/components/RoomCapacityWarningProvider'
 import LessonsTable, { LessonRecord } from './LessonsTable'
 import ScheduleGrid, { TimeSlot, type ScheduleGridConflictReference } from './ScheduleGrid'
 import BellScheme, { DEFAULT_BELL_SCHEDULES, getTimeSlotsByScheduleId, type BellSchedule } from '@/components/BellScheme'
@@ -617,6 +618,7 @@ export default function SeriesEditor(props: SeriesEditorProps) {
 }
 
 function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template', origin, originSelection }: SeriesEditorProps) {
+  const showRoomCapacityWarning = useRoomCapacityWarning()
   const router = useRouter()
   const editSeriesId = mode === 'edit' ? seriesId : null
   const isEditMode = Boolean(editSeriesId)
@@ -2484,7 +2486,9 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template',
         if (options.goToList) {
           setCurrentStep('list')
         }
-        setOperationMessage(options.successMessage ?? result.message)
+        const message = options.successMessage ?? result.message
+        showRoomCapacityWarning(message, result.capacityWarnings)
+        setOperationMessage(result.capacityWarnings?.length ? '' : message)
         return 'saved'
       }
 
@@ -2508,7 +2512,8 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template',
       }
       restoredDraftStorageKeyRef.current = null
       setDraftReadyStorageKey(null)
-      setOperationMessage(result.message)
+      showRoomCapacityWarning(result.message, result.capacityWarnings)
+      setOperationMessage(result.capacityWarnings?.length ? '' : result.message)
       if (result.seriesId) {
         const planFlowReturnHref = activePlanFlow && seriesCtx.planFlow
           ? seriesCtx.planFlow.originHref

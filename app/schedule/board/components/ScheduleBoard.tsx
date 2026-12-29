@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { ErrorCloud } from '@/components/InfoCloud'
+import { useRoomCapacityWarning } from '@/components/RoomCapacityWarningProvider'
 import RoomPicker from '@/components/modals/RoomPicker'
 import { useSeriesContext } from '@/app/schedule/SeriesContext'
 import { listTimetablesByFaculty, type TimetableRow } from '@/app/schedule/timetable/actions'
@@ -64,6 +65,7 @@ type BoardPlacementTarget = {
 }
 
 export default function ScheduleBoard({ presentation }: { presentation: boolean }) {
+  const showRoomCapacityWarning = useRoomCapacityWarning()
   const {
     state: seriesContext,
     isHydrated: isSeriesContextHydrated,
@@ -390,6 +392,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
         setError(result.message)
         return
       }
+      showRoomCapacityWarning(result.message, result.capacityWarnings)
       await refresh(faculty, workingTimetable, week, bellSchemaId)
     } catch (moveError) {
       console.error('Failed to move schedule board event', moveError)
@@ -503,6 +506,7 @@ export default function ScheduleBoard({ presentation }: { presentation: boolean 
         setError(result.message)
         return
       }
+      showRoomCapacityWarning(result.message, result.capacityWarnings)
       await refresh(faculty, workingTimetable, week, bellSchemaId)
     } catch (placeError) {
       console.error('Failed to place unassigned series', placeError)

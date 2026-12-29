@@ -78,6 +78,7 @@ type DropPreview = {
   key: string
   status: 'checking' | 'allowed' | 'blocked'
   message: string
+  hasCapacityWarning?: boolean
   alternatives: ScheduleBoardMoveAlternative[]
 }
 
@@ -488,6 +489,7 @@ export default function ScheduleBoardGrid({
         key,
         status: cached.allowed ? 'allowed' : 'blocked',
         message: cached.message,
+        hasCapacityWarning: cached.hasCapacityWarning,
         alternatives: cached.alternatives
       })
       return
@@ -527,6 +529,7 @@ export default function ScheduleBoardGrid({
           key,
           status: result.allowed ? 'allowed' : 'blocked',
           message: result.message,
+          hasCapacityWarning: result.hasCapacityWarning,
           alternatives: result.alternatives
         })
       })()
@@ -708,11 +711,11 @@ export default function ScheduleBoardGrid({
                           data-drop-start-time={slot.startTime}
                           data-drop-end-time={slot.endTime}
                           className={`pointer-events-none absolute inset-x-0 ${cellPreview ? 'z-20' : 'z-0'} border-y border-dashed border-[#9eb8cf]/70 transition-colors ${
-                            cellPreview?.status === 'allowed'
+                            cellPreview?.status === 'allowed' && !cellPreview.hasCapacityWarning
                               ? 'bg-[#eaf8ef] ring-2 ring-inset ring-[#2f855a]'
                               : cellPreview?.status === 'blocked'
                                 ? 'bg-[#fff1f2] ring-2 ring-inset ring-[#dc2626]'
-                                : cellPreview?.status === 'checking'
+                                : cellPreview?.status === 'checking' || cellPreview?.hasCapacityWarning
                                   ? 'bg-[#fff8df] ring-2 ring-inset ring-[#d69e2e]'
                                   : 'bg-[#eaf3fa]/20'
                           }`}
@@ -729,7 +732,7 @@ export default function ScheduleBoardGrid({
                                 ...cellPreview.alternatives.map((alternative) => `${alternative.kind === 'time' ? 'Время' : 'Аудитория'}: ${alternative.label}`)
                               ].join('\n')}
                               className={`pointer-events-none absolute inset-x-1.5 top-1.5 z-30 max-h-[108px] overflow-hidden rounded-md border px-2 py-1.5 text-[11px] font-semibold leading-4 shadow-sm ${
-                                cellPreview.status === 'allowed'
+                                cellPreview.status === 'allowed' && !cellPreview.hasCapacityWarning
                                   ? 'border-[#86c89a] bg-[#f0fff4] text-[#166534]'
                                   : cellPreview.status === 'blocked'
                                     ? 'border-[#f0a4a4] bg-[#fff7f7] text-[#b42318]'

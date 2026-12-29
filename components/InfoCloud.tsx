@@ -3,7 +3,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
-export type NotificationType = 'success' | 'error' | 'info'
+export type NotificationType = 'success' | 'error' | 'warning' | 'info'
 
 interface InfoCloudProps {
   isVisible: boolean
@@ -44,6 +44,15 @@ const getNotificationStyles = (type: NotificationType) => {
         close: 'text-red-500 hover:bg-red-100 hover:text-red-800',
         tail: 'bg-red-50 border-red-200'
       }
+    case 'warning':
+      return {
+        container: 'bg-amber-100 border-amber-500',
+        text: 'text-amber-950',
+        icon: '!',
+        iconClass: 'border-amber-600 bg-amber-300 text-amber-950',
+        close: 'text-amber-800 hover:bg-amber-200',
+        tail: 'bg-amber-100 border-amber-500'
+      }
     case 'info':
     default:
       return {
@@ -79,10 +88,9 @@ export default function InfoCloud({
 
   return (
     <NotificationPortal>
-    <div className="pointer-events-none fixed right-4 top-4 z-[10000] w-[min(420px,calc(100vw-2rem))]">
+    <div className={`pointer-events-none fixed right-4 top-4 w-[min(420px,calc(100vw-2rem))] ${type === 'warning' ? 'z-[9999]' : 'z-[10000]'}`}>
       <div
-        role={type === 'error' ? 'alert' : 'status'}
-        aria-live={type === 'error' ? 'assertive' : 'polite'}
+        role={type === 'error' || type === 'warning' ? 'alert' : 'status'}
         className={`pointer-events-auto relative rounded-xl border-2 px-4 py-3 pr-11 shadow-xl ${styles.container}`}
       >
         <div className="flex items-start gap-3">
