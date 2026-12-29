@@ -517,6 +517,8 @@ SELECT
   incoming.audience_id,
   audience.[Name] AS audience_name,
   audience.AudienceType AS audience_type,
+  audience.expected_count,
+  CASE WHEN parent_group.id IS NOT NULL THEN 1 ELSE 0 END AS has_valid_subgroup_parent,
   CASE WHEN EXISTS
   (
     SELECT 1
@@ -534,7 +536,7 @@ SELECT
   (
     SELECT 1
     FROM msu_sched.dbo.AudiencePlan AS planLink
-    WHERE planLink.audience_id = incoming.audience_id
+    WHERE planLink.audience_id = studyContext.audience_id
       AND planLink.nfirm = incoming.nfirm
       AND planLink.plan_id = @educ_plan_id
   ) THEN 1 ELSE 0 END AS has_plan_link,
@@ -542,9 +544,13 @@ SELECT
   (
     SELECT 1
     FROM msu_sched.dbo.AudienceSubplan AS subplanLink
-    WHERE subplanLink.audience_id = incoming.audience_id
+    LEFT JOIN newstud.dbo.Sub_Plan AS subplan
+      ON subplan.NFirm = subplanLink.nfirm AND subplan.PrK_Sub_Plan = subplanLink.subplan_id
+    WHERE subplanLink.audience_id = studyContext.audience_id
       AND subplanLink.nfirm = incoming.nfirm
       AND subplanLink.subplan_id = incoming.sub_plan_id
+      AND (studyContext.audience_id = incoming.audience_id
+           OR (subplan.FK_Plan = @educ_plan_id AND subplan.Sub_Plan_Num = 0))
   ) THEN 1 ELSE 0 END AS has_subplan_link,
   ISNULL(targetCount.target_count, 0) AS target_count,
   ISNULL(audienceCount.audience_count, 0) AS audience_count,
@@ -554,6 +560,22 @@ SELECT
 FROM #Incoming AS incoming
 LEFT JOIN msu_sched.dbo.Audience AS audience WITH (UPDLOCK, HOLDLOCK)
   ON audience.id = incoming.audience_id
+LEFT JOIN msu_sched.dbo.Audience AS parent_group WITH (HOLDLOCK)
+  ON audience.AudienceType = N'subgroup'
+ AND parent_group.id = audience.parent_audience_id
+ AND parent_group.AudienceType = N'group'
+ AND parent_group.is_active = 1
+ AND parent_group.faculty_id = audience.faculty_id
+ AND (parent_group.timetable_id = audience.timetable_id
+      OR (parent_group.timetable_id IS NULL AND audience.timetable_id IS NULL))
+CROSS APPLY
+(
+  SELECT CASE WHEN parent_group.id IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM msu_sched.dbo.AudiencePlan WHERE audience_id = audience.id)
+    AND NOT EXISTS (SELECT 1 FROM msu_sched.dbo.AudienceSubplan WHERE audience_id = audience.id)
+    AND NOT EXISTS (SELECT 1 FROM msu_sched.dbo.AudienceGroup WHERE audience_id = audience.id)
+    THEN parent_group.id ELSE incoming.audience_id END AS audience_id
+) AS studyContext
 LEFT JOIN #TargetCounts AS targetCount
   ON targetCount.nfirm = incoming.nfirm
  AND targetCount.sub_plan_id = incoming.sub_plan_id

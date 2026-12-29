@@ -1956,13 +1956,22 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template',
       }
     })
     if (activePlanFlow && seriesCtx.planFlow) {
-      const sourceAudienceIds = nextAudiences.map((audience) => audience.id)
+      const sourceAudienceIdsForSubplan = (subPlanId: number) => nextAudiences
+        .filter((audience) => audience.type !== 'subgroup'
+          || audience.subPlanIds.length === 0
+          || audience.subPlanIds.includes(subPlanId))
+        .map((audience) => audience.id)
       const selectedGroupIds = new Set(nextAudiences.flatMap((audience) => audience.groups.map((group) => group.groupId)))
       const selectedSubPlanIds = new Set(
         seriesCtx.planFlow.groups
           .filter((group) => selectedGroupIds.has(group.groupId))
           .flatMap((group) => group.subPlanIds)
       )
+      for (const audience of nextAudiences) {
+        if (audience.type === 'subgroup') {
+          for (const subPlanId of audience.subPlanIds) selectedSubPlanIds.add(subPlanId)
+        }
+      }
       const restrictNewSeriesToSelectedGroups = currentPlanFlowSeriesId == null && selectedSubPlanIds.size > 0
       setPlanLoadAssignments((current) => {
         const next = { ...current }
@@ -1974,14 +1983,14 @@ function SeriesEditorInstance({ mode, seriesId = null, initialStep = 'template',
           }
           next[planLoadAssignmentKey(load)] = {
             audienceId: null,
-            sourceAudienceIds
+            sourceAudienceIds: sourceAudienceIdsForSubplan(load.subPlanId)
           }
         }
         if (currentPlanFlowSeriesId != null) {
           for (const load of persistedPlanLoads) {
             next[planLoadAssignmentKey(load)] = {
               audienceId: null,
-              sourceAudienceIds
+              sourceAudienceIds: sourceAudienceIdsForSubplan(load.subPlanId)
             }
           }
         }

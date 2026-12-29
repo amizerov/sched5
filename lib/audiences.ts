@@ -56,6 +56,26 @@ const SERIES_AUDIENCE_CHECK_TABLE = `${MSU_SCHED}.SeriesAudienceCheck`
 const AUDIENCE_TYPES: AudienceType[] = ['group', 'subgroup', 'stream', 'virtual']
 const AUDIENCE_SCOPE_TYPES: AudienceScopeType[] = ['faculty', 'plan', 'subject', 'timetable', 'series']
 
+function joinSubgroupStudyContext(audienceAlias: 'a' | 'audience'): string {
+  return `
+    LEFT JOIN ${MSU_SCHED}.Audience AS parent_group
+      ON ${audienceAlias}.AudienceType = N'subgroup'
+     AND parent_group.id = ${audienceAlias}.parent_audience_id
+     AND parent_group.AudienceType = N'group'
+     AND parent_group.is_active = 1
+     AND parent_group.faculty_id = ${audienceAlias}.faculty_id
+     AND (parent_group.timetable_id = ${audienceAlias}.timetable_id
+          OR (parent_group.timetable_id IS NULL AND ${audienceAlias}.timetable_id IS NULL))
+    OUTER APPLY (
+      SELECT parent_group.id, parent_group.education_form_id, parent_group.education_level_id
+      WHERE parent_group.id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM ${MSU_SCHED}.AudiencePlan WHERE audience_id = ${audienceAlias}.id)
+        AND NOT EXISTS (SELECT 1 FROM ${MSU_SCHED}.AudienceSubplan WHERE audience_id = ${audienceAlias}.id)
+        AND NOT EXISTS (SELECT 1 FROM ${MSU_SCHED}.AudienceGroup WHERE audience_id = ${audienceAlias}.id)
+    ) AS inherited_context
+  `
+}
+
 let fetchIndividualStudentsForAudienceSql: string | null = null
 let fetchSeriesAudienceSelectionsSql: string | null = null
 let fetchAudienceRelationsSql: string | null = null
@@ -2075,16 +2095,21 @@ export async function listCompatibleAudiencesForSeries(args: {
       if (timetableId) compatibilityFilters.push('a.timetable_id = @timetable_id')
       if (!evaluateFactualCompatibility && planId) compatibilityFilters.push(`EXISTS (
         SELECT 1 FROM ${MSU_SCHED}.AudiencePlan AS planLink
-        WHERE planLink.audience_id = a.id AND planLink.nfirm = @faculty_id AND planLink.plan_id = @plan_id
+        WHERE planLink.audience_id = COALESCE(inherited_context.id, a.id)
+          AND planLink.nfirm = @faculty_id AND planLink.plan_id = @plan_id
       )`)
       if (!evaluateFactualCompatibility && subPlanId) compatibilityFilters.push(`EXISTS (
         SELECT 1 FROM ${MSU_SCHED}.AudienceSubplan AS subplanLink
-        WHERE subplanLink.audience_id = a.id AND subplanLink.nfirm = @faculty_id AND subplanLink.subplan_id = @subplan_id
+        LEFT JOIN dbo.Sub_Plan AS linked_subplan
+          ON linked_subplan.NFirm = subplanLink.nfirm AND linked_subplan.PrK_Sub_Plan = subplanLink.subplan_id
+        WHERE subplanLink.audience_id = COALESCE(inherited_context.id, a.id)
+          AND subplanLink.nfirm = @faculty_id AND subplanLink.subplan_id = @subplan_id
+          AND (inherited_context.id IS NULL OR linked_subplan.Sub_Plan_Num = 0)
       )`)
       if (!evaluateFactualCompatibility && yearEnter) compatibilityFilters.push('a.year_enter = @year_enter')
       if (!evaluateFactualCompatibility && numTerm) compatibilityFilters.push('a.num_term = @num_term')
-      if (!evaluateFactualCompatibility && educationLevelId) compatibilityFilters.push('a.education_level_id = @education_level_id')
-      if (!evaluateFactualCompatibility && educationFormId) compatibilityFilters.push('a.education_form_id = @education_form_id')
+      if (!evaluateFactualCompatibility && educationLevelId) compatibilityFilters.push('COALESCE(a.education_level_id, inherited_context.education_level_id) = @education_level_id')
+      if (!evaluateFactualCompatibility && educationFormId) compatibilityFilters.push('COALESCE(a.education_form_id, inherited_context.education_form_id) = @education_form_id')
     }
 
     const mainStartedAt = performance.now()
@@ -2099,6 +2124,7 @@ export async function listCompatibleAudiencesForSeries(args: {
     if (selectedAudienceId) mainRequest.input('selected_audience_id', sql.Int, selectedAudienceId)
 
     const mainResult = await mainRequest.query(`
+      -- Связи родительской группы проецируются только в список выбора.
       SELECT
         a.id,
         a.[Name] AS name,
@@ -2107,9 +2133,9 @@ export async function listCompatibleAudiencesForSeries(args: {
         a.[AudienceType] AS audience_type,
         a.faculty_id,
         a.course_no,
-        a.education_form_id,
+        COALESCE(a.education_form_id, inherited_context.education_form_id) AS education_form_id,
         education_form.[name] AS education_form_name,
-        a.education_level_id,
+        COALESCE(a.education_level_id, inherited_context.education_level_id) AS education_level_id,
         education_level.[name] AS education_level_name,
         (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.group_id) END FROM ${MSU_SCHED}.AudienceGroup AS link WHERE link.audience_id = a.id) AS base_group_id,
         a.expected_count,
@@ -2118,17 +2144,23 @@ export async function listCompatibleAudiencesForSeries(args: {
         (
           SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.plan_id) END
           FROM ${MSU_SCHED}.AudiencePlan AS link
-          WHERE link.audience_id = a.id
+          WHERE link.audience_id = COALESCE(inherited_context.id, a.id)
         ) AS educplan_id,
         (
           SELECT CASE WHEN COUNT(*) = 1 THEN MAX(link.subplan_id) END
           FROM ${MSU_SCHED}.AudienceSubplan AS link
-          WHERE link.audience_id = a.id
+          LEFT JOIN dbo.Sub_Plan AS linked_subplan
+            ON linked_subplan.NFirm = link.nfirm AND linked_subplan.PrK_Sub_Plan = link.subplan_id
+          WHERE link.audience_id = COALESCE(inherited_context.id, a.id)
+            AND (inherited_context.id IS NULL OR linked_subplan.Sub_Plan_Num = 0)
         ) AS subplan_id,
         STUFF((
           SELECT N',' + CAST(link.subplan_id AS NVARCHAR(20))
           FROM ${MSU_SCHED}.AudienceSubplan AS link
-          WHERE link.audience_id = a.id
+          LEFT JOIN dbo.Sub_Plan AS linked_subplan
+            ON linked_subplan.NFirm = link.nfirm AND linked_subplan.PrK_Sub_Plan = link.subplan_id
+          WHERE link.audience_id = COALESCE(inherited_context.id, a.id)
+            AND (inherited_context.id IS NULL OR linked_subplan.Sub_Plan_Num = 0)
           ORDER BY link.subplan_id
           FOR XML PATH(N''), TYPE
         ).value(N'.', N'NVARCHAR(MAX)'), 1, 1, N'') AS subplan_ids,
@@ -2136,6 +2168,7 @@ export async function listCompatibleAudiencesForSeries(args: {
         a.num_term,
         a.year_enter,
         a.parent_audience_id,
+        parent_group.[Name] AS parent_audience_name,
         a.source_system,
         a.external_id,
         a.is_active,
@@ -2145,10 +2178,11 @@ export async function listCompatibleAudiencesForSeries(args: {
         a.created_at,
         a.updated_at
       FROM ${MSU_SCHED}.Audience a
+      ${joinSubgroupStudyContext('a')}
       LEFT JOIN ${MSU_SCHED}.Educ_Form AS education_form
-        ON education_form.id = a.education_form_id
+        ON education_form.id = COALESCE(a.education_form_id, inherited_context.education_form_id)
       LEFT JOIN ${MSU_SCHED}.Educ_Level AS education_level
-        ON education_level.id = a.education_level_id
+        ON education_level.id = COALESCE(a.education_level_id, inherited_context.education_level_id)
       WHERE (
         (
           a.faculty_id = @faculty_id
@@ -2284,7 +2318,7 @@ export async function listCompatibleAudiencesForSeries(args: {
     }
 
     let items = rows.map((row: any) => {
-      const item = mapAudienceSummaryFromBatch(
+      const summary = mapAudienceSummaryFromBatch(
         row,
         groupsByAudienceId,
         sourcesByAudienceId,
@@ -2293,6 +2327,9 @@ export async function listCompatibleAudiencesForSeries(args: {
         childExpectedCountByAudienceId,
         childGroupCountByAudienceId
       )
+      const item: AudienceSummary = summary.type === 'subgroup'
+        ? { ...summary, parentAudienceName: normalizeOptionalText(row.parent_audience_name) }
+        : summary
       const compatibility = compatibilityByAudienceId.get(item.id)
       return compatibility
         ? {
@@ -2303,7 +2340,7 @@ export async function listCompatibleAudiencesForSeries(args: {
         : item
     })
 
-    const legacyItems = items.filter((item) => item.groups.length === 0 && (item.actualMemberCount ?? 0) > 0)
+    const legacyItems = items.filter((item) => item.type !== 'subgroup' && item.groups.length === 0 && (item.actualMemberCount ?? 0) > 0)
     if (legacyItems.length > 0 && args.planId && args.subPlanId && args.yearEnter) {
       const legacyValues = legacyItems.map((item) => `(${item.id})`).join(',')
       const [contextGroups, legacyMemberGroupsResult] = await Promise.all([
@@ -2343,7 +2380,7 @@ export async function listCompatibleAudiencesForSeries(args: {
         memberGroupsByAudienceId.set(audienceId, memberGroups)
       }
       items = items.map((item) => {
-        if (item.groups.length > 0) return item
+        if (item.type === 'subgroup' || item.groups.length > 0) return item
         const inferredGroups = (memberGroupsByAudienceId.get(item.id) ?? [])
           .map(({ groupId, memberCount }) => ({ contextGroup: contextGroupById.get(groupId), memberCount }))
           .filter(({ contextGroup, memberCount }) => {
@@ -4188,21 +4225,23 @@ async function validateSeriesAudienceEducationCompatibility(
         audience.id AS audience_id,
         audience.[Name] AS audience_name,
         audience.[AudienceType] AS audience_type,
-        audience.education_level_id AS audience_level_id,
+        parent_group.id AS valid_parent_group_id,
+        COALESCE(audience.education_level_id, inherited_context.education_level_id) AS audience_level_id,
         audience_level.[name] AS audience_level_name,
-        audience.education_form_id AS audience_form_id,
+        COALESCE(audience.education_form_id, inherited_context.education_form_id) AS audience_form_id,
         audience_form.[name] AS audience_form_name
       FROM desired
       INNER JOIN ${MSU_SCHED}.Series AS s
         ON s.id = @series_id
       INNER JOIN ${MSU_SCHED}.Audience AS audience
         ON audience.id = desired.audience_id
+      ${joinSubgroupStudyContext('audience')}
       LEFT JOIN ${MSU_SCHED}.Educ_Form AS series_form
         ON series_form.id = ${metadataColumns.formEducId ? 's.form_educ_id' : 'NULL'}
       LEFT JOIN ${MSU_SCHED}.Educ_Level AS audience_level
-        ON audience_level.id = audience.education_level_id
+        ON audience_level.id = COALESCE(audience.education_level_id, inherited_context.education_level_id)
       LEFT JOIN ${MSU_SCHED}.Educ_Form AS audience_form
-        ON audience_form.id = audience.education_form_id
+        ON audience_form.id = COALESCE(audience.education_form_id, inherited_context.education_form_id)
       ORDER BY audience.[Name]
     `)
 
@@ -4211,6 +4250,9 @@ async function validateSeriesAudienceEducationCompatibility(
     // mixed-контекст. Уровень/форма здесь являются описанием участников, а не
     // запретом на привязку потока к занятию.
     if (String(row.audience_type) === 'stream') continue
+    if (row.audience_type === 'subgroup' && row.valid_parent_group_id == null) {
+      throw new Error(`У подгруппы «${row.audience_name}» нет активной родительской группы в этом расписании.`)
+    }
     const compatibility = evaluateSeriesAudienceEducationCompatibility({
       seriesLevel: { id: seriesEducation.educationLevelId, name: seriesEducation.educationLevelName },
       seriesForm: { id: row.series_form_id == null ? null : Number(row.series_form_id), name: normalizeOptionalText(row.series_form_name) },

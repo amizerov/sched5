@@ -322,6 +322,9 @@ export async function validatePlanLoadAudienceAssignments(
     if (row.audience_name == null || Number(row.is_active ?? 1) !== 1) {
       return `Состав «${audienceName}» для компоненты ${compTermId} не существует или неактивен.`
     }
+    if (row.audience_type === 'subgroup' && Number(row.has_valid_subgroup_parent) !== 1) {
+      return `У подгруппы «${audienceName}» нет активной родительской группы в этом расписании.`
+    }
     if (Number(row.has_plan_link) !== 1 || Number(row.has_subplan_link) !== 1) {
       return `Состав «${audienceName}» не связан с планом или подпланом компоненты ${compTermId}.`
     }
@@ -333,16 +336,19 @@ export async function validatePlanLoadAudienceAssignments(
     }
     const isEmptyAudience = Number(row.audience_count) <= 0
     const isEmptyPlannedGroup = row.audience_type === 'group' && isEmptyAudience
+    const isEmptyPlannedSubgroup = row.audience_type === 'subgroup'
+      && isEmptyAudience
+      && Number(row.expected_count) > 0
     const isEmptyPlannedStream = row.audience_type === 'stream'
       && isEmptyAudience
       && Number(row.has_group_parts) === 1
     if (isEmptyAudience && row.audience_type === 'stream' && Number(row.has_group_parts) !== 1) {
       return `В поток «${audienceName}» не добавлены группы.`
     }
-    if (isEmptyAudience && !isEmptyPlannedGroup && !isEmptyPlannedStream) {
+    if (isEmptyAudience && !isEmptyPlannedGroup && !isEmptyPlannedSubgroup && !isEmptyPlannedStream) {
       return `В составе «${audienceName}» для компоненты ${compTermId} нет участников.`
     }
-    if (isEmptyPlannedGroup || isEmptyPlannedStream) continue
+    if (isEmptyPlannedGroup || isEmptyPlannedSubgroup || isEmptyPlannedStream) continue
     if (Number(row.target_count) <= 0) {
       return `Для компоненты ${compTermId} не найдены активные целевые студенты.`
     }

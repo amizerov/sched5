@@ -336,6 +336,7 @@ GROUP BY selected.audience_id;
 SELECT
   compatibility.audience_id,
   CASE
+    WHEN audience.AudienceType = N'subgroup' AND subgroupContext.is_eligible = 0 THEN 0
     WHEN compatibility.audience_count <= 0 AND plannedComposition.is_planned_composition = 1 THEN 1
     WHEN compatibility.audience_count <= 0 THEN 0
     WHEN audience.AudienceType = N'stream' AND compatibility.eligible_count > 0 THEN 1
@@ -345,6 +346,13 @@ SELECT
     ELSE 1
   END AS is_compatible,
   CASE
+    WHEN audience.AudienceType = N'subgroup' AND subgroupContext.is_eligible = 0 THEN
+      CASE
+        WHEN parent_group.id IS NULL THEN N'не найдена активная родительская группа'
+        WHEN plannedContext.has_current_plan = 0 THEN N'другой учебный план'
+        WHEN plannedContext.has_current_period = 0 THEN N'не подходит год набора или семестр'
+        ELSE N'не подходит подплан'
+      END
     WHEN compatibility.audience_count <= 0 AND plannedComposition.is_planned_composition = 1 THEN N'Контингент не распределён'
     WHEN compatibility.audience_count <= 0 AND audience.AudienceType = N'stream'
       AND ISNULL(children.group_count, 0) = 0 THEN N'в поток не добавлены группы'
@@ -365,6 +373,22 @@ SELECT
 FROM #Compatibility AS compatibility
 INNER JOIN msu_sched.dbo.Audience AS audience ON audience.id = compatibility.audience_id
 LEFT JOIN #ChildGroupCounts AS children ON children.audience_id = audience.id
+LEFT JOIN msu_sched.dbo.Audience AS parent_group
+  ON audience.AudienceType = N'subgroup'
+ AND parent_group.id = audience.parent_audience_id
+ AND parent_group.AudienceType = N'group'
+ AND parent_group.is_active = 1
+ AND parent_group.faculty_id = audience.faculty_id
+ AND (parent_group.timetable_id = audience.timetable_id
+      OR (parent_group.timetable_id IS NULL AND audience.timetable_id IS NULL))
+CROSS APPLY
+(
+  SELECT CASE WHEN parent_group.id IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM msu_sched.dbo.AudiencePlan WHERE audience_id = audience.id)
+    AND NOT EXISTS (SELECT 1 FROM msu_sched.dbo.AudienceSubplan WHERE audience_id = audience.id)
+    AND NOT EXISTS (SELECT 1 FROM msu_sched.dbo.AudienceGroup WHERE audience_id = audience.id)
+    THEN parent_group.id ELSE audience.id END AS audience_id
+) AS studyContext
 OUTER APPLY
 (
   SELECT
@@ -372,7 +396,7 @@ OUTER APPLY
     (
       SELECT 1
       FROM msu_sched.dbo.AudiencePlan AS planLink
-      WHERE planLink.audience_id = audience.id
+      WHERE planLink.audience_id = studyContext.audience_id
         AND planLink.nfirm = @faculty_id
         AND planLink.plan_id = @educ_plan_id
     ) THEN 1 ELSE 0 END AS has_current_plan,
@@ -380,7 +404,9 @@ OUTER APPLY
       THEN 1 ELSE 0 END AS has_current_period,
     CASE WHEN
     (
-      (@allow_any_subplan = 1 AND EXISTS
+      (@allow_any_subplan = 1
+       AND (audience.AudienceType <> N'subgroup' OR NOT EXISTS (SELECT 1 FROM #AllowedSubplans))
+       AND EXISTS
       (
         SELECT 1
         FROM msu_sched.dbo.AudienceSubplan AS subplanLink
@@ -389,8 +415,9 @@ OUTER APPLY
          AND subPlan.PrK_Sub_Plan = subplanLink.subplan_id
          AND subPlan.FK_Plan = @educ_plan_id
          AND ISNULL(subPlan.IsExt, 0) <> 55
-        WHERE subplanLink.audience_id = audience.id
+        WHERE subplanLink.audience_id = studyContext.audience_id
           AND subplanLink.nfirm = @faculty_id
+          AND (studyContext.audience_id = audience.id OR subPlan.Sub_Plan_Num = 0)
       ))
       OR EXISTS
       (
@@ -398,17 +425,30 @@ OUTER APPLY
         FROM msu_sched.dbo.AudienceSubplan AS subplanLink
         INNER JOIN #AllowedSubplans AS allowed
           ON allowed.subplan_id = subplanLink.subplan_id
-        WHERE subplanLink.audience_id = audience.id
+        LEFT JOIN newstud.dbo.Sub_Plan AS subPlan
+          ON subPlan.NFirm = subplanLink.nfirm AND subPlan.PrK_Sub_Plan = subplanLink.subplan_id
+        WHERE subplanLink.audience_id = studyContext.audience_id
           AND subplanLink.nfirm = @faculty_id
+          AND (studyContext.audience_id = audience.id
+               OR (subPlan.FK_Plan = @educ_plan_id AND subPlan.Sub_Plan_Num = 0))
       )
     ) THEN 1 ELSE 0 END AS has_allowed_subplan
 ) AS plannedContext
+CROSS APPLY
+(
+  SELECT CASE WHEN parent_group.id IS NOT NULL
+    AND plannedContext.has_current_plan = 1
+    AND plannedContext.has_current_period = 1
+    AND plannedContext.has_allowed_subplan = 1
+    THEN 1 ELSE 0 END AS is_eligible
+) AS subgroupContext
 OUTER APPLY
 (
   SELECT CASE WHEN plannedContext.has_current_plan = 1
     AND plannedContext.has_current_period = 1
     AND plannedContext.has_allowed_subplan = 1
     AND (audience.AudienceType = N'group'
+      OR (audience.AudienceType = N'subgroup' AND subgroupContext.is_eligible = 1 AND audience.expected_count > 0)
       OR (audience.AudienceType = N'stream' AND ISNULL(children.group_count, 0) > 0))
     THEN 1 ELSE 0 END AS is_planned_composition
 ) AS plannedComposition

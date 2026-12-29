@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import AudienceEditorModal from '@/app/groups/components/AudienceEditorModal'
 import { formatAudienceComposition } from '@/lib/audience-counts'
+import { searchSavedAudiences } from '@/lib/audience-picker-search'
 import HelpIconButton from '@/components/HelpIconButton'
 import { ErrorCloud } from '@/components/InfoCloud'
 import HelpDocumentDialog from '@/components/modals/HelpDocumentDialog'
@@ -79,8 +80,16 @@ const DEFAULT_MODAL_HEIGHT = 720
 const MIN_MODAL_WIDTH = 640
 const MIN_MODAL_HEIGHT = 420
 const MODAL_MARGIN = 16
+const savedAudienceListClassName = 'h-[min(44dvh,24rem)] min-h-0 flex-auto rounded-lg border'
 type AudiencePickerTab = 'plan' | 'saved'
 type SplitMode = 'count' | 'size'
+
+const savedAudienceTypeLabels: Record<AudienceSummary['type'], string> = {
+  group: 'Группа',
+  subgroup: 'Подгруппа',
+  stream: 'Поток',
+  virtual: 'Индивидуальный состав'
+}
 
 const splitKindOptions: Array<{ value: AudienceSplitKind; label: string }> = [
   { value: 'lecture_stream', label: 'Лекционный поток' },
@@ -143,6 +152,11 @@ function audienceSourceGroupIds(audience: AudienceSummary): Set<number> {
 }
 
 function audienceCompositionLabel(audience: AudienceSummary): string {
+  if (audience.type === 'subgroup') {
+    const planned = audience.plannedMemberCount == null ? 'не задана' : `${audience.plannedMemberCount} чел.`
+    const actual = audience.actualMemberCount ? `${audience.actualMemberCount} чел.` : 'не уточнена'
+    return `Плановая: ${planned} · Фактическая: ${actual}`
+  }
   const groupCount = audience.type === 'stream'
     ? audience.childGroupCount ?? 0
     : audience.type === 'group' ? 1 : audienceSourceGroupIds(audience).size
@@ -227,6 +241,10 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   const [activeTab, setActiveTab] = useState<AudiencePickerTab>('saved')
   const [isTabReady, setIsTabReady] = useState(false)
   const [savedAudiences, setSavedAudiences] = useState<AudienceSummary[]>([])
+  const [savedAudienceQuery, setSavedAudienceQuery] = useState('')
+  const audienceWindowRef = useRef<HTMLDivElement>(null)
+  const savedAudienceSearchRef = useRef<HTMLInputElement>(null)
+  const savedAudienceListRef = useRef<HTMLDivElement>(null)
   const [showIncompatibleAudiences, setShowIncompatibleAudiences] = useState(false)
   const [selectedSavedAudienceId, setSelectedSavedAudienceId] = useState<number | null>(null)
   const [selectedSavedAudienceIds, setSelectedSavedAudienceIds] = useState<Set<number>>(new Set())
@@ -388,6 +406,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
     },
     minWidth: MIN_MODAL_WIDTH,
     minHeight: MIN_MODAL_HEIGHT,
+    fitContentRef: audienceWindowRef,
     storageKey: 'audiencePickerModal'
   })
 
@@ -434,6 +453,10 @@ export default function AudiencePicker(props: AudiencePickerProps) {
   useEffect(() => {
     isHelpOpenRef.current = isHelpOpen
   }, [isHelpOpen])
+
+  useEffect(() => {
+    if (!isOpen) setSavedAudienceQuery('')
+  }, [isOpen])
 
   useEffect(() => {
     if (!isOpen) return
@@ -713,14 +736,18 @@ export default function AudiencePicker(props: AudiencePickerProps) {
       .sort((left, right) => {
         const compatibleDelta = Number(right.compatibility.compatible) - Number(left.compatibility.compatible)
         if (compatibleDelta !== 0) return compatibleDelta
-        return left.audience.name.localeCompare(right.audience.name, 'ru')
+        return left.audience.name.localeCompare(right.audience.name, 'ru', { numeric: true })
       })
   }, [hiddenSavedAudienceIdSet, normalizedSelectedAudienceIds, savedAudiences])
-  const compatibleSavedAudienceCount = renderedSavedAudiences.filter((item) => item.compatibility.compatible).length
-  const incompatibleSavedAudienceCount = renderedSavedAudiences.length - compatibleSavedAudienceCount
+  const matchingSavedAudiences = useMemo(
+    () => searchSavedAudiences(renderedSavedAudiences, savedAudienceQuery),
+    [renderedSavedAudiences, savedAudienceQuery]
+  )
+  const compatibleSavedAudienceCount = matchingSavedAudiences.filter((item) => item.compatibility.compatible).length
+  const incompatibleSavedAudienceCount = matchingSavedAudiences.length - compatibleSavedAudienceCount
   const visibleSavedAudiences = showIncompatibleAudiences
-    ? renderedSavedAudiences
-    : renderedSavedAudiences.filter((item) => item.compatibility.compatible)
+    ? matchingSavedAudiences
+    : matchingSavedAudiences.filter((item) => item.compatibility.compatible)
   const selectedSavedAudience = savedAudiences.find((audience) => audience.id === selectedSavedAudienceId) ?? null
   const savedCompatibilityById = useMemo(
     () => new Map(renderedSavedAudiences.map((item) => [item.audience.id, item.compatibility])),
@@ -1010,6 +1037,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
       />
       {!isPageMode ? <div className="absolute inset-0 bg-black/25" onClick={onClose} /> : null}
       <div
+        ref={audienceWindowRef}
         className={isPageMode
           ? 'relative flex h-[calc(100vh-210px)] min-h-[720px] w-full flex-col overflow-hidden rounded-lg border border-[#dbe4ee] bg-white shadow-[var(--app-shadow-lg)]'
           : `${oneCWindowClassName} absolute z-10 flex flex-col overflow-hidden`}
@@ -1038,9 +1066,11 @@ export default function AudiencePicker(props: AudiencePickerProps) {
               <div className="min-w-0">
                 Год поступления: <strong className="text-[#020817]">{contextValue(yearEnter)}</strong>, Семестр: <strong className="text-[#020817]">{contextValue(numTerm)}</strong>
               </div>
-              <div className="min-w-0 text-right">
-                Специальность: <strong className="text-[#020817]">{specialityLabel}</strong>
-              </div>
+              {activeTab === 'plan' && (
+                <div className="min-w-0 text-right">
+                  Специальность: <strong className="text-[#020817]">{specialityLabel}</strong>
+                </div>
+              )}
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1">
@@ -1066,7 +1096,7 @@ export default function AudiencePicker(props: AudiencePickerProps) {
           </div>
         ) : (
           <>
-            <div className="flex min-h-0 flex-1 flex-col px-5 py-4">
+            <div className={`flex min-h-0 flex-auto flex-col px-5 ${activeTab === 'saved' ? 'py-2.5' : 'py-4'}`}>
               {activeTab === 'plan' ? (
                 <>
                   {isLoading ? <div className="py-12 text-center text-sm text-[#64748b]">Загрузка групп...</div> : null}
@@ -1316,32 +1346,72 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                   ) : null}
                 </>
               ) : (
-                <div className="flex min-h-0 flex-1 flex-col">
-                  {!isSavedLoading ? (
-                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm text-[#475569]">
-                      <span>
-                        Подходящих составов: <strong>{compatibleSavedAudienceCount}</strong>, скрыто несовместимых: <strong>{incompatibleSavedAudienceCount}</strong>
-                      </span>
-                      <label className="flex cursor-pointer items-center gap-2">
-                        <input
-                          type="checkbox"
-                          checked={showIncompatibleAudiences}
-                          onChange={(event) => setShowIncompatibleAudiences(event.target.checked)}
-                        />
-                        Показать несовместимые
-                      </label>
+                <div className="flex min-h-0 flex-auto flex-col">
+                  <div className="mb-2 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-[#475569]">
+                    <div className="relative w-44 max-w-full shrink-0">
+                      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748b]">
+                        <circle cx="10.5" cy="10.5" r="6" />
+                        <path d="m15 15 4 4" strokeLinecap="round" />
+                      </svg>
+                      <input
+                        ref={savedAudienceSearchRef}
+                        autoFocus={!isPageMode}
+                        aria-label="Поиск групп, подгрупп и потоков"
+                        placeholder="Номер или название"
+                        value={savedAudienceQuery}
+                        onChange={(event) => {
+                          setSavedAudienceQuery(event.target.value)
+                          if (savedAudienceListRef.current) savedAudienceListRef.current.scrollTop = 0
+                        }}
+                        className="h-8 w-full rounded-md border border-[#cbd5e1] bg-white pl-7 pr-7 text-sm text-[#020817] outline-none placeholder:text-[#64748b] focus:border-[#3b7fb3] focus:ring-2 focus:ring-[#3b7fb3]/25"
+                      />
+                      {savedAudienceQuery ? (
+                        <button
+                          type="button"
+                          aria-label="Очистить поиск"
+                          title="Очистить поиск"
+                          onClick={() => {
+                            setSavedAudienceQuery('')
+                            savedAudienceSearchRef.current?.focus()
+                          }}
+                          className="absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded text-lg text-[#475569] hover:bg-[#eef2f7]"
+                        >
+                          ×
+                        </button>
+                      ) : null}
                     </div>
-                  ) : null}
-                  {isSavedLoading ? <div className="py-12 text-center text-sm text-[#64748b]">Загрузка сохраненных составов...</div> : null}
+                    <span role="status">
+                      {isSavedLoading ? 'Загрузка составов…' : (
+                        <>Подходящих: <strong>{compatibleSavedAudienceCount}</strong>
+                          {incompatibleSavedAudienceCount > 0 && (
+                            <> · {showIncompatibleAudiences ? 'Несовместимых' : 'Скрыто'}: <strong>{incompatibleSavedAudienceCount}</strong></>
+                          )}
+                        </>
+                      )}
+                    </span>
+                    <label className="ml-auto flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={showIncompatibleAudiences}
+                        onChange={(event) => setShowIncompatibleAudiences(event.target.checked)}
+                      />
+                      Показать несовместимые
+                    </label>
+                  </div>
+                  {isSavedLoading && (
+                    <div className={`${savedAudienceListClassName} border-[#dbe4ee] bg-[#f8fafc]`} />
+                  )}
                   {!isSavedLoading && visibleSavedAudiences.length === 0 ? (
-                    <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-[#cbd5e1] px-6 text-center text-sm text-[#64748b]">
-                      {renderedSavedAudiences.length > 0
+                    <div className={`${savedAudienceListClassName} flex items-center justify-center border-dashed border-[#cbd5e1] px-6 text-center text-sm text-[#64748b]`}>
+                      {matchingSavedAudiences.length > 0
                         ? 'Подходящие составы не найдены. Включите «Показать несовместимые» для диагностики.'
-                        : 'Сохраненные составы не найдены.'}
+                        : savedAudienceQuery.trim()
+                          ? 'По этому запросу ничего не найдено.'
+                          : 'Сохранённые составы не найдены.'}
                     </div>
                   ) : null}
                   {!isSavedLoading && visibleSavedAudiences.length > 0 ? (
-                    <div className="min-h-0 flex-1 space-y-2 overflow-auto rounded-lg border border-[#dbe4ee] bg-[#f8fafc] p-2">
+                    <div ref={savedAudienceListRef} className={`${savedAudienceListClassName} space-y-2 overflow-auto border-[#dbe4ee] bg-[#f8fafc] p-2`}>
                       {visibleSavedAudiences.map(({ audience, compatibility }) => {
                         const selected = selectedSavedAudienceIds.has(audience.id)
                         const unavailable = unavailableSavedAudienceIdSet.has(audience.id)
@@ -1364,20 +1434,14 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                               : 'не указан'
                         return (
                           <div key={audience.id} className="relative">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (unavailable) return
-                              toggleSavedAudience(audience.id, !selectedSavedAudienceIds.has(audience.id))
-                            }}
+                          <label
                             onDoubleClick={() => {
                               if (unavailable) return
                               if (!compatibility.compatible) return
                               onSelect(audience)
                               onClose()
                             }}
-                            disabled={unavailable || !compatibility.compatible}
-                            className={`w-full rounded-md border p-3 pr-12 text-left shadow-sm transition ${
+                            className={`block w-full rounded-md border px-3 py-2.5 pr-12 text-left shadow-sm transition focus-within:ring-2 focus-within:ring-[#3b7fb3]/40 ${
                               unavailable
                                 ? 'cursor-not-allowed border-[#d8dee8] bg-[#eef1f5] text-[#64748b] opacity-80'
                                 :
@@ -1390,15 +1454,16 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                                 : compatibility.compatible
                                   ? compatibility.warning
                                     ? 'border-[#f4c97a] bg-[#fffbeb] hover:bg-[#fff7d6]'
-                                    : 'border-[#dbe4ee] bg-white hover:bg-[#fff8d9]'
+                                    : 'border-[#dbe4ee] bg-white hover:bg-[#f3f8fc]'
                                   : 'cursor-not-allowed border-[#fecdd3] bg-[#fff7f7] opacity-90'
                             }`}
                           >
-                            <div className="flex items-start justify-between gap-4">
+                            <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
                               <div className="min-w-0">
-                                <div className="flex items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                                   <input
                                     type="checkbox"
+                                    aria-label={audience.name}
                                     checked={selectedSavedAudienceIds.has(audience.id)}
                                     disabled={unavailable || (!compatibility.compatible && !selected)}
                                     onChange={(event) => {
@@ -1408,31 +1473,41 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                                     onClick={(event) => event.stopPropagation()}
                                     className="mt-0.5 cursor-pointer disabled:cursor-not-allowed"
                                   />
-                                  <span className="font-semibold text-[#020817]">{audience.name}</span>
+                                  <span className="font-semibold text-[#020817] [overflow-wrap:anywhere]">{audience.name}</span>
+                                  <span className="rounded bg-[#eef2f7] px-1.5 py-0.5 text-[11px] font-medium text-[#475569]">
+                                    {savedAudienceTypeLabels[audience.type]}
+                                  </span>
+                                  {audience.parentAudienceName && (
+                                    <span className="text-xs text-[#475569]">группа {audience.parentAudienceName}</span>
+                                  )}
                                   {process.env.NODE_ENV !== 'production' ? (
                                     <span className="rounded bg-[#eef2f7] px-1.5 py-0.5 text-[10px] font-semibold text-[#64748b]">ID {audience.id}</span>
                                   ) : null}
                                 </div>
-                                <div className="mt-1 text-xs text-[#64748b]">
-                                  План: {planContextLabel}. Подплан: {subPlanContextLabel}.
-                                </div>
-                                <div className="mt-1 text-xs text-[#64748b]">
-                                  {audience.yearEnter ? `Год набора ${audience.yearEnter}` : 'Год набора не указан'}
-                                  {audience.numTerm ? `, семестр ${audience.numTerm}` : ', семестр не указан'}
-                                </div>
-                                <div className="mt-1 text-xs text-[#475569]" title={audienceSourceGroupsLabel(audience)}>
-                                  {audienceCompositionLabel(audience)}
-                                </div>
                               </div>
-                              <div className={`shrink-0 rounded-full px-2 py-1 text-xs font-semibold ${unavailable ? 'bg-[#dfe5ec] text-[#64748b]' : compatibility.warning ? 'bg-[#fef3c7] text-[#b45309]' : compatibility.compatible ? 'bg-[#e7f1fb] text-[#2f6f9f]' : 'bg-[#fee2e2] text-[#b91c1c]'}`}>
+                              {(unavailable || compatibility.warning || !compatibility.compatible) && (
+                              <div className={`max-w-full rounded-xl px-2 py-1 text-xs font-semibold ${unavailable ? 'bg-[#dfe5ec] text-[#64748b]' : compatibility.warning ? 'bg-[#fef3c7] text-[#b45309]' : 'bg-[#fee2e2] text-[#b91c1c]'}`}>
                                 {unavailable
                                   ? unavailableAudienceIdSet.has(audience.id)
                                     ? `уже используется${subjectName ? `: ${subjectName}` : ' в занятии'}`
                                     : 'содержит уже распределённые группы'
                                   : compatibility.label}
                               </div>
+                              )}
                             </div>
-                          </button>
+                            <div className="mt-1 text-xs text-[#64748b]">
+                              План: {planContextLabel}. Подплан: {subPlanContextLabel}.
+                            </div>
+                            {(audience.yearEnter !== yearEnter || audience.numTerm !== numTerm) && (
+                              <div className="mt-1 text-xs text-[#64748b]">
+                                {audience.yearEnter ? `Год набора ${audience.yearEnter}` : 'Год набора не указан'}
+                                {audience.numTerm ? `, семестр ${audience.numTerm}` : ', семестр не указан'}
+                              </div>
+                            )}
+                            <div className="mt-1 text-xs text-[#475569]" title={audienceSourceGroupsLabel(audience)}>
+                              {audienceCompositionLabel(audience)}
+                            </div>
+                          </label>
                           <button
                             type="button"
                             title="Редактировать состав"
@@ -1505,6 +1580,9 @@ export default function AudiencePicker(props: AudiencePickerProps) {
                   >
                     Отмена
                   </button>
+                  {selectedSavedAudiences.length > 0 && (
+                    <span className="ml-auto text-sm text-[#475569]">Выбрано: <strong>{selectedSavedAudiences.length}</strong></span>
+                  )}
                   <div className="flex items-center gap-2">
                     <button
                       type="button"

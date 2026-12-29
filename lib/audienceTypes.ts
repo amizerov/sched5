@@ -186,6 +186,7 @@ export interface AudienceSummary {
   numTerm: number | null
   yearEnter: number | null
   parentAudienceId: number | null
+  parentAudienceName?: string | null
   groups: AudienceGroupBinding[]
   sources: AudienceSourceSummary[]
   note: string | null

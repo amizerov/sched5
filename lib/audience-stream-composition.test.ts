@@ -109,8 +109,20 @@ test('Series compatibility permits an empty planned group or a stream made from 
   assert.match(validationSql, /END AS has_group_parts/)
   assert.match(planLoadValidationSource, /const isEmptyPlannedGroup = row\.audience_type === 'group'/)
   assert.match(planLoadValidationSource, /const isEmptyPlannedStream = row\.audience_type === 'stream'/)
-  assert.match(planLoadValidationSource, /if \(isEmptyPlannedGroup \|\| isEmptyPlannedStream\) continue/)
+  assert.match(planLoadValidationSource, /if \(isEmptyPlannedGroup \|\| isEmptyPlannedSubgroup \|\| isEmptyPlannedStream\) continue/)
   assert.match(planLoadValidationSource, /не добавлены группы/)
+})
+
+test('picker and save both allow a planned subgroup via an active parent and its main subplan', () => {
+  for (const source of [compatibilitySql, validationSql]) {
+    assert.match(source, /parent_group\.id = audience\.parent_audience_id\s+AND parent_group\.AudienceType = N'group'\s+AND parent_group\.is_active = 1/)
+    assert.match(source, /parent_group\.faculty_id = audience\.faculty_id\s+AND \(parent_group\.timetable_id = audience\.timetable_id/)
+    assert.match(source, /NOT EXISTS \(SELECT 1 FROM msu_sched\.dbo\.AudiencePlan WHERE audience_id = audience\.id\)[\s\S]*?NOT EXISTS \(SELECT 1 FROM msu_sched\.dbo\.AudienceSubplan WHERE audience_id = audience\.id\)/)
+    assert.match(source, /subplanLink\.audience_id = studyContext\.audience_id[\s\S]*?Sub_Plan_Num = 0/i)
+  }
+  assert.match(compatibilitySql, /subgroupContext\.is_eligible = 1 AND audience\.expected_count > 0/)
+  assert.match(compatibilitySql, /WHEN audience\.AudienceType = N'subgroup' AND subgroupContext\.is_eligible = 0 THEN 0/)
+  assert.match(planLoadValidationSource, /isEmptyPlannedSubgroup = row\.audience_type === 'subgroup'\s+&& isEmptyAudience\s+&& Number\(row\.expected_count\) > 0/)
 })
 
 test('empty compatible audiences are warnings rather than disabled choices', () => {
