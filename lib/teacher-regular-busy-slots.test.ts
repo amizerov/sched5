@@ -122,3 +122,19 @@ test('SQL и редактор показывают студентов, заня�
   assert.match(grid, /Студенты заняты/)
   assert.match(grid, /studentBusySlots\.forEach/)
 })
+
+test('редактор показывает занятость подгруппы по родительской группе и потоку', () => {
+  const sql = read('sql/fetch_student_regular_busy_slots.sql')
+  const actions = read('app/schedule/series/new/actions.ts')
+  const grid = read('app/schedule/series/components/ScheduleGrid.tsx')
+
+  assert.match(sql, /ON parent\.id = subgroup\.parent_audience_id\s+AND parent\.AudienceType = N'group'/)
+  assert.match(sql, /ON parent\.audience_id = tree\.audience_id\s+INNER JOIN dbo\.Audience AS root\s+ON root\.id = tree\.root_audience_id\s+AND \(root\.id = parent\.audience_id OR root\.AudienceType = N'stream'\)/)
+  assert.match(sql, /CAST\(NULL AS INT\) AS student_id,\s+existing\.match_kind/)
+  assert.match(actions, /busyViaParentGroup: row\.busy_via_parent_group === 1/)
+  assert.match(actions, /busyViaStream: row\.busy_via_stream === 1/)
+  assert.match(grid, /slot\.busyViaParentGroup\) \? 'занятие группы'/)
+  assert.match(grid, /slot\.busyViaStream\) \? 'занятие потока'/)
+  assert.match(grid, /slot\.seriesId, slot\.sourceSlotId, slot\.hasDirectMatch/)
+  assert.match(grid, /busyBlocks\.some\(\(block\) => block\.blocksPlacement/)
+})

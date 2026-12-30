@@ -24,7 +24,7 @@ export interface TimeSlot { paraNumId?: number; number?: number; startTime: stri
 export interface TeacherBusySlot { sourceSlotId: number; prepodId: number; day: number; slot: number; paraNum?: number | null; startTime?: string; endTime?: string; seriesId: number; seriesName: string; startWeek?: number | null; endWeek?: number | null; skipWeeks?: number | null }
 export interface RoomBusySlot { sourceSlotId: number; roomId: number; roomName: string; roomNumber: string; day: number; slot: number; paraNum?: number | null; startTime?: string; endTime?: string; seriesId: number; seriesName: string }
 export interface StudentBusyConflict { studentId: number; studentName: string; seriesId: number; seriesName: string; audienceId: number; audienceName: string }
-export interface StudentBusySlot { sourceSlotId: number; seriesId: number; seriesName: string; day: number; slot: number; paraNum?: number | null; startTime?: string; endTime?: string; busyStudentCount: number; selectedStudentCount: number; conflictingSeriesCount: number; conflictingAudienceCount: number; conflicts: StudentBusyConflict[] }
+export interface StudentBusySlot { sourceSlotId: number; seriesId: number; seriesName: string; day: number; slot: number; paraNum?: number | null; startTime?: string; endTime?: string; busyStudentCount: number; selectedStudentCount: number; conflictingSeriesCount: number; conflictingAudienceCount: number; hasDirectMatch: boolean; busyViaParentGroup: boolean; busyViaStream: boolean; conflicts: StudentBusyConflict[] }
 export type ConflictKind = 'teacher' | 'room' | 'students'
 export type ScheduleGridConflictReference = { seriesId: number; sourceSlotId: number; kinds: ConflictKind[] }
 
@@ -54,7 +54,7 @@ const FALLBACK_START_MINUTES = 8 * 60
 const FALLBACK_END_MINUTES = 20 * 60
 const TIME_COLUMN_WIDTH = 48
 type BusyKind = 'teacher' | 'room' | 'students'
-type BusyBlock = { day: number; startTime: string; endTime: string; kinds: Set<BusyKind>; labels: Set<string>; references: Map<string, { seriesId: number; sourceSlotId: number; kinds: Set<BusyKind> }> }
+type BusyBlock = { day: number; startTime: string; endTime: string; kinds: Set<BusyKind>; labels: Set<string>; blocksPlacement: boolean; references: Map<string, { seriesId: number; sourceSlotId: number; kinds: Set<BusyKind> }> }
 type Preview = { identity: string; day: number; startTime: string; endTime: string; blocked: boolean }
 type Interaction = {
   identity: string
@@ -70,11 +70,17 @@ type Interaction = {
 const DRAG_THRESHOLD_PX = 4
 const BELL_SNAP_THRESHOLD_MINUTES = 5
 
-function busyKindLabels(kinds: Set<BusyKind>, studentCount: number): string[] {
+function busyKindLabels(kinds: Set<BusyKind>, studentSlots: StudentBusySlot[]): string[] {
+  const studentCount = studentSlots.reduce((maximum, slot) => Math.max(maximum, slot.busyStudentCount), 0)
+  const audienceLabels = [
+    studentSlots.some((slot) => slot.busyViaParentGroup) ? 'занятие группы' : '',
+    studentSlots.some((slot) => slot.busyViaStream) ? 'занятие потока' : ''
+  ].filter(Boolean)
+
   return [
     kinds.has('teacher') ? 'Преподаватель занят' : '',
     kinds.has('room') ? 'Аудитория занята' : '',
-    kinds.has('students') ? `Студенты заняты${studentCount > 0 ? `: ${studentCount}` : ''}` : ''
+    kinds.has('students') ? [`Студенты заняты${studentCount > 0 ? `: ${studentCount}` : ''}`, ...audienceLabels].join(' · ') : ''
   ].filter(Boolean)
 }
 
@@ -185,12 +191,13 @@ export default function ScheduleGrid({ selectedPlacements, teacherNames, timeSlo
 
   const busyBlocks = useMemo(() => {
     const blocks = new Map<string, BusyBlock>()
-    const add = (day: number, startTime: string | undefined, endTime: string | undefined, kind: BusyKind, label: string, seriesId: number, sourceSlotId: number) => {
+    const add = (day: number, startTime: string | undefined, endTime: string | undefined, kind: BusyKind, label: string, seriesId: number, sourceSlotId: number, blocksPlacement = true) => {
       if (!startTime || !endTime) return
       const key = `${day}|${startTime}|${endTime}`
-      const current = blocks.get(key) ?? { day, startTime, endTime, kinds: new Set<BusyKind>(), labels: new Set<string>(), references: new Map() }
+      const current = blocks.get(key) ?? { day, startTime, endTime, kinds: new Set<BusyKind>(), labels: new Set<string>(), blocksPlacement: false, references: new Map() }
       current.kinds.add(kind)
       current.labels.add(label)
+      current.blocksPlacement ||= blocksPlacement
       if (seriesId > 0 && sourceSlotId > 0) {
         const referenceKey = `${seriesId}:${sourceSlotId}`
         const reference = current.references.get(referenceKey) ?? { seriesId, sourceSlotId, kinds: new Set<BusyKind>() }
@@ -201,12 +208,12 @@ export default function ScheduleGrid({ selectedPlacements, teacherNames, timeSlo
     }
     teacherBusySlots.forEach((slot) => add(slot.day, slot.startTime, slot.endTime, 'teacher', slot.seriesName || 'Преподаватель занят', slot.seriesId, slot.sourceSlotId))
     roomBusySlots.forEach((slot) => add(slot.day, slot.startTime, slot.endTime, 'room', slot.seriesName || 'Аудитория занята', slot.seriesId, slot.sourceSlotId))
-    studentBusySlots.forEach((slot) => add(slot.day, slot.startTime, slot.endTime, 'students', slot.seriesName || 'Конфликт состава слушателей', slot.seriesId, slot.sourceSlotId))
+    studentBusySlots.forEach((slot) => add(slot.day, slot.startTime, slot.endTime, 'students', slot.seriesName || 'Конфликт состава слушателей', slot.seriesId, slot.sourceSlotId, slot.hasDirectMatch))
     return Array.from(blocks.values())
   }, [roomBusySlots, studentBusySlots, teacherBusySlots])
 
   const isOccupied = (identity: string, day: number, startTime: string, endTime: string): boolean => (
-    busyBlocks.some((block) => block.day === day && intervalsOverlap(startTime, endTime, block.startTime, block.endTime))
+    busyBlocks.some((block) => block.blocksPlacement && block.day === day && intervalsOverlap(startTime, endTime, block.startTime, block.endTime))
     || selectedPlacements.some((placement) => (
       placement.identity !== identity
       && placement.day === day
@@ -370,8 +377,8 @@ export default function ScheduleGrid({ selectedPlacements, teacherNames, timeSlo
                 {busyBlocks.filter((block) => block.day === dayIndex).map((block) => {
                   const geometry = timeGeometry(block.startTime, block.endTime, timelineScale)
                   if (!geometry) return null
-                  const studentCount = studentBusySlots.filter((busy) => busy.day === block.day && busy.startTime === block.startTime && busy.endTime === block.endTime).reduce((maximum, busy) => Math.max(maximum, busy.busyStudentCount), 0)
-                  const labels = busyKindLabels(block.kinds, studentCount)
+                  const studentSlots = studentBusySlots.filter((busy) => busy.day === block.day && busy.startTime === block.startTime && busy.endTime === block.endTime)
+                  const labels = busyKindLabels(block.kinds, studentSlots)
                   const references = Array.from(block.references.values()).map((reference) => ({ seriesId: reference.seriesId, sourceSlotId: reference.sourceSlotId, kinds: Array.from(reference.kinds) }))
                   return <button key={`${block.startTime}-${block.endTime}`} type="button" className="absolute left-2 right-2 z-[1] overflow-hidden rounded-md border p-2 text-left text-[10px] leading-3 text-[#334155] shadow-sm hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3b82b6]" style={{ top: `${geometry.top}%`, height: `${Math.max(3, geometry.height)}%`, ...busyBlockStyle(block.kinds) }} onClick={(event) => { event.stopPropagation(); onOpenConflictContext?.(references) }} title={`${Array.from(block.labels).join(', ')}. Открыть подробности.`}><div className="font-bold">{block.startTime} – {block.endTime}</div><div className="mt-1 line-clamp-2 font-semibold text-[#0f172a]">{Array.from(block.labels).filter((label) => !label.startsWith('Студенты')).join(', ') || 'Конфликт состава слушателей'}</div><div className="mt-1 flex flex-wrap gap-1 font-semibold">{labels.map((label) => { const kind = label.startsWith('Преподаватель') ? 'teacher' : label.startsWith('Аудитория') ? 'room' : 'students'; const color = kind === 'teacher' ? 'border-[#efaaa3] bg-[#fff0ee] text-[#9f3028]' : kind === 'room' ? 'border-[#efbf73] bg-[#fff7e7] text-[#945c08]' : 'border-[#b9a8df] bg-[#f6f2ff] text-[#604697]'; return <span key={kind} className={`rounded border px-1 ${color}`}>{label}</span> })}</div></button>
                 })}

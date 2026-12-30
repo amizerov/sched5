@@ -110,7 +110,8 @@ CREATE TABLE #StudentOccupancy
     series_id INT NOT NULL,
     series_name NVARCHAR(200) NOT NULL,
     root_audience_id INT NOT NULL,
-    student_id INT NULL
+    student_id INT NULL,
+    match_kind TINYINT NOT NULL  -- 0: совпадение состава или студентов, 1: родительская группа, 2: поток группы
 );
 
 ;WITH ExistingSeriesAudienceTree AS
@@ -177,15 +178,42 @@ ExistingSeriesStudents AS
             OR CONVERT(DATE, member.valid_to) >= @timetable_start_date
           )
 ),
+SelectedSubgroupParents AS
+(
+    SELECT DISTINCT parent.id AS audience_id
+    FROM @SelectedAudienceScopes AS selected
+    INNER JOIN dbo.Audience AS subgroup
+        ON subgroup.id = selected.audience_id
+       AND subgroup.AudienceType = N'subgroup'
+    INNER JOIN dbo.Audience AS parent
+        ON parent.id = subgroup.parent_audience_id
+       AND parent.AudienceType = N'group'
+       AND parent.is_active = 1
+),
 ExistingSeriesScopeConflicts AS
 (
     SELECT DISTINCT
         tree.series_id,
         tree.series_name,
-        tree.root_audience_id
+        tree.root_audience_id,
+        0 AS match_kind
     FROM ExistingSeriesAudienceTree AS tree
     INNER JOIN @SelectedAudienceScopes AS selected
         ON selected.audience_id = tree.audience_id
+
+    UNION
+
+    SELECT
+        tree.series_id,
+        tree.series_name,
+        tree.root_audience_id,
+        CASE WHEN root.id = parent.audience_id THEN 1 ELSE 2 END AS match_kind
+    FROM ExistingSeriesAudienceTree AS tree
+    INNER JOIN SelectedSubgroupParents AS parent
+        ON parent.audience_id = tree.audience_id
+    INNER JOIN dbo.Audience AS root
+        ON root.id = tree.root_audience_id
+       AND (root.id = parent.audience_id OR root.AudienceType = N'stream')
 )
 INSERT INTO #StudentOccupancy
 (
@@ -201,7 +229,8 @@ INSERT INTO #StudentOccupancy
     series_id,
     series_name,
     root_audience_id,
-    student_id
+    student_id,
+    match_kind
 )
 SELECT DISTINCT
     slot.id,
@@ -216,7 +245,8 @@ SELECT DISTINCT
     existing.series_id,
     existing.series_name,
     existing.root_audience_id,
-    existing.student_id
+    existing.student_id,
+    0 AS match_kind
 FROM #SelectedStudents AS selected
 INNER JOIN ExistingSeriesStudents AS existing
     ON existing.student_id = selected.student_id
@@ -239,7 +269,8 @@ SELECT DISTINCT
     existing.series_id,
     existing.series_name,
     existing.root_audience_id,
-    CAST(NULL AS INT) AS student_id
+    CAST(NULL AS INT) AS student_id,
+    existing.match_kind
 FROM ExistingSeriesScopeConflicts AS existing
 INNER JOIN dbo.SeriesSlot AS slot
     ON slot.series_id = existing.series_id
@@ -267,7 +298,10 @@ SELECT
     COUNT(DISTINCT occupancy.student_id) AS busy_student_count,
     @selected_student_count AS selected_student_count,
     COUNT(DISTINCT occupancy.series_id) AS conflicting_series_count,
-    COUNT(DISTINCT occupancy.root_audience_id) AS conflicting_audience_count
+    COUNT(DISTINCT occupancy.root_audience_id) AS conflicting_audience_count,
+    MAX(CASE WHEN occupancy.match_kind = 0 THEN 1 ELSE 0 END) AS has_direct_match,
+    MAX(CASE WHEN occupancy.match_kind = 1 THEN 1 ELSE 0 END) AS busy_via_parent_group,
+    MAX(CASE WHEN occupancy.match_kind = 2 THEN 1 ELSE 0 END) AS busy_via_stream
 FROM #StudentOccupancy AS occupancy
 GROUP BY
     occupancy.source_slot_id,

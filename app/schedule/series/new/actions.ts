@@ -233,6 +233,9 @@ export interface StudentRegularBusySlot {
   selectedStudentCount: number
   conflictingSeriesCount: number
   conflictingAudienceCount: number
+  hasDirectMatch: boolean
+  busyViaParentGroup: boolean
+  busyViaStream: boolean
   conflicts: StudentRegularConflict[]
 }
 
@@ -568,6 +571,9 @@ export async function getStudentRegularBusySlots(input: {
           selectedStudentCount: Number(row.selected_student_count) || 0,
           conflictingSeriesCount: Number(row.conflicting_series_count) || 0,
           conflictingAudienceCount: Number(row.conflicting_audience_count) || 0,
+          hasDirectMatch: row.has_direct_match === 1,
+          busyViaParentGroup: row.busy_via_parent_group === 1,
+          busyViaStream: row.busy_via_stream === 1,
           conflicts: occupancyDetailsBySourceSlot.get(sourceSlotId) ?? []
         }
       }).filter((slot) => (
