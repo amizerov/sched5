@@ -177,10 +177,10 @@ export function buildScheduleBoardColumns(
     }))
     return [...groupColumns, ...fallbackColumns]
       .sort((left, right) =>
-        (left.courseNo ?? Number.MAX_SAFE_INTEGER) - (right.courseNo ?? Number.MAX_SAFE_INTEGER)
+        Number(left.isSubgroup) - Number(right.isSubgroup)
+        || (left.courseNo ?? Number.MAX_SAFE_INTEGER) - (right.courseNo ?? Number.MAX_SAFE_INTEGER)
         || Number(Boolean(left.isSubgroup && !left.subgroupParentName)) - Number(Boolean(right.isSubgroup && !right.subgroupParentName))
         || (left.subgroupParentName ?? left.name).localeCompare(right.subgroupParentName ?? right.name, 'ru', { numeric: true })
-        || Number(left.isSubgroup) - Number(right.isSubgroup)
         || left.name.localeCompare(right.name, 'ru', { numeric: true })
       )
   }
